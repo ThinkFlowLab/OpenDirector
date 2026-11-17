@@ -1,6 +1,6 @@
 import { availabilityBlocker } from "../backend/availability.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
+import { assistantModelSelection, builtinThinking, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
 import { errorMessage } from "../backend/api";
 import {
   attachChat,
@@ -18,8 +18,10 @@ import {
   stopChat,
   type ChatAsset,
   type Conversation,
+  type ChatRequest,
   type ModelSelections,
   conversationIsEmpty,
+  sendChat,
 } from "../backend/chat";
 import { flushChatDraft, rememberChat } from "../backend/chatDrafts";
 import { getActiveLocale } from "../i18n/messages.ts";
@@ -454,36 +456,82 @@ export function useAssistantChat(
       commit,
     );
 
+  const requestFor = (input: Conversation, id: string): ChatRequest => ({
+    id,
+    conversationId: input.conversationId,
+    modelId: agent?.id,
+    runtime: input.runtime ?? "default",
+    runtimeModel: input.runtimeModel,
+    text: input.draft,
+    content: input.draftContent,
+    assets: input.assets.map((asset) => asset.id),
+    thinking: builtinThinking(input, agent?.id),
+    modelSelections: input.modelSelections,
+    skills: input.skills ?? [],
+  });
+  /**
+   * Send what the composer holds without waiting for the running reply.
+   *
+   * The server queues the message and starts it when that reply ends, so the
+   * composer stays usable instead of dropping the keystroke on the floor.
+   */
+  const queue = async () => {
+    const input = current.current;
+    setError("");
+    try {
+      await flushChatDraft(projectId);
+      const accepted = await sendChat(
+        projectId,
+        requestFor(input, crypto.randomUUID()),
+        new AbortController().signal,
+        () => {},
+        t,
+      );
+      if (!alive.current) return;
+      if (!accepted) {
+        // The reply ended in between, so this message opened a turn of its own.
+        // Read that run instead of leaving its stream unread.
+        const { conversation: saved, activeTurnId } = await conversation(projectId);
+        if (!alive.current) return;
+        setValue(restoreConversation(projectId, saved, Boolean(activeTurnId)));
+        if (activeTurnId) void resume.current(activeTurnId);
+        return;
+      }
+      setValue((previous) =>
+        previous.messages.some((message) => message.id === accepted.queued.id)
+          ? previous
+          : {
+              ...previous,
+              messages: [...previous.messages, accepted.queued],
+              draft: "",
+              draftContent: null,
+              assets: [],
+              skills: [],
+            },
+      );
+    } catch (reason) {
+      if (alive.current) setError(displayError(errorMessage(reason)));
+    }
+  };
   const send = async () => {
     if (
       !canWrite.current ||
       !loaded ||
       switching.current ||
-      submitting.current ||
       uploading.current ||
       !canSend ||
       !current.current.draft.trim()
     )
       return;
+    // A reply is already arriving: queue behind it instead of failing silently.
+    if (submitting.current) {
+      await queue();
+      return;
+    }
     const input = current.current;
     await follow(crypto.randomUUID(), async (id, signal, onEvent) => {
       await flushChatDraft(projectId);
-      await streamChat(
-        projectId,
-        {
-          id,
-          conversationId: input.conversationId,
-          ...assistantModelSelection(input, agent?.id),
-          text: input.draft,
-          content: input.draftContent,
-          assets: input.assets.map((asset) => asset.id),
-          modelSelections: input.modelSelections,
-          skills: input.skills ?? [],
-        },
-        signal,
-        onEvent,
-        t,
-      );
+      await sendChat(projectId, requestFor(input, id), signal, onEvent, t);
     });
   };
   /** Re-attach to a turn that kept running while this project was not shown. */
@@ -517,7 +565,9 @@ export function useAssistantChat(
     const abort = new AbortController();
     controller.current = abort;
     turnId.current = id;
-    const assistantId = crypto.randomUUID();
+    // One stream covers every reply in the chain, so the reply being written
+    // is replaced each time a `start` frame opens a new one.
+    let reply = crypto.randomUUID();
     try {
       await run(
         id,
@@ -525,6 +575,8 @@ export function useAssistantChat(
         (event) => {
           if (!alive.current) return;
           if (event.type === "start") {
+            // A new reply begins; the previous one is saved in this conversation.
+            reply = crypto.randomUUID();
             setStarted(true);
             // Accept the server's draft reset while keeping current picker selections.
             setValue((previous) => ({
@@ -538,7 +590,7 @@ export function useAssistantChat(
                 message.status === "streaming"
                   ? {
                       ...message,
-                      id: assistantId,
+                      id: reply,
                     }
                   : message,
               ),
@@ -548,7 +600,7 @@ export function useAssistantChat(
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) =>
-                message.id === assistantId
+                message.id === reply
                   ? { ...message, text: message.text + event.text }
                   : message,
               ),
@@ -556,7 +608,7 @@ export function useAssistantChat(
           } else if (event.type === "sources") {
             setValue((previous) => ({
               ...previous,
-              messages: previous.messages.map((message) => message.id === assistantId
+              messages: previous.messages.map((message) => message.id === reply
                 ? { ...message, sources: Array.from(new Map([
                     ...event.sources.map((source) => [source.id, source] as const),
                     ...(message.sources ?? []).map((source) => [source.id, source] as const),
@@ -567,7 +619,7 @@ export function useAssistantChat(
           else if (event.type === "plan") {
             setValue((previous) => ({
               ...previous,
-              messages: previous.messages.map((message) => message.id === assistantId
+              messages: previous.messages.map((message) => message.id === reply
                 ? { ...message, plan: event.entries } : message),
             }));
           } else if (event.type === "tool") {
@@ -576,7 +628,7 @@ export function useAssistantChat(
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) => {
-                if (message.id !== assistantId) return message;
+                if (message.id !== reply) return message;
                 const tools = [...(message.tools ?? [])];
                 const index = tools.findIndex((item) => item.id === tool.id);
                 if (index < 0) tools.push(tool);
@@ -585,7 +637,15 @@ export function useAssistantChat(
               }),
             }));
             if (event.status !== "running") onEnd.current();
+          } else if (event.type === "queued") {
+            setValue((previous) =>
+              previous.messages.some((message) => message.id === event.message.id)
+                ? previous
+                : { ...previous, messages: [...previous.messages, event.message] },
+            );
           } else if (event.type === "end") {
+            // The chain moves on to the next queued message; stop must follow it.
+            if (event.nextTurnId) turnId.current = event.nextTurnId;
             const messages = event.conversation?.messages;
             // The reply can finish before the next draft reaches autosave.
             if (messages) setValue((previous) => ({ ...previous, messages }));
