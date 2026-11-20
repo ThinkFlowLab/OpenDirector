@@ -57,6 +57,7 @@ export const trace = {
   "trace.turn.status.stopped": "Stopped",
   "trace.turn.status.interrupted": "Interrupted",
   "trace.turn.status.queued": "Queued",
+  "trace.turn.status.inserted": "Inserted",
   "trace.turn.status.cancelled": "Withdrawn",
   "trace.loading": "Loading…",
   "trace.waiting": "Waiting for trace events…",

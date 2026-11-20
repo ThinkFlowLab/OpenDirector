@@ -57,6 +57,7 @@ export const trace = {
   "trace.turn.status.stopped": "已停止",
   "trace.turn.status.interrupted": "已中断",
   "trace.turn.status.queued": "排队中",
+  "trace.turn.status.inserted": "已插入",
   "trace.turn.status.cancelled": "已撤回",
   "trace.loading": "加载中…",
   "trace.waiting": "等待首条轨迹…",
