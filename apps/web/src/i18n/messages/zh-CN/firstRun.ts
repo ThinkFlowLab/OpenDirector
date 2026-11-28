@@ -21,6 +21,8 @@ export const firstRun = {
   "firstRun.searchModels": "搜索语言模型",
   "firstRun.noMatchingModels": "没有匹配的语言模型。",
   "firstRun.useSavedModel": "使用这个已保存的语言模型",
+  "firstRun.pickAddedModel": "已添加 {count} 个语言模型，点选其中一个继续到第 2 步。",
+  "firstRun.modelJustAdded": "新添加 · 点选继续",
   "firstRun.addLanguageModel": "添加语言模型",
   "firstRun.harnessAction": "使用已有Harness",
   "firstRun.continueStep": "继续",
