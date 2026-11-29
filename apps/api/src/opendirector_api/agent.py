@@ -4,14 +4,18 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, replace
 import json
 import logging
+from os import fstat
+from os.path import join, normpath
 from pathlib import Path
+import threading
 import time
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
 from anyio import CancelScope
-from fastapi import APIRouter, Header
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi import APIRouter, Header, Query
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from opendirector.agent.catalog import model_choices
@@ -33,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 Runtime = RuntimeId
+TRACE_CHUNK_BYTES = 512 * 1024
 
 def _assistant_request(config):
     """Admission uses the same output ceiling as the configured model gateway."""
@@ -48,7 +53,7 @@ class Draft(BaseModel):
     assets: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=MAX_REFERENCES)
     runtime: Runtime = 'default'
     runtimeModel: str | None = Field(default=None, max_length=200)
-    harnessModels: dict[Literal["opencode", "codex", "claude", "jiuwenswarm", "deepseek"], Annotated[str, Field(max_length=200)] | None] = Field(default_factory=dict)
+    harnessModels: dict[Literal["opencode", "codex", "claude", "jiuwenswarm", "deepseek", "pi"], Annotated[str, Field(max_length=200)] | None] = Field(default_factory=dict)
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     builtinModelThinking: dict[str, Literal['auto', 'low', 'medium', 'high']] = Field(default_factory=dict)
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
@@ -114,14 +119,42 @@ def reused_ids(value):
     return [str(item) for item in (value.get('reusedCreateIds') or [])]
 
 
+def _monotonic() -> float:
+    # Own indirection so turn timing never shares a patch point with other users of `time` in this module.
+    return time.monotonic()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def _duration_ms(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _timestamp(value):
+    return value if isinstance(value, str) and value else None
+
+
+TIMED_STATUSES = {'complete', 'stopped', 'interrupted'}
+
+
 class Conversations:
     def __init__(self, projects):
         self.projects = projects
+        # Turn timing is recorded here, not in produce(). The window starts right after the begin write
+        # succeeded, inside the begin transaction (the begin write is excluded, so persistence latency
+        # never counts; `startedAt` is stamped earlier, when the placeholder is built) and ends at entry of the finish
+        # update (the finish write is excluded). Job completion never extends it and browser time is
+        # never used. The monotonic start lives in this process only: after a restart the duration is
+        # unknown and stays absent rather than invented.
+        self._started: dict[str, float] = {}
+        self._started_lock = threading.Lock()
 
     def path(self, project_id: UUID, session: str | None = None) -> Path:
         with self.projects.local.transaction() as db:
             self.projects._recover()
-            directory, _, _ = self.projects._load(db, project_id)
+            directory, _ = self.projects._find(db if session else None, project_id)
             if session:
                 self.projects._lease(db, project_id, directory, session, browser_only=True)
             return directory
@@ -130,20 +163,23 @@ class Conversations:
                begin: dict | None = None, finish: dict | None = None, conversation_id: UUID | None = None,
                finish_turn_id: UUID | None = None, edited_documents: dict[str, int] | None = None,
                before_begin=None, agent_session: str | None = None) -> dict:
+        finish_mono, finish_at = (_monotonic(), _utc_now()) if finish is not None else (None, None)
+        mutating = draft is not None or begin is not None or finish is not None
         with self.projects.local.transaction() as db:
             self.projects._recover()
-            directory, _, records = self.projects._load(db, project_id)
+            # Chat reads use the published directory while a project command writes its next commit.
+            directory, manifest = self.projects._find(db if mutating or session else None, project_id)
             if session:
                 self.projects._lease(db, project_id, directory, session, browser_only=True)
             folder = child(directory, 'agent-runs')
-            folder.mkdir(exist_ok=True)
             file = child(folder, 'conversation.json')
             value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
             value['conversationId'] = value.get('conversationId') or str(uuid5(project_id, 'assistant'))
             supplied = draft.conversationId if draft is not None else conversation_id
-            if (draft is not None or begin is not None or finish is not None) and str(supplied) != value['conversationId'] and (supplied is not None or value.get('archivedConversations')):
+            if mutating and str(supplied) != value['conversationId'] and (supplied is not None or value.get('archivedConversations')):
                 raise ProjectError('当前对话已切换，请重新加载后重试；原对话未覆盖。', 409)
             changed = False
+            started = None
             if draft is not None:
                 value.update(draft.model_dump(mode="json", exclude={"conversationId"}))
                 changed = True
@@ -158,8 +194,9 @@ class Conversations:
                 if agent_session is not None:
                     self.projects.local.start_agent_session(db, project_id, directory, agent_session)
                 value['messages'].append(begin)
-                value['messages'].append({'id': str(uuid5(UUID(begin['id']), 'assistant')),
-                    'role': 'assistant', 'text': '', 'status': 'streaming',
+                reply_id = str(uuid5(UUID(begin['id']), 'assistant'))
+                value['messages'].append({'id': reply_id,
+                    'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
                     **{key: begin[key] for key in ('model', 'modelIsCliDefault', 'runtime') if key in begin}})
                 value.update(draft='', draftContent=None, assets=[], skills=[])
                 changed = True
@@ -167,7 +204,7 @@ class Conversations:
                 # Unlike job results, directly published files can later be deleted.
                 # Keep just their immutable identity with the reply that delivered them.
                 if finish_turn_id is not None:
-                    snapshot = records[0].snapshot
+                    snapshot = self.projects._current(db, project_id, directory, manifest).snapshot
                     outputs = [{'id': str(asset.id), 'name': asset.name, 'fingerprint': asset.fingerprint}
                                for asset in snapshot.assets if asset.provenance.source == 'agent_written'
                                and asset.provenance.agentRunId == finish_turn_id]
@@ -187,10 +224,34 @@ class Conversations:
                         if timelines:
                             finish = {**finish, 'publishedTimelines': {'projectId': str(project_id),
                                 'eventCursor': snapshot.eventCursor, 'timelines': timelines}}
-                value['messages'] = [finish if message['id'] == finish['id'] else message for message in value['messages']]
+                with self._started_lock:
+                    started = self._started.pop(finish['id'], None)
+                def stamped(message):
+                    result = dict(finish)
+                    if message.get('startedAt'):
+                        result['startedAt'] = message['startedAt']
+                    if finish.get('status') in TIMED_STATUSES and started is not None:
+                        result.setdefault('finishedAt', finish_at)
+                        result.setdefault('durationMs', max(0, round((finish_mono - started) * 1000)))
+                    return result
+                value['messages'] = [stamped(message) if message['id'] == finish['id'] else message
+                                     for message in value['messages']]
                 changed = True
             if changed:
-                durable_json(file, value)
+                try:
+                    folder.mkdir(exist_ok=True)
+                    durable_json(file, value)
+                except BaseException:
+                    if started is not None:
+                        # The finish write failed: the message is still streaming on disk, so keep its start.
+                        with self._started_lock:
+                            self._started.setdefault(finish['id'], started)
+                    raise
+                if begin is not None:
+                    # The turn counts as accepted only now. The clock starts after the begin write succeeded,
+                    # still inside the transaction, so no finish for this reply can run before it is set.
+                    with self._started_lock:
+                        self._started[reply_id] = _monotonic()
             result = public_conversation(value)
         return with_trace_sources(result, directory)
 
@@ -249,12 +310,16 @@ class Conversations:
                 self.projects.local.start_agent_session(db, project_id, directory, agent_session)
             index = value['messages'].index(pending)
             pending['status'] = 'complete'
+            reply_id = str(uuid5(UUID(pending['id']), 'assistant'))
             value['messages'].insert(index + 1, {
-                'id': str(uuid5(UUID(pending['id']), 'assistant')),
-                'role': 'assistant', 'text': '', 'status': 'streaming',
+                'id': reply_id,
+                'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
                 **{key: pending[key] for key in ('model', 'runtime') if key in pending}})
             value.update(draft='', draftContent=None, assets=[], skills=[])
             durable_json(file, value)
+            # Same boundary as update(begin): the clock starts once the write succeeded, inside the transaction.
+            with self._started_lock:
+                self._started[reply_id] = _monotonic()
             result = public_conversation(value)
         return {'message': pending, 'conversation': with_trace_sources(result, directory)}
 
@@ -328,7 +393,10 @@ class Conversations:
                           'text': (message.get('text') or '')[:200],
                           'runtime': reply.get('runtime') or message.get('runtime') or 'default',
                           'model': reply.get('model') or message.get('model'),
-                          'status': status})
+                          'status': status,
+                          'startedAt': _timestamp(reply.get('startedAt')),
+                          'finishedAt': _timestamp(reply.get('finishedAt')),
+                          'durationMs': _duration_ms(reply.get('durationMs'))})
         return {'conversationId': found['conversationId'], 'active': found is current, 'turns': turns}
 
     def conversation_of(self, project_id: UUID, turn_id: UUID) -> str:
@@ -349,7 +417,7 @@ class Conversations:
     def activate(self, project_id: UUID, conversation_id: UUID, session: str, *, create=False) -> dict:
         with self.projects.local.transaction() as db:
             self.projects._recover()
-            directory, _, _ = self.projects._load(db, project_id)
+            directory, _ = self.projects._find(db, project_id)
             self.projects._lease(db, project_id, directory, session, browser_only=True)
             folder = child(directory, 'agent-runs')
             folder.mkdir(exist_ok=True)
@@ -452,11 +520,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     conversations = Conversations(projects)
     runtimes = AgentRuntimes(projects, generation, configs, provider)
 
+    def running_turn(project_id: UUID) -> UUID | None:
+        running = active.get(project_id)
+        return running.turn if running is not None and running.task is not None and not running.task.done() else None
+
     @router.get('/conversations/{conversation_id}/trace')
     def conversation_trace(project_id: UUID, conversation_id: UUID):
-        running = active.get(project_id)
-        live = running.turn if running is not None and running.task is not None and not running.task.done() else None
-        return conversations.trace(project_id, conversation_id, live)
+        return conversations.trace(project_id, conversation_id, running_turn(project_id))
 
     @router.get('/traces/{turn_id}/conversation')
     def trace_conversation(project_id: UUID, turn_id: UUID):
@@ -475,12 +545,43 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
 
     @router.get('/traces/{turn_id}/{source}')
     def trace(project_id: UUID, turn_id: UUID,
-              source: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'model']):
+              source: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'model'],
+              cursor: Annotated[str | None, Query(pattern=r'^(?:[0-9]+:[0-9]+:[0-9]+)?$', max_length=64)] = None):
         folder = child(conversations.path(project_id), 'agent-runs')
-        file = child(folder, f'{turn_id}.{source}.jsonl')
-        if not file.is_file():
+        filename = normpath(join(folder, f'{turn_id}.{source}.jsonl'))
+        if not filename.startswith(join(folder, '')):
             raise ProjectError('轨迹文件不存在。', 404)
-        return FileResponse(file, media_type='text/plain', headers={'Cache-Control': 'no-store'})
+        file = Path(filename)
+        if file.is_symlink():
+            raise ProjectError('项目内部文件不能是符号链接。', 409)
+        headers = {'Cache-Control': 'no-store'}
+        if cursor is None:
+            if not file.is_file():
+                raise ProjectError('轨迹文件不存在。', 404)
+            return FileResponse(file, media_type='text/plain', headers=headers)
+
+        # Sample liveness before reading. If a turn finishes during this read,
+        # the client will still check again and receive every final byte.
+        headers['X-Trace-Running'] = '1' if running_turn(project_id) == turn_id else '0'
+        if not file.is_file():
+            return Response(status_code=404, headers=headers)
+        try:
+            with file.open('rb') as stream:
+                stat = fstat(stream.fileno())
+                identity = f'{stat.st_dev}:{stat.st_ino}'
+                previous, _, position = cursor.rpartition(':')
+                offset = int(position) if position else 0
+                if cursor and (previous != identity or offset > stat.st_size):
+                    headers['X-Trace-Reset'] = '1'
+                    offset = 0
+                stream.seek(offset)
+                data = stream.read(min(TRACE_CHUNK_BYTES, stat.st_size - offset))
+        except FileNotFoundError:
+            return Response(status_code=404, headers=headers)
+        next_offset = offset + len(data)
+        headers['X-Trace-Cursor'] = f'{identity}:{next_offset}'
+        headers['X-Trace-More'] = '1' if next_offset < stat.st_size else '0'
+        return Response(content=data, media_type='text/plain', headers=headers)
 
     @router.get('/turns/{turn_id}/jobs')
     def turn_jobs(project_id: UUID, turn_id: UUID):
@@ -545,7 +646,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         return {**item, 'status': await runtime_status(runtime)}
 
     @router.get('/runtimes/{runtime}/models')
-    async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek'], selected: str | None = None):
+    async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi'], selected: str | None = None):
         await asyncio.to_thread(conversations.path, project_id)
         if runtime == 'deepseek':
             from opendirector.agent.deepseek import model_choices as deepseek_models

@@ -1,17 +1,20 @@
 /** Chat's selected Agent model handles canvas prompt rewrites. Every provider is loopback-only. */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchBrowser } from "./engine.mjs";
 
-const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
+const web = new URL(process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179");
+assert.ok(["http:", "https:"].includes(web.protocol) && ["127.0.0.1", "[::1]", "localhost"].includes(web.hostname),
+  "CREATION_WEB_URL must be a loopback HTTP origin");
+const base = web.origin;
 const setupSession = crypto.randomUUID();
 const headers = { "X-OpenDirector-Request": "1", "X-OpenDirector-Session": setupSession };
 async function api(path, body, method = body === undefined ? "GET" : "POST") {
   const response = await fetch(base + "/api" + path, {
-    method, headers: { ...headers, "Content-Type": "application/json" },
+    method, redirect: "error", headers: { ...headers, "Content-Type": "application/json" },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
   assert.ok(response.ok, await response.clone().text());
@@ -72,8 +75,15 @@ async function provider(name, inputModalities) {
   };
 }
 
-const clip = await readFile(new URL("../fixtures/timeline-text/visual-a.mp4", import.meta.url));
-const sound = await readFile(new URL("../fixtures/timeline-text/audio-a.wav", import.meta.url));
+assert.ok((await api("/creation-test-health")).isolated);
+const clip = execFileSync("ffmpeg", [
+  "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=8", "-t", "3",
+  "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+]);
+const sound = execFileSync("ffmpeg", [
+  "-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "2",
+  "-c:a", "pcm_s16le", "-f", "wav", "pipe:1",
+]);
 const original = "Track the harbor at sunrise.";
 const otherDraft = "Leave this other shot alone.";
 async function project(withMedia) {
@@ -91,7 +101,7 @@ async function project(withMedia) {
     for (const [label, kind, bytes] of [["harbor.mp4", "video", clip], ["harbor.wav", "audio", sound]]) {
       const handle = crypto.randomUUID();
       const upload = await fetch(base + "/api" + root + "/uploads/" + handle, {
-        method: "PUT", headers: { ...headers, "X-Asset-Name": label, "X-Asset-Kind": kind }, body: bytes,
+        method: "PUT", redirect: "error", headers: { ...headers, "X-Asset-Name": label, "X-Asset-Kind": kind }, body: bytes,
       });
       assert.ok(upload.ok, await upload.text());
       await command("asset.import", { uploadHandle: handle, name: label, expectedKind: kind });
@@ -120,7 +130,6 @@ async function project(withMedia) {
   return { id, name, root, nodes, state };
 }
 
-assert.ok((await api("/creation-test-health")).isolated);
 const providers = [], configs = [];
 let browser;
 try {

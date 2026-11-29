@@ -86,7 +86,7 @@
       "lanes": [
         "gate"
       ],
-      "note": "Bilingual original Trace ZIP archive download on assistant fixture services; only linked Jobs are stubbed."
+      "note": "Bilingual original Trace ZIP export and 64 MiB live trace transfer gate on assistant fixture services."
     },
     {
       "file": "assistant_run_navigation.mjs",
@@ -120,6 +120,16 @@
       "previewSafe": true,
       "lanes": ["extendedFixture", "production"],
       "note": "Exercises output cards with actual Agent jobs and isolated assistant and generation providers."
+    },
+    {
+      "file": "assistant_turn_timing.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
+      "note": "Needs --assistant-fixture services."
     },
     {
       "file": "assistant_sessions.mjs",
@@ -156,6 +166,17 @@
       "previewSafe": true,
       "lanes": ["gate"],
       "note": "First launch: workspace mode, assistant prerequisite, task-specific model setup and direct access to examples."
+    },
+    {
+      "file": "selection_toolbar_hover.mjs",
+      "lanes": ["gate"],
+      "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
+    },
+    {
+      "file": "model_editor_hosts.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "The model service editor keeps the shared control metrics, font and checkbox rows in the first-run host as well as in the settings dialog."
     },
     {
       "file": "canvas_crop.mjs",
@@ -277,6 +298,12 @@
       "file": "control_theme.mjs",
       "lanes": [
         "extended"
+      ]
+    },
+    {
+      "file": "canvas_composer_placement.mjs",
+      "lanes": [
+        "gate"
       ]
     },
     {

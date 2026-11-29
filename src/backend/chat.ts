@@ -10,7 +10,8 @@ export type AgentRuntime =
   | "codex"
   | "claude"
   | "jiuwenswarm"
-  | "deepseek";
+  | "deepseek"
+  | "pi";
 export interface RuntimeInfo {
   id: AgentRuntime;
   label: string;
@@ -88,6 +89,9 @@ export interface ChatMessage {
   runtimeModel?: string | null;
   thinking?: Thinking;
   source?: "preview" | "model";
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  durationMs?: number | null;
 }
 
 export type Thinking = "auto" | "low" | "medium" | "high";

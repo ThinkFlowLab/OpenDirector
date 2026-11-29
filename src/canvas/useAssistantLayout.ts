@@ -163,6 +163,8 @@ export function useAssistantLayout(
   };
   return {
     ...floatingLayout,
+    surface,
+    preferredWidth,
     side,
     dockTo(next: DockSide) {
       setDock(previous => ({ ...previous, side: next }));

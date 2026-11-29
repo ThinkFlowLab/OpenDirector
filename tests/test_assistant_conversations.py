@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from opendirector.agent.native import NativeRuntime
+from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
 from opendirector_api import agent
@@ -59,6 +60,37 @@ def send(client, path, conversation_id, text):
         'conversationId': conversation_id, 'text': text})
     assert response.status_code == 200, response.text
     return response
+
+
+def test_conversation_reads_remain_available_during_canvas_publication(assistant, monkeypatch):
+    client, path, _ = assistant
+    project = path.removesuffix('/assistant')
+    pid = project.rsplit('/', 1)[1]
+    saved = client.put(path + '/draft', json={'draft': 'Keep this draft'}).json()
+    journaled, resume = threading.Event(), threading.Event()
+
+    def pause(self, stage):
+        if stage == 'bundle_written':
+            journaled.set()
+            assert resume.wait(10)
+
+    monkeypatch.setattr(CreationProjects, '_checkpoint', pause)
+    command = {'type': 'canvas.show', 'commandId': str(uuid4()), 'projectId': pid, 'payload': {'item': {
+        'id': str(uuid4()), 'projectId': pid, 'kind': 'text', 'title': 'Writing', 'binding': {'role': 'empty'}}}}
+    with ThreadPoolExecutor() as pool:
+        publication = pool.submit(client.post, project + '/commands', json=command)
+        try:
+            assert journaled.wait(5)
+            response = client.get(path)
+            assert response.status_code == 200, response.text
+            assert response.json() == saved
+            assert client.get(path + '/conversations').json()['activeId'] == saved['conversationId']
+            refused = client.put(path + '/draft', json={'draft': 'Concurrent edit'})
+            assert refused.status_code == 409 and refused.json()['code'] == 'storage_busy'
+        finally:
+            resume.set()
+        assert publication.result(timeout=5).json()['status'] == 'applied'
+    assert client.get(path).json() == saved
 
 
 
@@ -154,6 +186,11 @@ def test_timeline_edit_finishes_in_its_original_conversation_after_switching_pro
     assert asset['provenance']['agentRunId'] == follow_up
     assert note['publishedAssets'] == {'projectId': pid, 'eventCursor': snapshot['eventCursor'],
         'assets': [{key: asset[key] for key in ('id', 'name', 'fingerprint')}]}
+    trace = client.get(f'{path}/conversations/{origin}/trace').json()['turns']
+    assert [entry['id'] for entry in trace] == [turn, follow_up]
+    for entry, message in zip(trace, [reply, note], strict=True):
+        assert message['startedAt'] and message['finishedAt'] and message['durationMs'] >= 0
+        assert all(entry[key] == message[key] for key in ('startedAt', 'finishedAt', 'durationMs'))
     assert len(set(sessions)) == 2
     with store.transaction() as db:
         assert db.execute('SELECT 1 FROM sessions WHERE project_id=?', (pid,)).fetchone() is None
