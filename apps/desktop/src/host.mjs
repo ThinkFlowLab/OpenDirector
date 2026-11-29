@@ -100,6 +100,13 @@ export function ownedURL(value) {
   return url.protocol === 'opendirector:' && url.hostname === 'app' && !url.port && !url.username && !url.password;
 }
 
+// The app page may write the system clipboard so canvas copies reach other
+// apps; reading it, every other permission and every other origin stay denied.
+export function grantsPermission(permission, origin) {
+  if (permission !== 'clipboard-sanitized-write' || typeof origin !== 'string') return false;
+  try { return ownedURL(origin); } catch { return false; }
+}
+
 export async function proxyRequest(request, host, fetcher) {
   if (!ownedURL(request.url) || !host.url) return new Response(null, { status: 403 });
   const incoming = new URL(request.url);

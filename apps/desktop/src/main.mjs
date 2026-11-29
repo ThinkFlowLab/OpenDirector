@@ -4,7 +4,7 @@ import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
-import { Host, ownedURL, proxyRequest } from './host.mjs';
+import { Host, grantsPermission, ownedURL, proxyRequest } from './host.mjs';
 import { messages, localeFor } from './locale.mjs';
 import { registerCommand, commandPath } from './command.mjs';
 
@@ -133,10 +133,10 @@ async function start() {
   });
   await host.ready;
   const ownedSession = session.fromPartition('persist:opendirector');
-  // Copying a canvas node to other apps writes the system clipboard; reading
-  // it and every other permission stay denied.
-  ownedSession.setPermissionRequestHandler((_contents, permission, callback) =>
-    callback(permission === 'clipboard-sanitized-write'));
+  ownedSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(grantsPermission(permission, details?.requestingUrl)));
+  ownedSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
+    grantsPermission(permission, requestingOrigin));
   let projectSubscription;
   ownedSession.protocol.handle('opendirector', request => proxyRequest(request, host, async (url, options) => {
     const pathname = new URL(url).pathname;

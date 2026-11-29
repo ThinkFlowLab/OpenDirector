@@ -19,7 +19,8 @@ export function systemClipboardPayload(
   const node = fragment.nodes[0]!;
   if (node.type === "text")
     return node.data.text ? { kind: "text", text: node.data.text } : null;
-  if (node.type !== "image" || !node.data.src) return null;
+  if (node.type !== "image") return null;
+  // A missing asset may have no src left; it still gets the in-app-only notice.
   if (node.data.assetState === "missing") {
     const missing = Promise.reject<Blob>(
       new Error(tNow("errors.files.clipboardRead")),
@@ -27,6 +28,7 @@ export function systemClipboardPayload(
     missing.catch(() => {});
     return { kind: "image", blob: missing };
   }
+  if (!node.data.src) return null;
   const blob = media.blobs.get(node.data.src);
   return blob ? { kind: "image", blob } : null;
 }

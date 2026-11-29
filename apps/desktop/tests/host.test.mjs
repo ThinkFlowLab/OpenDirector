@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventSchema, proxyRequest } from '../src/host.mjs';
+import { eventSchema, grantsPermission, proxyRequest } from '../src/host.mjs';
 import { messages } from '../src/locale.mjs';
 import { registerCommand } from '../src/command.mjs';
 import { mkdtemp, readlink, rm, writeFile, readFile } from 'node:fs/promises';
@@ -13,6 +13,17 @@ test('Host readiness rejects foreign origins and malformed control messages', ()
     assert.equal(eventSchema.safeParse({ ...ready, url }).success, false);
   }
   assert.equal(eventSchema.safeParse({ ...ready, url: 'http://127.0.0.1:23456' }).success, true);
+});
+
+test('Only the app page may write the system clipboard', () => {
+  assert.equal(grantsPermission('clipboard-sanitized-write', 'opendirector://app'), true);
+  assert.equal(grantsPermission('clipboard-sanitized-write', 'opendirector://app/?traceProject=x'), true);
+  for (const origin of ['https://evil.test', 'opendirector://other', 'opendirector://u:p@app', 'file:///', '', 'not a url', undefined]) {
+    assert.equal(grantsPermission('clipboard-sanitized-write', origin), false);
+  }
+  for (const permission of ['clipboard-read', 'media', 'notifications', 'geolocation']) {
+    assert.equal(grantsPermission(permission, 'opendirector://app'), false);
+  }
 });
 
 test('Proxy authenticates only the owned Host and streams media range responses', async () => {

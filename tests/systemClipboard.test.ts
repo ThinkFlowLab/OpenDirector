@@ -94,6 +94,26 @@ test("missing media and rejected writes fail with localized reasons", async () =
     }),
     { message: tNow("errors.files.clipboardRead") },
   );
+  // A missing asset can lose its src entirely; it must still get the
+  // in-app-only notice instead of the plain "copied" toast.
+  const unsourced: CanvasFragment = {
+    nodes: [createNode("image", undefined, { src: "", assetState: "missing" })],
+    edges: [],
+  };
+  const unsourcedPayload = systemClipboardPayload(unsourced, capture(unsourced));
+  assert.equal(unsourcedPayload?.kind, "image");
+  await assert.rejects(
+    writeSystemClipboard(unsourcedPayload!, {
+      ...deps,
+      clipboard: {
+        write: async ([item]) => {
+          await (item as unknown as Record<string, Promise<Blob>>)["image/png"];
+        },
+        writeText: async () => {},
+      },
+    }),
+    { message: tNow("errors.files.clipboardRead") },
+  );
   await assert.rejects(
     writeSystemClipboard(
       { kind: "text", text: "hello" },
