@@ -131,9 +131,24 @@ try {
   await assertViewRetained(beforeUndo, selectedBeforeUndo, 'redoing a hide must retain the view');
   // Restoring again after reload also uses the persisted hidden identity.
   await page.waitForTimeout(1200); // Flush independent viewport preferences.
-  await page.reload();
-  await page.getByText('Saved on this device', { exact: true }).waitFor();
-  if (!(await editor.isVisible())) await page.locator('.cw-chat-button').click();
+  // The chat can already be open while its saved draft is still loading.
+  const { promise: assistantRead, resolve: resumeRead } = Promise.withResolvers();
+  await page.route(`**/creation/projects/${projectId}/assistant`, async route => {
+    await assistantRead;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await page.reload();
+    await page.getByText('Saved on this device', { exact: true }).waitFor();
+    const loadingEditor = page.locator('#canvas-assistant').getByRole('textbox', { name: 'Message content', exact: true });
+    await loadingEditor.waitFor();
+    assert.equal(await chatToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await loadingEditor.getAttribute('contenteditable'), 'false');
+  } finally {
+    resumeRead();
+  }
+  await editor.waitFor();
+  assert.ok((await editor.innerText()).includes('保留我的视图和输入焦点'), 'reload must restore the saved draft');
   await editor.fill('重开后仍保留视图');
   headers['X-OpenDirector-Session'] = await page.evaluate(async () => (await import('/src/backend/api.ts')).sessionId);
   const beforeShow = await transform(), selectedBeforeShow = await selection();
