@@ -272,8 +272,9 @@ class ModelConfigs:
                                             model_options=entry.get('modelOptions'),
                                             capability_auto_check=capability_auto_check))
             except ProjectError as error:
-                rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid',
-                                 'message': str(error)})
+                # Report the stable code only: exception text is not a client-facing
+                # field, and the UI localises every rejection from its code.
+                rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid'})
         if not saved:
             raise ProjectError('这个连接没有保存任何模型。', 400)
         with self.lock:

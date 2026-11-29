@@ -40,7 +40,10 @@ export const models = {
   "models.connection.save": "Save connection",
   "models.connection.retryFailed": "Retry failed modalities",
   "models.connection.savedKinds": "Saved {count} models",
-  "models.connection.rejected": "{kind} was not saved: {message}",
+  "models.connection.rejected": "{kind} was not saved: {reason}. Fix it and retry just that modality.",
+  "models.connection.rejectReason.invalidInput": "the configuration did not pass validation",
+  "models.connection.rejectReason.notFound": "the connection was deleted, reload the list",
+  "models.connection.rejectReason.serviceRejected": "the service rejected authentication or is unavailable",
   "models.services.empty": "No services configured",
   "models.services.support":
     "Supports provider APIs and self-hosted vLLM / vLLM-Omni services.",

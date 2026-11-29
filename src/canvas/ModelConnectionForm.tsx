@@ -27,6 +27,12 @@ const KIND_PROTOCOLS: Record<ConnectionKind, readonly Protocol[]> = {
   audio: ["openai", "volcengine"],
   video: ["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open", "vllm_omni"],
 };
+const REJECT_REASONS: Record<string, MessageKey> = {
+  invalid_input: "models.connection.rejectReason.invalidInput",
+  connection_entry_invalid: "models.connection.rejectReason.invalidInput",
+  not_found: "models.connection.rejectReason.notFound",
+  model_list_http_error: "models.connection.rejectReason.serviceRejected",
+};
 const PROTOCOL_LABELS: Record<string, MessageKey> = {
   openai: "models.protocolOption.openaiAgent",
   volcengine: "models.protocolOption.volcengine",
@@ -281,7 +287,7 @@ export function ModelConnectionForm({
                 {receipt.rejected.map((item) => (
                   <li key={item.kind}>{t("models.connection.rejected", {
                     kind: t(MODEL_KINDS.find((spec) => spec.id === item.kind)?.labelKey ?? "models.category.agent"),
-                    message: item.message,
+                    reason: REJECT_REASONS[item.code] ? t(REJECT_REASONS[item.code]) : item.code,
                   })}</li>
                 ))}
               </ul>

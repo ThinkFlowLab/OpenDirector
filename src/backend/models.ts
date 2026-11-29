@@ -115,7 +115,7 @@ export interface ConnectionSaveRequest {
 export interface ConnectionSaveReceipt {
   providerId: string;
   saved: ModelConfig[];
-  rejected: { kind: ConnectionKind; code: string; message: string }[];
+  rejected: { kind: ConnectionKind; code: string }[];
   kinds: ConnectionKind[];
 }
 

@@ -37,7 +37,10 @@ export const models = {
   "models.connection.save": "保存连接",
   "models.connection.retryFailed": "重试失败的模态",
   "models.connection.savedKinds": "已保存 {count} 个模型",
-  "models.connection.rejected": "{kind}未保存：{message}",
+  "models.connection.rejected": "{kind}未保存：{reason}。修正后可只重试该模态。",
+  "models.connection.rejectReason.invalidInput": "配置未通过校验",
+  "models.connection.rejectReason.notFound": "连接已被删除，请重新加载",
+  "models.connection.rejectReason.serviceRejected": "服务拒绝鉴权或不可用",
   "models.services.empty": "暂无服务配置",
   "models.services.support":
     "支持服务商 API 和自部署的 vLLM / vLLM-Omni 服务。",
