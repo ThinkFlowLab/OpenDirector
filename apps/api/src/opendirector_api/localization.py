@@ -144,7 +144,7 @@ ENGLISH_BY_CODE = {
     "local_only": "Only this computer can access the project service.",
     "cross_origin": "File access from another site is not allowed.",
     "invalid_local_request": "This is not a valid local app request.",
-    "ask_mode_runtime_unsupported": "Ask mode is available for Default, OpenCode, Claude Code, Codex, and DeepSeek Harness only.",
+    "ask_mode_runtime_unsupported": "Ask mode is available for Default, OpenCode, Claude Code, Codex, DeepSeek Harness, and Pi only.",
     "task_waiting_input": "This task is waiting for the user to answer the current question. Subsequent operations are paused.",
     "plan_confirmation_required": "This task is in the interactive planning stage. Confirm the current plan before modifying the project or starting generation.",
     "decision_answer_invalid": "Check the answers for each question and try again.",

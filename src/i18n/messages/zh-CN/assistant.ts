@@ -300,7 +300,7 @@ export const assistant = {
   "assistant.mode.askDescription": "生成前请求确认",
   "assistant.mode.autoHint": "自动模式：无需确认直接执行",
   "assistant.mode.askHint": "询问模式：先提问确认关键决策并完善计划，点击确认并执行后切回自动",
-  "assistant.mode.unsupportedHint": "询问模式仅对 Default、OpenCode、Claude Code、Codex 和 DeepSeek Harness 开放",
+  "assistant.mode.unsupportedHint": "询问模式仅对 Default、OpenCode、Claude Code、Codex、DeepSeek Harness 和 Pi 开放",
   "assistant.question.recommendedSuffix": "（推荐）",
   "assistant.question.status.waiting": "待回答",
   "assistant.question.status.answerSaved": "已回答，待继续",

@@ -1647,3 +1647,18 @@ async def test_plan_step_operation_id_recovers_after_schema_validation_error_in_
         assert [s['status'] for s in final['plan']['steps']] == ['completed']
     finally:
         await gateway.close()
+
+
+def test_pi_runtime_is_supported_in_ask_mode(project):
+    projects, pid, _ = project
+    store = DecisionStore(projects)
+    task = store.begin_task(
+        pid,
+        uuid5(pid, 'assistant'),
+        uuid4(),
+        mode='ask',
+        runtime='pi',
+        referenced_asset_ids=[],
+    )
+    assert task['mode'] == 'ask'
+    assert task['stage'] == 'planning'

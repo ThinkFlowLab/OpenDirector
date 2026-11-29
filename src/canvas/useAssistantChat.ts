@@ -137,7 +137,8 @@ export function useAssistantChat(
     activeRuntimeId === "opencode" ||
     activeRuntimeId === "claude" ||
     activeRuntimeId === "codex" ||
-    activeRuntimeId === "deepseek";
+    activeRuntimeId === "deepseek" ||
+    activeRuntimeId === "pi";
   useEffect(() => {
     if (!askModeSupported && taskMode !== "auto") {
       setTaskMode("auto");

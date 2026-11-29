@@ -309,7 +309,7 @@ export const assistant = {
   "assistant.mode.askDescription": "Confirm before generating",
   "assistant.mode.autoHint": "Auto mode: execute directly without confirmation",
   "assistant.mode.askHint": "Ask mode: clarify key decisions and refine the plan first; switches back to Auto when you confirm execution",
-  "assistant.mode.unsupportedHint": "Ask mode is available for Default, OpenCode, Claude Code, Codex, and DeepSeek Harness only",
+  "assistant.mode.unsupportedHint": "Ask mode is available for Default, OpenCode, Claude Code, Codex, DeepSeek Harness, and Pi only",
   "assistant.question.recommendedSuffix": " (Recommended)",
   "assistant.question.status.waiting": "Waiting for answer",
   "assistant.question.status.answerSaved": "Answered, waiting to continue",
