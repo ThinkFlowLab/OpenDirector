@@ -122,3 +122,18 @@ export function pendingReferenceInsertion(
     );
   return { value: next, start, inserted, caret: start + inserted.length };
 }
+
+/**
+ * Drop nodes that the composer already references.
+ *
+ * Clicking a node on the canvas bumps the selection request, which restages that
+ * node even after its reference was inserted. Staging an already inserted node
+ * draws a second copy of the same title beside the chip, so the tray must only
+ * offer the nodes that are not in the prompt yet.
+ */
+export function unreferencedPendingItems(
+  items: readonly PendingCanvasReference[],
+  referenced: ReadonlySet<string>,
+) {
+  return items.filter((item) => !referenced.has(item.nodeId));
+}

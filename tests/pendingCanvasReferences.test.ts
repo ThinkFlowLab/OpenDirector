@@ -5,6 +5,7 @@ import {
   pendingCanvasReferences,
   pendingReferenceInsertion,
   samePendingReferences,
+  unreferencedPendingItems,
 } from "../src/canvas/pendingCanvasReferences.ts";
 
 test("staging keeps blank nodes and media information without treating generation prompts as saved text", () => {
@@ -116,4 +117,26 @@ test("subjects stage one node with its actual main image; description-only subje
   assert.equal(staged.error, null);
   assert.equal(staged.thumbnail, subject.data.subject!.main.src);
   assert.equal(pendingReferenceInsertion("", 0, [staged]).value, "@角色 ");
+});
+
+test("a node already referenced by the composer is not staged a second time", () => {
+  const text = createNode("text", undefined, { title: "文本 1", text: "正文" });
+  const image = createNode("image", undefined, {
+    title: "图 1",
+    src: "data:image/png,fixture",
+  });
+  const staged = pendingCanvasReferences([text, image]);
+  assert.deepEqual(
+    staged.map((item) => item.nodeId),
+    [text.id, image.id],
+  );
+  // The composer holds the text node (chip) and an asset bound to the image node.
+  const referenced = new Set([text.id, image.id!]);
+  assert.deepEqual(unreferencedPendingItems(staged, referenced), []);
+  assert.deepEqual(
+    unreferencedPendingItems(staged, new Set([text.id])).map((item) => item.nodeId),
+    [image.id],
+  );
+  // Identity of the staged batch is untouched: dedupe never mutates input.
+  assert.equal(staged.length, 2);
 });
