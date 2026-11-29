@@ -104,6 +104,15 @@ try {
   } finally {
     await page.unroute(discoveryEndpoint);
   }
+  // Capability detail stays folded until the row is expanded.
+  const capabilityRow = page.locator(".cw-model-row-details").first();
+  await capabilityRow.waitFor();
+  assert.equal(
+    await capabilityRow.evaluate((element) => element.hasAttribute("open")),
+    false,
+    "a selected model must not expand its capability detail by default",
+  );
+  await capabilityRow.locator("summary").first().click();
   await page
     .getByText("Text-to-video / first-last frame / multimodal references", { exact: true }).first()
     .waitFor();
@@ -135,9 +144,15 @@ try {
     .locator(".cw-model-option")
     .filter({ hasText: "image-card" });
   const textCard = page.locator(".cw-model-option").filter({ hasText: "text-card" });
-  await textCard.locator("summary").click();
+  // The row folds its capability detail; the card folds its own options inside.
+  const openDetails = async (option) => {
+    await option.locator("summary").first().click();
+    const inner = option.locator("summary").nth(1);
+    if (await inner.count()) await inner.click();
+  };
+  await openDetails(textCard);
   await textCard.getByRole("checkbox", { name: "Image understanding", exact: true }).uncheck();
-  await card.locator("summary").click();
+  await openDetails(card);
   await card.getByRole("checkbox", { name: "Image understanding", exact: true }).check();
   await page.screenshot({ path: "/tmp/provider-settings-agent.png" });
   await page.getByRole("button", { name: "Save service", exact: true }).click();

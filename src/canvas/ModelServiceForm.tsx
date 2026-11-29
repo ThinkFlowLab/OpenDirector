@@ -550,28 +550,34 @@ export function ModelServiceForm({
           }}
           onTest={kind === "agent" ? (id) => void test(id) : undefined}
           results={results}
+          compact
           renderDetails={(id) => (
-            <>
-            <DraftAvailabilityCheck connection={{ ...value, ...optionsFor(id) }} configId={connection?.id} modelId={id} />
-            <ModelCapabilityCard
-              key={`${connection?.id ?? "new"}:${value.protocol}:${id}`}
-              modelId={id}
-              connection={value}
-              configId={connection?.id}
-              saved={savedModel(id)}
-              options={optionsFor(id)}
-              disabled={locked}
-              onChange={(patch) =>
-                setModelOptions((current) => ({
-                  ...current,
-                  [id]: { ...current[id], ...patch },
-                }))
-              }
-              onValidity={(message) =>
-                setModelErrors((current) => ({ ...current, [id]: message }))
-              }
-            />
-            </>
+            <details className="cw-model-row-details">
+              <summary>{t("models.service.capabilityDetails")}</summary>
+              <DraftAvailabilityCheck
+                connection={{ ...value, ...optionsFor(id) }}
+                configId={connection?.id}
+                modelId={id}
+              />
+              <ModelCapabilityCard
+                key={`${connection?.id ?? "new"}:${value.protocol}:${id}`}
+                modelId={id}
+                connection={value}
+                configId={connection?.id}
+                saved={savedModel(id)}
+                options={optionsFor(id)}
+                disabled={locked}
+                onChange={(patch) =>
+                  setModelOptions((current) => ({
+                    ...current,
+                    [id]: { ...current[id], ...patch },
+                  }))
+                }
+                onValidity={(message) =>
+                  setModelErrors((current) => ({ ...current, [id]: message }))
+                }
+              />
+            </details>
           )}
         />
         {segmentation && (

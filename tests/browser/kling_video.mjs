@@ -176,6 +176,7 @@ try {
     await page
       .getByLabel("API Key", { exact: true })
       .fill("kling-browser-fixture-only");
+    await page.locator(".cw-model-row-details summary").first().click();
     await page.getByText(text.summary, { exact: true }).waitFor();
     await page.getByText("720P / 1080P", { exact: true }).waitFor();
     await page
@@ -184,6 +185,12 @@ try {
     await page
       .getByRole("checkbox", { name: "kling-4.0-flash", exact: true })
       .check();
+    await page
+      .locator(".cw-model-option")
+      .filter({ hasText: "kling-4.0-flash" })
+      .locator("summary")
+      .first()
+      .click();
     await page.getByText(text.flashSummary, { exact: true }).waitFor();
     await page.getByText("720P", { exact: true }).waitFor();
     await page

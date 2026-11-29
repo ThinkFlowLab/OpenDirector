@@ -687,3 +687,18 @@
 .cw-model-input-details dd { margin: 0; }
 .cw-model-input-details small { display: block; }
 .cw-model-input-details summary small { display: inline; margin-inline-start: 8px; }
+
+/* A selected model row shows its test result; capability detail stays folded. */
+.cw-model-row-details {
+  grid-column: 1 / -1;
+  margin: 2px 0 0 24px;
+}
+.cw-model-row-details > summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 2px 0;
+  color: var(--settings-muted);
+  font-size: var(--settings-caption-size);
+}
+.cw-model-row-details > summary:hover { color: var(--settings-text); }
+.cw-model-row-details[open] > summary { margin-bottom: 6px; }

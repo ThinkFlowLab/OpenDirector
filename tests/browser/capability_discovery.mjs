@@ -260,6 +260,15 @@ try {
     .locator(".cw-model-manual")
     .getByRole("button", { name: "Add", exact: true })
     .click();
+  // The selected row keeps its capability detail folded by default.
+  const rowDetails = page.locator(".cw-model-row-details").first();
+  await rowDetails.waitFor();
+  assert.equal(
+    await rowDetails.evaluate((element) => element.hasAttribute("open")),
+    false,
+    "selecting a model must not expand its capability detail",
+  );
+  await rowDetails.locator("summary").first().click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   async function presentInBothLanguages(state, expected) {
     for (const locale of ["en-US", "zh-CN"]) {
