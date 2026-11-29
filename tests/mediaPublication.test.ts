@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import {
   CreationClient,
@@ -13,6 +12,7 @@ import type {
   CommandReceipt,
   ProjectSnapshot,
 } from "../src/contracts/generated.ts";
+import projectFixture from "./fixtures/creation-project.json" with { type: "json" };
 
 const output = [
   {
@@ -23,12 +23,7 @@ const output = [
   },
 ];
 function setup(t: TestContext) {
-  let snapshot = JSON.parse(
-    readFileSync(
-      new URL("./fixtures/creation-project.json", import.meta.url),
-      "utf8",
-    ),
-  ) as ProjectSnapshot;
+  let snapshot = structuredClone(projectFixture) as ProjectSnapshot;
   const source = snapshot.assets.find((a) => a.kind === "image")!;
   const item = {
     ...snapshot.canvasItems.find((i) => i.kind === "image")!,

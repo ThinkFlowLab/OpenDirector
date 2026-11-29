@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { assistantResultsByTurn, withPublishedAssistantResults } from "../src/canvas/assistantResults.ts";
 import { deliveredTimelineState, prepareProjectEditorItem, resolveProjectEditorItem, timelinesForResultAssets } from "../src/canvas/assistantResultEditors.ts";
@@ -7,10 +6,9 @@ import { findAssetItem } from "../src/canvas/canvasAssetPlacement.ts";
 import type { CreationClient } from "../src/backend/creationClient.ts";
 import type { ChatMessage } from "../src/backend/chat.ts";
 import type { ProjectSnapshot } from "../src/contracts/generated.ts";
+import projectFixture from "./fixtures/creation-project.json" with { type: "json" };
 
-const project = JSON.parse(readFileSync(
-  new URL("./fixtures/creation-project.json", import.meta.url), "utf8",
-)) as ProjectSnapshot;
+const project = structuredClone(projectFixture) as ProjectSnapshot;
 const result = project.results[0]!;
 const output = project.assets.find((asset) => asset.id === result.asset.assetId)!;
 const owner = project.canvasItems.find((item) => item.binding.role === "generation"
