@@ -1,0 +1,500 @@
+"""Project-scoped persistence for structured decisions and versioned plan drafts."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import UUID, uuid5
+
+# Keep the public contract at this import path for runtime and API consumers.
+from opendirector.agent.decision_models import (
+    AnswerItemInput,
+    AskUserInput,
+    CompleteStepInput,
+    DecisionAnswerSubmit,
+    DecisionStatus,
+    InteractionMode,
+    PlanAdjustInput,
+    PlanConfirmInput,
+    PlanDraftInput,
+    PlanStep,
+    PlanStepInput,
+    QuestionItemModel,
+    QuestionOptionModel,
+    TaskStage,
+    UpdatePlanInput,
+    build_continuation_prompt_block,
+    build_execution_prompt_block,
+    capture_related_versions,
+    extract_plan_steps,
+    normalize_answers,
+    related_versions_valid,
+    strip_recommended_marker,
+)
+from opendirector.domain.agent_runtime import ASK_SUPPORTED_RUNTIMES
+from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.creation_projects import durable_json
+from opendirector.infrastructure.local_projects import child, read_json
+
+
+class DecisionStore:
+    """Atomically persist tasks, questions and plan drafts in one project file.
+
+    S2 consumes ``stage``, ``plan.revision``, ``confirmedPlanRevision`` and
+    ``executionContinuationId`` for write gating: executing a draft requires approval
+    of that exact revision and the bound execution turn. Saving or adjusting
+    a revision clears approval; S1 never grants it or dispatches a write.
+
+    ``plan.steps[].id`` is stable within a revision. S2 derives stepOperationId
+    from taskId, plan.revision and step ID, and owns any persisted operationId,
+    pendingWrites and acceptedReceipts used for write/receipt recovery. Draft
+    edits retain these journals and the old executionContinuationId so S2 can reconcile
+    an interrupted operation without treating a new revision as permission to
+    retry it. S1 neither reconciles receipts nor advances execution outcomes.
+    ``planRevision`` mirrors ``plan.revision`` (zero before the first draft)
+    for question dependency snapshots. Runtime and API imports remain here.
+    """
+
+    def __init__(self, projects):
+        self.projects = projects
+
+    def _file(self, directory: Path) -> Path:
+        return child(child(directory, 'agent-runs'), 'decisions.json')
+
+    def _read_raw(self, directory: Path) -> dict:
+        file = self._file(directory)
+        if not file.is_file():
+            return {'tasks': {}, 'decisions': {}}
+        data = read_json(file)
+        return {'tasks': dict(data.get('tasks') or {}), 'decisions': dict(data.get('decisions') or {})}
+
+    def _write_raw(self, directory: Path, data: dict) -> None:
+        file = self._file(directory)
+        file.parent.mkdir(exist_ok=True)
+        durable_json(file, data)
+
+    @contextmanager
+    def _open_store(self, project_id: UUID, *, session: str | None = None, open_project: bool = False):
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, _, records = self.projects._load(db, project_id)
+            if session is not None:
+                self.projects._lease(db, project_id, directory, session, browser_only=open_project)
+                if open_project:
+                    self.projects.local.acquire_edit_lease(db, {'id': str(project_id), 'path': str(directory)}, session)
+            yield db, directory, records, self._read_raw(directory)
+
+    @contextmanager
+    def _open_existing_store(self, project_id: UUID):
+        with self.projects.local.transaction() as db:
+            directory, _ = self.projects._find(db, project_id)
+            if not self._file(directory).is_file():
+                yield db, directory, None
+                return
+            self.projects._recover()
+            directory, _, _ = self.projects._load(db, project_id)
+            yield db, directory, self._read_raw(directory)
+
+    @staticmethod
+    def _lazy_auto_task(directory: Path, data: dict, project_id: UUID, turn_id: UUID) -> dict | None:
+        conv_file = child(child(directory, 'agent-runs'), 'conversation.json')
+        if not conv_file.is_file():
+            return None
+        conv = read_json(conv_file)
+        tid = str(turn_id)
+        user_msg = next((m for m in conv.get('messages', []) if m.get('role') == 'user' and m.get('id') == tid), None)
+        if user_msg is None:
+            return None
+        cid = conv.get('conversationId') or str(uuid5(project_id, 'assistant'))
+        mode = user_msg.get('mode') or 'auto'
+        runtime = user_msg.get('runtime') or conv.get('runtime') or 'default'
+        if mode == 'ask' and runtime not in ASK_SUPPORTED_RUNTIMES:
+            raise ProjectError('当前 Agent 运行时暂不支持询问模式。', 409, code='ask_mode_runtime_unsupported')
+        task = {
+            'taskId': tid,
+            'conversationId': cid,
+            'mode': mode,
+            'runtime': runtime,
+            'planOnly': bool(user_msg.get('planOnly')),
+            'stage': 'planning' if mode == 'ask' or user_msg.get('planOnly') else 'running',
+            'latestTurnId': tid,
+            'referencedAssetIds': [str(item['id']) for item in (user_msg.get('assets') or []) if isinstance(item, dict) and 'id' in item],
+            'planRevision': 0,
+            'plan': None,
+            'confirmedPlanRevision': None,
+            'executionContinuationId': None,
+            'activeDecisionId': None,
+            'pendingContinuationId': None,
+            'segmentTurnIds': [tid],
+            'acceptedReceipts': [],
+            'pendingWrites': [],
+            'error': None,
+            'errorCode': None,
+        }
+        data['tasks'][tid] = task
+        return task
+
+    @staticmethod
+    def _find_task(data: dict, turn_id: UUID | str) -> dict | None:
+        tid = str(turn_id)
+        return data['tasks'].get(tid) or next(
+            (item for item in data['tasks'].values() if tid in item.get('segmentTurnIds', [])),
+            None,
+        )
+
+    @staticmethod
+    def _require_current_conversation(directory: Path, task: dict, project_id: UUID) -> None:
+        file = child(child(directory, 'agent-runs'), 'conversation.json')
+        current = read_json(file).get('conversationId') if file.is_file() else None
+        if task['conversationId'] != (current or str(uuid5(project_id, 'assistant'))):
+            raise ProjectError('请切回任务所属对话后再继续。', 409, code='task_conversation_changed')
+
+    def begin_task(
+        self,
+        project_id: UUID,
+        conversation_id: UUID,
+        turn_id: UUID,
+        *,
+        mode: InteractionMode,
+        runtime: str,
+        referenced_asset_ids: list[str],
+        plan_only: bool = False,
+        continue_existing: bool = False,
+    ) -> dict:
+        if mode == 'ask' and runtime not in ASK_SUPPORTED_RUNTIMES:
+            raise ProjectError('当前 Agent 运行时暂不支持询问模式。', 409, code='ask_mode_runtime_unsupported')
+        initial_stage: TaskStage = 'planning' if (mode == 'ask' or plan_only) else 'running'
+        with self._open_store(project_id) as (_, directory, _, data):
+            tid, cid = str(turn_id), str(conversation_id)
+            self._require_current_conversation(directory, {'conversationId': cid}, project_id)
+            existing = self._find_task(data, turn_id)
+            if existing is not None:
+                self._require_current_conversation(directory, existing, project_id)
+                return existing
+            if continue_existing and mode == 'ask':
+                # Only the latest task in this conversation can be continued.
+                # A completed or abandoned newer task is a boundary, even if
+                # an older interrupted task still has a reusable plan.
+                candidate = next(
+                    (task for task in reversed(data['tasks'].values()) if task['conversationId'] == cid),
+                    None,
+                )
+                reusable = None
+                if candidate is not None and not candidate.get('pendingWrites'):
+                    stage = candidate.get('stage')
+                    if stage == 'waiting_input':
+                        active_id = candidate.get('activeDecisionId')
+                        if active_id and active_id in data['decisions']:
+                            old_dec = data['decisions'][active_id]
+                            if old_dec.get('status') == 'waiting_input':
+                                old_dec['status'] = 'invalidated'
+                        candidate['activeDecisionId'] = None
+                        if candidate.get('plan') is not None:
+                            reusable = candidate
+                        else:
+                            candidate['stage'] = 'interrupted'
+                            reusable = None
+                    elif (
+                        candidate.get('plan') is not None
+                        and stage in {'planning', 'waiting_confirmation', 'execution_failed', 'interrupted'}
+                    ):
+                        reusable = candidate
+                if reusable is not None:
+                    reusable.update(
+                        mode=mode,
+                        runtime=runtime,
+                        planOnly=plan_only,
+                        stage='planning',
+                        latestTurnId=tid,
+                        confirmedPlanRevision=None,
+                        error=None,
+                        errorCode=None,
+                    )
+                    existing_refs = list(reusable.get('referencedAssetIds') or [])
+                    for aid in referenced_asset_ids:
+                        if str(aid) not in existing_refs:
+                            existing_refs.append(str(aid))
+                    reusable['referencedAssetIds'] = existing_refs
+                    if tid not in reusable.setdefault('segmentTurnIds', []):
+                        reusable['segmentTurnIds'].append(tid)
+                    self._write_raw(directory, data)
+                    return reusable
+            task = {
+                'taskId': tid,
+                'conversationId': cid,
+                'mode': mode,
+                'runtime': runtime,
+                'planOnly': plan_only,
+                'stage': initial_stage,
+                'latestTurnId': tid,
+                'referencedAssetIds': [str(aid) for aid in referenced_asset_ids],
+                'planRevision': 0,
+                'plan': None,
+                'confirmedPlanRevision': None,
+                'executionContinuationId': None,
+                'activeDecisionId': None,
+                'pendingContinuationId': None,
+                'segmentTurnIds': [tid],
+                'acceptedReceipts': [],
+                'pendingWrites': [],
+                'error': None,
+                'errorCode': None,
+            }
+            data['tasks'][tid] = task
+            self._write_raw(directory, data)
+            return task
+
+    def get_task(self, project_id: UUID, task_id: UUID | str) -> dict | None:
+        with self._open_store(project_id) as (_, _, _, data):
+            return data['tasks'].get(str(task_id))
+
+    def task_for_turn(self, project_id: UUID, turn_id: UUID | str) -> dict | None:
+        try:
+            with self._open_existing_store(project_id) as (_, _, data):
+                return self._find_task(data, turn_id) if data is not None else None
+        except ProjectError:
+            return None
+
+    def record_question(self, project_id: UUID, turn_id: UUID, call_id: str, payload: AskUserInput) -> dict:
+        request_id = str(uuid5(turn_id, f'ask_user:{call_id}'))
+        with self._open_store(project_id) as (_, directory, records, data):
+            task = self._find_task(data, turn_id) or self._lazy_auto_task(directory, data, project_id, turn_id)
+            if task is None:
+                raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
+            self._require_current_conversation(directory, task, project_id)
+
+            existing = data['decisions'].get(request_id)
+            if existing is not None:
+                return {'decision': existing, 'task': task}
+
+            if task.get('activeDecisionId'):
+                active_dec = data['decisions'].get(task['activeDecisionId'])
+                if active_dec and active_dec.get('status') == 'waiting_input':
+                    raise ProjectError('当前任务已有待回答的问题，请等待用户回答后再继续。', 409, code='task_waiting_input')
+
+            requires_new_confirmation = task['stage'] == 'executing' and task.get('plan') is not None
+            if payload.plan is not None:
+                summary = payload.plan if isinstance(payload.plan, str) else payload.plan.summary
+                steps = (
+                    extract_plan_steps(payload.plan)
+                    if isinstance(payload.plan, str)
+                    else (payload.plan.steps or extract_plan_steps(payload.plan.summary))
+                )
+                self._apply_plan_update_locked(task, summary, steps, str(turn_id), force_revision=requires_new_confirmation)
+            elif requires_new_confirmation:
+                plan = task['plan']
+                self._apply_plan_update_locked(
+                    task, plan['summary'], self._plan_step_inputs(plan), str(turn_id), force_revision=True,
+                )
+
+            assistant_message_id = str(uuid5(turn_id, 'assistant'))
+            decision = {
+                'requestId': request_id,
+                'taskId': task['taskId'],
+                'conversationId': task['conversationId'],
+                'turnId': str(turn_id),
+                'messageId': assistant_message_id,
+                'callId': call_id,
+                'stage': payload.stage,
+                'planRevision': int(task.get('planRevision', 0)),
+                'relatedVersions': capture_related_versions(records[0].snapshot.model_dump(mode='json'), task),
+                'questions': [q.model_dump(mode='json') for q in payload.questions],
+                'status': 'waiting_input',
+                'answers': None,
+                'answerFingerprint': None,
+                'continuationId': None,
+                'error': None,
+                'errorCode': None,
+            }
+            data['decisions'][request_id] = decision
+            task['stage'] = 'waiting_input'
+            task['activeDecisionId'] = request_id
+            task['confirmedPlanRevision'] = None
+            self._write_raw(directory, data)
+            return {'decision': decision, 'task': task}
+
+    @staticmethod
+    def _plan_step_inputs(plan: dict) -> list[PlanStepInput]:
+        return [PlanStepInput(content=step['content'], kind=step.get('kind', 'write')) for step in plan['steps']]
+
+    @staticmethod
+    def _apply_plan_update_locked(task: dict, summary: str, steps: list[PlanStep], turn_id: str, *, force_revision=False) -> dict:
+        cleaned_summary = summary.strip()
+        if not cleaned_summary:
+            return task.get('plan') or {}
+        current_plan = task.get('plan')
+        steps = [
+            PlanStepInput(content=step, kind='write') if isinstance(step, str) else step
+            for step in steps or extract_plan_steps(cleaned_summary)
+        ]
+        unchanged = bool(
+            current_plan
+            and current_plan['summary'] == cleaned_summary
+            and DecisionStore._plan_step_inputs(current_plan) == steps
+        )
+        if unchanged and not force_revision:
+            return current_plan
+        next_revision = int(task.get('planRevision', 0)) + 1
+        plan_steps = []
+        for index, step in enumerate(steps, start=1):
+            step_id = f'step-{index}'
+            previous = current_plan['steps'][index - 1] if unchanged else None
+            if previous is not None and previous['status'] == 'failed':
+                previous = None
+            plan_steps.append({
+                'id': step_id, **step.model_dump(), 'status': previous['status'] if previous else 'pending',
+                # Preserve S2's identity only when the step and requirements
+                # are unchanged. New execution identities are owned by S2.
+                **({'operationId': previous['operationId']} if previous and previous.get('operationId') else {}),
+            })
+        plan_obj = {
+            'revision': next_revision,
+            'summary': cleaned_summary,
+            'steps': plan_steps,
+            'updatedAtTurnId': str(turn_id),
+        }
+        task['planRevision'] = next_revision
+        task['plan'] = plan_obj
+        task['confirmedPlanRevision'] = None
+        return plan_obj
+
+    def save_plan(self, project_id: UUID, turn_id: UUID, payload: UpdatePlanInput) -> dict:
+        with self._open_store(project_id) as (_, directory, _, data):
+            task = self._find_task(data, turn_id) or self._lazy_auto_task(directory, data, project_id, turn_id)
+            if task is None:
+                raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
+            self._require_current_conversation(directory, task, project_id)
+            if payload.planOnly is not None:
+                task['planOnly'] = payload.planOnly
+            previous_revision = task['planRevision']
+            stage = task['stage']
+            plan = task.get('plan') or {}
+            # Saving an identical draft in a refinement still requires a new confirmation.
+            force_revision = stage == 'resuming' or (
+                stage == 'planning' and bool(plan) and plan.get('updatedAtTurnId') != str(turn_id)
+            )
+            steps = payload.steps or extract_plan_steps(payload.summary)
+            plan_obj = self._apply_plan_update_locked(
+                task, payload.summary, steps, str(turn_id), force_revision=force_revision,
+            )
+            if stage != 'waiting_input' and plan_obj.get('updatedAtTurnId') == str(turn_id) and (
+                stage != 'executing' or task['planRevision'] != previous_revision
+            ):
+                task['stage'] = 'waiting_confirmation'
+            self._write_raw(directory, data)
+            return {'plan': plan_obj, 'task': task}
+
+    def submit_answer(
+        self,
+        project_id: UUID,
+        session: str,
+        request_id: UUID | str,
+        submission: DecisionAnswerSubmit,
+    ) -> dict:
+        req_id = str(request_id)
+        with self._open_store(project_id, session=session, open_project=True) as (_, directory, records, data):
+            decision = data['decisions'].get(req_id)
+            if decision is None:
+                raise ProjectError('待回答的问题不存在。', 404, code='missing_object')
+            task = data['tasks'].get(decision['taskId'])
+            if task is None:
+                raise ProjectError('所属对话任务不存在。', 404, code='missing_object')
+
+            self._require_current_conversation(directory, task, project_id)
+            normalized, fingerprint = normalize_answers(decision['questions'], submission.answers)
+
+            if decision.get('answers') is not None and decision['status'] != 'invalidated':
+                if decision.get('answerFingerprint') == fingerprint:
+                    return {
+                        'replayed': True,
+                        'requestId': req_id,
+                        'status': decision['status'],
+                        'continuationId': decision['continuationId'],
+                        'decision': decision,
+                        'task': task,
+                    }
+                raise ProjectError('该问题已在其他页面提交了不同答案，已展示当前保存的结果。', 409, code='decision_answer_conflict')
+
+            if decision['status'] == 'invalidated' or not related_versions_valid(
+                records[0].snapshot.model_dump(mode='json'), task, decision,
+            ):
+                decision['status'] = 'invalidated'
+                if task.get('activeDecisionId') == req_id:
+                    task['activeDecisionId'] = None
+                self._write_raw(directory, data)
+                raise ProjectError('相关素材或计划版本已变更，旧问题已失效，不会覆盖新内容。', 409, code='decision_version_invalidated')
+
+            continuation_id = str(uuid5(UUID(req_id), 'continuation'))
+            decision.update(
+                answers=normalized,
+                answerFingerprint=fingerprint,
+                continuationId=continuation_id,
+                status='answer_saved',
+                error=None,
+                errorCode=None,
+            )
+            task['stage'] = 'answer_saved'
+            task['pendingContinuationId'] = continuation_id
+            if continuation_id not in task['segmentTurnIds']:
+                task['segmentTurnIds'].append(continuation_id)
+
+            self._write_raw(directory, data)
+            return {
+                'replayed': False,
+                'requestId': req_id,
+                'status': 'answer_saved',
+                'continuationId': continuation_id,
+                'decision': decision,
+                'task': task,
+            }
+
+    def adjust_plan(self, project_id: UUID, session: str, task_id: UUID | str, payload: PlanAdjustInput) -> dict:
+        tid = str(task_id)
+        with self._open_store(project_id, session=session, open_project=True) as (_, directory, _, data):
+            task = data['tasks'].get(tid)
+            if task is None:
+                raise ProjectError('对话任务不存在。', 404, code='missing_object')
+            self._require_current_conversation(directory, task, project_id)
+            if payload.planRevision != task['planRevision']:
+                raise ProjectError('计划版本已变更，请按最新版本调整。', 409, code='plan_revision_stale')
+            if task['stage'] not in {'executing', 'waiting_confirmation', 'status_unknown', 'execution_failed'} or not task.get('plan'):
+                raise ProjectError('当前计划不能调整。', 409, code='plan_confirmation_required')
+            plan = task['plan']
+            if task['stage'] == 'status_unknown' and (
+                task.get('pendingWrites') or not any(step['status'] == 'completed' for step in plan['steps'])
+            ):
+                raise ProjectError('原操作状态待核对，暂不能执行新版计划。', 409, code='continuation_status_unknown')
+            task['confirmedPlanRevision'] = None
+            summary = payload.prompt.strip() if payload.prompt else ''
+            steps = extract_plan_steps(summary) if summary else self._plan_step_inputs(plan)
+            self._apply_plan_update_locked(task, summary or plan['summary'], steps, plan['updatedAtTurnId'], force_revision=True)
+            task['stage'] = 'waiting_confirmation'
+            self._write_raw(directory, data)
+            return task
+
+    def public_state(self, project_id: UUID, conversation_id: UUID | str, active_turn_id: UUID | None = None) -> dict:
+        """Return conversation state, invalidating stale dependencies without execution recovery.
+
+        ``active_turn_id`` is reserved for S2's recovery integration; a read
+        never guesses whether a segment, remote job or pending write finished.
+        """
+        cid = str(conversation_id)
+        with self._open_store(project_id) as (_, directory, records, data):
+            snapshot = records[0].snapshot.model_dump(mode='json')
+            changed = False
+            for decision in data['decisions'].values():
+                if decision['conversationId'] != cid or decision['status'] not in {
+                    'waiting_input', 'answer_saved', 'resume_failed',
+                }:
+                    continue
+                task = data['tasks'].get(decision['taskId'])
+                if not related_versions_valid(snapshot, task, decision):
+                    decision['status'] = 'invalidated'
+                    if task and task.get('activeDecisionId') == decision['requestId']:
+                        task['activeDecisionId'] = None
+                    changed = True
+            if changed:
+                self._write_raw(directory, data)
+            return {
+                'tasks': [task for task in data['tasks'].values() if task['conversationId'] == cid],
+                'decisions': [dec for dec in data['decisions'].values() if dec['conversationId'] == cid],
+            }
