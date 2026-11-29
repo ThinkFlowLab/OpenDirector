@@ -686,8 +686,10 @@ export function AssistantPanel({
               return (await chooseMention(option, signal)) ?? [];
             }}
             onOpen={projectReferences.load}
-            loading={projectReferences.loading}
-            loadError={projectReferences.error}
+            // Options are the visible canvas nodes, already known here. The
+            // catalog only refreshes draft references, so it never blocks them.
+            loading={false}
+            loadError=""
             onConfirmPending={
               pending ? (at) => void confirmPending(at.end) : undefined
             }
