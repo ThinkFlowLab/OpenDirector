@@ -13,13 +13,20 @@ from urllib.request import getproxies
 from uuid import UUID, uuid4
 
 from opendirector.agent.model_gateway import ModelGateway
-from opendirector.agent import cli_transport, deepseek, windows_powershell
+from opendirector.agent import cli_transport, deepseek, pi, windows_powershell
 from opendirector.agent.cli_discovery import cli_executable
 from opendirector.agent.context import RunContext
 from opendirector.agent.citations import search_sources
 from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.process import terminate
-from opendirector.agent.tools import AUTO_MODE_GUIDANCE, ROOT, SUGGESTED_REPLIES, SYSTEM, build_ask_mode_guidance
+from opendirector.agent.tools import (
+    AUTO_MODE_GUIDANCE,
+    ROOT,
+    SUGGESTED_REPLIES,
+    SYSTEM,
+    build_ask_mode_guidance,
+    runtime_instructions,
+)
 from opendirector.installation import BUNDLED
 from opendirector.agent.skill_snapshot import prepare_skills
 from opendirector.agent.directory_links import link_directory, unlink_directory
@@ -45,8 +52,13 @@ def executable(runtime: str) -> str | None:
 _CODEX_ISOLATION: dict[tuple[str, ...], tuple[str, ...]] = {}
 
 
-def codex_environment() -> dict[str, str]:
-    env = dict(os.environ)
+def codex_environment(base: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ if base is None else base)
+    if sys.platform == 'win32':
+        # This is an independent CLI launch, not a registered Desktop Core child.
+        # Inheriting the registration selects a runner that cannot start this CLI's shell.
+        env.pop('CODEX_WINDOWS_REGISTERED_CORE', None)
+        env.pop('CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY', None)
     if sys.platform == 'win32' and not (env.get('HTTPS_PROXY') or env.get('ALL_PROXY')):
         # A Windows system proxy need not be exported to the CLI process.
         if proxy := getproxies().get('https'):
@@ -94,8 +106,8 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
     if bundled:
         runtime = 'opencode'
     env = cli_transport.environment(work, socket, bridge_env)
-    if runtime == 'codex' and (proxy := codex_environment().get('HTTPS_PROXY')):
-        env['HTTPS_PROXY'] = proxy
+    if runtime == 'codex':
+        env = codex_environment(env)
     if runtime == 'opencode':
         config = {'autoupdate': False, 'default_agent': 'opendirector',
             'agent': {'opendirector': {'mode': 'primary', 'prompt': SYSTEM}},
@@ -118,6 +130,10 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         args = [binary, 'run', '--dir', str(native_directory or work), '--pure', '--format', 'json', '--agent', 'opendirector']
         if model:
             args += ['--model', f'opendirector/{model}' if bundled else model]
+        return args, env
+    if runtime == 'pi':
+        args = pi.command(binary, session_dir=work.parent.parent / 'pi-sessions' / 'native',
+                          system=runtime_instructions(runtime), model=model)
         return args, env
     if runtime == 'codex':
         settings = ['features.shell_tool=true', 'features.apply_patch_freeform=false', 'web_search="disabled"',
@@ -194,7 +210,7 @@ class NativeRuntime:
         token = secrets.token_urlsafe(32)
         process = pump = stderr_task = waiting_guard = None
         with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
-            reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'deepseek'}
+            reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'deepseek', 'pi'}
             candidate_work = (directory / 'agent-runs' / str(turn_id) / 'work').resolve()
             if reuse_workspace:
                 work = session_directory
@@ -255,9 +271,13 @@ class NativeRuntime:
                     args += ['-c', f'model_reasoning_effort={json.dumps(thinking)}']
                 elif thinking != 'auto' and runtime == 'claude':
                     args += ['--effort', thinking]
+                elif thinking != 'auto' and runtime == 'pi':
+                    args += ['--thinking', thinking]
                 if session_id and runtime != 'deepseek':
                     if runtime == 'codex':
                         args += ['resume', session_id, '-']
+                    elif runtime == 'pi':
+                        args += ['--session-id', session_id]
                     else:
                         args += ['--session' if runtime == 'opencode' else '--resume', session_id]
                 mode_guidance = ''
@@ -287,6 +307,8 @@ class NativeRuntime:
                         prompt = f'/opendirector:{name}\n' + prompt
                     elif runtime == 'deepseek':
                         skill_instruction = f'Use the native skill tool to load {name} from {work / ".agents/skills"} before proceeding.'
+                    elif runtime == 'pi':
+                        prompt = f'Read and follow {work / ".agents/skills" / name / "SKILL.md"} before proceeding.\n' + prompt
                     else:
                         prompt = f'Use the native skill tool to load {name} before proceeding.\n' + prompt
                 env['OPENDIRECTOR_PROJECT_ID'] = str(run.project_id)
@@ -366,6 +388,8 @@ class NativeRuntime:
                                     reported_session = raw.get('sessionID') or reported_session
                                 elif runtime == 'claude':
                                     reported_session = raw.get('session_id') or reported_session
+                                elif runtime == 'pi' and raw['type'] == 'session':
+                                    reported_session = raw.get('id') or reported_session
                                 event_type = raw.get('type')
                                 if runtime == 'codex' and event_type == 'turn.completed':
                                     saw_completion_event = True
@@ -373,7 +397,13 @@ class NativeRuntime:
                                     saw_completion_event = raw.get('part', {}).get('reason') == 'stop'
                                 elif runtime == 'claude' and event_type == 'result' and not raw.get('is_error'):
                                     saw_completion_event = True
-                                elif run.mode == 'auto' and run.task_stage == 'running' and event_type in {'item.completed', 'text', 'assistant'}:
+                                elif runtime == 'pi' and event_type == 'agent_end':
+                                    assistant = [item for item in raw.get('messages') or []
+                                                 if (item or {}).get('role') == 'assistant']
+                                    last = assistant[-1] if assistant else {}
+                                    if last.get('stopReason') != 'error':
+                                        saw_completion_event = True
+                                elif run.mode == 'auto' and run.task_stage == 'running' and event_type in {'item.completed', 'text', 'assistant', 'message_end'}:
                                     saw_completion_event = True
                                 if (previous_session and reported_session != previous_session
                                         or session_id and reported_session and reported_session != session_id):
@@ -402,12 +432,15 @@ class NativeRuntime:
                 run_dir = directory / 'agent-runs'
                 run_dir.mkdir(exist_ok=True)
                 native_calls = {}
+                pi_state = {}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
                     while (event := await queue.get()) is not None:
                         trace.write(json.dumps(event, ensure_ascii=False) + '\n')
                         trace.flush()
                         if 'native' in event:
-                            for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek' else text_events(runtime, event['native'])):
+                            for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek'
+                                    else pi.events(event['native'], pi_state) if runtime == 'pi'
+                                    else text_events(runtime, event['native'])):
                                 yield item
                         else:
                             yield event

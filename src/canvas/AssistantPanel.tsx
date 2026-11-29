@@ -1079,7 +1079,7 @@ export function AssistantPanel({
         className="sr-only"
         type="file"
         multiple
-        accept="image/*,.heic,.heif,video/*,audio/*,text/*,.md,.markdown,.txt"
+        accept="image/*,.heic,.heif,video/*,.mkv,audio/*,text/*,.md,.markdown,.txt"
         aria-label={t("assistant.panel.selectFiles")}
         onChange={(event) => {
           if (!answerScope && event.target.files?.length) void upload([...event.target.files]);
