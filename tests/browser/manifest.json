@@ -128,6 +128,11 @@
       "note": "First launch: assistant prerequisite, task-specific model setup and direct access to examples."
     },
     {
+      "file": "selection_toolbar_hover.mjs",
+      "lanes": ["gate"],
+      "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
+    },
+    {
       "file": "model_editor_hosts.mjs",
       "previewSafe": true,
       "lanes": ["gate"],
