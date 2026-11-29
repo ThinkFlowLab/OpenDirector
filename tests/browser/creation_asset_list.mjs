@@ -223,6 +223,7 @@ try {
     owners: [],
     specId: null,
     createdOrder: index,
+    categories: ["text"],
   }));
   let cursorMismatch = false;
   const queries = [];
@@ -231,18 +232,17 @@ try {
     `**/creation/projects/${projectId}/asset-list?*`,
     async (route) => {
       const params = new URL(route.request().url()).searchParams;
-      const query = params.get("text");
-      queries.push(query);
+      queries.push(params.toString());
       const offset = Number(params.get("offset"));
       if (offset && !cursorMismatch) await secondPage;
       await route.fulfill({
         json: {
-          items: query ? [rows[200]] : rows.slice(offset, offset + 200),
-          total: query ? 1 : rows.length,
+          items: rows.slice(offset, offset + 200),
+          total: rows.length,
           eventCursor: cursorMismatch && offset ? 2 : 1,
           counts: {
-            all: query ? 1 : rows.length,
-            text: query ? 1 : rows.length,
+            all: rows.length,
+            text: rows.length,
             image: 0,
             video: 0,
             audio: 0,
@@ -304,10 +304,19 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
   );
-  assert.deepEqual(queries.slice(count), ["Asset 200"]);
-  // Pages from different project revisions must never form a usable list.
-  cursorMismatch = true;
+  await dialog.getByRole("tab", { name: "文本 1", exact: true }).click();
   await search.fill("");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 201,
+  );
+  // Search and type filters narrow the loaded list without asking the server.
+  assert.deepEqual(queries.slice(count), []);
+  await dialog.getByRole("tab", { name: "全部 201", exact: true }).click();
+  // Pages from different project revisions must never form a usable list,
+  // even after the list has read every page again.
+  cursorMismatch = true;
+  await dialog.getByRole("button", { name: "关闭资产列表" }).click();
+  await page.getByRole("button", { name: "资产列表", exact: true }).click();
   await dialog
     .getByRole("alert")
     .filter({ hasText: "资产列表已变化" })
@@ -321,6 +330,11 @@ try {
   assert.equal(await dialog.getByRole("checkbox").count(), 201);
   await dialog.getByRole("button", { name: "关闭资产列表" }).click();
   await page.unroute(`**/creation/projects/${projectId}/asset-list?*`);
+  await page.getByRole("button", { name: "资产列表", exact: true }).click();
+  await dialog
+    .getByRole("checkbox", { name: "选择资产：画布图片", exact: true })
+    .waitFor();
+  // Media added while the list is open appears without reopening it.
   await page.evaluate(async (projectId) => {
     const { creationClient } = await import("/src/backend/creationClient.ts");
     await creationClient(projectId).command("asset.writeText", {
@@ -328,7 +342,6 @@ try {
       text: "Asset list integration check",
     });
   }, projectId);
-  await page.getByRole("button", { name: "资产列表", exact: true }).click();
   await dialog
     .getByRole("checkbox", { name: "选择资产：Actual asset.md", exact: true })
     .waitFor();
@@ -613,7 +626,7 @@ try {
   console.log(
     JSON.stringify({
       firstPageBeforeCompletion: true,
-      debouncedSearch: true,
+      searchWithoutRequests: true,
       cursorConflictDiscarded: true,
       retry: true,
       realAssetQuery: true,
