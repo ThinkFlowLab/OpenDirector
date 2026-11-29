@@ -3,6 +3,7 @@
  */
 import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { launchBrowser } from "./engine.mjs";
@@ -204,10 +205,55 @@ try {
 
   const draft = "Keep this draft / 保留这份草稿";
   await editor.fill(draft);
-  await assistant.locator('input[type="file"]').setInputFiles({
-    name: "mode-reference.txt", mimeType: "text/plain", buffer: Buffer.from("Mode switch reference"),
+  const beforeUpload = await until(conversation, (value) => value.draft === draft, "draft must be saved before upload");
+  const referenceName = "mode-reference.txt";
+  const referenceBytes = Buffer.from("Mode switch reference");
+  const uploadPath = `**/api${root}/uploads/*`;
+  const uploads = [];
+  const resumeUpload = Promise.withResolvers();
+  await page.route(uploadPath, async (route) => {
+    if (route.request().method() === "PUT") {
+      uploads.push(new URL(route.request().url()).pathname.split("/").at(-1));
+      await resumeUpload.promise;
+    }
+    await route.continue();
   });
+  try {
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      assistant.locator(".cw-assistant-upload").click(),
+    ]);
+    await chooser.setFiles({
+      name: referenceName, mimeType: "text/plain", buffer: referenceBytes,
+    });
+    await until(() => uploads.length, (count) => count > 0, "reference upload must be in flight");
+    for (const layout of ["agent", "canvas"]) {
+      await selectMode(layout);
+      const composer = assistant.locator(".cw-chat-reference-editor");
+      assert.ok(await composer.isVisible());
+      assert.equal(await composer.getAttribute("aria-disabled"), "true");
+      assert.ok((await composer.innerText()).includes(draft));
+    }
+  } finally {
+    resumeUpload.resolve();
+  }
   const savedChat = await until(conversation, (value) => value.draft.includes(draft) && value.assets.length === 1, "draft and reference must persist");
+  await page.unroute(uploadPath);
+  const registered = commands.filter((command) => command.type === "asset.import" && command.payload.name === referenceName);
+  assert.equal(registered.length, 1);
+  assert.deepEqual(uploads, [registered[0].payload.uploadHandle], "one upload must register its original handle once");
+  assert.equal(savedChat.conversationId, beforeUpload.conversationId);
+  assert.deepEqual(savedChat.messages, beforeUpload.messages);
+  const [attachment] = savedChat.assets;
+  const fingerprint = "sha256:" + createHash("sha256").update(referenceBytes).digest("hex");
+  assert.equal(attachment.fingerprint, fingerprint);
+  const references = savedChat.draftContent.filter((part) => part.type === "reference");
+  assert.deepEqual(references.map((part) => [part.assetId, part.fingerprint]), [[attachment.id, fingerprint]]);
+  const imported = (await state()).assets.filter((asset) => asset.name === referenceName);
+  assert.deepEqual(imported.map((asset) => [asset.id, asset.fingerprint]), [[attachment.id, fingerprint]]);
+  const content = await page.request.get(`${base}/api${root}/assets/${attachment.id}/content`, { headers });
+  assert.ok(content.ok());
+  assert.deepEqual(await content.body(), referenceBytes);
   const draftText = await editorText();
   await editor.evaluate((element) => { window.__workspaceModeEditor = element; });
   const snapshotBeforeSwitch = await state();
@@ -547,9 +593,13 @@ try {
   await page.getByRole("button", { name: "提交生成", exact: true }).click();
   const running = await until(state, (value) => value.jobs.some((job) => job.status === "running" && job.inputSnapshot.spec.id === specId), "image job must be running");
   const jobId = running.jobs.find((job) => job.inputSnapshot.spec.id === specId).id;
-  await editor.fill("Keep this Agent turn running across workspace modes");
+  // Send the same persisted draft and reference that crossed both layouts during upload.
   await assistant.getByRole("button", { name: "发送消息", exact: true }).click();
   const turn = await until(conversation, (value) => !!value.activeTurnId && value.messages.at(-1)?.status === "streaming", "assistant turn must be running");
+  const sent = turn.messages.at(-2);
+  assert.equal(sent.role, "user");
+  assert.ok(sent.text.includes(draft));
+  assert.deepEqual(sent.assets.map((asset) => [asset.id, asset.fingerprint]), [[attachment.id, fingerprint]]);
   await editor.fill(draft);
   const runningCommandCount = commands.length;
   await placement.click();
@@ -687,7 +737,7 @@ try {
   assert.ok(Math.abs(desktopCanvas.x - (sidebar.x + sidebar.width)) <= 1);
   assert.ok(desktopCanvas.x + desktopCanvas.width <= desktopChat.x + 1);
   assert.deepEqual(errors, []);
-  console.log("PASS workspace modes: bilingual chat docking, dragging, keyboard movement, bounds, persistence, shared draft and uninterrupted tasks");
+  console.log("PASS workspace modes: bilingual chat docking, dragging, keyboard movement, bounds, persistence, shared draft, uninterrupted reference upload and running tasks");
 } catch (error) {
   console.error(error);
   if (page) console.error({ errors, page: (await page.locator("body").innerText()).slice(-6000) });

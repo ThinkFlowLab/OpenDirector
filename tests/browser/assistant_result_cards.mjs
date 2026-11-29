@@ -58,20 +58,25 @@ async function verifyPreviewWindow({ page, locale, labels, result, root, visible
     await preview.keyboard.press("Escape");
     await media.waitFor({ state: "hidden" });
 
+    const isAssetList = url => new URL(url).pathname === "/api" + root + "/asset-list";
+    const initialListing = preview.waitForResponse(response => isAssetList(response.url()));
     await workspace.locator("[data-chat-project-assets]").click();
     const list = workspace.locator('.cw-creation-assets[data-actions="preview"]');
-    await list.waitFor();
-    assert.equal(await list.locator("[data-project-import], [data-reference-asset], [data-create-timeline], [data-open-timeline]").count(), 0);
-    const name = before.assets.find(asset => asset.id === result.asset.assetId).name;
-    const search = preview.waitForResponse(response => {
-      const url = new URL(response.url());
-      return url.pathname.endsWith("/asset-list") && url.searchParams.get("text") === name;
-    });
-    await list.getByRole("textbox").fill(name);
-    const response = await search;
+    const response = await initialListing;
     assert.ok(response.ok(), await response.text());
     const items = (await response.json()).items;
+    await workspace.locator('.cw-creation-assets[data-actions="preview"][aria-busy="false"]').waitFor();
+    assert.equal(await list.locator("[data-project-import], [data-reference-asset], [data-create-timeline], [data-open-timeline]").count(), 0);
+    const name = before.assets.find(asset => asset.id === result.asset.assetId).name;
+    const searchRequests = [];
+    const trackListRead = req => { if (isAssetList(req.url())) searchRequests.push(req.url()); };
+    preview.on("request", trackListRead);
+    await list.getByRole("textbox").fill(name);
+    const matches = items.filter(entry => entry.asset.name === name);
     const row = list.getByTitle(name, { exact: true });
+    await until(() => row.count(), count => count === matches.length, "the filter must show the matching assets");
+    preview.off("request", trackListRead);
+    assert.deepEqual(searchRequests, [], "filtering results in the loaded asset list must not send another query");
     if (labels.policy === "candidate_only" && !visibleItemId) {
       // Unadopted generation candidates live in the results inventory until placed.
       assert.ok(!items.some(entry => entry.asset.id === result.asset.assetId));
@@ -79,10 +84,8 @@ async function verifyPreviewWindow({ page, locale, labels, result, root, visible
       await preview.keyboard.press("Escape");
       await list.waitFor({ state: "hidden" });
     } else {
-      const matches = items.filter(entry => entry.asset.name === name);
       const index = matches.findIndex(entry => entry.asset.id === result.asset.assetId);
       assert.ok(index >= 0);
-      await until(() => row.count(), count => count === matches.length, "all matching asset rows must render");
       await row.nth(index).click();
       const hash = await media.locator("img").evaluate(async element => {
         await element.decode();
@@ -170,8 +173,45 @@ async function verifyImageSaveAndUndo({ page, card, locale, root, result, itemId
   const zh = locale === "zh-CN";
   const before = await api(root);
   const history = await api(root + "/history");
-  const media = await openResultImage(page, card, locale);
+  let media = await openResultImage(page, card, locale);
   await media.getByRole("button", { name: zh ? "旋转 90°" : "Rotate 90°", exact: true }).click();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const canvas = media.locator("canvas").first();
+  await until(() => canvas.evaluate(element => [element.width, element.height]),
+    size => size[0] === 240 && size[1] === 320, "the quarter-turn draft must appear in the preview");
+  const modal = await media.elementHandle();
+  for (const mode of ["canvas", "agent"]) {
+    const toggle = media.getByTestId("workspace-mode-" + mode);
+    const clipped = await media.locator("header button").evaluateAll(buttons => buttons.flatMap(button => {
+      const { left, right } = button.getBoundingClientRect();
+      return left < 0 || right > window.innerWidth ? [{ button: button.textContent, left, right }] : [];
+    }));
+    assert.deepEqual(clipped, [], "all editor header controls must fit at 390px");
+    if (mode === "canvas") await toggle.click();
+    else {
+      await toggle.focus();
+      await toggle.press("Enter");
+    }
+    await until(() => page.getByTestId("canvas-workspace").getAttribute("data-workspace-mode"),
+      value => value === mode, "the open editor must allow mode changes");
+    assert.ok(await media.evaluate((element, original) => element === original, modal), "preserve the editor instance");
+    assert.ok(await toggle.evaluate(element => document.activeElement === element), "retain keyboard focus in the editor");
+    assert.deepEqual(await canvas.evaluate(element => [element.width, element.height]), [240, 320]);
+    assert.equal((await api(root)).eventCursor, before.eventCursor, "switching must preserve the editor's version basis");
+    assert.deepEqual(await api(root + "/history"), history);
+  }
+  await page.setViewportSize(viewport);
+  if (adopted) {
+    await media.locator(".cw-editor-close").click();
+    await media.waitFor({ state: "hidden" });
+    assert.equal((await api(root)).eventCursor, before.eventCursor);
+    assert.deepEqual(await api(root + "/history"), history);
+    media = await openResultImage(page, card, locale);
+    assert.deepEqual(await media.locator("canvas").first().evaluate(element => [element.width, element.height]), [320, 240],
+      "cancel must discard the rotated draft");
+    await media.getByRole("button", { name: "旋转 90°", exact: true }).click();
+  }
   await media.locator(".cw-editor-apply").click();
   await until(async () => {
     if (!(await media.isVisible())) return true;
@@ -452,6 +492,17 @@ try {
       assert.equal(await mode("agent").getAttribute("aria-pressed"), "true");
       assert.deepEqual((await api(root)).canvasItems, generated.canvasItems);
       assert.deepEqual((await conversation()).draftContent, draft.draftContent);
+      const crop = await openResultImage(page, card, locale);
+      await crop.getByRole("button", { name: "Rotate 90°", exact: true }).click();
+      await crop.getByTestId("workspace-mode-canvas").click();
+      await settings.waitFor();
+      await page.keyboard.press("Escape");
+      await settings.waitFor({ state: "hidden" });
+      assert.ok(await crop.isVisible(), "canceling required model setup must keep the editor open");
+      assert.equal(await crop.getByTestId("workspace-mode-agent").getAttribute("aria-pressed"), "true");
+      assert.deepEqual(await crop.locator("canvas").first().evaluate(element => [element.width, element.height]), [240, 320]);
+      await crop.locator(".cw-editor-close").click();
+      await crop.waitFor({ state: "hidden" });
       await page.unroute(configs);
       await page.reload();
     }
@@ -549,7 +600,7 @@ try {
     assert.deepEqual(returned.messages, delivered.messages);
     assert.deepEqual(errors, []);
     await context.close();
-    console.log(`PASS ${locale}: read-only open and cancel, rotated image save and undo, canvas identity, chosen timeline, playable MP4, publication retry, and timeline-only reply (${labels.policy})`);
+    console.log(`PASS ${locale}: read-only open and cancel, unsaved media draft and focus across modes at 390px, rotated image save and undo, canvas identity, chosen timeline, playable MP4, publication retry, and timeline-only reply (${labels.policy})`);
   }
 } finally {
   await api("/creation-test-gate", { body: { open: true } });

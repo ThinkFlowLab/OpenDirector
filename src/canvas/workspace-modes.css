@@ -61,6 +61,17 @@
   background: #414145;
   font-weight: 600;
 }
+:is(.cw-editor-header, .lb-header):has(> .cw-workspace-mode-switch) {
+  flex-wrap: wrap;
+}
+:is(.cw-editor-header, .lb-header, .cw-domain-header):has(> .cw-workspace-mode-switch) > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is(.cw-editor-header-actions, .lb-header-actions) {
+  margin-inline-start: auto;
+}
 .cw-workspace .cw-assistant-panel {
   top: 78px;
   left: 14px;

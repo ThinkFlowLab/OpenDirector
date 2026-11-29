@@ -1,4 +1,4 @@
-import { WorkspaceModeSwitch, focusAfterModeChange, preserveModeInput } from "./WorkspaceModeSwitch";
+import { EditorModeSwitchContext, WorkspaceModeSwitch, focusAfterModeChange, preserveModeInput } from "./WorkspaceModeSwitch";
 import { WorkspacePreview } from "./WorkspacePreview";
 import { useChatResultLocation } from "./useChatResultLocation";
 import type { EditingState } from "../../backend/editSession.ts";
@@ -929,7 +929,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           />}
           {desktop && window.opendirectorDesktop?.showMore && <IconButton name="more" label={t("common.more")} tooltipSide="bottom"
             onClick={() => window.opendirectorDesktop?.showMore?.()} />}
-          {!timelineOpen && modeSwitch}
+          {!editing && modeSwitch}
         </div>
       </header>
       {showDesktopNavigation && <DesktopSidebar open={desktopSidebarOpen} currentId={doc.id}
@@ -2791,7 +2791,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       )}
       {timelineOpen && (
         <TimelineEditor
-          modeSwitch={modeSwitch}
           node={editing}
           latestNode={doc.nodes.find((node) => node.id === editing.id)}
           readOnly={readOnly}
@@ -3229,7 +3228,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   );
   return (
     <>
-      {workspace}
+      <EditorModeSwitchContext.Provider value={modeSwitch}>{workspace}</EditorModeSwitchContext.Provider>
       {subjectImport && (
         <SubjectImportDialog
           projectId={subjectImport.projectId}

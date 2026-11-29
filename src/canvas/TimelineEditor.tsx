@@ -6,7 +6,6 @@ import {
   useState,
   type PointerEvent,
   type CSSProperties,
-  type ReactNode,
 } from "react";
 import { TimelineTextInspector } from "./TimelineTextInspector";
 import { TimelineTextLane, TimelineTextPosition } from "./TimelineTextLane";
@@ -67,7 +66,6 @@ import { fetchMediaSource } from "../backend/creationClient.ts";
 
 export interface TimelineEditorProps {
   node: CanvasNode;
-  modeSwitch?: ReactNode;
   readOnly?: boolean;
   resources?: CanvasResource[];
   projectResources?: CanvasResource[];
@@ -111,7 +109,6 @@ interface ClipDrag {
 
 export function TimelineEditor({
   node,
-  modeSwitch,
   readOnly = false,
   resources = [],
   projectResources = [],
@@ -1354,7 +1351,6 @@ export function TimelineEditor({
       title={t("timeline.header.title", { title: node.data.title })}
       subtitle={t("timeline.header.subtitle")}
       className="cw-timeline-dialog"
-      headerAction={modeSwitch}
       onClose={onClose}
       onApply={() => void applyTimeline()}
       disabled={readOnly || busy || node.locked || !textInputValid || gesturePending}

@@ -12,6 +12,8 @@ On first launch, select **Get started** and connect a language model or a ready 
 
 Both modes share the same project, conversation, draft and attachments. Switching modes preserves the canvas view and keeps replies and generation tasks running without submitting them again.
 
+You can switch modes while a reference is uploading. It will appear in the same conversation when the upload finishes. While cropping an image or editing a timeline, use **Chat** or **Canvas** in the editor header to switch and keep your unsaved edits. If an MP4 is rendering, leave the page open. You can switch modes and download or publish the finished video from the same editor.
+
 Change the interface language in **Settings → General → Language**. In **Chat**, the settings button is in the top bar. In **Canvas**, it is at the bottom left. The assistant's reply language follows your question.
 
 ## Preview the same project in another browser window

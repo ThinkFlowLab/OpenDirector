@@ -1,6 +1,9 @@
-import { useLayoutEffect, useRef, type PointerEvent } from "react";
+import { createContext, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import { useT } from "../../i18n/I18nProvider";
 import type { WorkspaceMode } from "../workspaceMode";
+
+/** An open modal hosts the same mode choices as the workspace header. */
+export const EditorModeSwitchContext = createContext<ReactNode>(null);
 
 export function preserveModeInput(event: PointerEvent<HTMLButtonElement>) {
   const input = document.activeElement;

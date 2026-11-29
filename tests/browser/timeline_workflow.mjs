@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { creationJourney } from "./creation_journey.mjs";
 const full = process.argv.includes("--full-creation");
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -516,13 +517,16 @@ try {
     await (await download).saveAs(path);
     return path;
   }
-  // The renderer has already submitted a video frame when it mixes audio.
-  // Hold the first real audio buffer so a fast local encode cannot finish
-  // before the two mode clicks. The same MP4 is decoded and checked below.
+  // Let the first second of this clip render, then hold the next real audio
+  // buffer so the two mode clicks happen partway through the same encode.
   let releaseMix;
   let mixStarted = false;
+  let mixedSeconds = 0;
   const mixGate = new Promise((resolve) => { releaseMix = resolve; });
-  await page.exposeFunction("waitForTimelineMix", () => {
+  await page.exposeFunction("observeTimelineMix", (seconds) => {
+    const firstBuffer = mixedSeconds === 0;
+    mixedSeconds += seconds;
+    if (firstBuffer) return;
     mixStarted = true;
     return mixGate;
   });
@@ -530,18 +534,21 @@ try {
     const proto = OfflineAudioContext.prototype;
     const start = proto.startRendering;
     proto.startRendering = async function () {
-      proto.startRendering = start;
       const buffer = await start.call(this);
-      await window.waitForTimelineMix();
+      await window.observeTimelineMix(buffer.duration);
       return buffer;
     };
   });
   try {
     await dialog.getByRole("button", { name: "Render MP4", exact: true }).click();
     await until(() => mixStarted);
+    const progress = () => dialog.getByRole("progressbar").evaluate((bar) => bar.value);
+    const beforeSwitch = await progress();
+    assert.ok(beforeSwitch > 0 && beforeSwitch < 1, "the encode must be in progress before switching");
     await switchWithEditorOpen(async () => {
       assert.equal(await dialog.getByRole("button", { name: "Cancel rendering", exact: true }).isEnabled(), true);
       assert.equal(await dialog.getByRole("button", { name: "Download MP4", exact: true }).count(), 0);
+      assert.ok(await progress() >= beforeSwitch, "switching must retain render progress");
     });
   } finally {
     releaseMix();
@@ -623,13 +630,18 @@ try {
   await page.unroute("**/commands", delayPublication);
   assert.equal(publicationAttempts.length, 2);
   assert.deepEqual(publicationAttempts[1], publicationAttempts[0]);
-  const published = await state(),
-    output = published.assets.find((a) => a.provenance.source === "rendered");
+  const published = await state();
+  const outputs = published.assets.filter((a) =>
+    a.provenance.source === "rendered" && a.provenance.editorDocumentId === editorId);
+  assert.equal(outputs.length, 1, "the timeline must publish a single rendered asset");
+  const [output] = outputs;
   assert.equal(published.assets.length, pendingAssets, "publication retry uses the same rendered bytes");
   assert.equal(publicationAttempts[0].payload.editorId, editorId);
   assert.equal(publicationAttempts[0].payload.itemId, itemId);
-  assert.ok(output);
-  assert.equal(output.provenance.editorDocumentId, editorId);
+  assert.equal(output.projectId, pid);
+  assert.equal(output.fingerprint, "sha256:" + createHash("sha256").update(await readFile(one)).digest("hex"));
+  assert.ok(Math.abs(mixedSeconds - Number(info.format.duration)) < 0.12,
+    "mode switches and publication retries must mix only one timeline's worth of audio");
   assert.equal(output.provenance.editorRevision, first.revision);
   assert.equal(output.provenance.sources.length, full ? 4 : 3);
   console.log(
