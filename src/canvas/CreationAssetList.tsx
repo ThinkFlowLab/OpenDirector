@@ -7,7 +7,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Asset, CanvasItem } from "../contracts/generated.ts";
+import type {
+  Asset,
+  CanvasItem,
+  ProjectSnapshot,
+} from "../contracts/generated.ts";
 import {
   assetReference,
   creationClient,
@@ -71,6 +75,38 @@ type Loaded = Omit<Listing, "counts">;
 /** Pages from different project revisions are retried this many times before
  * the list reports that the project changed. */
 const CHANGED_RETRIES = 2;
+/** A refresh of the open list waits this long after the previous read ends,
+ * so a busy project reads it at most once per gap instead of once per event. */
+const REFRESH_GAP_MS = 2000;
+/** The parts of a snapshot the asset list is computed from: assets, the
+ * canvas nodes that own them (title, visibility, binding), current results,
+ * pinned references and the editor documents listed or counted as usage.
+ * Moving, resizing or restyling nodes leaves it unchanged. */
+function listingFingerprint(snapshot: ProjectSnapshot) {
+  return JSON.stringify([
+    snapshot.undoClearedThrough,
+    snapshot.assets.map((asset) => [asset.id, asset.name, asset.kind]),
+    snapshot.canvasItems.map((item) => [
+      item.id,
+      item.kind,
+      item.title,
+      item.visible,
+      item.parentId,
+      item.binding,
+    ]),
+    snapshot.generationSpecs.map((spec) => [spec.id, spec.currentResultId]),
+    snapshot.results.map((result) => [result.id, result.asset.assetId]),
+    snapshot.references.map((ref) => [
+      ref.id,
+      ref.active,
+      ref.binding === "pinned" ? ref.source.assetId : null,
+    ]),
+    snapshot.editorDocuments.map((document) => [
+      document.id,
+      document.revision,
+    ]),
+  ]);
+}
 interface NodeRow {
   itemId: string;
   title: string;
@@ -154,6 +190,21 @@ export function CreationAssetList({
   const shown = useRef<string | null>(null);
   const reading = useRef(false),
     stale = useRef(false);
+  // A background refresh failed; the rows on screen are kept but may be old.
+  const [outdated, setOutdated] = useState(false);
+  const loadFinished = useRef(0);
+  const refreshTimer = useRef<number | undefined>(undefined);
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current !== undefined) return;
+    refreshTimer.current = window.setTimeout(
+      () => {
+        refreshTimer.current = undefined;
+        if (reading.current) stale.current = true;
+        else if (shown.current === projectId) setRevision((n) => n + 1);
+      },
+      Math.max(0, loadFinished.current + REFRESH_GAP_MS - Date.now()),
+    );
+  }, [projectId]);
   const [selected, setSelected] = useState<string[]>([]),
     [busy, setBusy] = useState(false),
     [attempt, setAttempt] = useState(0);
@@ -204,7 +255,12 @@ export function CreationAssetList({
     if (!refreshing) {
       shown.current = null;
       setLoaded(null);
+      setOutdated(false);
     }
+    // This read sees every change made so far, so a refresh waiting for the
+    // gap is no longer needed.
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = undefined;
     reading.current = true;
     stale.current = false;
     setLoading(true);
@@ -246,39 +302,57 @@ export function CreationAssetList({
         setLoaded({ items: rows, nodes, total, eventCursor: cursor });
         shown.current = projectId;
         reading.current = false;
+        loadFinished.current = Date.now();
         setLoading(false);
-        if (stale.current) setRevision((n) => n + 1);
+        setOutdated(false);
+        if (stale.current) scheduleRefresh();
       }
     })().catch((reason) => {
-      if (active) {
-        shown.current = null;
-        reading.current = false;
-        setLoaded(null);
-        setLoading(false);
-        setError(errorMessage(reason));
+      if (!active) return;
+      reading.current = false;
+      loadFinished.current = Date.now();
+      setLoading(false);
+      if (refreshing) {
+        // A failed refresh keeps the list on screen and marks it as possibly
+        // old; the next project change refreshes it again.
+        setOutdated(true);
+        if (stale.current) scheduleRefresh();
+        return;
       }
+      shown.current = null;
+      setLoaded(null);
+      setError(errorMessage(reason));
     });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [projectId, attempt, revision]);
-  // Reload when the project changes while the list is open, e.g. an agent adds
-  // media. A change during a load reloads once that load is done, so a busy
-  // project cannot keep restarting the list.
+  }, [projectId, attempt, revision, scheduleRefresh]);
+  // Reload when a change to the project can change the list while it is open,
+  // e.g. an agent adds media. Other events, such as moving nodes, are ignored.
+  // A change during a load reloads once that load is done, and reloads keep
+  // REFRESH_GAP_MS apart, so a busy project cannot keep the list reading.
   useEffect(() => {
     const client = creationClient(projectId);
-    let seen = client.snapshot?.eventCursor;
-    return client.listen((snapshot) => {
-      if (snapshot.eventCursor === seen) return;
-      seen = snapshot.eventCursor;
+    let seen = client.snapshot ? listingFingerprint(client.snapshot) : "";
+    const stop = client.listen((snapshot) => {
+      const next = listingFingerprint(snapshot);
+      if (next === seen) return;
+      seen = next;
       if (reading.current) stale.current = true;
-      else if (shown.current === projectId) setRevision((n) => n + 1);
+      else if (shown.current === projectId) scheduleRefresh();
     });
-  }, [projectId]);
+    return () => {
+      stop();
+      window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = undefined;
+    };
+  }, [projectId, scheduleRefresh]);
   const listing = useMemo(() => {
     if (!loaded) return null;
-    // Same matching as the server's asset search: name or owning node title.
+    // Like the server's asset search: name or owning node title, ignoring
+    // case. toLowerCase is close to Python's casefold but not identical
+    // (casefold also folds "ß" to "ss").
     const needle = query.toLowerCase();
     const items = loaded.items.filter(
       (row) =>
@@ -632,6 +706,17 @@ export function CreationAssetList({
                     shown: loaded.items.length + loaded.nodes.length,
                     total: loaded.total,
                   })}
+              </p>
+            )}
+            {outdated && !loading && !error && (
+              <p role="status">
+                {t("canvasNodes.assets.outdated")}
+                <button
+                  disabled={busy}
+                  onClick={() => setAttempt((n) => n + 1)}
+                >
+                  {t("canvasNodes.assets.reload")}
+                </button>
               </p>
             )}
             <div
