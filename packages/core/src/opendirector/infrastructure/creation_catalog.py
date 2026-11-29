@@ -226,10 +226,9 @@ class ProjectCatalog:
             self._recover()
             return self._find(db, project_id)
 
-    @staticmethod
-    def _cleanup_blocker(db, project_id, path):
+    def _cleanup_blocker(self, db, project_id, path):
         active = db.execute('SELECT 1 FROM sessions WHERE expires>? AND (path=? OR project_id=?)',
-                            (time.time(), str(path), project_id or '')).fetchone()
+                            (self.local.now(), str(path), project_id or '')).fetchone()
         if active:
             return '工程仍在其他窗口中打开，请关闭后再清理。'
         tools = path / 'tool-tasks'

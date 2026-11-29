@@ -92,6 +92,8 @@ class LocalProjects:
         self.root = self.repository / "projects"
         self.state_dir = self.repository / ".opendirector"
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        self._wall_origin = time.time()
+        self._mono_origin = time.monotonic()
         self.lock = FileLock(self.state_dir / "catalog.lock", timeout=15)
         self.database = self.state_dir / "catalog.sqlite3"
         with self.transaction() as db:
@@ -102,7 +104,11 @@ class LocalProjects:
                 );
                 CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project_id);
             """)
-            db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+            db.execute("DELETE FROM sessions WHERE expires<=?", (self.now(),))
+
+    def now(self) -> float:
+        """Epoch-scaled monotonic clock so NTP/wall-clock steps never expire live leases early."""
+        return self._wall_origin + (time.monotonic() - self._mono_origin)
 
 
     @contextmanager
@@ -137,7 +143,7 @@ class LocalProjects:
     def acquire_edit_lease(self, db: sqlite3.Connection, project: dict[str, str], session: str, *,
                            persistent=False, allow_preview=False) -> bool:
         identifier(session)
-        now = time.time()
+        now = self.now()
         editor = self.editor(db, project["id"], now=now)
         if editor and editor["id"] != session:
             if not allow_preview:
@@ -160,7 +166,7 @@ class LocalProjects:
     def editor(self, db, project_id, *, now=None):
         return db.execute(
             "SELECT id, path, expires FROM sessions WHERE project_id=? AND id NOT LIKE ? AND expires>? LIMIT 1",
-            (project_id, self._AGENT_SESSION_PREFIX + "%", time.time() if now is None else now),
+            (project_id, self._AGENT_SESSION_PREFIX + "%", self.now() if now is None else now),
         ).fetchone()
 
     def editing_state(self, db, project_id, session):
@@ -179,7 +185,7 @@ class LocalProjects:
 
     def start_agent_session(self, db, project_id, path: Path, session: str):
         """Called in the transaction that validates the browser lease and accepts the turn."""
-        now = time.time()
+        now = self.now()
         db.execute("DELETE FROM sessions WHERE expires<=? AND id LIKE ?",
                    (now, self._AGENT_SESSION_PREFIX + "%"))
         db.execute("INSERT INTO sessions(id,project_id,expires,path) VALUES (?,?,?,?)",
@@ -187,7 +193,7 @@ class LocalProjects:
 
     def renew_agent_session(self, session: str) -> bool:
         with self.transaction() as db:
-            now = time.time()
+            now = self.now()
             return bool(db.execute("UPDATE sessions SET expires=? WHERE id=? AND expires>?",
                                    (now + self.LEASE_SECONDS, self.agent_session_key(session), now)).rowcount)
 
