@@ -857,3 +857,47 @@ def test_codex_resume_requires_a_persisted_rollout(tmp_path, monkeypatch):
     rollout.parent.mkdir(parents=True)
     rollout.write_text('{}\n')
     assert native.codex_session_available(session)
+
+
+def _plain_line_run(tmp_path, monkeypatch, source, config=None):
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    run = RunContext(runtime='opencode', project_id=uuid4(), turn_id=uuid4(),
+        session=str(uuid4()), conversation_id=uuid4(), runtime_model='test-model',
+        directory=tmp_path, config=config, selected_skills=[],
+        messages=[{'role': 'user', 'content': 'first'}])
+    monkeypatch.setattr(native, 'command', lambda *args, **kwargs:
+        ([sys.executable, '-c', source], dict(os.environ)))
+    instance = AgentRuntimes(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+    async def consume():
+        events = []
+        async for event in instance.stream(run):
+            events.append(event)
+        return events
+    return asyncio.run(consume())
+
+
+def test_plain_cli_line_before_events_keeps_the_turn(tmp_path, monkeypatch):
+    events = _plain_line_run(tmp_path, monkeypatch,
+        'import json\n'
+        'print("Warning: telemetry disabled", flush=True)\n'
+        'print(json.dumps({"type": "text", "sessionID": "s-1", "part": {"text": "output"}}), flush=True)\n')
+    assert [event['text'] for event in events if event['type'] == 'delta'] == ['output']
+
+
+def test_plain_cli_output_without_events_reports_the_line(tmp_path, monkeypatch):
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch,
+            'print("Error: no provider configured for this account", flush=True)\n')
+    assert '未返回可识别的输出' in str(caught.value)
+    assert 'no provider configured for this account' in str(caught.value)
+    assert caught.value.status == 502
+    assert caught.value.code == 'agent_cli_output_invalid'
+
+
+def test_plain_cli_line_never_leaks_the_api_key(tmp_path, monkeypatch):
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch,
+            'print("auth failed for secret-key-value", flush=True)\n',
+            config={'id': 'c1', 'modelId': 'm', 'apiKey': 'secret-key-value'})
+    assert 'secret-key-value' not in str(caught.value)
+    assert '[redacted]' in str(caught.value)

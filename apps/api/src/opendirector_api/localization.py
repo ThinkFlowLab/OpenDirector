@@ -16,6 +16,7 @@ from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
 
 ENGLISH_BY_CODE = {
+    'agent_cli_output_invalid': 'The agent CLI returned no usable output. Check its login and configuration.',
     'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
@@ -196,6 +197,9 @@ def localized_error_for_language(
     if generic and status in {413, 502, 504}:
         return ENGLISH_BY_STATUS[status]
     specific = None if code == "operation_rejected" else ENGLISH_BY_CODE.get(code)
+    if code == 'agent_cli_output_invalid':
+        detail = chinese.split('CLI 输出：', 1)[-1].strip() if 'CLI 输出：' in chinese else ''
+        return specific + (' CLI output: ' + detail if detail else '')
     if code == 'voice_provider_error':
         from opendirector.domain.voices import VOICE_MESSAGES
         detail = chinese.removeprefix(VOICE_MESSAGES[code]).strip()

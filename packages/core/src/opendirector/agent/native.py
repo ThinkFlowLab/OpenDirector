@@ -153,6 +153,33 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
     return args, env
 
 
+def native_line(line: bytes) -> tuple[dict | None, str | None]:
+    """Split one CLI stdout line into a JSON event, plain text, or nothing.
+
+    Harnesses occasionally print human-readable warnings or startup errors on
+    stdout; that must stay diagnosable instead of ending the turn.
+    """
+    text = line.decode('utf-8', errors='replace').strip()
+    if not text:
+        return None, None
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return None, text
+    return (raw, None) if isinstance(raw, dict) else (None, text)
+
+
+def cli_detail(lines: list[str], config) -> str:
+    """The first plain CLI line, redacted and trimmed, for a failure message."""
+    if not lines:
+        return ''
+    detail = lines[0][:200]
+    secret = (config or {}).get('apiKey')
+    if secret:
+        detail = detail.replace(secret, '[redacted]')
+    return f' CLI 输出：{detail}'
+
+
 def text_events(runtime: str, raw: dict) -> list[dict]:
     if runtime == 'claude' and raw.get('error') == 'authentication_failed':
         raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401)
@@ -304,6 +331,7 @@ class NativeRuntime:
                 async def output():
                     try:
                         reported_session = None
+                        plain, parsed = [], False
                         if runtime == 'deepseek':
                             async def observe(raw):
                                 await queue.put({'native': raw})
@@ -318,7 +346,14 @@ class NativeRuntime:
                                                             deepseek_server, observe, session_id)
                         else:
                             while line := await process.stdout.readline():
-                                raw = json.loads(line)
+                                raw, text = native_line(line)
+                                if text is not None:
+                                    plain.append(text)
+                                    await queue.put({'native': {'type': 'diagnostic', 'stdout': text[:2000]}})
+                                    continue
+                                if raw is None:
+                                    continue
+                                parsed = True
                                 previous_session = reported_session
                                 if runtime == 'codex' and raw['type'] == 'thread.started':
                                     reported_session = raw.get('thread_id')
@@ -332,7 +367,15 @@ class NativeRuntime:
                                 await queue.put({'native': raw})
                         if await process.wait():
                             await record_exit()
-                            raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。', 502)
+                            raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
+                                               f'{cli_detail(plain, config)}', 502)
+                        if not parsed and plain:
+                            # Nothing usable was streamed: report what the CLI
+                            # printed instead of an empty reply.
+                            await record_exit()
+                            raise ProjectError(f'{runtime} 未返回可识别的输出，请检查 CLI 登录和配置。'
+                                               f'{cli_detail(plain, config)}', 502,
+                                               code='agent_cli_output_invalid')
                         if reported_session:
                             run.save_native_session(reported_session, selection,
                                 engine_directory=native_work,
