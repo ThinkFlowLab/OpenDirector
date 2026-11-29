@@ -94,6 +94,48 @@ for (const [index, asset] of seeded.assets.entries()) {
 }
 await call(`/api/creation/sessions/${seedSession}`, null, "DELETE");
 
+/** A project of `count` text nodes, each with its own asset. */
+async function textProject(count) {
+  const id = crypto.randomUUID(),
+    session = crypto.randomUUID();
+  const own = { ...headers, "X-OpenDirector-Session": session };
+  const send = async (type, payload) => {
+    const response = await fetch(`${api}/api/creation/projects/${id}/commands`, {
+      method: "POST",
+      headers: own,
+      body: JSON.stringify({ commandId: crypto.randomUUID(), projectId: id, type, payload }),
+    });
+    const result = await response.json();
+    assert.equal(result.status, "applied", JSON.stringify(result));
+  };
+  await send("project.create", { name: `Chat selection ${id.slice(0, 8)}` });
+  assert.ok((await fetch(`${api}/api/creation/projects/${id}/open`, { method: "POST", headers: own })).ok);
+  for (let index = 0; index < count; index++)
+    await send("asset.writeText", { name: `片段 ${index}.md`, text: `片段内容 ${index}` });
+  const snapshot = await (await fetch(`${api}/api/creation/projects/${id}`, { headers: own })).json();
+  for (const [index, asset] of snapshot.assets.entries())
+    await send("canvas.show", {
+      item: {
+        id: crypto.randomUUID(),
+        projectId: id,
+        kind: "text",
+        title: `片段 ${index}`,
+        visible: true,
+        position: { x: 100 + (index % 13) * 240, y: 100 + Math.floor(index / 13) * 200 },
+        width: 200,
+        height: 140,
+        binding: {
+          role: "material",
+          objectRef: { assetId: asset.id, revision: asset.revision, fingerprint: asset.fingerprint, kind: asset.kind },
+        },
+      },
+    });
+  await fetch(`${api}/api/creation/sessions/${session}`, { method: "DELETE", headers: own });
+  return id;
+}
+// One more node than the chat accepts in one insertion.
+const oversizedSelection = await textProject(65);
+
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
@@ -181,8 +223,26 @@ try {
     sent.assets.map((asset) => [asset.id, asset.fingerprint]),
     [[nodes.video.asset.id, nodes.video.asset.fingerprint]],
   );
+
+  // Selecting more nodes than one insertion accepts is refused with the chat's
+  // own message before any node reference is read.
+  await page.goto(`${base}/ai-tool/ai-canvas/${oversizedSelection}`);
+  await page.getByText("已保存到本机", { exact: true }).waitFor();
+  if (!(await panel.isVisible()))
+    await page.getByRole("button", { name: "与 AI 对话", exact: true }).click();
+  await editor.waitFor();
+  await page.locator(".cw-workspace").focus();
+  await page.keyboard.press("Control+a");
+  await page.waitForFunction(() => document.querySelectorAll(".react-flow__node.selected").length === 65);
+  await panel.locator("[data-pending-references]").waitFor();
+  const selectionReads = requests.length;
+  await editor.click();
+  await panel.getByText("每次最多添加 64 份参考素材，整批未插入。", { exact: true }).waitFor();
+  assert.equal(await editor.locator("[data-reference]").count(), 0);
+  assert.deepEqual(requests.slice(selectionReads).filter((path) => path.includes("/reference-catalog")), []);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({
+    oversizedSelectionRefused: true,
     pickerWithoutCatalog: true,
     nodeScopedRead: true,
     noDownloadOrCanvasRead: true,
