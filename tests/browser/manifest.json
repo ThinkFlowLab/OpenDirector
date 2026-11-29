@@ -128,6 +128,11 @@
       "note": "First launch: assistant prerequisite, task-specific model setup and direct access to examples."
     },
     {
+      "file": "node_media_upload.mjs",
+      "lanes": ["gate"],
+      "note": "Media uploaded into an existing node is saved as an asset instead of a page-local preview that disappears on refresh."
+    },
+    {
       "file": "model_editor_hosts.mjs",
       "previewSafe": true,
       "lanes": ["gate"],
