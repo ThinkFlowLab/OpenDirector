@@ -5,7 +5,6 @@ import {
 } from "../backend/models.ts";
 import type { ModelAvailability } from "../backend/availability.ts";
 import { errorMessage } from "../backend/api.ts";
-import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
 
 /**
  * A draft check never publishes an observation into the saved model catalog.
@@ -75,24 +74,4 @@ export function useDraftAvailability({
     error: failure?.signature === signature ? failure.message : undefined,
     check: () => void check(),
   };
-}
-
-export function DraftAvailabilityCheck({
-  connection,
-  configId,
-  modelId,
-}: {
-  connection: ModelConfigInput;
-  configId?: string;
-  modelId: string;
-}) {
-  const draft = useDraftAvailability({ connection, configId, modelId });
-  return (
-    <ModelAvailabilityCard
-      value={draft.value}
-      checking={draft.checking}
-      onRefresh={draft.check}
-      error={draft.error}
-    />
-  );
 }

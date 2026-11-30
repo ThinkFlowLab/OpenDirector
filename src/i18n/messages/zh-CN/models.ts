@@ -107,7 +107,6 @@ export const models = {
   "models.service.willEnable": "将启用 {count} 个模型",
   "models.service.selectAtLeastOne": "请选择至少一个模型",
   "models.service.saving": "保存中…",
-  "models.service.capabilityDetails": "服务能力与参数",
   "models.service.cancel": "取消",
   "models.service.advancedConnection": "高级连接设置",
   "models.service.existingConnections": "已有相同地址的连接",

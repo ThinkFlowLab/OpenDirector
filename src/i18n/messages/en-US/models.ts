@@ -129,7 +129,6 @@ export const models = {
   },
   "models.service.selectAtLeastOne": "Select at least one model",
   "models.service.saving": "Saving…",
-  "models.service.capabilityDetails": "Capabilities and parameters",
   "models.service.cancel": "Cancel",
   "models.service.advancedConnection": "Advanced connection settings",
   "models.service.existingConnections":
