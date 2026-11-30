@@ -39,6 +39,7 @@ export interface NodeSelectionToolbarProps {
   outputBusy?: boolean;
   onCaptureFrame?: (position: "first" | "last") => void;
   onGridSplit?: (rows: number, columns: number) => void;
+  onShotBreakdown?: () => void;
   onPreview?: () => void;
   onDownload?: () => void;
   onAssistant?: () => void;
@@ -149,6 +150,7 @@ export function NodeSelectionToolbar({
   outputBusy = false,
   onCaptureFrame,
   onGridSplit,
+  onShotBreakdown,
   onPreview,
   onDownload,
   onAssistant,
@@ -453,6 +455,14 @@ export function NodeSelectionToolbar({
       "subject",
     );
     addEditor("video-trim", t("canvas.selection.trimVideo"), "trim", "trim");
+    if (onShotBreakdown && node.data.backendAssetId)
+      editing.push({
+        id: "shot-breakdown",
+        label: t("editors.shotBreakdown.open"),
+        icon: "clapperboard",
+        run: onShotBreakdown,
+        disabled: locked,
+      });
     addMenu(
       "sound-separation",
       t("canvas.selection.audioSeparation"),

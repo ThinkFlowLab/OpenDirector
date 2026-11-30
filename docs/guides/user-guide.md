@@ -208,6 +208,16 @@ Select a node, then choose an action from its toolbar.
 
 For a local edit, mark an area or create a selection first, then enter your instructions and confirm the action. If a required model capability is missing, follow the tool's instructions to configure it. Hover over a disabled control for an explanation.
 
+## Edit a reference video's shot breakdown
+
+Install the optional analyzer in the same Python environment as OpenDirector with `python -m pip install 'opendirector[shot-analysis]'`, or `python -m pip install -e '.[shot-analysis]'` from a source checkout. Make FFmpeg and FFprobe available. Import a video, select its canvas node, and choose **Shot breakdown**. **Analyze shots** detects cuts on the CPU and saves a representative frame for each shot.
+
+To get suggestions for subjects, scenes, and framing, choose an image-capable chat model before the first analysis. The model receives one JPEG per shot. If the model stops early, the detected shots and completed suggestions are saved. Analysis supports videos up to 120 seconds and 48 detected shots. A run with model suggestions supports up to 12 shots.
+
+Compare the detected range with the draft in the source video, then use **Save breakdown** to save your edited ranges and descriptions. The detected boundaries, representative frames, and model suggestions remain available when you reopen the same video. Ranges use normalized source timestamps with an exclusive end. To remove an extra cut, select the shot just after it and choose **Join previous shot** when the two draft ranges touch. Use **Restore cut** to bring the cut back.
+
+Save your changes before asking the assistant to continue editing. If the assistant saves a newer version while you have unsaved changes, the editor keeps your draft and asks before discarding it on reload.
+
 ## Arrange and export videos
 
 1. Create a timeline node and open its editor.

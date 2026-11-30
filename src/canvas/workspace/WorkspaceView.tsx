@@ -11,7 +11,7 @@ import { Background, BackgroundVariant, MiniMap, SelectionMode, ViewportPortal }
 import "@xyflow/react/dist/style.css";
 import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { AssistantModelSelection } from "../../backend/chat.ts";
-import { createNode, type CanvasNode } from "../model.ts";
+import { createNode } from "../model.ts";
 import { NodeVersionHistory } from "../NodeVersionHistory";
 
 import openDirectorLogoAnimation from "../../assets/open_director_logo_anim.gif";
@@ -76,7 +76,7 @@ import { validateNodeActionSource } from "../linkedResults";
 
 import { LocalImageTools } from "../LocalImageTools";
 import { LocalMediaEditor } from "../LocalMediaEditor";
-import { canAddReference, MAX_ZOOM, MIN_ZOOM } from "../model";
+import { canAddReference, MAX_ZOOM, MIN_ZOOM, type CanvasNode } from "../model";
 import { gridSplitImage } from "../nodeActionWorkflow";
 import { NodeComposer } from "../NodeComposer";
 import { incomingReferenceNodes } from "../generationReferenceContent.ts";
@@ -89,6 +89,7 @@ import { TextNodeWindow } from "../TextNodeWindow";
 import { SelectionBarAnchor } from "../SelectionBarAnchor";
 import { NodeTaskPanel } from "../NodeTaskPanel";
 import { layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } from "../operations";
+import { ShotBreakdownEditor } from "../ShotBreakdownEditor";
 
 import { ProjectSelector } from "../ProjectSelector";
 import "../settings.css";
@@ -373,6 +374,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     return new Promise(resolve => { canvasEntry.current = resolve; });
   }
   const viewChatResult = useChatResultLocation(rt, requestCanvasEntry);
+
+  const [shotBreakdownNode, setShotBreakdownNode] =
+    useState<CanvasNode | null>(null);
 
   const [exampleEntries, setExampleEntries] = useState<ExampleEntry[] | null>(null);
   const [welcomeExampleId, setWelcomeExampleId] = useState<string | null>(null);
@@ -1672,6 +1676,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                   );
               } else openEditor(single, mode);
             }}
+            onShotBreakdown={
+              single.type === "video" && single.data.backendAssetId
+                ? () => setShotBreakdownNode(single)
+                : undefined
+            }
             onPreview={() => setPreview(single)}
             onDownload={() =>
               single.type === "group" ? void downloadGroup(single) : downloadNode(single)
@@ -1740,6 +1749,15 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           />
         );
       })()}
+
+      {shotBreakdownNode && shotBreakdownNode.data.backendAssetId && (
+        <ShotBreakdownEditor
+          key={`${doc.id}:${shotBreakdownNode.id}:${shotBreakdownNode.data.backendAssetId}`}
+          node={shotBreakdownNode}
+          projectId={doc.id}
+          onClose={() => setShotBreakdownNode(null)}
+        />
+      )}
       {activeAction && actionNode && (
         <>
           <div

@@ -98,6 +98,8 @@ Configure a model service in **Settings → Model connections** to use AI chat a
 
 Use Chrome or Edge for MP4 export, and keep the page and editor open while rendering.
 
+For a reference video, [edit its shot breakdown](docs/guides/user-guide.md#edit-a-reference-videos-shot-breakdown) to review detected cuts, adjust shot ranges, and save descriptions with the project.
+
 ## Documentation
 
 - [Installation and updates](docs/guides/installation.md): Prerequisites, platform instructions, startup, and updates.

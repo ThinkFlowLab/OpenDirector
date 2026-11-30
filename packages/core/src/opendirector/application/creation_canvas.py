@@ -535,6 +535,11 @@ class CreationCanvas:
             immutable = ('kind', 'purpose', 'currentResultId') if key == 'spec' else ('kind',)
             if any(obj[field] != old[field] for field in (*immutable, 'projectId')):
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
+            if key == 'document' and obj['kind'] == 'shot_breakdown':
+                from opendirector.domain.creation.editors import ShotBreakdownDocument
+                basis = ShotBreakdownDocument.model_validate(old).data.analysis_basis()
+                if payload.document.data.analysis_basis() != basis:
+                    raise ContractError('shot_evidence_immutable', '不能修改原始分镜检测或模型建议。', UUID(obj['id']))
             for item in data['canvasItems']:
                 binding = item['binding']
                 ref = binding.get('objectRef') or binding.get('draftSpec')
