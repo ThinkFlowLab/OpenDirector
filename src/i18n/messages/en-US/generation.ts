@@ -185,6 +185,8 @@ export const generation = {
   "generation.keyframes.unit": "s",
   "generation.keyframes.untitled": "Untitled image",
   "generation.keyframes.time": "Second at which to pin “{title}”",
+  "generation.keyframes.lossless":
+    "With keyframes the video is generated at lossless quality, which takes longer.",
   "generation.frame.title": "First and last frame references",
   "generation.frame.first": "First frame",
   "generation.frame.last": "Last frame",

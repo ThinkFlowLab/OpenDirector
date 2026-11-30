@@ -456,7 +456,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     # A keyframe is pinned to the output's timeline as a guide; it is not one of the model's reference pictures.
     references = tuple(ref for ref in references if ref not in keyframes)
     transmitted = [ref for ref in references if ref.role != 'continuation' and ref.transmission != 'context_only']
-    if sum(ref.metadata.size for ref in transmitted) > rules.requestBytes:
+    # Keyframes are uploaded too (as timeline guides), so their bytes count toward the request.
+    if sum(ref.metadata.size for ref in (*transmitted, *keyframes)) > rules.requestBytes:
         raise ValueError('参考素材总大小超过模型请求上限。')
     for ref in transmitted:
         limit = (rules.imageBytes if ref.asset.kind == 'image' else rules.videoBytes if ref.asset.kind == 'video'

@@ -816,16 +816,18 @@ export function referenceBudgetIssue(
   config: ModelConfig,
   settings?: GenerationSettings,
 ) {
-  const usable = settings
-    ? backendReferences(settings, sources, config)
-        .filter((ref) => ref.role !== "continuation" && ref.role !== "keyframe")
-        .map((ref) => ref.node)
+  const sent = settings
+    ? backendReferences(settings, sources, config).filter((ref) => ref.role !== "continuation")
+    : undefined;
+  // Keyframes are uploaded as timeline guides: their bytes count, but not toward reference counts or lengths.
+  const usable = sent
+    ? sent.filter((ref) => ref.role !== "keyframe").map((ref) => ref.node)
     : sources.flatMap((node) =>
         node.type === "subject" ? subjectReferenceNodes(node) : [node],
       );
   let total = 0;
   const seen = new Set<string>();
-  for (const source of usable) {
+  for (const source of sent ? sent.map((ref) => ref.node) : usable) {
     const key = `${source.id}:${source.type}:${source.data.src ?? source.data.text ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);

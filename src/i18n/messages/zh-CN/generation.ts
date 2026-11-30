@@ -169,6 +169,7 @@ export const generation = {
   "generation.keyframes.unit": "秒",
   "generation.keyframes.untitled": "未命名图片",
   "generation.keyframes.time": "把“{title}”钉在第几秒",
+  "generation.keyframes.lossless": "指定关键帧后会以无损质量生成，耗时更长。",
   "generation.frame.title": "首尾帧参考",
   "generation.frame.first": "首帧",
   "generation.frame.last": "尾帧",

@@ -751,6 +751,10 @@ export function NodeComposer({
                 </label>
               );
             })}
+            {!!settings.pinnedFrames?.length && (
+              // The service rejects cache acceleration with guides, so guided requests always ask for lossless.
+              <small className="cw-keyframes-note">{t("generation.keyframes.lossless")}</small>
+            )}
           </div>
         )}
         {referenceVisibility.showStrip && (

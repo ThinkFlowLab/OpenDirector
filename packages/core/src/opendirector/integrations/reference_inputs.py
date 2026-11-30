@@ -199,7 +199,11 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                     result['guides'].append({'assetId': str(meta['id']), 'name': meta['name'], 'data': data, 'mime': guide_mime,
                                              'frame': keyframe_frame(milliseconds)})
                     result['manifest'].append({**entry, 'role': 'keyframe', 'frameTimeMs': milliseconds})
+                # Every pinned time uploads the picture once more as a guide.
+                media_bytes += len(data) * len(pinned)
                 if all(value['role'] == 'keyframe' for value in asset_roles):
+                    # Not also a reference picture: the source itself is never uploaded.
+                    media_bytes -= len(data)
                     source_metadata.pop()
                     continue
             mime = image_type(data)
@@ -316,5 +320,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         validate_moss_image_prompt(result['prompt'])
     if len(result['prompt']) > 20000:
         raise ProjectError('正文及文本参考超过当前生成长度限制，请缩短后重试。')
-    request_size({key: result[key] for key in ('prompt', 'images', 'audios', 'videos')}, rules['requestBytes'] - 4096)
+    # Guides travel beside the data-URI inputs; reserve their encoded size from the same request budget.
+    guide_bytes = sum(4 * ((len(guide['data']) + 2) // 3) for guide in result['guides'])
+    request_size({key: result[key] for key in ('prompt', 'images', 'audios', 'videos')}, rules['requestBytes'] - 4096 - guide_bytes)
     return result

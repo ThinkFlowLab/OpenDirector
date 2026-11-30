@@ -74,6 +74,41 @@ def test_submission_rejects_invalid_keyframes(references, message):
         validate_generation(spec(omni), omni, references(), submitting=True)
 
 
+def test_keyframe_bytes_count_toward_the_request():
+    """Guides are uploaded with the request, so they share its byte budget with the reference pictures."""
+    omni = model()
+    def sized(role, size, time=None):
+        return picture(role, time).model_copy(update={'metadata': MediaMetadata(mimeType='image/png', size=size, width=32, height=24)})
+    megabyte = 1024 * 1024
+    validate_generation(spec(omni), omni, (sized('reference', megabyte), *[sized('keyframe', 20 * megabyte, 100 * n) for n in range(7)]),
+                        submitting=True)
+    with pytest.raises(ValueError, match='总大小超过'):
+        validate_generation(spec(omni), omni, (sized('reference', megabyte), *[sized('keyframe', 25 * megabyte, 100 * n) for n in range(7)]),
+                            submitting=True)
+
+
+def test_native_h3_request_size_includes_its_guides():
+    """The native H3 request has a 64 MB budget; guides must not slip past it beside the data-URI inputs."""
+    native = {**OMNI, 'videoAdapter': 'minimax_h3'}
+    megabyte = 1024 * 1024
+    costume = {'id': str(uuid4()), 'name': 'costume.png', 'kind': 'image', 'type': 'image/png', 'fingerprint': 'fixture'}
+    poses = [{'id': str(uuid4()), 'name': f'pose-{index}.png', 'kind': 'image', 'type': 'image/png', 'fingerprint': 'fixture'}
+             for index in range(2)]
+    def task_with(pose_bytes):
+        assets = {costume['id']: (PNG + b'c' * (20 * megabyte), costume),
+                  **{pose['id']: (PNG + b'p' * pose_bytes, pose) for pose in poses}}
+        task = {'kind': 'video', 'projectId': 'owner', 'prompt': '飞天起舞', 'referenceIds': list(assets), 'videoMode': 'reference',
+                'parameters': {'seconds': 5},
+                'referenceRoles': [{'assetId': costume['id'], 'role': 'reference'},
+                                   *[{'assetId': pose['id'], 'role': 'keyframe', 'frameTimeMs': 1000 * (n + 1)} for n, pose in enumerate(poses)]]}
+        return SimpleNamespace(asset=lambda owner, key: assets[key]), task
+    store, task = task_with(megabyte)
+    assert len(generation_references(store, task, native)['guides']) == 2
+    store, task = task_with(15 * megabyte)
+    with pytest.raises(ProjectError, match='请求过大'):
+        generation_references(store, task, native)
+
+
 def test_keyframes_need_reference_mode_and_a_supporting_model():
     omni = model()
     control = picture('control', kind='video')
