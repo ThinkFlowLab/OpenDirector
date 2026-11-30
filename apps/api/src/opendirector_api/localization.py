@@ -99,6 +99,7 @@ ENGLISH_BY_CODE = {
     "shot_count_limit": "The video has more than 48 shots. Analyze a shorter excerpt.",
     "shot_model_required": "Select a chat model that accepts images.",
     "shot_breakdown_missing": "Detect the shots in this video first.",
+    "shot_suggestions_interrupted": "A model request was sent before the project session expired. Reopen the project to continue filling missing suggestions.",
     "moss_speech_text": "Enter the text to read aloud.",
     "moss_speech_voice": "Enter a Voice ID available to your MOSS account.",
     "moss_speech_reference": "MOSS speech generation does not accept references. Enter speech text and a Voice ID.",

@@ -173,15 +173,23 @@ class CreationShots:
         raise ProjectError('分镜已变化，请重新加载后继续。', 409, code='revision_conflict')
 
     async def _describe_missing(self, document, config, session, language):
-        for _ in range(MAX_DESCRIBED_SHOTS):
-            shot = next((entry for entry in document.data.shots if entry.frameSuggestion is None), None)
-            if shot is None:
-                break
-            reference, frame = await asyncio.to_thread(self._read_frame, document, shot, session)
-            try:
-                row = await describe_shot_frame(config, reference, frame, language=language)
-            except (ProjectError, ValueError):
-                return await asyncio.to_thread(self._require_breakdown, document.projectId, document.data.source.assetId)
-            suggestion = ShotFrameSuggestion(modelId=row['model']['modelId'], **row['description'])
-            document = await blocking(self._record_suggestion, document, shot, suggestion, session)
-        return document
+        dispatched = False
+        try:
+            for _ in range(MAX_DESCRIBED_SHOTS):
+                shot = next((entry for entry in document.data.shots if entry.frameSuggestion is None), None)
+                if shot is None:
+                    break
+                reference, frame = await asyncio.to_thread(self._read_frame, document, shot, session)
+                dispatched = True
+                try:
+                    row = await describe_shot_frame(config, reference, frame, language=language)
+                except (ProjectError, ValueError):
+                    return await asyncio.to_thread(self._require_breakdown, document.projectId, document.data.source.assetId)
+                suggestion = ShotFrameSuggestion(modelId=row['model']['modelId'], **row['description'])
+                document = await blocking(self._record_suggestion, document, shot, suggestion, session)
+            return document
+        except ProjectError as exc:
+            if exc.code != 'session_expired' or not dispatched:
+                raise
+            raise ProjectError('模型请求已发出，但工程会话已过期。重新打开工程后可继续补全缺失建议。',
+                               409, code='shot_suggestions_interrupted') from exc

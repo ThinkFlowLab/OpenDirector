@@ -167,13 +167,26 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         assert len(calls) == 1
         assert len(requests) == initial_calls
         assert client.post(resume, json={}).status_code == 422
-        assert client.post(resume, json=selected_model, headers={'X-OpenDirector-Session': str(uuid4())}).status_code == 409
+        denied = client.post(resume, json=selected_model, headers={'X-OpenDirector-Session': str(uuid4())})
+        assert denied.status_code == 409 and denied.json()['code'] == 'session_expired'
         assert len(requests) == initial_calls
         if model_failure == 'rate-limit':
             rate_limited = True
             assert client.post(resume, json=selected_model).json() == reopened
             assert len(requests) == initial_calls + 1
             rate_limited = False
+        if detect_only:
+            def expire_after_dispatch():
+                nonlocal during_inference
+                during_inference = None
+                with local.transaction() as db:
+                    db.execute('UPDATE sessions SET expires=0 WHERE id=?', (session,))
+
+            during_inference = expire_after_dispatch
+            interrupted = client.post(resume, json=selected_model)
+            assert interrupted.status_code == 409 and interrupted.json()['code'] == 'shot_suggestions_interrupted'
+            assert len(requests) == 1
+            assert client.post(path + '/open').json()['editorDocuments'][0] == reopened
         calls_before_recovery = len(requests)
 
         def save_during_inference():
