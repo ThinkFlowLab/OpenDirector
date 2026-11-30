@@ -1,6 +1,8 @@
 /** Isolated fixture + real files; no real model service. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
@@ -18,6 +20,14 @@ await page.addInitScript(() => localStorage.setItem("opendirector.modelSetup.v1"
 page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
+async function generationGate(open) {
+  const response = await page.request.post(base + "/api/creation-test-gate", {
+    headers: { "X-OpenDirector-Request": "1" },
+    data: { open },
+  });
+  assert.equal(response.ok(), true);
+}
+let gateClosed = false;
 try {
   const health = await (
     await page.request.get(base + "/api/creation-test-health", {
@@ -359,7 +369,7 @@ try {
     /自由创作/,
   );
   await dialog.locator("img").first().waitFor();
-  await page.screenshot({ path: "/tmp/opendirector-node-version-history.png" });
+  await page.screenshot({ path: join(tmpdir(), "opendirector-node-version-history.png") });
   assert.ok(
     await dialog.evaluate(
       (element) => element.scrollWidth <= element.clientWidth + 1,
@@ -369,19 +379,51 @@ try {
     document.documentElement.setAttribute("data-theme", "light"),
   );
   await page.screenshot({
-    path: "/tmp/opendirector-node-version-history-light.png",
+    path: join(tmpdir(), "opendirector-node-version-history-light.png"),
     animations: "disabled",
   });
   await page.evaluate(() =>
     document.documentElement.setAttribute("data-theme", "dark"),
   );
+  await generationGate(false);
+  gateClosed = true;
+  const blockedJobId = await page.evaluate(async ({ id, target }) => {
+    const client = (await import("/src/backend/creationClient.ts")).creationClient(id);
+    const receipt = await client.submit(target);
+    return receipt.jobIds[0];
+  }, fixture);
+  // The job was started after the modal loaded, so Apply first sees a stale basis.
+  await dialog.getByRole("button", { name: "应用到画布", exact: true }).click();
+  await dialog.getByRole("button", { name: "停止阻塞任务", exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "应用到画布" }).isEnabled(), false);
+  await dialog.getByRole("button", { name: "关闭历史版本" }).click();
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await target.getByRole("button", { name: /version history/i }).click();
+  const english = page.getByRole("dialog", { name: "Node version history" });
+  await english.getByRole("button", { name: "Stop blocking jobs", exact: true }).waitFor();
+  assert.match(await english.getByRole("alert").innerText(), /Existing results will be kept/);
+  await english.getByRole("button", { name: "Close version history" }).click();
+  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await target.getByRole("button", { name: "历史版本，共 2 个" }).click();
+  await dialog.getByRole("button", { name: "停止阻塞任务", exact: true }).click();
+  const applyVersion = dialog.getByRole("button", { name: "应用到画布", exact: true });
+  await page.waitForFunction(() => {
+    const button = document.querySelector(".cw-version-apply");
+    return button && !button.disabled;
+  });
+  await generationGate(true);
+  gateClosed = false;
   const before = await page.evaluate(
     async (id) =>
       (await import("/src/backend/creationClient.ts")).creationClient(id)
         .snapshot,
     fixture.id,
   );
-  await dialog.getByRole("button", { name: "应用到画布", exact: true }).click();
+  const stoppedJob = before.jobs.find((job) => job.id === blockedJobId);
+  assert.equal(stoppedJob?.status, "cancelled");
+  assert.equal(stoppedJob?.cancelRequested, true);
+  assert.deepEqual(before.jobs.filter((job) => job.status === "succeeded").map(job => job.asset.assetId), generatedAssets);
+  await applyVersion.click();
   await dialog.waitFor({ state: "hidden" });
   await page
     .getByText(
@@ -577,7 +619,7 @@ try {
   );
   assert.equal(await page.locator(".cw-frozen-reference-strip").count(), 0);
   await page.screenshot({
-    path: "/tmp/opendirector-applied-history-reference.png",
+    path: join(tmpdir(), "opendirector-applied-history-reference.png"),
   });
   // Applying a generated image version replaces its old reference with live source content.
   const currentImage = await page.evaluate(
@@ -801,7 +843,7 @@ try {
       await dialog.getByRole("radio").last().click();
       assert.equal((await dialog.boundingBox()).height, fixedBounds.height);
       await page.screenshot({
-        path: "/tmp/opendirector-fixed-history-scroll.png",
+        path: join(tmpdir(), "opendirector-fixed-history-scroll.png"),
       });
       await dialog.getByRole("button", { name: "关闭历史版本" }).click();
     }
@@ -849,6 +891,7 @@ try {
         "inline references preserve body position and historical asset",
         "frozen prompt and reference preview",
         "apply generated version",
+        "stop running generation from bilingual history dialog before applying",
         "no duplicate preview; source title and frozen image thumbnail",
         "all inline references solid; apply follows current source and warns on differences",
         "unchanged source and jobs",
@@ -861,5 +904,9 @@ try {
     }),
   );
 } finally {
-  await browser.close();
+  try {
+    if (gateClosed) await generationGate(true);
+  } finally {
+    await browser.close();
+  }
 }
