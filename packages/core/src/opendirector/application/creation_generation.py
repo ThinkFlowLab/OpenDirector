@@ -517,7 +517,8 @@ class CreationGeneration(GenerationRuntime):
             job = self.get_job(command.projectId, command.payload.jobId)
             if job is None:
                 raise ContractError('missing_object', '任务不存在。', command.payload.jobId)
-            if command.type == 'job.cancel' and job.status not in {'succeeded', 'cancelled'}:
+            if (command.type == 'job.cancel' and not job.cancelRequested and job.status != 'succeeded'
+                    and (job.status != 'cancelled' or job.resumeAllowed or job.recovery == 'review')):
                 job = job.model_copy(update={'cancelRequested': True, 'revision': job.revision + 1})
                 return before.model_copy(update={'jobs': tuple(job if j.id == job.id else j for j in before.jobs)})
             return before
