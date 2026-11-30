@@ -161,7 +161,7 @@ export function apply(ctx, config) {
             projectId, resultId, operationId, check, signal: request.signal,
           })
           return Response.json({
-            status: receipt?.status ?? 'unknown',
+            status: receipt?.status ?? 'missing',
             code: receipt?.issues?.[0]?.code,
             canvasUrl: client.canvasUrl(projectId),
           }, { headers })
@@ -188,7 +188,7 @@ export function apply(ctx, config) {
         }
         try {
           const receipt = await client.cancelCreation({ ...input, signal: request.signal })
-          return Response.json({ status: receipt?.status ?? 'unknown', code: receipt?.issues?.[0]?.code }, { headers })
+          return Response.json({ status: receipt?.status ?? 'missing', code: receipt?.issues?.[0]?.code }, { headers })
         } catch (error) {
           if (error instanceof UnknownOperationError || (input.check === true && !(error instanceof InputError))) {
             return Response.json({ status: 'unknown' }, { headers })

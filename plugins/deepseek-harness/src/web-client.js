@@ -144,6 +144,7 @@ window.__ModuleLoader__.load({
       modelUnavailable: 'The saved model is unavailable. Choose another model.',
       projectUnavailable: 'The saved project is unavailable. Choose another project.',
       stopGeneration: 'Request stop', stoppingGeneration: 'Requesting stop…', checkStop: 'Check stop request',
+      receiptMissing: 'No record of this request yet. You can retry it.',
       stopRequested: 'Stop requested.', stopUnknown: 'The stop request has not been confirmed. Check the same request.',
       stopFinished: 'The task has already finished.', stopFailed: 'Could not request a stop. Check progress before trying again.',
       stopChanged: 'The task changed. Check progress and try again.', localStopped: 'Local processing has stopped.',
@@ -341,6 +342,7 @@ window.__ModuleLoader__.load({
       modelUnavailable: '草稿中的模型暂不可用，请重新选择。',
       projectUnavailable: '草稿中的工程暂不可用，请重新选择。',
       stopGeneration: '请求停止', stoppingGeneration: '正在请求停止…', checkStop: '查询停止请求',
+      receiptMissing: '还没有这次操作的记录，可以重试。',
       stopRequested: '已请求停止。', stopUnknown: '尚未确认停止请求，请查询原操作。',
       stopFinished: '任务已结束。', stopFailed: '暂时无法请求停止，请先查询任务进度。',
       stopChanged: '任务状态已变化，请查询进度后重试。', localStopped: '本地处理已停止。',
@@ -2436,46 +2438,51 @@ window.__ModuleLoader__.load({
         repeatStatus && h('p', { role: repeatStatus === 'generationUnknown' ? 'status' : 'alert' }, t(repeatStatus)))
     }
 
-    function JobCancellation({ projectId, jobId, progress, t, onChange }) {
+    function useReceiptAction(path) {
       const operation = useRef(null)
       const busy = useRef(false)
+      return async (input, onStart, onResult) => {
+        if (busy.current) return
+        busy.current = true
+        let receipt
+        try {
+          onStart()
+          operation.current ??= { operationId: crypto.randomUUID(), check: false }
+          const response = await fetch(path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-OpenDirector-Action': '1' },
+            body: JSON.stringify({ ...input, ...operation.current }),
+          })
+          if (response.ok) receipt = await response.json()
+          else if ([400, 403].includes(response.status)) receipt = { status: 'rejected' }
+        } catch {
+          // Delivery and receipt lookup can both be interrupted.
+        } finally {
+          busy.current = false
+        }
+        receipt ??= { status: operation.current ? 'unknown' : 'rejected' }
+        if (receipt.status === 'unknown') operation.current.check = true
+        else if (receipt.status === 'missing') operation.current.check = false
+        else operation.current = null
+        onResult(receipt)
+      }
+    }
+
+    function JobCancellation({ projectId, jobId, progress, t, onChange }) {
+      const send = useReceiptAction('/api/opendirector/cancel')
       const [state, setState] = useState(null)
       const requested = progress?.cancelRequested || state === 'stopRequested'
       const active = ['accepted', 'queued', 'running'].includes(progress?.status)
       const unknown = state === 'stopUnknown'
-      async function stop() {
-        if (busy.current) return
-        busy.current = true
-        const check = operation.current !== null
-        operation.current ??= crypto.randomUUID()
-        setState('stoppingGeneration')
-        try {
-          const response = await fetch('/api/opendirector/cancel', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-OpenDirector-Action': '1' },
-            body: JSON.stringify({ projectId, jobId, operationId: operation.current, check }),
-          })
-          if (response.status === 400 || response.status === 403) {
-            operation.current = null
-            setState('stopFailed')
-            return
-          }
-          if (!response.ok) throw new Error('Stop response unavailable')
-          const receipt = await response.json()
-          if (receipt.status === 'unknown') {
-            setState('stopUnknown')
-            return
-          }
-          operation.current = null
+      function stop() {
+        return send({ projectId, jobId }, () => setState('stoppingGeneration'), receipt => {
+          if (receipt.status === 'unknown') return setState('stopUnknown')
+          if (receipt.status === 'missing') return setState('receiptMissing')
           setState(receipt.status === 'applied' ? 'stopRequested' : receipt.status === 'noop' ? 'stopFinished'
             : receipt.code === 'storage_busy' ? 'adoptBusy'
               : receipt.code === 'revision_conflict' ? 'stopChanged' : 'stopFailed')
           onChange()
-        } catch {
-          setState('stopUnknown')
-        } finally {
-          busy.current = false
-        }
+        })
       }
       let message = state
       if (progress?.cancelRequested) {
@@ -2494,48 +2501,23 @@ window.__ModuleLoader__.load({
     }
 
     function useAdoption({ projectId, resultId, onAdopted }) {
-      const operation = useRef(null)
-      const running = useRef(false)
+      const send = useReceiptAction('/api/opendirector/adopt')
       const [status, setStatus] = useState(null)
       const [canvasUrl, setCanvasUrl] = useState(null)
-      async function adopt() {
-        if (running.current) return
-        running.current = true
-        const check = operation.current !== null
-        setStatus('adopting')
-        try {
-          operation.current ??= crypto.randomUUID()
-          const response = await fetch('/api/opendirector/adopt', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-OpenDirector-Action': '1' },
-            body: JSON.stringify({ projectId, resultId, operationId: operation.current, check }),
-          })
-          if (response.status === 400 || response.status === 403) {
-            operation.current = null
-            setStatus('adoptFailed')
-            return
-          }
-          if (!response.ok) throw new Error('Adoption response unavailable')
-          const { status: outcome, code, canvasUrl: url } = await response.json()
-          if (outcome === 'unknown') {
-            setStatus('adoptUnknown')
-            return
-          }
-          operation.current = null
-          if (outcome === 'applied' || outcome === 'noop') {
+      function adopt() {
+        return send({ projectId, resultId }, () => setStatus('adopting'), receipt => {
+          if (receipt.status === 'unknown') return setStatus('adoptUnknown')
+          if (receipt.status === 'missing') return setStatus('receiptMissing')
+          if (receipt.status === 'applied' || receipt.status === 'noop') {
             setStatus('adopted')
-            setCanvasUrl(url)
+            setCanvasUrl(receipt.canvasUrl)
             onAdopted?.()
           } else {
-            setStatus(code === 'storage_busy' ? 'adoptBusy'
-              : ['revision_conflict', 'missing_object', 'result.candidate_missing'].includes(code) ? 'adoptConflict'
-                : 'adoptFailed')
+            setStatus(receipt.code === 'storage_busy' ? 'adoptBusy'
+              : ['revision_conflict', 'missing_object', 'result.candidate_missing'].includes(receipt.code)
+                ? 'adoptConflict' : 'adoptFailed')
           }
-        } catch {
-          setStatus(operation.current ? 'adoptUnknown' : 'adoptFailed')
-        } finally {
-          running.current = false
-        }
+        })
       }
       return { adopt, status, canvasUrl }
     }

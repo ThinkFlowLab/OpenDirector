@@ -62,6 +62,7 @@ test('explicit stop reads the current revision, recovers a lost receipt and pres
   assert.equal((await route.fetch(request(input, {}))).status, 403)
   assert.equal((await route.fetch(request(input, { 'X-OpenDirector-Action': '1', 'Sec-Fetch-Site': 'cross-site' }))).status, 403)
   assert.equal((await route.fetch(request('{'))).status, 400)
+  assert.deepEqual(await (await route.fetch(request({ ...input, check: true }))).json(), { status: 'missing' })
   assert.deepEqual(await (await route.fetch(request(input))).json(), { status: 'unknown' })
   assert.equal(commands.length, 1)
   assert.equal(commands[0].type, 'job.cancel')

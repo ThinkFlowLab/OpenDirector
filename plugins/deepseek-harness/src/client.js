@@ -844,9 +844,8 @@ export class OpenDirectorClient {
     const project = requireUuid(projectId, 'projectId')
     const result = requireUuid(resultId, 'resultId')
     const commandId = uuid5(requireUuid(operationId, 'operationId'), `result.select:${project}:${result}`)
-    if (check) {
-      return this.receipt(project, commandId, { signal })
-    }
+    const existing = await this.#submissionReceipt(project, commandId, signal)
+    if (check || existing) return existing
     return this.#withLease(project, signal, async (session, snapshot) => {
       const candidate = snapshot.results.find(item => item.id === result)
       const spec = snapshot.generationSpecs.find(item => item.id === candidate?.specId)
@@ -867,10 +866,9 @@ export class OpenDirectorClient {
     const project = requireUuid(projectId, 'projectId')
     const job = requireUuid(jobId, 'jobId')
     const commandId = uuid5(requireUuid(operationId, 'operationId'), 'job.cancel:' + project + ':' + job)
-    if (check) return this.receipt(project, commandId, { signal })
+    const existing = await this.#submissionReceipt(project, commandId, signal)
+    if (check || existing) return existing
     return this.#withLease(project, signal, async (session, snapshot) => {
-      const existing = await this.#submissionReceipt(project, commandId, signal)
-      if (existing) return existing
       const current = snapshot.jobs.find(item => item.id === job)
       if (!current) throw new InputError('job.missing', { projectId: project, jobId: job })
       if (current.cancelRequested || !['accepted', 'queued', 'running'].includes(current.status)) return { status: 'noop' }

@@ -107,6 +107,8 @@ test('browse saved results without a lease and adopt with a recoverable receipt'
   assert.deepEqual((await refreshed.json()).results.map(item => [item.resultId, item.selected]),
     [[candidate, false], [original, true]])
   assert.deepEqual(calls.at(-1), ['GET', path])
+  const missing = await adopt(request({ check: true }))
+  assert.equal((await missing.json()).status, 'missing')
   const busy = await adopt(request({}))
   assert.equal((await busy.json()).code, 'storage_busy')
   assert.equal(command, undefined)
@@ -124,6 +126,10 @@ test('browse saved results without a lease and adopt with a recoverable receipt'
   const checked = await adopt(request({ check: true }))
   assert.equal((await checked.json()).status, 'applied')
   assert.deepEqual(calls.at(-1), ['GET', path + '/receipts/' + command.commandId])
+  blocked = true
+  snapshot.generationSpecs[0].currentResultId = original
+  assert.equal((await (await adopt(request({}))).json()).status, 'applied')
+  assert.equal(snapshot.generationSpecs[0].currentResultId, original)
   assert.equal(calls.filter(([, url]) => url === path + '/commands').length, 1)
 })
 

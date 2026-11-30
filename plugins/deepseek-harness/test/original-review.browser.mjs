@@ -59,6 +59,7 @@ const images = ["first-take", "second-take"].map((resultId, i) => ({
   resultId, assetId: "asset-" + resultId, kind: "image", title: "Coast", version: i + 1,
 }));
 const writes = [];
+const attempts = new Map();
 const browser = await launchBrowser();
 try {
   const page = await browser.newPage();
@@ -68,14 +69,28 @@ try {
     const json = value => route.fulfill({ json: value });
     if (route.request().method() === "POST") {
       writes.push({ path: url.pathname, body: route.request().postDataJSON() });
-      return json(url.pathname.endsWith("/adopt") ? { status: "applied" } : { status: "accepted", jobId: "edit" });
+      if (url.pathname.endsWith("/creation")) return json({ status: "accepted", jobId: "edit" });
+      const previous = attempts.get(url.pathname) ?? [];
+      const { operationId, check } = writes.at(-1).body;
+      attempts.set(url.pathname, [...previous, operationId]);
+      if (previous.length === 0) {
+        assert.equal(check, false);
+        return route.abort("connectionreset");
+      }
+      assert.equal(operationId, previous[0], "Check and retry must reuse the original operation");
+      assert.equal(check, previous.length === 1);
+      return json({ status: check ? "missing" : "applied" });
     }
     switch (url.pathname) {
       case "/": return route.fulfill({ contentType: "text/html", body: '<div id="draft" contenteditable="true" role="textbox">Keep the coast.</div><main></main>' });
       case "/api/opendirector/media": return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>' });
       case "/api/opendirector/library": return json({ results: [{ ...images[1], selected: true }, images[0]] });
-      case "/api/opendirector/creation": return json(url.searchParams.has("job") ? { status: "succeeded", results: [] }
-        : { models: [{ id: "image", modelId: "image", kind: "image", maxImages: 1, imageOutputs: [] }] });
+      case "/api/opendirector/creation": {
+        const stopped = attempts.get("/api/opendirector/cancel")?.length === 3;
+        return json(url.searchParams.has("job")
+          ? { status: stopped ? "cancelled" : "running", cancelRequested: stopped, results: [] }
+          : { models: [{ id: "image", modelId: "image", kind: "image", maxImages: 1, imageOutputs: [] }] });
+      }
       default: return route.abort();
     }
   });
@@ -90,7 +105,13 @@ try {
   const viewer = page.getByRole("dialog", { name: labels.viewOriginal });
   await button(card("first-take"), labels.viewOriginal).click();
   await button(viewer, labels.nextImage).click();
-  await button(viewer, labels.adoptImage).click();
+  const retryAfterDisconnect = async (scope, action, lookup) => {
+    await button(scope, action).click();
+    await button(scope, lookup).click();
+    await scope.getByText(labels.receiptMissing, { exact: true }).waitFor();
+    await button(scope, action).click();
+  };
+  await retryAfterDisconnect(viewer, labels.adoptImage, labels.checkAdoption);
   await button(viewer, labels.selected).waitFor();
   assert.ok(await button(viewer, labels.previousImage).isDisabled(), "adopted image moved to the first position");
   assert.equal(new URL(await viewer.locator("img").evaluate(img => img.src)).searchParams.get("asset"), images[1].assetId);
@@ -98,6 +119,8 @@ try {
   const edit = page.getByRole("dialog", { name: labels.edit, exact: true });
   await edit.getByLabel(labels.brief).fill("Keep the scarf.");
   await Promise.all([page.waitForResponse(res => res.request().method() === "POST"), button(edit, labels.generate).click()]);
+  await retryAfterDisconnect(edit, labels.stopGeneration, labels.checkStop);
+  await edit.getByText(labels.localStopped, { exact: true }).waitFor();
   await button(edit, labels.close).click();
   await button(card("first-take"), labels.viewOriginal).click();
   await button(viewer, labels.previousImage).click();
@@ -110,9 +133,11 @@ try {
   assert.ok(draft.startsWith("Keep the coast.\n"));
   assert.equal(draft.match(/second-take/g)?.length, 1);
   assert.doesNotMatch(draft, /first-take/);
-  assert.deepEqual(writes.map(({ path, body }) => [path, body.projectId, body.resultId ?? body.sourceResultIds]), [
-    ["/api/opendirector/adopt", "coast", "second-take"],
-    ["/api/opendirector/creation", "coast", ["second-take"]],
+  assert.equal(attempts.get("/api/opendirector/adopt").length, 3);
+  assert.equal(attempts.get("/api/opendirector/cancel").length, 3);
+  assert.ok(writes.every(({ body }) => body.projectId === "coast"));
+  assert.deepEqual(writes.map(({ body }) => body.resultId ?? body.sourceResultIds ?? body.jobId), [
+    "second-take", "second-take", "second-take", ["second-take"], "edit", "edit", "edit",
   ]);
   console.log("Reviewed, adopted, edited, and referenced the same result after reordering.");
 } finally {
