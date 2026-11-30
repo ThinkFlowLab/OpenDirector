@@ -166,6 +166,13 @@ try {
   await page.getByText("已保存到本机", { exact: true }).waitFor();
   const source = page.locator(`.react-flow__node[data-id="${fixture.source}"]`);
   const target = page.locator(`.react-flow__node[data-id="${fixture.target}"]`);
+  const renameTarget = async (name) => {
+    await target.locator(".cw-node-title").dblclick();
+    const title = target.locator(".cw-node-title-input");
+    await title.fill(name);
+    await title.press("Enter");
+    await target.getByText(name, { exact: true }).waitFor();
+  };
   await source.getByRole("button", { name: "历史版本，共 2 个" }).waitFor();
   await page.evaluate(async (id) => {
     const client = (
@@ -190,8 +197,7 @@ try {
         projection.save = save;
       },
     };
-    // Opening history flushes through projection.save. A clean canvas never
-    // reaches batch, so hold the flush the dialog actually awaits.
+    // Hold the dirty document save that history preparation must await.
     projection.save = async (...args) => {
       await gate;
       try {
@@ -209,6 +215,7 @@ try {
       return view(...args);
     };
   }, fixture.id);
+  await renameTarget("历史图片（待保存）");
   await target.getByRole("button", { name: "历史版本，共 2 个" }).click();
   const dialog = page.getByRole("dialog", { name: "节点历史版本" });
   await dialog.waitFor({ timeout: 1500 });
@@ -807,11 +814,12 @@ try {
     window.restoreHistoryBatch = () => {
       projection.save = save;
     };
-    // A clean canvas does not call batch. The dialog awaits this flush.
+    // The dialog must surface a failure while saving a real edit.
     projection.save = async () => {
       throw new Error("模拟草稿保存失败");
     };
   }, fixture.id);
+  await renameTarget("历史图片（重试保存）");
   await target.getByRole("button", { name: "历史版本，共 3 个" }).click();
   await dialog
     .getByRole("alert")
