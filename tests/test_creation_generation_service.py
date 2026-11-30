@@ -621,10 +621,11 @@ async def test_stale_checkpoint_preserves_the_saved_remote_identity_after_cancel
     remote = dict(stale, status='running', phase='poll', externalTaskId='remote-accepted-1')
     runner.checkpoint(pid, remote, runner.directory(pid))
     request_cancel(store, pid, store.snapshot(pid).jobs[0])
-    stopped = runner.task(store.snapshot(pid).jobs[0])
+    stopped = dict(stale)
     stopped.update(status='cancelled', recovery='remote', resumeAllowed=False)
     runner.checkpoint(pid, stopped, runner.directory(pid))
     before = store.snapshot(pid).jobs[0]
+    assert before.remoteCancellation == 'unknown'
     stale.update(status='running', phase='submit', externalTaskId=None)
     runner.checkpoint(pid, stale, runner.directory(pid))
     after = store.snapshot(pid).jobs[0]
