@@ -132,14 +132,11 @@ class Broadcast:
             except asyncio.TimeoutError:
                 if cut.is_set():
                     continue
-                # This socket is the programme consumer. It has no browser paint evidence.
                 await ws.send_json({"type": "chunk_end", **key, "painted": []})
                 self.current = None
                 self.notify()
 
     async def publish(self, ws, changed):
-        # Each subscriber pulls the newest snapshot. A slow browser cannot queue
-        # media for the host or block a different browser.
         previous = None
         while True:
             await changed.wait()
@@ -224,7 +221,7 @@ def create_app(show, origin, producer_key):
             for task in done:
                 task.result()
         except (ConnectionResetError, TimeoutError):
-            pass  # A departed or stalled subscriber only releases its own socket.
+            pass
         finally:
             show.listeners.discard(changed)
             for task in tasks:
