@@ -1,15 +1,18 @@
 """Build a retained shot breakdown from a pinned project video."""
 import asyncio
+from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
-from uuid import uuid5
+from uuid import uuid4, uuid5
 
 from opendirector.application.creation_assets import CreationAssets
-from opendirector.application.creation_canvas import asset_ref
+from opendirector.application.creation_canvas import CreationCanvas, asset_ref
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.application.shot_descriptions import describe_shot_frame, validate_frame_description_config
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.editors import ShotFrameSuggestion
 from opendirector.domain.projects import ProjectError
 from opendirector.media.async_work import blocking
 from opendirector.media.shot_detection import DEFAULT_MAX_DURATION_SECONDS, inspect_video_shots
@@ -30,6 +33,12 @@ class CreationShots:
         snapshot = self.projects.snapshot(project_id)
         return next((doc for doc in snapshot.editorDocuments
                      if doc.kind == 'shot_breakdown' and doc.data.source.assetId == asset_id), None)
+
+    def _require_breakdown(self, project_id, asset_id):
+        document = self.get(project_id, asset_id)
+        if document is None:
+            raise ProjectError('请先检测参考视频的镜头。', 404, code='shot_breakdown_missing')
+        return document
 
     def _require_session(self, project_id, session):
         with self.projects.local.transaction() as db:
@@ -60,12 +69,12 @@ class CreationShots:
             raise ProjectError('视频内容已变化，请重新导入后分析。', 409, code='storage_unavailable')
         return source, analysis
 
-    def _save(self, project_id, source, analysis, descriptions, directory, session):
+    def _save_detection(self, project_id, source, analysis, directory, session):
         self._require_session(project_id, session)
         document_id = uuid5(source.id, 'reference-shot-breakdown')
         source_ref = asset_ref(source)
         shots = []
-        for shot, suggestion in zip(analysis['shots'], descriptions, strict=True):
+        for shot in analysis['shots']:
             frame = shot['representative']
             start, end = shot['startPts'], shot['endPts']
             frame_id = uuid5(document_id, f"{shot['id']}:{frame['pts']}")
@@ -75,7 +84,7 @@ class CreationShots:
             image = self.assets.get(project_id, imported['id'])
             shots.append(dict(id=shot['id'], measured=dict(startPts=start, endPts=end,
                 representativePts=frame['pts'], representative=asset_ref(image)),
-                frameSuggestion=suggestion, edit=dict(startPts=start, endPts=end, description='')))
+                edit=dict(startPts=start, endPts=end, description='')))
         video = analysis['source']
         command = parse_command(dict(commandId=uuid5(document_id, 'create'), projectId=project_id,
             type='editor.create', payload=dict(document=dict(id=document_id, projectId=project_id,
@@ -87,35 +96,92 @@ class CreationShots:
             raise ProjectError('保存分镜失败，请重新打开工程后再试。', 409, code=code)
         return self.get(project_id, source.id)
 
-    async def create(self, project_id, asset_id, session, *, model_config_id=None, language='en-US'):
+    @asynccontextmanager
+    async def _analysis(self):
         if self.analysis_slot.locked():
             raise ProjectError('正在分析另一段参考视频，请稍后重试。', 409, code='shot_analysis_busy')
         async with self.analysis_slot:
+            yield
+
+    def _model(self, model_config_id):
+        config = self.model_configs.agent(str(model_config_id))
+        try:
+            validate_frame_description_config(config)
+        except ValueError as exc:
+            raise ProjectError('请选择支持图片输入的对话模型。', code='shot_model_required') from exc
+        return config
+
+    async def create(self, project_id, asset_id, session, *, model_config_id=None, language='en-US'):
+        async with self._analysis():
             saved = await asyncio.to_thread(self.get, project_id, asset_id)
             if saved is not None:
                 return saved
-            config = None
-            if model_config_id is not None:
-                config = await asyncio.to_thread(self.model_configs.agent, str(model_config_id))
-                try:
-                    validate_frame_description_config(config)
-                except ValueError as exc:
-                    raise ProjectError('请选择支持图片输入的对话模型。', code='shot_model_required') from exc
+            config = await asyncio.to_thread(self._model, model_config_id) if model_config_id is not None else None
             with TemporaryDirectory(prefix='opendirector-shots-') as temporary:
                 directory = Path(temporary)
                 source, analysis = await blocking(self._inspect, project_id, asset_id, session, directory)
                 if len(analysis['shots']) > MAX_SHOTS:
                     raise ProjectError('切镜超过 48 个。请截取较短的参考片段再试。', code='shot_count_limit')
-                descriptions = [None] * len(analysis['shots'])
-                if config is not None:
-                    if len(descriptions) > MAX_DESCRIBED_SHOTS:
-                        raise ProjectError('单次最多描述 12 个镜头。可先仅检测切镜。',
-                                           code='shot_model_limit')
-                    for index, shot in enumerate(analysis['shots']):
-                        frame = (directory / shot['representative']['path']).read_bytes()
-                        try:
-                            row = await describe_shot_frame(config, shot, frame, language=language)
-                        except (ProjectError, ValueError):
-                            break
-                        descriptions[index] = dict(modelId=row['model']['modelId'], **row['description'])
-                return await blocking(self._save, project_id, source, analysis, descriptions, directory, session)
+                saved = await blocking(self._save_detection, project_id, source, analysis, directory, session)
+            return saved if config is None else await self._describe_missing(saved, config, session, language)
+
+    async def fill_missing(self, project_id, asset_id, session, *, model_config_id, language):
+        async with self._analysis():
+            await asyncio.to_thread(self._require_session, project_id, session)
+            saved = await asyncio.to_thread(self._require_breakdown, project_id, asset_id)
+            if all(shot.frameSuggestion is not None for shot in saved.data.shots):
+                return saved
+            config = await asyncio.to_thread(self._model, model_config_id)
+            return await self._describe_missing(saved, config, session, language)
+
+    def _read_frame(self, document, shot, session):
+        self._require_session(document.projectId, session)
+        measured = shot.measured
+        stream, asset = self.assets.open_media(document.projectId, measured.representative.assetId)
+        with stream:
+            if asset.fingerprint != measured.representative.fingerprint:
+                raise ProjectError('代表帧内容已变化。', 409, code='storage_unavailable')
+            frame = stream.read()
+        reference = dict(id=shot.id, startPts=measured.startPts, endPts=measured.endPts, timeBase=document.data.timeBase,
+                         representative=dict(path=asset.name, pts=measured.representativePts, timeBase=document.data.timeBase))
+        return reference, frame
+
+    def _record_suggestion(self, document, shot, suggestion, session):
+        canvas = CreationCanvas(self.projects)
+        for _ in range(3):
+            current = self._require_breakdown(document.projectId, document.data.source.assetId)
+            if current.id != document.id or current.data.source != document.data.source:
+                break
+            target = next((entry for entry in current.data.shots if entry.id == shot.id), None)
+            if target is None or target.measured != shot.measured:
+                break
+            if target.frameSuggestion is not None:
+                return current
+            updated = target.model_copy(update={'frameSuggestion': suggestion})
+            shots = tuple(updated if entry.id == shot.id else entry for entry in current.data.shots)
+            revised = current.model_copy(update={'data': current.data.model_copy(update={'shots': shots})})
+            command = parse_command(dict(commandId=uuid4(), projectId=current.projectId, type='editor.save',
+                expectedVersions=[dict(objectType='editor_document', id=current.id, revision=current.revision)],
+                payload=dict(document=revised)))
+            apply = partial(canvas.apply, command=command, generated_suggestions={shot.id: suggestion})
+            receipt = self.projects.commit(command, apply, session=session)
+            if receipt.status == 'applied':
+                return self._require_breakdown(current.projectId, current.data.source.assetId)
+            issue = receipt.issues[0]
+            if issue.code != 'revision_conflict':
+                raise ProjectError(issue.message, 409, code=issue.code)
+        raise ProjectError('分镜已变化，请重新加载后继续。', 409, code='revision_conflict')
+
+    async def _describe_missing(self, document, config, session, language):
+        for _ in range(MAX_DESCRIBED_SHOTS):
+            shot = next((entry for entry in document.data.shots if entry.frameSuggestion is None), None)
+            if shot is None:
+                break
+            reference, frame = await asyncio.to_thread(self._read_frame, document, shot, session)
+            try:
+                row = await describe_shot_frame(config, reference, frame, language=language)
+            except (ProjectError, ValueError):
+                return await asyncio.to_thread(self._require_breakdown, document.projectId, document.data.source.assetId)
+            suggestion = ShotFrameSuggestion(modelId=row['model']['modelId'], **row['description'])
+            document = await blocking(self._record_suggestion, document, shot, suggestion, session)
+        return document

@@ -98,7 +98,7 @@ ENGLISH_BY_CODE = {
     "shot_analysis_busy": "Another reference video is being analyzed. Try again shortly.",
     "shot_count_limit": "The video has more than 48 shots. Analyze a shorter excerpt.",
     "shot_model_required": "Select a chat model that accepts images.",
-    "shot_model_limit": "Only 12 shots can be described at once. Run detection alone for longer breakdowns.",
+    "shot_breakdown_missing": "Detect the shots in this video first.",
     "moss_speech_text": "Enter the text to read aloud.",
     "moss_speech_voice": "Enter a Voice ID available to your MOSS account.",
     "moss_speech_reference": "MOSS speech generation does not accept references. Enter speech text and a Voice ID.",

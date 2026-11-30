@@ -368,10 +368,13 @@ export const editors = {
   "editors.shotBreakdown.model.label": "单帧建议模型（可选）",
   "editors.shotBreakdown.model.aria": "单帧建议模型",
   "editors.shotBreakdown.model.detectionOnly": "仅检测 · 不使用模型",
+  "editors.shotBreakdown.model.choose": "选择模型",
+  "editors.shotBreakdown.model.configure":
+    "如需生成建议，请在设置中添加支持图片输入的对话模型，再重新打开分镜。",
   "editors.shotBreakdown.model.defaultHint":
     "只运行切镜检测，不向任何模型发送画面。",
   "editors.shotBreakdown.model.selectedHint":
-    "所选模型会为每个镜头接收一张代表帧 JPEG，并返回单帧建议。检测结果仍是实际测量的依据。",
+    "先在本地检测切点，再将最多 12 张代表帧发给所选模型，每镜一张 JPEG。",
   "editors.shotBreakdown.analyze": "分析分镜",
   "editors.shotBreakdown.analyzeAria": "分析分镜",
   "editors.shotBreakdown.analyzing": "正在分析…",
@@ -382,7 +385,9 @@ export const editors = {
   "editors.shotBreakdown.summary.draftShots": "{count} 个草稿镜头",
   "editors.shotBreakdown.summary.duration": "总时长",
   "editors.shotBreakdown.summary.timeBase": "时间基",
-  "editors.shotBreakdown.badge.detected": "检测结果",
+  "editors.shotBreakdown.summary.suggestionsMissing": "模型建议 {described}/{total} · 还缺 {missing} 条",
+  "editors.shotBreakdown.summary.suggestionsComplete": "模型建议 {described}/{total} · 已齐全",
+  "editors.shotBreakdown.badge.detected": "本地检测",
   "editors.shotBreakdown.badge.model": "模型建议",
   "editors.shotBreakdown.badge.draft": "草稿",
   "editors.shotBreakdown.badge.joined": "已去掉切点",
@@ -407,6 +412,11 @@ export const editors = {
   "editors.shotBreakdown.locate.representativeAria": "定位到代表帧",
   "editors.shotBreakdown.suggestion.title": "模型建议 · {model}",
   "editors.shotBreakdown.suggestion.titleEmpty": "模型建议",
+  "editors.shotBreakdown.suggestion.fill": "补全缺失建议",
+  "editors.shotBreakdown.suggestion.filling": "正在补全建议…",
+  "editors.shotBreakdown.suggestion.batchHint":
+    "每次从缺少建议的镜头中取最多 12 张已保存的代表帧，发给所选模型，每镜一张。",
+  "editors.shotBreakdown.suggestion.saveFirst": "请先点击“保存分镜”保存修改，再补全建议。",
   "editors.shotBreakdown.suggestion.note":
     "这是模型对该单帧的推断，不是检测事实，也不是你的编辑。",
   "editors.shotBreakdown.suggestion.subject": "主体",
@@ -438,6 +448,9 @@ export const editors = {
   "editors.shotBreakdown.notice.analyzed": "分镜已检测并保存。",
   "editors.shotBreakdown.notice.partial":
     "分镜已保存。模型完成了 {described}/{total} 条描述，每个镜头仍可编辑。",
+  "editors.shotBreakdown.notice.noProgress": "这次没有新增建议。可以稍后再试，也可以换一个模型。",
+  "editors.shotBreakdown.notice.batchPartial": "已有 {described}/{total} 个镜头保存了建议，可继续补全下一批。",
+  "editors.shotBreakdown.notice.suggestionsComplete": "所有镜头都已有模型建议。",
   "editors.shotBreakdown.notice.reloaded": "已加载最新保存的分镜。",
   "editors.shotBreakdown.notice.empty": "当前没有已保存的分镜。",
   "editors.shotBreakdown.notice.saved": "分镜已保存。",
@@ -448,6 +461,7 @@ export const editors = {
   "editors.shotBreakdown.discardClose": "丢弃未保存的修改，关闭分镜？",
   "editors.shotBreakdown.error.load": "无法读取分镜：{reason}",
   "editors.shotBreakdown.error.analyze": "无法分析视频：{reason}",
+  "editors.shotBreakdown.error.suggestions": "无法补全缺失建议：{reason}",
   "editors.shotBreakdown.error.save": "无法保存分镜：{reason}",
   "editors.shotBreakdown.error.interval":
     "镜头 {number} 的起止必须是视频范围内的整数 PTS，且终点必须晚于起点。",

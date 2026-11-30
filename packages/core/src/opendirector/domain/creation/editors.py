@@ -699,9 +699,10 @@ class ShotBreakdownData(Contract):
             raise ValueError('Last measured shot must end at the analyzed video end')
         return self
 
-    def analysis_basis(self):
+    def analysis_basis(self, generated_suggestions=None):
+        generated = generated_suggestions or {}
         return (self.source, self.timeBase, self.originPts, self.durationPts,
-                tuple((shot.id, shot.measured, shot.frameSuggestion) for shot in self.shots))
+                tuple((shot.id, shot.measured, shot.frameSuggestion or generated.get(shot.id)) for shot in self.shots))
 
 
 class ShotBreakdownDocument(EditorDocumentBase):

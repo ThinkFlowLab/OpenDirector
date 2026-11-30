@@ -41,6 +41,18 @@
   color: #a992b9;
   font-size: 10px;
 }
+.cw-shot-breakdown-suggestions .cw-domain-row {
+  align-items: flex-end;
+  margin: 0 0 4px;
+}
+.cw-shot-breakdown-suggestions .cw-domain-field {
+  max-width: 100%;
+  min-width: min(200px, 100%);
+  margin: 0;
+}
+.cw-shot-breakdown-suggestions .cw-domain-note {
+  margin: 0;
+}
 .cw-shot-breakdown-notice,
 .cw-shot-breakdown-conflict {
   margin: 0;

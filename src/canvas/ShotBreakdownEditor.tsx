@@ -10,40 +10,19 @@ import {
 import { errorMessage, json, request } from "../backend/api.ts";
 import { creationClient, objectVersion } from "../backend/creationClient.ts";
 import type { ModelConfig } from "../backend/rules.ts";
-import type { AssetRef, EditorDocument } from "../contracts/generated.ts";
+import type {
+  AssetRef,
+  BreakdownShot,
+  ShotBreakdownDocument,
+} from "../contracts/generated.ts";
 import { useT } from "../i18n/I18nProvider.tsx";
 import { CanvasIcon } from "./CanvasIcon";
 import { EditorModal } from "./EditorModal";
 import type { CanvasNode } from "./model";
 import "./shot-breakdown-editor.css";
 
-type ShotBreakdown = Extract<EditorDocument, { kind: "shot_breakdown" }>;
-type FrameSuggestion = NonNullable<
-  ShotBreakdown["data"]["shots"][number]["frameSuggestion"]
->;
-
-interface DraftShot {
-  id: string;
-  measured: {
-    startPts: number;
-    endPts: number;
-    representativePts: number;
-    representative: AssetRef;
-  };
-  frameSuggestion: FrameSuggestion | null;
-  edit: ShotBreakdown["data"]["shots"][number]["edit"];
-}
-
-interface DraftData {
-  source: AssetRef;
-  timeBase: string;
-  originPts: number;
-  durationPts: number;
-  shots: DraftShot[];
-}
-
 function validInterval(
-  { startPts, endPts }: DraftShot["edit"],
+  { startPts, endPts }: BreakdownShot["edit"],
   durationPts: number,
 ) {
   return (
@@ -75,7 +54,7 @@ export function ShotBreakdownEditor({
   const readDocument = useCallback(
     () =>
       client.snapshot?.editorDocuments.find(
-        (document): document is ShotBreakdown =>
+        (document): document is ShotBreakdownDocument =>
           document.kind === "shot_breakdown" &&
           document.data.source.assetId === assetId,
       ) ?? null,
@@ -83,15 +62,18 @@ export function ShotBreakdownEditor({
   );
   const savedDocument = useSyncExternalStore(subscribe, readDocument);
   const [pending, setPending] = useState<{
-    base: ShotBreakdown;
-    data: DraftData;
+    base: ShotBreakdownDocument;
+    data: ShotBreakdownDocument["data"];
   } | null>(null);
   const document = pending?.base ?? savedDocument;
-  const draft = useMemo(
-    () => pending?.data ?? (savedDocument ? toDraft(savedDocument) : null),
-    [pending, savedDocument],
-  );
-  const [busy, setBusy] = useState(false);
+  const draft = pending?.data ?? savedDocument?.data;
+  const totalShots = savedDocument?.data.shots.length ?? 0;
+  const missing =
+    savedDocument?.data.shots.filter((shot) => !shot.frameSuggestion).length ?? 0;
+  const [operation, setOperation] = useState<
+    "analysis" | "suggestions" | "save" | "reload" | null
+  >(null);
+  const busy = operation !== null;
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const conflict =
@@ -204,39 +186,53 @@ export function ShotBreakdownEditor({
     canSeek && selectedShot != null && draft != null &&
     validInterval(selectedShot.edit, draft.durationPts);
 
-  const analyze = async () => {
-    setBusy(true);
+  const runAnalysis = async (action: "analysis" | "suggestions") => {
+    const fillMissing = action === "suggestions";
+    if (busy || pending || (fillMissing && (!modelConfigId || !missing))) return;
+    setOperation(action);
     setError("");
     setNotice("");
     try {
-      const value = await request<ShotBreakdown>(
-        path,
+      const value = await request<ShotBreakdownDocument>(
+        fillMissing ? `${path}/suggestions` : path,
         json("POST", modelConfigId ? { modelConfigId } : {}),
       );
-      await client.refresh();
-      if (!mounted.current) return;
       const total = value.data.shots.length;
       const described = value.data.shots.filter((shot) => shot.frameSuggestion).length;
-      setNotice(
-        modelConfigId && described < total
-          ? t("editors.shotBreakdown.notice.partial", { described, total })
-          : t("editors.shotBreakdown.notice.analyzed"),
-      );
+      if (!mounted.current) return;
+      if (fillMissing) {
+        const remaining = total - described;
+        if (remaining === 0) {
+          setNotice(t("editors.shotBreakdown.notice.suggestionsComplete"));
+        } else if (remaining >= missing) {
+          setNotice(t("editors.shotBreakdown.notice.noProgress"));
+        } else {
+          setNotice(t("editors.shotBreakdown.notice.batchPartial", { described, total }));
+        }
+      } else if (modelConfigId && described < total) {
+        setNotice(t("editors.shotBreakdown.notice.partial", { described, total }));
+      } else {
+        setNotice(t("editors.shotBreakdown.notice.analyzed"));
+      }
     } catch (failure) {
       if (mounted.current)
-        setError(
-          t("editors.shotBreakdown.error.analyze", {
-            reason: errorMessage(failure),
-          }),
-        );
+        setError(t(fillMissing
+          ? "editors.shotBreakdown.error.suggestions"
+          : "editors.shotBreakdown.error.analyze", { reason: errorMessage(failure) }));
+    }
+    try {
+      await client.refresh();
+    } catch (failure) {
+      if (mounted.current)
+        setError((error) => error || t("editors.shotBreakdown.error.load", { reason: errorMessage(failure) }));
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setOperation(null);
     }
   };
 
   const reload = async () => {
     if (pending && !window.confirm(t("editors.shotBreakdown.discardReload"))) return;
-    setBusy(true);
+    setOperation("reload");
     setError("");
     try {
       await client.refresh();
@@ -255,11 +251,11 @@ export function ShotBreakdownEditor({
           }),
         );
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setOperation(null);
     }
   };
 
-  const editShot = (patch: (shot: DraftShot) => DraftShot) => {
+  const editShot = (patch: (shot: BreakdownShot) => BreakdownShot) => {
     if (!document || !draft || !selectedShot) return;
     setPending((current) => {
       const data = current?.data ?? draft;
@@ -302,26 +298,13 @@ export function ShotBreakdownEditor({
       setError(t("editors.shotBreakdown.error.interval", { number: invalidShot + 1 }));
       return;
     }
-    setBusy(true);
+    setOperation("save");
     setError("");
     setNotice("");
     try {
-      const revised: ShotBreakdown = {
-        ...document,
-        data: {
-          ...document.data,
-          ...draft,
-          shots: draft.shots.map((shot) => ({
-            id: shot.id,
-            measured: shot.measured,
-            frameSuggestion: shot.frameSuggestion,
-            edit: shot.edit,
-          })),
-        },
-      };
       await client.command(
         "editor.save",
-        { document: revised },
+        { document: { ...document, data: draft } },
         [objectVersion("editor_document", document)],
       );
       if (!mounted.current) return;
@@ -335,7 +318,7 @@ export function ShotBreakdownEditor({
         }),
       );
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setOperation(null);
     }
   };
 
@@ -344,6 +327,34 @@ export function ShotBreakdownEditor({
     if (pending && !window.confirm(t("editors.shotBreakdown.discardClose"))) return;
     onClose();
   };
+
+  const modelPicker = (
+    <label className="cw-domain-field">
+      <span>{t(document
+        ? "editors.shotBreakdown.model.aria"
+        : "editors.shotBreakdown.model.label")}</span>
+      <select
+        aria-label={t("editors.shotBreakdown.model.aria")}
+        value={modelConfigId}
+        disabled={busy || !agentModels.length}
+        onChange={(event) => {
+          setModelConfigId(event.target.value);
+          setError("");
+        }}
+      >
+        <option value="">
+          {t(document
+            ? "editors.shotBreakdown.model.choose"
+            : "editors.shotBreakdown.model.detectionOnly")}
+        </option>
+        {agentModels.map((model) => (
+          <option key={model.id} value={model.id}>
+            {model.modelId}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 
   return (
     <EditorModal
@@ -378,27 +389,7 @@ export function ShotBreakdownEditor({
             <CanvasIcon name="clapperboard" size={34} />
             <h3>{t("editors.shotBreakdown.empty.title")}</h3>
             <p>{t("editors.shotBreakdown.empty.body")}</p>
-            <label className="cw-domain-field">
-              <span>{t("editors.shotBreakdown.model.label")}</span>
-              <select
-                aria-label={t("editors.shotBreakdown.model.aria")}
-                value={modelConfigId}
-                disabled={busy}
-                onChange={(event) => {
-                  setModelConfigId(event.target.value);
-                  setError("");
-                }}
-              >
-                <option value="">
-                  {t("editors.shotBreakdown.model.detectionOnly")}
-                </option>
-                {agentModels.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.modelId}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {modelPicker}
             <p className="cw-domain-note">
               {modelConfigId
                 ? t("editors.shotBreakdown.model.selectedHint")
@@ -409,7 +400,7 @@ export function ShotBreakdownEditor({
               className="cw-domain-primary"
               aria-label={t("editors.shotBreakdown.analyzeAria")}
               disabled={busy}
-              onClick={() => void analyze()}
+              onClick={() => void runAnalysis("analysis")}
             >
               <CanvasIcon name="clapperboard" size={16} />
               {busy
@@ -441,7 +432,39 @@ export function ShotBreakdownEditor({
               <span>
                 {t("editors.shotBreakdown.summary.timeBase")} · {draft.timeBase}
               </span>
+              <span>
+                {t(missing
+                  ? "editors.shotBreakdown.summary.suggestionsMissing"
+                  : "editors.shotBreakdown.summary.suggestionsComplete", {
+                  described: totalShots - missing, total: totalShots, missing,
+                })}
+              </span>
             </div>
+            {missing > 0 && (
+              <div className="cw-shot-breakdown-suggestions">
+                {agentModels.length > 0 && (
+                  <div className="cw-domain-row">
+                    {modelPicker}
+                    <button
+                      type="button"
+                      disabled={busy || !!pending || !modelConfigId}
+                      onClick={() => void runAnalysis("suggestions")}
+                    >
+                      {t(operation === "suggestions" || operation === "analysis"
+                        ? "editors.shotBreakdown.suggestion.filling"
+                        : "editors.shotBreakdown.suggestion.fill")}
+                    </button>
+                  </div>
+                )}
+                <p className="cw-domain-note">
+                  {t(!agentModels.length
+                    ? "editors.shotBreakdown.model.configure"
+                    : pending
+                      ? "editors.shotBreakdown.suggestion.saveFirst"
+                      : "editors.shotBreakdown.suggestion.batchHint")}
+                </p>
+              </div>
+            )}
             {notice && (
               <p className="cw-shot-breakdown-notice" role="status">
                 {notice}
@@ -852,23 +875,6 @@ export function ShotBreakdownEditor({
       </div>
     </EditorModal>
   );
-}
-
-function toDraft(document: ShotBreakdown): DraftData {
-  return {
-    source: document.data.source,
-    timeBase: document.data.timeBase,
-    originPts: document.data.originPts,
-    durationPts: document.data.durationPts,
-    shots: document.data.shots.map((shot) => ({
-      id: shot.id,
-      measured: { ...shot.measured },
-      frameSuggestion: shot.frameSuggestion
-        ? { ...shot.frameSuggestion }
-        : null,
-      edit: { ...shot.edit },
-    })),
-  };
 }
 
 function parseTimeBase(value: string): number | null {

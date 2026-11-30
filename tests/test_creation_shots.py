@@ -17,6 +17,7 @@ import pytest
 from capabilities import requires_ffmpeg
 from opendirector.agent.tools import AgentTools
 from opendirector.application import creation_shots
+from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -25,8 +26,8 @@ from opendirector_api.main import create_app
 
 
 @requires_ffmpeg()
-@pytest.mark.parametrize('model_failure', [None, 'rate-limit', 'malformed-content'],
-                         ids=['model-ok', 'provider-429', 'bad-provider-content'])
+@pytest.mark.parametrize('model_failure', [None, 'rate-limit', 'malformed-content', 'detect-only'],
+                         ids=['model-ok', 'provider-429', 'bad-provider-content', 'detect-only'])
 def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, model_failure):
     media = tmp_path / 'input.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=32x32:r=24:d=1',
@@ -49,12 +50,16 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         return dict(source=dict(timeBase='1/24', originPts=900, sha256=sha256(video.read_bytes()).hexdigest()), shots=shots)
 
     requests = []
+    during_inference = None
+    rate_limited = False
 
     def model_response(request):
         payload = json.loads(request.content)
         assert payload['model'] == 'vision-fixture'
         requests.append(payload)
-        if len(requests) == 2 and model_failure == 'rate-limit':
+        if during_inference is not None:
+            during_inference()
+        if rate_limited or (len(requests) == 2 and model_failure == 'rate-limit'):
             return httpx.Response(429, json={'error': {'code': 'rate_limit'}})
         description = json.dumps(dict(subject='Red square', scene='Plain frame', framing='Full frame'))
         content = [{'text': description}] if len(requests) == 2 and model_failure == 'malformed-content' else description
@@ -91,9 +96,13 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         asset = command('asset.import', dict(uploadHandle=handle, name='input.mp4', expectedKind='video'))['changed'][0]['id']
         route = f'{path}/assets/{asset}/shot-breakdown'
         assert client.get(route).json() is None
+        resume = route + '/suggestions'
+        selected_model = dict(modelConfigId=model['id'])
+        assert client.post(resume, json=selected_model).status_code == 404
         denied = client.post(route, json={}, headers={'X-OpenDirector-Session': str(uuid4())})
         assert denied.status_code == 409 and not calls
-        created = client.post(route, json=dict(modelConfigId=model['id']))
+        detect_only = model_failure == 'detect-only'
+        created = client.post(route, json={} if detect_only else selected_model)
         assert created.status_code == 200, created.text
         original = created.json()
         assert original['data']['originPts'] == 900
@@ -101,9 +110,13 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         shot, *other_shots = original['data']['shots']
         assert len(other_shots) == 2
         assert all('joinPrevious' not in row['edit'] for row in original['data']['shots'])
-        assert shot['frameSuggestion']['modelId'] == 'vision-fixture'
+        if detect_only:
+            assert shot['frameSuggestion'] is None
+        else:
+            assert shot['frameSuggestion']['modelId'] == 'vision-fixture'
         assert all((row['frameSuggestion'] is None) == bool(model_failure) for row in other_shots)
-        assert len(requests) == (2 if model_failure else 3)
+        initial_calls = 0 if detect_only else 2 if model_failure else 3
+        assert len(requests) == initial_calls
         representative = shot['measured']['representative']['assetId']
         assert client.get(path + '/assets/' + representative + '/content').content == jpg.getvalue()
         deletion = client.post(path + '/asset-delete-preview', json=dict(assetIds=[asset, representative],
@@ -146,12 +159,59 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         assert updated['frameSuggestion'] == shot['frameSuggestion']
         assert updated['edit'] == dict(startPts=1, endPts=7, description='User correction and Agent review')
         tampered = deepcopy(reopened)
-        tampered['data']['shots'][0]['frameSuggestion']['subject'] = 'Overwritten'
+        tampered['data']['shots'][0]['frameSuggestion'] = dict(modelId='fake', subject='Overwritten',
+                                                                scene='Fake', framing='Fake')
         rejected = command('editor.save', dict(document=tampered), version(reopened))
         assert rejected['issues'][0]['code'] == 'shot_evidence_immutable'
         assert client.post(route, json=dict(modelConfigId=model['id'])).json() == reopened
         assert len(calls) == 1
-        assert len(requests) == (2 if model_failure else 3)
+        assert len(requests) == initial_calls
+        assert client.post(resume, json={}).status_code == 422
+        assert client.post(resume, json=selected_model, headers={'X-OpenDirector-Session': str(uuid4())}).status_code == 409
+        assert len(requests) == initial_calls
+        if model_failure == 'rate-limit':
+            rate_limited = True
+            assert client.post(resume, json=selected_model).json() == reopened
+            assert len(requests) == initial_calls + 1
+            rate_limited = False
+        calls_before_recovery = len(requests)
+
+        def save_during_inference():
+            nonlocal during_inference
+            during_inference = None
+            concurrent = deepcopy(reopened)
+            concurrent['data']['shots'][0]['edit']['description'] = 'Edited during inference'
+            edit = parse_command(dict(commandId=uuid4(), projectId=project_id, type='editor.save',
+                                      payload=dict(document=concurrent), expectedVersions=version(reopened)))
+            assert CreationProjects(local).execute(edit, session=session).status == 'applied'
+
+        during_inference = save_during_inference
+        if detect_only:
+            monkeypatch.setattr(creation_shots, 'MAX_DESCRIBED_SHOTS', 2)
+        resumed = client.post(resume, json=selected_model)
+        assert resumed.status_code == 200, resumed.text
+        if detect_only:
+            assert [bool(s['frameSuggestion']) for s in resumed.json()['data']['shots']] == [True, True, False]
+            resumed = client.post(resume, json=selected_model)
+            resumed.raise_for_status()
+        completed = resumed.json()
+        after = completed['data']['shots']
+        assert [s['measured'] for s in after] == [s['measured'] for s in reopened['data']['shots']]
+        expected_edits = [deepcopy(s['edit']) for s in reopened['data']['shots']]
+        if model_failure:
+            expected_edits[0]['description'] = 'Edited during inference'
+        assert [s['edit'] for s in after] == expected_edits
+        assert all(s['frameSuggestion']['modelId'] == 'vision-fixture' for s in after)
+        missing_ids = [s['id'] for s in reopened['data']['shots'] if s['frameSuggestion'] is None]
+        sent_ids = [r['messages'][1]['content'][0]['text'].split(':')[0].split()[-1] for r in requests[calls_before_recovery:]]
+        assert sent_ids == missing_ids
+        for old, new in zip(reopened['data']['shots'], after, strict=True):
+            if old['frameSuggestion']:
+                assert old['frameSuggestion'] == new['frameSuggestion']
+        assert client.post(resume, json=selected_model).json() == completed
+        assert client.get(route).json() == completed
+        assert len(requests) == calls_before_recovery + len(missing_ids)
+        assert len(calls) == 1
 
 
 def test_cancellation_keeps_scan_files_and_slot_until_worker_stops(monkeypatch):

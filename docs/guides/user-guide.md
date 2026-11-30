@@ -212,7 +212,9 @@ For a local edit, mark an area or create a selection first, then enter your inst
 
 Install the optional analyzer in the same Python environment as OpenDirector with `python -m pip install 'opendirector[shot-analysis]'`, or `python -m pip install -e '.[shot-analysis]'` from a source checkout. Make FFmpeg and FFprobe available. Import a video, select its canvas node, and choose **Shot breakdown**. **Analyze shots** detects cuts on the CPU and saves a representative frame for each shot.
 
-To get suggestions for subjects, scenes, and framing, choose an image-capable chat model before the first analysis. The model receives one JPEG per shot. If the model stops early, the detected shots and completed suggestions are saved. Analysis supports videos up to 120 seconds and 48 detected shots. A run with model suggestions supports up to 12 shots.
+Local detection supports videos up to 120 seconds and 48 detected shots. To add suggestions about the subject, scene, and framing, choose a chat model that accepts images. You can choose one before **Analyze shots** or add suggestions to a saved breakdown later. Each run sends the selected model one representative JPEG per shot, for up to 12 shots.
+
+The summary shows how many shots still need a suggestion. Save any draft edits, choose a model, and click **Fill missing suggestions** to process the next batch using the saved frames. If the model stops early, for example because of a rate limit, you can pick up where it stopped, even after reopening the video. Each batch keeps the detected cuts, previous suggestions, and your saved edits.
 
 Compare the detected range with the draft in the source video, then use **Save breakdown** to save your edited ranges and descriptions. The detected boundaries, representative frames, and model suggestions remain available when you reopen the same video. Ranges use normalized source timestamps with an exclusive end. To remove an extra cut, select the shot just after it and choose **Join previous shot** when the two draft ranges touch. Use **Restore cut** to bring the cut back.
 

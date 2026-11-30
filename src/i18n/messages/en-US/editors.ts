@@ -404,10 +404,13 @@ export const editors = {
   "editors.shotBreakdown.model.label": "Frame suggestion model (optional)",
   "editors.shotBreakdown.model.aria": "Frame suggestion model",
   "editors.shotBreakdown.model.detectionOnly": "Detection only · no model",
+  "editors.shotBreakdown.model.choose": "Choose a model",
+  "editors.shotBreakdown.model.configure":
+    "To add suggestions, configure a chat model that accepts images in Settings, then reopen the breakdown.",
   "editors.shotBreakdown.model.defaultHint":
     "Only cut detection runs. No frame is sent to a model.",
   "editors.shotBreakdown.model.selectedHint":
-    "The selected model receives one representative JPEG per shot and returns a single-frame suggestion. Detection remains the measured source of truth.",
+    "Local detection runs first. The selected model then receives up to 12 representative JPEGs, one per shot.",
   "editors.shotBreakdown.analyze": "Analyze shots",
   "editors.shotBreakdown.analyzeAria": "Analyze shots",
   "editors.shotBreakdown.analyzing": "Analyzing…",
@@ -421,7 +424,9 @@ export const editors = {
   },
   "editors.shotBreakdown.summary.duration": "Duration",
   "editors.shotBreakdown.summary.timeBase": "Time base",
-  "editors.shotBreakdown.badge.detected": "Detected",
+  "editors.shotBreakdown.summary.suggestionsMissing": "Model suggestions: {described}/{total} · {missing} missing",
+  "editors.shotBreakdown.summary.suggestionsComplete": "Model suggestions: {described}/{total} · complete",
+  "editors.shotBreakdown.badge.detected": "Detected locally",
   "editors.shotBreakdown.badge.model": "Model suggestion",
   "editors.shotBreakdown.badge.draft": "Draft",
   "editors.shotBreakdown.badge.joined": "Cut removed",
@@ -449,6 +454,12 @@ export const editors = {
     "Go to representative frame",
   "editors.shotBreakdown.suggestion.title": "Model suggestion · {model}",
   "editors.shotBreakdown.suggestion.titleEmpty": "Model suggestion",
+  "editors.shotBreakdown.suggestion.fill": "Fill missing suggestions",
+  "editors.shotBreakdown.suggestion.filling": "Filling suggestions…",
+  "editors.shotBreakdown.suggestion.batchHint":
+    "Each run sends one saved frame per missing suggestion to the selected model, up to 12 frames.",
+  "editors.shotBreakdown.suggestion.saveFirst":
+    "Save your edits with “Save breakdown” before filling suggestions.",
   "editors.shotBreakdown.suggestion.note":
     "Model inference about this single frame, not a detected fact or your edit.",
   "editors.shotBreakdown.suggestion.subject": "Subject",
@@ -480,6 +491,11 @@ export const editors = {
   "editors.shotBreakdown.notice.analyzed": "Shots detected and saved.",
   "editors.shotBreakdown.notice.partial":
     "Shots saved. The model completed {described} of {total} descriptions. You can edit every shot.",
+  "editors.shotBreakdown.notice.noProgress":
+    "No new suggestions were saved. Try again later or choose another model.",
+  "editors.shotBreakdown.notice.batchPartial":
+    "Suggestions saved for {described} of {total} shots. Run another batch to continue.",
+  "editors.shotBreakdown.notice.suggestionsComplete": "All shots now have model suggestions.",
   "editors.shotBreakdown.notice.reloaded": "Loaded the latest saved breakdown.",
   "editors.shotBreakdown.notice.empty": "No saved breakdown exists now.",
   "editors.shotBreakdown.notice.saved": "Shot breakdown saved.",
@@ -495,6 +511,7 @@ export const editors = {
     "Could not read the shot breakdown: {reason}",
   "editors.shotBreakdown.error.analyze":
     "Could not analyze the video: {reason}",
+  "editors.shotBreakdown.error.suggestions": "Could not fill missing suggestions: {reason}",
   "editors.shotBreakdown.error.save":
     "Could not save the shot breakdown: {reason}",
   "editors.shotBreakdown.error.interval":

@@ -89,6 +89,10 @@ class ShotBreakdownRequest(BaseModel):
     modelConfigId: UUID | None = None
 
 
+class ShotSuggestionsRequest(ShotBreakdownRequest):
+    modelConfigId: UUID = Field(...)
+
+
 def creation_routes(projects: CreationProjects, generation=None, prompt_optimization=None, model_configs=None):
     router = APIRouter(prefix='/api/creation', tags=['Unified creation projects'])
     reference_checks = asyncio.Semaphore(2)
@@ -454,6 +458,12 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                             x_opendirector_session: UUID = Header()):
         return await shots.create(project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
                                   language='en-US' if wants_english(request) else 'zh-CN')
+
+    @router.post('/projects/{project_id}/assets/{asset_id}/shot-breakdown/suggestions', response_model=ShotBreakdownDocument)
+    async def fill_shot_suggestions(project_id: UUID, asset_id: UUID, value: ShotSuggestionsRequest, request: Request,
+                                    x_opendirector_session: UUID = Header()):
+        return await shots.fill_missing(project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
+                                        language='en-US' if wants_english(request) else 'zh-CN')
 
     @router.get('/projects/{project_id}/assets/{asset_id}/thumbnail')
     def thumbnail(project_id: UUID, asset_id: UUID):
