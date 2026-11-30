@@ -1,7 +1,9 @@
 from fractions import Fraction
+import subprocess
 
 import pytest
 
+from capabilities import requires_ffmpeg
 from opendirector.media.shot_detection import (
     _end_boundary,
     _fraction_text,
@@ -15,7 +17,32 @@ from opendirector.media.shot_detection import (
     _select_representative,
     _shot_records,
     _vfr_summary,
+    inspect_video_shots,
 )
+
+
+@requires_ffmpeg()
+def test_representative_follows_display_rotation(tmp_path):
+    pytest.importorskip("av")
+    pytest.importorskip("scenedetect")
+    from PIL import Image
+
+    source = tmp_path / "landscape.mp4"
+    rotated = tmp_path / "portrait.mp4"
+    ffmpeg = ["ffmpeg", "-nostdin", "-v", "error"]
+    subprocess.run([*ffmpeg, "-f", "lavfi", "-i",
+                    "color=red:s=128x64:r=8:d=1,drawbox=x=64:y=0:w=64:h=64:color=blue:t=fill",
+                    "-c:v", "libx264", "-threads", "1", str(source)], check=True)
+    subprocess.run([*ffmpeg, "-display_rotation", "90", "-i", str(source),
+                    "-c", "copy", str(rotated)], check=True)
+
+    output = tmp_path / "breakdown"
+    result = inspect_video_shots(rotated, output)
+    shot, = result["shots"]
+    with Image.open(output / shot["representative"]["path"]) as frame:
+        assert frame.size == (64, 128)
+        assert frame.getpixel((32, 32))[2] > 200
+        assert frame.getpixel((32, 96))[0] > 200
 
 
 def test_shot_records_use_real_pts_nonzero_origin_and_exclusive_ends():
@@ -251,6 +278,8 @@ def test_save_representatives_stops_after_last_candidate_and_detects_missing(
     ]
 
     class FakeFrame:
+        rotation = 0
+
         def __init__(self, pts):
             self.pts = pts
 

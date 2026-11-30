@@ -311,7 +311,10 @@ def _save_representatives(
         record = selected[shot_index]
         shot = shots[shot_index]
         target = output_path / shot["representative"]["path"]
-        _save_thumbnail(record["image"], target, max_width)
+        image = record["image"]
+        if record["rotation"]:
+            image = image.rotate(record["rotation"], expand=True)
+        _save_thumbnail(image, target, max_width)
         shot["representative"]["pts"] = int(record["pts"])
         shot["representative"]["timeBase"] = _fraction_text(time_base)
         shot["representative"]["seconds"] = _round_seconds(
@@ -354,6 +357,7 @@ def _save_representatives(
                     else "low_visibility"
                 ),
                 "image": image,
+                "rotation": frame.rotation,
             }
             midpoint = _midpoint_pts(shot["startPts"], shot["endPts"])
             if _prefer_candidate(
