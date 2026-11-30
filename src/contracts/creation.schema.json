@@ -28344,9 +28344,7 @@
           "frameRate",
           "hasAudio",
           "sampleRate",
-          "channels",
-          "videoCodec",
-          "audioCodecs"
+          "channels"
         ],
         "title": "MediaMetadata",
         "type": "object"
