@@ -29,7 +29,7 @@ python tools/broadcast_pilot/server.py \
 ```
 
 Open the producer URL printed in the terminal. Share the viewer URL with another
-browser on the same machine. Use **Enable audio** to hear subsequent puppet audio.
+browser on the same machine. Use **Enable audio** to hear puppet audio from the current playback position.
 The offline voice produces synthetic sounds. Choose **Next segment** to cue the
 host or **End show** to close its connection. Restart the pilot for a new show.
 
@@ -67,15 +67,17 @@ For the browser check, start a fresh show with at least two segments and set
 pip install playwright
 playwright install --with-deps chromium
 python tools/broadcast_pilot/check_browsers.py
+python tools/broadcast_pilot/check_audio.py
 ```
 
 The check uses independent Chromium clients, verifies that puppet frames advance
 after a console refresh and a viewer departure, and compares the host ID and
-rundown across clients.
+rundown across clients. The standalone audio check serves a single fixture chunk and verifies
+that enabling sound during playback starts audible samples at the live offset.
 
 ## 本地试播
 
 按上面的命令先启动 CPU 木偶服务，再启动导播程序。使用终端输出的私有导播链接
-进入导播台，将观众链接交给同机的其他浏览器。点击「开启声音」可收听后续音频。
+进入导播台，将观众链接交给同机的其他浏览器。点击「开启声音」可从当前播放位置开始收听音频。
 「下一环节」切换所有观众看到的节目单位置；「结束直播」关闭主播连接。刷新导播台
 或关闭一个观众页，其他观众仍可继续观看。每次试播只有一个主播，离线合成音不包含真实语音。
