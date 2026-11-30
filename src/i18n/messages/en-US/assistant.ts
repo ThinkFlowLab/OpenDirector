@@ -195,6 +195,8 @@ export const assistant = {
   "assistant.agent.configureHint": "Finish the setup on the machine running OpenDirector, then check again.",
   "assistant.agent.jiuwenswarmHint":
     "Configure the JiuwenSwarm conversation model, then read the model catalog again.",
+  "assistant.agent.piHint":
+    "Pi uses the providers, sign-in, extensions and MCP servers of the local pi installation in ~/.pi/agent. Sign in with pi auth login, then check again.",
   "assistant.agent.configureModel": "Configure conversation model",
   "assistant.agent.installGuide": "Installation guide ↗",
   "assistant.agent.terminal": "Run in a terminal:",
@@ -254,7 +256,6 @@ export const assistant = {
   "assistant.error.tooManyReferences": "You can add at most 64 reference assets at a time.",
   "assistant.error.batchNotInserted": "{detail} Nothing was inserted.",
   "assistant.error.noUsableAssets": "The selected nodes have no usable assets; nothing was inserted.",
-  "assistant.error.referenceChangedBatch": "The reference content changed; nothing was inserted.",
   "assistant.error.referenceChanged": "The reference content changed; copy it again.",
   "assistant.error.referenceFileChanged": "The reference file changed.",
   "assistant.error.fixedReferenceMissing": "The pinned reference material is missing or changed.",

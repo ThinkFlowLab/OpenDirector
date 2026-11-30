@@ -188,6 +188,8 @@ export const assistant = {
   "assistant.agent.configureHint": "在启动 OpenDirector 的机器上完成配置，再重新检查。",
   "assistant.agent.jiuwenswarmHint":
     "配置 JiuwenSwarm 的对话模型，然后重新检查模型目录。",
+  "assistant.agent.piHint":
+    "Pi 使用本机 pi 安装（~/.pi/agent）中的服务商、登录状态、扩展与 MCP 服务。执行 pi auth login 登录后重新检查。",
   "assistant.agent.configureModel": "配置对话模型",
   "assistant.agent.installGuide": "查看安装指南 ↗",
   "assistant.agent.terminal": "在终端执行：",
@@ -245,7 +247,6 @@ export const assistant = {
   "assistant.error.tooManyReferences": "每次最多添加 64 份参考素材。",
   "assistant.error.batchNotInserted": "{detail} 整批未插入。",
   "assistant.error.noUsableAssets": "所选节点尚无可用素材，整批未插入。",
-  "assistant.error.referenceChangedBatch": "参考内容已变化，整批未插入。",
   "assistant.error.referenceChanged": "参考内容已变化，请重新复制。",
   "assistant.error.referenceFileChanged": "参考文件已改变。",
   "assistant.error.fixedReferenceMissing": "固定参考素材缺失或内容已改变。",
