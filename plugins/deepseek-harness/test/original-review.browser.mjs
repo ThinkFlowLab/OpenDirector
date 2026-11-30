@@ -41,12 +41,13 @@ const host = await build({
         }}
       });
     }};
-    window.showSaved = results => {
-      const calls = [{root: {callId: "show", name: "opendirector_results", meta: {
-        projectId: "coast", canvasUrl: "/canvas", savedResults: {projectName: "Coast", results}
+    const root = createRoot(document.querySelector("main"));
+    window.showResults = (results, generated = false) => {
+      const calls = [{root: {callId: "show", name: generated ? "opendirector_job" : "opendirector_results", meta: {
+        projectId: "coast", canvasUrl: "/canvas", ...(generated ? {jobId: "job", mediaPreview: {projectName: "Coast", candidates: results}} : {savedResults: {projectName: "Coast", results}})
       }}}];
       const source = {subscribe: () => () => {}, getSnapshot: () => calls};
-      createRoot(document.querySelector("main")).render(tail({
+      root.render(tail({
         turn: {turn: 1}, t: key => strings[key],
         useChat: select => select({nodes: {turnDataSource: () => source}}),
         ...inject("session")
@@ -70,6 +71,9 @@ try {
     if (route.request().method() === "POST") {
       writes.push({ path: url.pathname, body: route.request().postDataJSON() });
       if (url.pathname.endsWith("/creation")) return json({ status: "accepted", jobId: "edit" });
+      if (writes.at(-1).body.resultId === "first-take") {
+        return writes.at(-1).body.check ? json({ status: "applied" }) : route.abort("connectionreset");
+      }
       const previous = attempts.get(url.pathname) ?? [];
       const { operationId, check } = writes.at(-1).body;
       attempts.set(url.pathname, [...previous, operationId]);
@@ -97,7 +101,7 @@ try {
   await page.goto("http://127.0.0.1/");
   await page.addScriptTag({ content: host.outputFiles[0].text });
   await page.addScriptTag({ path: plugin });
-  await page.evaluate(results => window.showSaved(results), images);
+  await page.evaluate(results => window.showResults(results), images);
   const labels = await page.evaluate(() => window.reviewLabels);
   assert.equal(labels.adoptImage, locale === "en" ? "Adopt this image" : "采用这张图");
   const button = (parent, name) => parent.getByRole("button", { name, exact: true });
@@ -139,7 +143,14 @@ try {
   assert.deepEqual(writes.map(({ body }) => body.resultId ?? body.sourceResultIds ?? body.jobId), [
     "second-take", "second-take", "second-take", ["second-take"], "edit", "edit", "edit",
   ]);
-  console.log("Reviewed, adopted, edited, and referenced the same result after reordering.");
+  // A delayed receipt confirms a past action. A different take is now current.
+  await page.evaluate(results => window.showResults(results, true), images);
+  await page.locator("[data-opendirector-image-results]").waitFor();
+  await button(card("first-take"), labels.adopt).click();
+  await button(card("first-take"), labels.checkAdoption).click();
+  await button(card("second-take"), labels.selected).waitFor({timeout: 3500});
+  assert.ok(await button(card("first-take"), labels.adopt).isEnabled());
+  console.log("Verified recovery, current selection, and the edited and referenced take.");
 } finally {
   await browser.close();
 }

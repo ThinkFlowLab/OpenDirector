@@ -2856,7 +2856,8 @@ window.__ModuleLoader__.load({
             !expanded && button(t('edit'), event => { leaveOriginal(event); derive('edit') }),
             canReference && button(t('referenceInChat'), event => { if (referenceInChat()) leaveOriginal(event) }),
             status === t('discussBusy') && h('span', { role: 'status' }, status),
-            adoption.status && !pending && !selected && h('span', { role: 'status' }, t(adoption.status))),
+            adoption.status && !pending && !selected && !(adoption.status === 'adopted' && onAdopted)
+              && h('span', { role: 'status' }, t(adoption.status))),
         }))
     }
 
@@ -2873,8 +2874,8 @@ window.__ModuleLoader__.load({
     }
 
     function MediaResults({ meta, appendChatDraft, t }) {
-      const [adopted, setAdopted] = useState(null)
       const preview = meta.mediaPreview ?? meta.imagePreview
+      const { updated, status, refresh } = useSavedResults(meta.projectId, preview.candidates)
       const kind = preview.kind ?? 'image'
       const heading = t(kind === 'video' ? 'videos' : kind === 'audio' ? 'audios' : 'images')
       const sourceKind = preview.sourceKind ?? kind
@@ -2894,17 +2895,18 @@ window.__ModuleLoader__.load({
             const title = candidate.version ? t('candidate') : preview.candidates.length > 1 ? `${t('candidate')} ${index + 1}` : t('candidate')
             return h(Preview, {
               ...candidate, key: candidate.resultId, projectId: meta.projectId, projectName: preview.projectName, kind, title, t, canvasUrl: meta.canvasUrl,
-              selected: adopted ? adopted === candidate.resultId : candidate.selected, onAdopted: () => setAdopted(candidate.resultId),
+              selected: updated ? updated.some(item => item.resultId === candidate.resultId && item.selected) : candidate.selected,
+              onAdopted: refresh,
               onDiscuss: kind === 'image' ? discussImage(appendChatDraft, preview.projectName, title, candidate.resultId, t) : undefined,
             })
-          })))
+          })),
+        status === 'savedRefreshFailed' && h('div', { role: 'alert', style: row }, t(status), button(t('refresh'), refresh)))
     }
 
-    function SavedResults({ meta, results, appendChatDraft, t }) {
+    function useSavedResults(projectId, results) {
       const [updated, setUpdated] = useState(null)
       const [revision, setRevision] = useState(0)
       const [status, setStatus] = useState('')
-      const projectId = meta.projectId
       const ids = results.map(result => result.resultId).join(',')
       useEffect(() => {
         if (!revision) return
@@ -2918,6 +2920,12 @@ window.__ModuleLoader__.load({
         return () => controller.abort()
       }, [revision, projectId, ids])
       function refresh() { setStatus('loading'); setRevision(value => value + 1) }
+      return { updated, status, refresh }
+    }
+
+    function SavedResults({ meta, results, appendChatDraft, t }) {
+      const projectId = meta.projectId
+      const { updated, status, refresh } = useSavedResults(projectId, results)
       return h('section', { 'data-opendirector-saved-results': '', 'aria-label': t('savedOnly'),
         style: { display: 'grid', gap: '.65rem' } },
         h('header', { style: { ...row, justifyContent: 'space-between' } },
