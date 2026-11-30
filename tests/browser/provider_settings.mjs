@@ -104,15 +104,9 @@ try {
   } finally {
     await page.unroute(discoveryEndpoint);
   }
-  // Capability detail stays folded until the row is expanded.
-  const capabilityRow = page.locator(".cw-model-row-details").first();
-  await capabilityRow.waitFor();
-  assert.equal(
-    await capabilityRow.evaluate((element) => element.hasAttribute("open")),
-    false,
-    "a selected model must not expand its capability detail by default",
-  );
-  await capabilityRow.locator("summary").first().click();
+  // The check action rides on the model line; the card is already visible.
+  await page.locator(".cw-model-row-test").first().waitFor();
+  await page.locator(".cw-model-editor .cw-model-availability").first().waitFor();
   await page
     .getByText("Text-to-video / first-last frame / multimodal references", { exact: true }).first()
     .waitFor();
@@ -144,11 +138,12 @@ try {
     .locator(".cw-model-option")
     .filter({ hasText: "image-card" });
   const textCard = page.locator(".cw-model-option").filter({ hasText: "text-card" });
-  // The row folds its capability detail; the card folds its own options inside.
+  // The row has no fold of its own; the capability card folds its options.
   const openDetails = async (option) => {
-    await option.locator("summary").first().click();
-    const inner = option.locator("summary").nth(1);
-    if (await inner.count()) await inner.click();
+    const card = option.locator(".cw-model-capability-card").first();
+    if (!(await card.count())) return;
+    if (!(await card.evaluate((element) => element.open)))
+      await card.locator("summary").click();
   };
   await openDetails(textCard);
   await textCard.getByRole("checkbox", { name: "Image understanding", exact: true }).uncheck();

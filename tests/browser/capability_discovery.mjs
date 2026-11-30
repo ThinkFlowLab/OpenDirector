@@ -260,15 +260,14 @@ try {
     .locator(".cw-model-manual")
     .getByRole("button", { name: "Add", exact: true })
     .click();
-  // The selected row keeps its capability detail folded by default.
-  const rowDetails = page.locator(".cw-model-row-details").first();
-  await rowDetails.waitFor();
+  // The check action rides on the model line; the capability card follows it.
+  const test = page.locator(".cw-model-row-test").first();
+  await test.waitFor();
   assert.equal(
-    await rowDetails.evaluate((element) => element.hasAttribute("open")),
-    false,
-    "selecting a model must not expand its capability detail",
+    (await test.textContent())?.trim(),
+    "Test",
+    "a model that was never checked offers the check action",
   );
-  await rowDetails.locator("summary").first().click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   async function presentInBothLanguages(state, expected) {
     for (const locale of ["en-US", "zh-CN"]) {
@@ -456,8 +455,16 @@ try {
     "Single-image editing",
     "Multi-image editing",
   ])
-    assert.equal(await draft.getByText(label, { exact: true }).count(), 1);
-  assert.equal(await draft.locator("[data-availability=available]").count(), 3);
+    assert.equal(
+      await draft.getByText(label, { exact: true }).count(),
+      1,
+      `${label} appears once, with its state beside it`,
+    );
+  assert.equal(
+    await draft.locator(".cw-availability-chip[data-availability=available]").count(),
+    3,
+    "every supported capability is marked on its chip",
+  );
   await draft.getByText("Input requirements", { exact: true }).click();
   await presentInBothLanguages("normal", null);
   assert.equal(
@@ -483,7 +490,7 @@ try {
       }),
     );
   });
-  await draft.getByText("多图编辑", { exact: true }).waitFor();
+  await draft.locator(".cw-availability-op", { hasText: "多图编辑" }).waitFor();
   assert.equal(await draft.getByText("选区输入", { exact: true }).count(), 1);
   assert.equal(await draft.getByText("1–3 张", { exact: true }).count(), 1);
   assert.equal(await draft.getByText("服务声明", { exact: true }).count(), 1);
@@ -500,7 +507,7 @@ try {
       }),
     );
   });
-  await draft.getByText("Multi-image editing", { exact: true }).waitFor();
+  await draft.locator(".cw-availability-op", { hasText: "Multi-image editing" }).waitFor();
   await checkDraft("partial");
   assert.equal(await draft.getByRole("status").count(), 0);
   assert.equal(
@@ -514,7 +521,10 @@ try {
     await draft.getByText("Service paused", { exact: true }).count(),
     0,
   );
-  assert.equal(await draft.locator("[data-availability=available]").count(), 3);
+  assert.equal(
+    await draft.locator(".cw-availability-chip[data-availability=available]").count(),
+    3,
+  );
   await checkDraft("partial");
   await presentInBothLanguages("partial", {
     "en-US": "Image count not confirmed",
@@ -582,7 +592,7 @@ try {
       0,
     );
     assert.equal(
-      await draft.locator("li [data-availability=unknown]").count(),
+      await draft.locator(".cw-availability-chip[data-availability=unknown]").count(),
       3,
     );
   }
@@ -639,25 +649,16 @@ try {
     0,
   );
   assert.equal(
-    await draft.locator("[data-availability=available]").count(),
+    await draft.locator(".cw-availability-chip[data-availability=available]").count(),
     3,
     "pause expiry restores the retained declaration",
   );
   await page.clock.fastForward(25100);
-  await draft
-    .getByText("Results expired. Refresh to check again.", { exact: true })
-    .waitFor();
-  assert.equal(
-    await draft
-      .getByText("Results expired. Refresh to check again.", { exact: true })
-      .count(),
-    1,
-  );
-  assert.equal(await draft.locator("li[data-stale]").count(), 3);
-  await presentInBothLanguages("expired", {
-    "en-US": "Results expired. Refresh to check again.",
-    "zh-CN": "检查结果已过期，请刷新",
-  });
+  // An expired observation marks every capability and the row instead of
+  // repeating one banner line.
+  await draft.locator(".cw-availability-chip[data-stale]").first().waitFor();
+  assert.equal(await draft.locator(".cw-availability-chip[data-stale]").count(), 3);
+  await presentInBothLanguages("expired", null);
   assert.equal(await draftUrl.inputValue(), serviceUrl);
   await page.clock.resume();
   await page.clock.setSystemTime(new Date());
@@ -839,7 +840,10 @@ try {
   await page.unroute(refreshUrl);
   await page.waitForTimeout(100);
   assert.equal(await serviceCard.getByText("Not supported", { exact: true }).count(), 0);
-  assert.equal(await serviceCard.locator("[data-availability=available]").count(), 3);
+  assert.equal(
+    await serviceCard.locator(".cw-availability-chip[data-availability=available]").count(),
+    3,
+  );
 
   // A remote negative declaration already 21 days old must not block this
   // saved selection or the actual generation performed below.

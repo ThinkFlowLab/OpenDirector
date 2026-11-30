@@ -1,4 +1,3 @@
-import { DraftAvailabilityCheck } from "./DraftAvailabilityCheck";
 import { ProviderPicker } from "./ProviderPicker";
 import { useId, useLayoutEffect, useState, type FormEvent, type Ref } from "react";
 import { errorMessage } from "../backend/api.ts";
@@ -16,6 +15,7 @@ import {
   type ModelKind,
 } from "../backend/rules.ts";
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
+import { ModelRowDetails } from "./ModelRowDetails";
 import {
   PROVIDER_PRESETS,
   matchingConnections,
@@ -552,13 +552,11 @@ export function ModelServiceForm({
           results={results}
           compact
           renderDetails={(id) => (
-            <details className="cw-model-row-details">
-              <summary>{t("models.service.capabilityDetails")}</summary>
-              <DraftAvailabilityCheck
-                connection={{ ...value, ...optionsFor(id) }}
-                configId={connection?.id}
-                modelId={id}
-              />
+            <ModelRowDetails
+              modelId={id}
+              connection={{ ...value, ...optionsFor(id) }}
+              configId={connection?.id}
+            >
               <ModelCapabilityCard
                 key={`${connection?.id ?? "new"}:${value.protocol}:${id}`}
                 modelId={id}
@@ -577,7 +575,7 @@ export function ModelServiceForm({
                   setModelErrors((current) => ({ ...current, [id]: message }))
                 }
               />
-            </details>
+            </ModelRowDetails>
           )}
         />
         {segmentation && (

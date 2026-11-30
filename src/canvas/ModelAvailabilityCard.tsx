@@ -40,9 +40,14 @@ export function ModelAvailabilityCard({
   }, [value, tick]);
   const current = value ? currentAvailability(value) : null;
   const notice = availabilityNotice(current);
+  // An expired observation shows on every chip and on the row, so a banner would
+  // only repeat it. A model that was never checked still needs the sentence.
   const message = checking
     ? null
-    : error || (notice ? availabilityReason(notice) : null);
+    : error ||
+      (notice && notice !== "observation_expired"
+        ? availabilityReason(notice)
+        : null);
   const details = availabilityCardDetails(current?.operations ?? []);
   const commonSource =
     details.length > 0 &&
@@ -55,7 +60,34 @@ export function ModelAvailabilityCard({
       aria-label={t("availability.title")}
     >
       <div className="cw-model-availability-heading">
-        <strong>{title ?? t("availability.title")}</strong>
+        <div className="cw-model-availability-title">
+          <strong>{title ?? t("availability.title")}</strong>
+          {current?.operations.length ? (
+            <span className="cw-availability-chips">
+              {current.operations.map((item) => {
+                const chip = availabilityRow(item, notice);
+                return (
+                  <span
+                    key={`${item.operation}:${item.profile}:${item.path}`}
+                    className="cw-availability-chip"
+                    data-availability={chip.status}
+                    data-stale={chip.muted || undefined}
+                  >
+                    <span className="cw-availability-op">
+                      {availabilityProfile(item.profile)}
+                    </span>
+                    <span
+                      className="cw-availability-state"
+                      data-availability={chip.status}
+                    >
+                      {chip.text}
+                    </span>
+                  </span>
+                );
+              })}
+            </span>
+          ) : null}
+        </div>
         {onRefresh && (
           <button
             type="button"
@@ -76,24 +108,6 @@ export function ModelAvailabilityCard({
         )}
       </div>
       {message && <p role={error ? "alert" : "status"}>{message}</p>}
-      {current?.operations.length ? (
-        <ul>
-          {current.operations.map((item) => {
-            const row = availabilityRow(item, notice);
-            return (
-              <li
-                key={`${item.operation}:${item.profile}:${item.path}`}
-                data-stale={row.muted || undefined}
-              >
-                <span>{availabilityProfile(item.profile)}</span>
-                <div>
-                  <span data-availability={row.status}>{row.text}</span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
       {details.length > 0 && (
         <details
           className="cw-model-input-details"

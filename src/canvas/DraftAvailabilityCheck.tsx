@@ -7,8 +7,12 @@ import type { ModelAvailability } from "../backend/availability.ts";
 import { errorMessage } from "../backend/api.ts";
 import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
 
-/** A draft check never publishes an observation into the saved model catalog. */
-export function DraftAvailabilityCheck({
+/**
+ * A draft check never publishes an observation into the saved model catalog.
+ * The row header and the expanded card read the same observation, so the check
+ * lives in a hook they can share.
+ */
+export function useDraftAvailability({
   connection,
   configId,
   modelId,
@@ -65,12 +69,30 @@ export function DraftAvailabilityCheck({
       if (alive.current && serial.current === attempt) setPending(null);
     }
   };
+  return {
+    value: value?.signature === signature ? value.observation : null,
+    checking: pending === signature,
+    error: failure?.signature === signature ? failure.message : undefined,
+    check: () => void check(),
+  };
+}
+
+export function DraftAvailabilityCheck({
+  connection,
+  configId,
+  modelId,
+}: {
+  connection: ModelConfigInput;
+  configId?: string;
+  modelId: string;
+}) {
+  const draft = useDraftAvailability({ connection, configId, modelId });
   return (
     <ModelAvailabilityCard
-      value={value?.signature === signature ? value.observation : null}
-      checking={pending === signature}
-      onRefresh={() => void check()}
-      error={failure?.signature === signature ? failure.message : undefined}
+      value={draft.value}
+      checking={draft.checking}
+      onRefresh={draft.check}
+      error={draft.error}
     />
   );
 }
