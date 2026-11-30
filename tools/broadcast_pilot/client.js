@@ -16,35 +16,44 @@ el("screen").setAttribute("aria-label", t("Live puppet", "实时木偶"));
 el("controls").hidden = !producer;
 el("status").textContent = states.connecting;
 
-let audio, source, animation, sequence = 0, incoming, socket, position;
+let audio, pendingAudio, source, animation, sequence = 0, incoming, socket, position;
 function stopPlayback() {
   sequence++;
+  pendingAudio = null;
   cancelAnimationFrame(animation);
   if (source) { source.stop(); source = null; }
 }
 el("sound").onclick = async () => {
   audio ??= new AudioContext();
   await audio.resume();
+  startAudio();
   el("sound").hidden = true;
 };
+
+function startAudio() {
+  if (audio?.state !== "running" || !pendingAudio) return;
+  const {header, pcm, elapsed} = pendingAudio;
+  pendingAudio = null;
+  if (pcm.byteLength < 2) return;
+  const samples = new Int16Array(pcm);
+  const buffer = audio.createBuffer(1, samples.length, header.sample_rate);
+  const channel = buffer.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+  const offset = elapsed();
+  const remaining = Math.min(header.duration, buffer.duration) - offset;
+  if (remaining <= 0) return;
+  source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.connect(audio.destination);
+  source.start(0, offset, remaining);
+}
 
 function play({header, frames, receivedAt}, pcm) {
   stopPlayback();
   const generation = sequence;
   const elapsed = () => header.offset + (performance.now() - receivedAt) / 1000;
-  if (audio && pcm.byteLength >= 2) {
-    const samples = new Int16Array(pcm);
-    const buffer = audio.createBuffer(1, samples.length, header.sample_rate);
-    const channel = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
-    const offset = elapsed();
-    if (offset < buffer.duration) {
-      source = audio.createBufferSource();
-      source.buffer = buffer;
-      source.connect(audio.destination);
-      source.start(0, offset);
-    }
-  }
+  pendingAudio = {header, pcm, elapsed};
+  startAudio();
   let last = -1;
   const paint = async () => {
     if (generation !== sequence || elapsed() >= header.duration) return;
