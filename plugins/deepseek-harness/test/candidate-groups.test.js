@@ -20,6 +20,10 @@ function fixture(loss) {
       if (path.endsWith('/open') || (request.method === 'GET' && path.endsWith('/' + projectId))) return Response.json(snapshot)
       if (request.method === 'DELETE') return Response.json({})
       if (path.includes('/receipts/')) {
+        if ((loss === 'lookup' && submits === 1) || (loss === 'first-lookup' && submits === 0)) {
+          loss = undefined
+          throw new Error('Connection lost while checking the next candidate')
+        }
         const receipt = receipts.get(path.split('/').at(-1))
         return Response.json(receipt ?? {}, { status: receipt ? 200 : 404 })
       }
@@ -50,12 +54,14 @@ function fixture(loss) {
   return { client, input, snapshot, commands, reads }
 }
 
-for (const loss of ['before', 'after']) {
-  test('a candidate group reconciles a lost ' + loss + '-acceptance reply and explicitly continues original operations', async () => {
+for (const loss of ['before', 'after', 'lookup']) {
+  test('a candidate group recovers the original operations after a ' + loss + ' interruption', async () => {
     const { client, input, snapshot, commands, reads } = fixture(loss)
     const first = await client.startCreation(input)
     assert.equal(first.status, 'unknown')
-    assert.equal(snapshot.jobs.length, loss === 'before' ? 1 : 2)
+    assert.equal(first.groupId, input.operationId)
+    assert.equal(first.acceptedCount, 1)
+    assert.equal(snapshot.jobs.length, loss === 'after' ? 2 : 1)
     const writes = commands.length
     const beforeRead = reads.length
     const checked = await client.startCreation({
@@ -105,6 +111,16 @@ for (const loss of ['before', 'after']) {
     assert.equal(commands.length, beforeReplay)
   })
 }
+
+test('an unavailable initial receipt keeps the group without claiming a new project', async () => {
+  const { client, input, commands } = fixture('first-lookup')
+  const result = await client.startCreation({ ...input, projectName: 'New studio' })
+  assert.equal(result.status, 'unknown')
+  assert.equal(result.groupId, input.operationId)
+  assert.equal(result.acceptedCount, 0)
+  assert.equal(result.projectCreated, undefined)
+  assert.equal(commands.length, 0)
+})
 
 test('candidate groups bound task count and stop when the source settings change before continuation', async () => {
   const { client, input, snapshot, commands } = fixture('before')

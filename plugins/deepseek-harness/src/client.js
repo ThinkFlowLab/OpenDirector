@@ -579,20 +579,21 @@ export class OpenDirectorClient {
     let blocked
     for (let index = 0; index < count; index++) {
       const child = uuid5(groupId, 'candidate.' + index)
-      let reply = await this.receipt(projectId, uuid5(child, 'creation.submit'), { signal })
-      if (!reply && !input.check) {
-        try {
+      let reply
+      try {
+        reply = await this.#submissionReceipt(projectId, uuid5(child, 'creation.submit'), signal)
+        if (!reply && !input.check) {
           if (index === 0 && input.continueGroup) break
           const { candidateCount, continueGroup, check, ...base } = input
           reply = await this.startCreation(index === 0
             ? { ...base, operationId: child, batchId: groupId }
             : { projectId, operationId: child, repeatJobId: accepted[0], batchId: groupId }, { signal })
-        } catch (error) {
-          if (error instanceof UnknownOperationError || error instanceof NetworkError || error instanceof RequestTimeoutError
-            || error instanceof RequestAbortedError) break
-          blocked = error instanceof InputError ? error.key : error instanceof HttpError ? error.code : 'unavailable'
-          break
         }
+      } catch (error) {
+        if (error instanceof UnknownOperationError || error instanceof NetworkError || error instanceof RequestTimeoutError
+          || error instanceof RequestAbortedError) break
+        blocked = error instanceof InputError ? error.key : error instanceof HttpError ? error.code : 'unavailable'
+        break
       }
       const jobId = reply?.jobId ?? reply?.jobIds?.[0]
       if (jobId && ['accepted', 'applied', 'noop'].includes(reply.status)) {
@@ -610,7 +611,7 @@ export class OpenDirectorClient {
       groupId, requestedCount: count, acceptedCount: accepted.length,
       jobId: accepted[0], jobIds: accepted, groupComplete: complete,
       ...(firstDraft?.status === 'applied' && { draftSaved: true }),
-      ...(input.projectName != null && { projectCreated: true }),
+      ...(input.projectName != null && (accepted.length > 0 || firstDraft?.status === 'applied') && { projectCreated: true }),
       ...(blocked && { code: blocked }),
       ...(!complete && accepted.length > 0 && { canContinueGroup: true }),
     }
