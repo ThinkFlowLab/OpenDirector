@@ -262,7 +262,7 @@ async def video_blockout(ctx: ToolContext):
         label = '、'.join(label for _, label in pairs)
         await ctx.progress('正在整理视频')
         width, height = _depth_size(info['width'], info['height'], DEPTH_SHORT_EDGES[resolution])
-        clip = await blocking(media.conform, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
+        clip = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
         await ctx.progress(f'正在识别并跟踪「{label}」')
         tracks = await ctx.track(clip.read_bytes(), tuple(concept for concept, _ in pairs))
         if named and not any(tracks.frames):

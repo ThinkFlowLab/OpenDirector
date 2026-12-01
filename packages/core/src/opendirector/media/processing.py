@@ -251,6 +251,13 @@ def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
     return out
 
 
+def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, fps: float) -> Path:
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source),
+          '-vf', f'scale={width}:{height},setsar=1,fps={fps:.6f},format=yuv420p', '-an',
+          _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
+    return out
+
+
 def frames_of(source: Path, folder: Path, *, gray=False) -> list[Path]:
     """Every decoded frame of source as a PNG, in order (grayscale when gray)."""
     folder.mkdir()
