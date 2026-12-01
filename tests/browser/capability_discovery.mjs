@@ -291,6 +291,8 @@ try {
   await fold.locator("> summary").click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   await draft.waitFor();
+  // The row action is the only check entry, so every workflow click goes there.
+  const checkRow = () => page.locator(".cw-model-row-test").first().click();
   assert.equal(
     await row.locator("button").count(),
     1,
@@ -420,9 +422,7 @@ try {
   const lateDraft = page.waitForResponse((response) =>
     response.url().endsWith("/model-configs/availability/check"),
   );
-  await draft
-    .getByRole("button", { name: /^(Check|Refresh|Retry)$/, exact: true })
-    .click();
+  await checkRow();
   await page
     .getByLabel("Service URL (Base URL)", { exact: true })
     .fill(serviceUrl + "/changed");
@@ -437,9 +437,7 @@ try {
     .getByLabel("Service URL (Base URL)", { exact: true })
     .fill(serviceUrl);
   delay = 0;
-  await draft
-    .getByRole("button", { name: /^(Check|Refresh|Retry)$/, exact: true })
-    .click();
+  await checkRow();
   await draft.getByText("Not supported").first().waitFor();
   assert.equal(
     (await call("/api/model-configs")).some((item) => item.modelId === served),
@@ -459,10 +457,10 @@ try {
   const draftUrl = page.getByLabel("Service URL (Base URL)", { exact: true });
   async function checkDraft(nextMode) {
     mode = nextMode;
-    await draft
-      .getByRole("button", { name: /^(Check|Refresh|Retry)$/, exact: true })
-      .click();
-    await until(async () => !(await draft.getByRole("button").isDisabled()));
+    await checkRow();
+    await until(
+      async () => !(await page.locator(".cw-model-row-test").first().isDisabled()),
+    );
     assert.equal(await draftUrl.inputValue(), serviceUrl);
     assert.equal(
       (await call("/api/model-configs")).some(
@@ -648,11 +646,15 @@ try {
   // Freeze before the response: advancing to pauseAt after receiving it would
   // expire the very observation whose two language presentations we inspect.
   await pauseCapabilityClock();
-  await draft.getByRole("button", { name: "Retry", exact: true }).click();
+  await checkRow();
   assert.equal(
-    await draft.getByText("Checking…", { exact: true }).count(),
+    await page
+      .locator(".cw-model-row-test")
+      .first()
+      .getByText("Checking…", { exact: true })
+      .count(),
     1,
-    "checking appears only on the button",
+    "checking appears only on the row action",
   );
   assert.equal(await draft.getByRole("status").count(), 0);
   await draft.getByText("Service paused", { exact: true }).waitFor();

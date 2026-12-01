@@ -143,8 +143,14 @@ try {
     .locator(".cw-model-option")
     .filter({ hasText: "image-card" });
   const textCard = page.locator(".cw-model-option").filter({ hasText: "text-card" });
-  // The row has no fold of its own; the capability card folds its options.
+  // The row folds its capability detail; the card inside folds its options.
   const openDetails = async (option) => {
+    const rowFold = option.locator(".cw-model-row-details").first();
+    if (
+      (await rowFold.count()) &&
+      !(await rowFold.evaluate((element) => element.open))
+    )
+      await rowFold.locator("> summary").click();
     const card = option.locator(".cw-model-capability-card").first();
     if (!(await card.count())) return;
     if (!(await card.evaluate((element) => element.open)))
