@@ -92,7 +92,6 @@ for (const loss of ['before', 'after', 'lookup']) {
     const replay = await client.startCreation(input)
     assert.equal(replay.acceptedCount, 3)
     assert.equal(commands.length, beforeReplay)
-    // Progress comes from current saved jobs; a failed member does not conceal successful siblings.
     snapshot.jobs.forEach((job, index) => {
       job.status = index === 1 ? 'failed' : 'succeeded'
       job.errorDetails = index === 1 ? { category: 'quota' } : undefined

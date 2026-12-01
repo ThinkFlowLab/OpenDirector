@@ -11,8 +11,6 @@ function issue(error) {
   return 'response'
 }
 
-// Read the configured service only. Return counts, never model credentials,
-// project names, provider replies or local file paths.
 export async function connectionStatus(client, config, version, { signal } = {}) {
   const results = await Promise.allSettled([
     client.listProjects({ signal }).then(value => {

@@ -42,7 +42,6 @@ test('browse saved results without a lease and adopt with a recoverable receipt'
       for await (const chunk of request) body += chunk
       command = JSON.parse(body)
       snapshot.generationSpecs[0].currentResultId = candidate
-      // The command commits, but the response is lost.
       request.socket.destroy()
       return
     }

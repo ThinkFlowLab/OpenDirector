@@ -33,14 +33,6 @@ function titlesBySpec(snapshot) {
   return titles
 }
 
-/**
- * Build the read-only version metadata for registered results.
- *
- * Versions come from each spec's results in snapshot registration order, so
- * paging and filtering never renumber them. A source is reported only when a
- * frozen reference asset identity matches exactly one result registered before
- * the current one; a shared fingerprint alone is not evidence of provenance.
- */
 export function resultVersionInfo(snapshot, { includeFirstFrameUsage = false } = {}) {
   const results = Array.isArray(snapshot?.results) ? snapshot.results : []
   const jobs = new Map((snapshot?.jobs ?? []).map(job => [job.id, job]))

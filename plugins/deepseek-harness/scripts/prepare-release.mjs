@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Prepare one frozen package locally. npm and GitHub publishing are separate.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile, mkdir, copyFile, stat } from 'node:fs/promises'

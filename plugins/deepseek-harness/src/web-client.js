@@ -2115,8 +2115,6 @@ window.__ModuleLoader__.load({
         }
       }, [jobId, projectId, groupId, pollRun, visible])
       useEffect(() => {
-        // Saved group members also prove acceptance when a reply was lost.
-        // This only reconciles the display; it never submits remaining work.
         if (!groupId || !result.requestedCount || !progress?.totalCount
           || progress.totalCount <= (result.acceptedCount ?? 0)) return
         const complete = progress.totalCount >= result.requestedCount
@@ -2129,7 +2127,6 @@ window.__ModuleLoader__.load({
       }, [groupId, projectId, result?.requestedCount, result?.acceptedCount, progress?.totalCount])
       async function send(makeAttempt) {
         if (busy.current) return
-        // Accepted and uncertain submissions belong in task recovery, never in a new-input draft.
         if (!existingJob) {
           saveMediaDraft(draftKey, null)
           flushMediaDrafts()
@@ -2467,7 +2464,6 @@ window.__ModuleLoader__.load({
           if (response.ok) receipt = await response.json()
           else if ([400, 403].includes(response.status)) receipt = { status: 'rejected' }
         } catch {
-          // Delivery and receipt lookup can both be interrupted.
         } finally {
           busy.current = false
         }
@@ -2548,7 +2544,6 @@ window.__ModuleLoader__.load({
         const left = Math.max(8, Math.min(position.x, window.innerWidth - origin.width - 8))
         const anchorY = position.above ? position.y - origin.height - 4 : position.y
         const top = Math.max(8, Math.min(anchorY, window.innerHeight - origin.height - 8))
-        // Measure CSS offsets in viewport coordinates to include host zoom without integer-size rounding.
         element.style.left = `${(left - origin.left) / scaleX}px`
         element.style.top = `${(top - origin.top) / scaleY}px`
         element.querySelector('[role="menuitem"]')?.focus()
@@ -2588,7 +2583,6 @@ window.__ModuleLoader__.load({
       }, t(label))))
     }
 
-    // Keep review order identical to the visible cards, including the source in an edit.
     function ImageReviewGrid({ children, ...layout }) {
       const cards = Children.toArray(children)
       const images = cards.filter(card => card.type === Preview && card.props.kind === 'image')
@@ -3029,7 +3023,6 @@ window.__ModuleLoader__.load({
               if (editor?.isContentEditable) {
                 const placeCaret = () => window.getSelection()?.collapse(editor, editor.childNodes.length)
                 placeCaret()
-                // rc.5 restores a previous selection after focus. Allow that update to settle.
                 requestAnimationFrame(() => { if (document.activeElement === editor) placeCaret() })
               }
             }),

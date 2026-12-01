@@ -215,7 +215,6 @@ test('pack export captures each action’s selected version and actual generatio
   }
   f.snapshot.canvasItems[1].title = '../待机'
   const archive = await actionPackArchive({ packId }, f.io)
-  // Changing selection after starting an export does not mix versions into its manifest.
   f.snapshot.generationSpecs[0].currentResultId = 'different'
   const files = []
   for await (const entry of archive.entries) files.push({ name: entry.name,

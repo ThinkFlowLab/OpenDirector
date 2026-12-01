@@ -25,6 +25,8 @@ The script only writes local files. If a candidate already exists, choose anothe
 
 ## Review and publish
 
+To check the result cards and chat draft together, run `node plugins/deepseek-harness/test/original-review.browser.mjs en` from the repository root. Use `zh` for the Chinese UI. The test covers the caret position after DSH restores focus to the composer.
+
 Choose the version in package.json and package-lock.json before packaging. Confirm access to the @opendirector npm scope and the target repository. Review the release text, screenshots, host version and hands-on results for this exact tarball.
 
 Run the command in release.json from the prepared directory to publish the tarball to npm. Create the draft GitHub Release with the same package and checksum, then attach the demo assets and finish the release description. The command pins the release tag to the tested source commit.

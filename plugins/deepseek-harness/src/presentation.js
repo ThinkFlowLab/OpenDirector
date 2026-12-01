@@ -9,7 +9,6 @@ export function mediaDetails(metadata) {
   }
 }
 
-// A repeat can share a spec with earlier jobs. Read the size each job actually submitted.
 export function resultMediaDetails(snapshot, jobs = new Map(snapshot.jobs.map(job => [job.id, job]))) {
   const assets = new Map((snapshot.assets ?? []).map(asset => [asset.id, asset.metadata]))
   return ({ asset, jobId }) => {
@@ -31,7 +30,6 @@ export function renderToolResult(key, value, t, { webPreview = false } = {}) {
   if (value.receipt?.status === 'rejected') {
     lines.push(...value.receipt.issues.map(issue => `${issue.code}: ${issue.message}`))
   } else if (key === 'results') {
-    // The user sees media cards. The chat model needs identities, the saved prompt and exact source links.
     for (const [index, result] of value.results.entries()) {
       const { resultId, kind, title, prompt, selected, sourceResultId, firstFrameFor } = result
       lines.push(JSON.stringify({ position: index + 1, resultId, kind, title, prompt, selected, sourceResultId, firstFrameFor }))

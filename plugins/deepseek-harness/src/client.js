@@ -358,7 +358,6 @@ export class OpenDirectorClient {
     const cursorIndex = cursor === null ? null : snapshot.results.findIndex(result => result.id === cursor)
     if (cursorIndex === -1) throw new InputError('library.cursor_expired')
     const start = cursorIndex === null ? (step === 1 ? 0 : snapshot.results.length - 1) : cursorIndex + step
-    // Registration order is stable even when jobs finish out of order.
     for (let index = start; index >= 0 && index < snapshot.results.length && results.length <= LIBRARY_PAGE_SIZE; index += step) {
       const result = snapshot.results[index]
       const { id, specId, jobId, asset } = result

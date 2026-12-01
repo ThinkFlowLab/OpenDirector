@@ -143,8 +143,6 @@ export function apply(ctx, config) {
       methods: ['POST'],
       requestBody: 'buffered',
       async fetch(request) {
-        // The DSH connection authenticates the request. Require a same-origin
-        // browser action as well, so a cross-origin form cannot adopt a result.
         if (!isBrowserAction(request)) {
           return new Response(null, { status: 403, headers })
         }

@@ -1,4 +1,3 @@
-// From the repository root: node plugins/deepseek-harness/test/original-review.browser.mjs
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -11,7 +10,6 @@ const plugin = createRequire(import.meta.url).resolve("@opendirector/dsh-plugin/
 const locale = process.argv[2] ?? "en";
 assert.ok(["en", "zh"].includes(locale), "Expected en or zh");
 
-// Mount the plugin's real chat slot with two saved results and a composer draft.
 const host = await build({
   stdin: { resolveDir: fileURLToPath(root), contents: `
     import * as React from "react";
@@ -143,7 +141,6 @@ try {
   assert.deepEqual(writes.map(({ body }) => body.resultId ?? body.sourceResultIds ?? body.jobId), [
     "second-take", "second-take", "second-take", ["second-take"], "edit", "edit", "edit",
   ]);
-  // A delayed receipt confirms a past action. A different take is now current.
   await page.evaluate(results => window.showResults(results, true), images);
   await page.locator("[data-opendirector-image-results]").waitFor();
   await button(card("first-take"), labels.adopt).click();
