@@ -407,6 +407,15 @@ def test_detection_publishes_all_frames_with_the_document(tmp_path, monkeypatch,
         assert projects.snapshot(project_id) == before
         assert not list(upload_dir.glob('*/content'))
     restarted = creation_shots.CreationShots(CreationProjects(local), None)
+    if failure == 'staging':
+        discard = restarted.assets.uploads.discard_outputs
+
+        def reject_cleanup_after_publication(*args):
+            if restarted.get(project_id, source.id) is not None:
+                raise PermissionError('staging locked after successful publication')
+            return discard(*args)
+
+        monkeypatch.setattr(restarted.assets.uploads, 'discard_outputs', reject_cleanup_after_publication)
     document, stop_reason = asyncio.run(restarted.create(project_id, source.id, session))
     assert stop_reason is None
     current = restarted.projects.snapshot(project_id)

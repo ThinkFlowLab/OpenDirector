@@ -132,6 +132,8 @@ class CreationShots:
                 return CreationCanvas(self.projects).apply(with_frames, command)
 
             receipt = self.projects.commit(command, publish, session=session, files=tuple(writes))
+            if receipt.status == 'applied':
+                staged.clear()
             saved = self.get(project_id, source.id)
             if saved is not None:
                 return saved
