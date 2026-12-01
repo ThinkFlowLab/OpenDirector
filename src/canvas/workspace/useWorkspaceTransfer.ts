@@ -125,6 +125,25 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     notify(t("canvas.workspace.toast.resourceCopied"));
   };
 
+  const importUrl = async (url: string, point?: Point, signal?: AbortSignal) => {
+    const documentId = historyRef.current.present.id;
+    const ref = await creationClient(documentId).importUrl(url, crypto.randomUUID(), signal);
+    const resource = await workspaceProjection(documentId).resource(ref);
+    if (historyRef.current.present.id !== documentId) {
+      notify(t("canvas.workspace.toast.importCancelledSwitched"));
+      return;
+    }
+    const where = point ?? center();
+    const node = createNode(
+      resource.kind,
+      { x: where.x - 176, y: where.y - 130 },
+      resourceNodeData(resource),
+    );
+    command({ type: "add-nodes", nodes: [node] });
+    setSelected([node.id]);
+    notify(t("canvas.linkImport.done", { title: resource.title }));
+  };
+
   const insertLibraryItems = async (items: LibraryItem[]) => {
     const client = creationClient(doc.id);
     let placed = 0;
@@ -968,4 +987,5 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   rt.importCanvasArchive = importCanvasArchive;
   rt.openFilePicker = openFilePicker;
   rt.importFiles = importFiles;
+  rt.importUrl = importUrl;
 }

@@ -1907,3 +1907,46 @@ test("a failed display read is reported and recovers on retry", async () => {
     globalThis.fetch = original;
   }
 });
+
+test("a link import stages on the server, registers once, and a cancelled one is cleaned up unregistered", async () => {
+  const snapshot = empty(), client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const registered: string[] = [];
+  Object.assign(client, {
+    registerUpload: async (handle: string, name: string, kind: string) => {
+      registered.push(`${handle}:${name}:${kind}`);
+      return { assetId: handle, revision: 1, fingerprint: "sha256:x", kind };
+    },
+  });
+  const original = globalThis.fetch;
+  const calls: { url: string; method: string; body?: string }[] = [];
+  let hold: ((value: Response) => void) | undefined;
+  globalThis.fetch = async (input, options) => {
+    calls.push({ url: String(input), method: options?.method ?? "GET", body: options?.body as string | undefined });
+    if (String(input).endsWith("/url") && hold === undefined)
+      return Response.json({ name: "Clip.webm", kind: "video" });
+    if (String(input).endsWith("/url"))
+      return new Promise<Response>((resolve, reject) => {
+        hold = resolve;
+        options?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    return Response.json({});
+  };
+  try {
+    await client.importUrl("https://example.com/v/1", "handle-1");
+    assert.equal(calls[0]!.method, "PUT");
+    assert.ok(calls[0]!.url.endsWith(`/projects/${snapshot.project.id}/uploads/handle-1/url`));
+    assert.deepEqual(JSON.parse(calls[0]!.body!), { url: "https://example.com/v/1" });
+    assert.deepEqual(registered, ["handle-1:Clip.webm:video"]);
+    hold = () => undefined;
+    const controller = new AbortController();
+    const pending = client.importUrl("https://example.com/v/2", "handle-2", controller.signal);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+    await assert.rejects(pending);
+    assert.deepEqual(registered, ["handle-1:Clip.webm:video"]);
+    assert.ok(calls.some((call) => call.method === "DELETE" && call.url.endsWith("/uploads/handle-2")));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
