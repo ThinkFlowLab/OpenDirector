@@ -175,15 +175,15 @@ try {
   assert.equal(previewReads(), 0);
   await page.route(`**${previewPath}`, (route) => route.fulfill({ status: 422, json: {} }), { times: 1 });
 
-  await editor.click();
+  const referenceButton = panel.getByRole("button", { name: "引用项目素材", exact: true });
   const unavailable = page.waitForResponse(`**${previewPath}`);
-  await editor.pressSequentially("参考 @");
+  await referenceButton.click();
   assert.equal((await unavailable).status(), 422);
   await videoOption.locator(".cw-reference-mention-thumbnail svg").waitFor();
   assert.notEqual(await videoOption.getAttribute("aria-disabled"), "true");
-  await editor.press("Escape");
+  await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "引用项目素材", exact: true }).click();
+  await referenceButton.click();
   const thumbnail = videoOption.locator("img");
   await thumbnail.waitFor();
   assert.ok(await thumbnail.evaluate(async (image) => {
@@ -193,7 +193,8 @@ try {
   assert.equal(previewReads(), 2);
   await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "引用项目素材", exact: true }).click();
+  await editor.click();
+  await editor.pressSequentially("参考 @");
   await thumbnail.waitFor();
   assert.equal(previewReads(), 2, "Reopening must reuse the cached video frame");
   assert.equal(await picker.getByRole("status").count(), 0, "The picker must not wait on the catalog");
@@ -208,7 +209,7 @@ try {
   assert.equal(reference.nodeId, nodes.video.id);
   const pick = requests.slice(before);
   assert.deepEqual(
-    pick.filter((path) => path.includes("/reference-catalog")),
+    pick.filter((path) => path.includes("/reference-catalog?")),
     [`/api/creation/projects/${projectId}/reference-catalog?nodeId=${nodes.video.id}`],
   );
   assert.deepEqual(
