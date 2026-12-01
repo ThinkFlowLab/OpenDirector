@@ -53,7 +53,7 @@ def blockout_frame(depth: Image.Image, subjects) -> Image.Image:
     return ImageChops.multiply(albedo, Image.merge('RGB', (light, light, light)))
 
 
-def write_blockout(depth_frames: list[Path], tracks, folder: Path) -> int:
+def write_blockout(depth_frames: list[Path], tracks, folder: Path) -> None:
     if not depth_frames:
         raise ProjectError('视频中没有可处理的画面。', 422)
     identities = tracks.identities or tuple(tuple(range(len(frame))) for frame in tracks.frames)
@@ -69,4 +69,3 @@ def write_blockout(depth_frames: list[Path], tracks, folder: Path) -> int:
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         list(pool.map(render, range(len(depth_frames))))
-    return len(colors)

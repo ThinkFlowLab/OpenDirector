@@ -259,10 +259,11 @@ def frames_of(source: Path, folder: Path, *, gray=False) -> list[Path]:
     return sorted(folder.glob('*.png'))
 
 
-def encode_frames(pattern: str, fps: float, out: Path, *, crf: int = 12) -> bytes:
+def encode_frames(pattern: str, fps: float, out: Path, *, crf: int = 12, max_megabits: int | None = None) -> bytes:
     """A silent H.264 clip from an image-sequence pattern."""
+    ceiling = ['-maxrate', f'{max_megabits}M', '-bufsize', f'{2 * max_megabits}M'] if max_megabits else []
     _run(['ffmpeg', '-v', 'error', '-y', '-framerate', f'{fps:.6f}', '-i', pattern, '-vf', 'format=yuv420p',
-          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), '-movflags', '+faststart', str(out)])
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), *ceiling, '-movflags', '+faststart', str(out)])
     return out.read_bytes()
 
 

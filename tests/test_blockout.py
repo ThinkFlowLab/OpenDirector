@@ -32,12 +32,12 @@ def is_gray(pixel):
 def test_colours_follow_identities_in_order_of_first_appearance():
     colors = subject_colors(((7,), (7, 3), (3, 11)))
     assert list(colors) == [7, 3, 11] and [colors[key] for key in (7, 3, 11)] == list(SUBJECTS[:3])
-    assert len(subject_colors((tuple(range(len(SUBJECTS) + 1)),))) == len(SUBJECTS) + 1
+    assert subject_colors((tuple(range(len(SUBJECTS) + 1)),))[len(SUBJECTS)] == SUBJECTS[0]
 
 
 def test_one_identity_keeps_its_colour_when_its_position_among_instances_changes(tmp_path):
     tracks = Tracks(WIDTH, HEIGHT, 24.0, ((LEFT, RIGHT), (RIGHT, LEFT)), ((5, 9), (9, 5)))
-    assert write_blockout(depth_frames(tmp_path / 'depth', 2), tracks, tmp_path / 'out') == 2
+    write_blockout(depth_frames(tmp_path / 'depth', 2), tracks, tmp_path / 'out')
     first, second = (Image.open(tmp_path / 'out' / f'{index:05d}.png').convert('RGB') for index in range(2))
     assert tint(first.getpixel((3, 8))) == tint(second.getpixel((3, 8))) == 0
     assert tint(first.getpixel((28, 8))) == tint(second.getpixel((28, 8))) == 1
@@ -46,7 +46,7 @@ def test_one_identity_keeps_its_colour_when_its_position_among_instances_changes
 
 def test_every_depth_frame_is_rendered_and_untracked_frames_keep_the_scene(tmp_path):
     tracks = Tracks(WIDTH, HEIGHT, 24.0, ((LEFT,), ()))
-    assert write_blockout(depth_frames(tmp_path / 'depth', 3), tracks, tmp_path / 'out') == 1
+    write_blockout(depth_frames(tmp_path / 'depth', 3), tracks, tmp_path / 'out')
     frames = [Image.open(path).convert('RGB') for path in sorted((tmp_path / 'out').glob('*.png'))]
     assert len(frames) == 3 and all(frame.size == (WIDTH, HEIGHT) for frame in frames)
     assert tint(frames[0].getpixel((3, 8))) == 0 and not is_gray(frames[0].getpixel((3, 8)))

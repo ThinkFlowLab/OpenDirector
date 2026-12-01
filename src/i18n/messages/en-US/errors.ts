@@ -337,6 +337,10 @@ export const errors = {
   "errors.tools.error.interrupted":
     "The service restarted and the task was interrupted. Submit it again.",
   "errors.tools.error.cancelled": "Cancelled.",
+  "errors.tools.error.blockoutDuration":
+    "Video blockout needs a clip no longer than 30 seconds. Trim the video first.",
+  "errors.tools.error.blockoutFrames":
+    "Video blockout processes at most 2048 frames at a time. Trim the video or lower its frame rate first.",
   "errors.tools.error.blockoutMisaligned":
     "Tracking and depth returned different frame counts, so the frames cannot be aligned. Try again.",
   "errors.tools.error.failed":

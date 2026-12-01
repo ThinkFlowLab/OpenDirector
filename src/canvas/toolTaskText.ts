@@ -16,6 +16,9 @@ export interface ToolTaskFailure {
 const CODE: Record<string, MessageKey> = {
   tool_concept_translation: "errors.tools.error.conceptTranslation",
   tool_no_video_match: "errors.tools.error.noVideoMatch",
+  tool_blockout_duration: "errors.tools.error.blockoutDuration",
+  tool_blockout_frames: "errors.tools.error.blockoutFrames",
+  tool_blockout_misaligned: "errors.tools.error.blockoutMisaligned",
 };
 
 const PHASE: Record<string, MessageKey> = {
@@ -45,8 +48,6 @@ const PHASE: Record<string, MessageKey> = {
 const ERROR: Record<string, MessageKey> = {
   "服务重启，任务已中断，请重新提交。": "errors.tools.error.interrupted",
   "已取消。": "errors.tools.error.cancelled",
-  "跟踪结果与深度结果的帧数不一致，无法逐帧对齐，请重试。":
-    "errors.tools.error.blockoutMisaligned",
   "工具执行出错，请检查素材和参数后重试。": "errors.tools.error.failed",
   "生成结果处理失败，请检查服务协议；不会自动重新提交。":
     "errors.tools.error.resultProcessing",

@@ -38,10 +38,16 @@ test("tool task errors never leak persisted Chinese", () => {
     toolTaskError("工具执行出错，请检查素材和参数后重试。"),
     "The tool failed. Check the media and parameters and try again.",
   );
-  assert.match(
-    toolTaskError("跟踪结果与深度结果的帧数不一致，无法逐帧对齐，请重试。")!,
-    /different frame counts/,
-  );
+  for (const [code, english, chinese] of [
+    ["tool_blockout_duration", /no longer than 30 seconds/, /不超过 30 秒/],
+    ["tool_blockout_frames", /at most 2048 frames/, /最多处理 2048 帧/],
+    ["tool_blockout_misaligned", /different frame counts/, /帧数不一致/],
+  ] as const) {
+    assert.match(toolTaskError("后端文案已更新", undefined, { code })!, english);
+    setActiveLocale("zh-CN");
+    assert.match(toolTaskError("后端文案已更新", undefined, { code })!, chinese);
+    setActiveLocale("en-US");
+  }
   assert.equal(
     toolTaskError("unexpected provider exception"),
     "unexpected provider exception",
