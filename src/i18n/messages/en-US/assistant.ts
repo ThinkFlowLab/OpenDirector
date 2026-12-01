@@ -215,6 +215,8 @@ export const assistant = {
   "assistant.agent.configureHint": "Finish the setup on the machine running OpenDirector, then check again.",
   "assistant.agent.jiuwenswarmHint":
     "Configure the JiuwenSwarm conversation model, then read the model catalog again.",
+  "assistant.agent.antigravityHint":
+    "Antigravity uses the sign-in, models, global skills, plugins and MCP servers of the local agy installation. The installer puts agy in ~/.gemini/bin. Run agy once in a terminal to sign in, then check again.",
   "assistant.agent.piHint":
     "Pi uses the providers, sign-in, extensions and MCP servers of the local pi installation in ~/.pi/agent. Sign in with pi auth login, then check again.",
   "assistant.agent.configureModel": "Configure conversation model",

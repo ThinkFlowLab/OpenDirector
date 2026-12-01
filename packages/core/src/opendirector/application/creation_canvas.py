@@ -572,11 +572,14 @@ class CreationCanvas:
                     parent['visible'] = True
                     parent_id = parent['parentId']
             else:
-                if obj['binding']['role'] == 'material' and not ({'width', 'height'} & payload.item.model_fields_set):
+                if obj['binding']['role'] == 'material':
                     asset = self._get(data, 'asset', obj['binding']['objectRef']['assetId'])
-                    metadata = asset.get('metadata') or {}
-                    obj['width'], obj['height'] = media_card_size(obj['kind'], metadata.get('width'),
-                        metadata.get('height'), obj['width'], obj['height'])
+                    if not ({'width', 'height'} & payload.item.model_fields_set):
+                        metadata = asset.get('metadata') or {}
+                        obj['width'], obj['height'] = media_card_size(obj['kind'], metadata.get('width'),
+                            metadata.get('height'), obj['width'], obj['height'])
+                    if 'title' not in payload.item.model_fields_set:
+                        obj['title'] = asset['name'][:255]
                 obj['visible'] = True
                 data['canvasItems'].append(obj)
         elif kind == 'canvas.move':
