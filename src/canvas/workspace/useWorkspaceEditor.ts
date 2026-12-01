@@ -15,7 +15,7 @@ import type { CanvasItem, ProjectSnapshot } from "../../contracts/generated.ts";
 import { lockedNodeIds } from "../hierarchy";
 import { captureEditorSource, validateNodeActionSource, type LinkedMediaResult, type ResultSource } from "../linkedResults";
 import { type CanvasDocument, type CanvasNode, type CanvasNodeData } from "../model";
-import { createVideoExtensionDraft } from "../nodeActionWorkflow";
+import { continuesOwnClip, createVideoExtensionDraft } from "../nodeActionWorkflow";
 import { getNodeGenerationSettings } from "../NodeComposer";
 import { resourceFromNode } from "../operations";
 
@@ -340,6 +340,11 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       if (
         draft &&
         settings &&
+        continuesOwnClip(
+          source,
+          creationClient(historyRef.current.present.id).snapshot?.jobs ?? [],
+          settings.modelConfigId,
+        ) &&
         backendModel(
           settings,
           backendCatalog.models,

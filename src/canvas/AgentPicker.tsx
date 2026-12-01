@@ -57,7 +57,7 @@ export function AgentPicker({
     (item): item is RuntimeInfo & { id: Harness } =>
       item.group === "harness" && item.id !== "default",
   ).sort((a, b) => {
-    const order: Harness[] = ["opencode", "deepseek", "jiuwenswarm", "codex", "claude", "pi"];
+    const order: Harness[] = ["opencode", "deepseek", "jiuwenswarm", "codex", "claude", "pi", "antigravity"];
     const rank = (id: Harness) => {
       const index = order.indexOf(id);
       return index < 0 ? order.length : index;
@@ -108,7 +108,7 @@ export function AgentPicker({
           : item.status === "unsupported_version"
             ? t("assistant.agent.status.unsupportedVersion")
             : item.status === "unknown"
-              ? item.id === "jiuwenswarm" || item.id === "pi"
+              ? item.id === "jiuwenswarm" || item.id === "pi" || item.id === "antigravity"
                 ? t("assistant.agent.status.catalogUnreadable")
                 : t("assistant.agent.status.unknown")
               : t("assistant.agent.status.needsConfiguration");
@@ -129,6 +129,8 @@ export function AgentPicker({
           ? "claude auth login"
           : setup === "pi"
             ? "pi auth login <provider>"
+          : setup === "antigravity"
+            ? "agy"
           : "opencode";
   const setupLink =
     setup === "deepseek"
@@ -141,6 +143,8 @@ export function AgentPicker({
           ? "https://code.claude.com/docs/en/setup"
           : setup === "pi"
             ? "https://github.com/earendil-works/pi"
+          : setup === "antigravity"
+            ? "https://antigravity.google/docs/cli/"
           : "https://opencode.ai/docs/";
   const editingSpec = harnesses.find((item) => item.id === editing);
   const runtime = value.runtime ?? "default";
@@ -389,6 +393,9 @@ export function AgentPicker({
               )}
               {setupSpec.id === "pi" && (
                 <p>{t("assistant.agent.piHint")}</p>
+              )}
+              {setupSpec.id === "antigravity" && (
+                <p>{t("assistant.agent.antigravityHint")}</p>
               )}
               {setupSpec.modelSource === "settings" && setupSpec.available ? (
                 <button

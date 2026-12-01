@@ -111,11 +111,11 @@ For a reference video, [edit its shot breakdown](docs/guides/user-guide.md#edit-
 
 ## Community
 
-Join the **OpenDirector with vLLM-Omni (2)** WeChat group to discuss OpenDirector and share your creations. Scan the QR code below in WeChat, or click the image to view it at full resolution.
+Join the **OpenDirector with vLLM-Omni (3)** WeChat group to discuss OpenDirector and share your creations. Scan the QR code below in WeChat, or click the image to view it at full resolution.
 
 <p align="center">
-  <a href="docs/guides/assets/opendirector-wechat-group-2.png">
-    <img src="docs/guides/assets/opendirector-wechat-group-2.png" alt="QR code for the OpenDirector with vLLM-Omni (2) WeChat group" width="360" />
+  <a href="docs/guides/assets/opendirector-wechat-group-3.png">
+    <img src="docs/guides/assets/opendirector-wechat-group-3.png" alt="QR code for the OpenDirector with vLLM-Omni (3) WeChat group" width="360" />
   </a>
 </p>
 
