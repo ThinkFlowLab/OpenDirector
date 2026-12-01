@@ -303,6 +303,37 @@ def plain_help(value):
     return re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', value)
 
 
+def test_cli_write_explains_and_takes_over_a_project_another_window_edits(tmp_path, monkeypatch):
+    api = TestClient(create_app(LocalProjects(tmp_path)), headers={"X-OpenDirector-Request": "1"})
+    original_client = httpx.Client
+
+    def forward(request):
+        response = api.request(request.method, request.url.path, headers=dict(request.headers), content=request.read())
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: original_client(**kwargs, transport=httpx.MockTransport(forward)))
+    runner = CliRunner()
+    project = str(uuid4())
+    assert runner.invoke(cli.app, ["--project", project, "project", "create", "--name", "Take over"]).exit_code == 0
+    window = {"X-OpenDirector-Session": str(uuid4())}
+    path = f"/api/creation/projects/{project}"
+    assert api.post(path + "/open", headers={**window, "X-OpenDirector-Persistent": "true"}).is_success
+    write = ["asset", "write-text", "--name", "plan.txt", "--text", "Plan"]
+
+    refused = runner.invoke(cli.app, ["--project", project, *write])
+    assert refused.exit_code == 1
+    assert "--take-over" in str(refused.exception) and refused.exception.code == "project_open_elsewhere"
+    assert api.get(path + "/edit-session", headers=window).json() == {"mode": "edit"}
+
+    taken = runner.invoke(cli.app, ["--project", project, "--take-over", *write])
+    assert taken.exit_code == 0, taken.output
+    assert json.loads(taken.output)["status"] == "applied"
+    assert api.get(path + "/edit-session", headers=window).json() == {"mode": "preview"}
+    again = runner.invoke(cli.app, ["--project", project, "asset", "write-text", "--name", "notes.txt", "--text", "Notes"])
+    assert again.exit_code == 0, again.output
+    assert api.post(path + "/edit-session", headers=window).json() == {"mode": "edit"}
+
+
 def test_all_cli_business_commands_have_help(help_color):
     runner = CliRunner()
     for kind in cli.COMMANDS:

@@ -179,9 +179,16 @@ def timeline_import(ctx: typer.Context, file: Path, operation_id: Annotated[UUID
     if value['status'] != 'applied': raise typer.Exit(1)
 
 
+TAKE_OVER_HINT = ("This project is being edited in another window, for example a browser tab that is still open "
+                  "or was closed without leaving the project. Run the command again with --take-over before the "
+                  "subcommand to move editing here; that window switches to preview and can take editing back with "
+                  "\"Edit in this window\".")
+
+
 class Client:
-    def __init__(self, project, url, session, operation_id):
+    def __init__(self, project, url, session, operation_id, take_over=False):
         self.project = project
+        self.take_over = take_over
         self.command = "opendirector"
         self.session = str(session or uuid4())
         self.operation_id = operation_id
@@ -252,7 +259,15 @@ class Client:
 
     def open(self):
         if not self.live and not self.opened:
-            self.request("POST", self.path("/open"))
+            if self.take_over:
+                self.request("POST", self.path("/edit-session"))
+            else:
+                try:
+                    self.request("POST", self.path("/open"))
+                except ProjectError as error:
+                    if error.code != "project_open_elsewhere":
+                        raise
+                    raise ProjectError(TAKE_OVER_HINT, 409, code=error.code) from None
             self.opened = True
 
     def execute(self, kind, payload, versions=(), preview=None, *, identity=None):
@@ -329,8 +344,10 @@ def options(ctx: typer.Context,
             project: Annotated[UUID | None, typer.Option(envvar="OPENDIRECTOR_PROJECT_ID", help="Target project UUID.")] = None,
             url: Annotated[str, typer.Option(envvar="OPENDIRECTOR_API_URL", help="Running OpenDirector server.")] = "http://127.0.0.1:18000",
             session: Annotated[UUID | None, typer.Option(envvar="OPENDIRECTOR_SESSION", help="Existing authorized edit session.")] = None,
-            operation_id: Annotated[UUID | None, typer.Option(help="Stable write identity for safe replay.")] = None):
-    client = Client(project, url, session, operation_id)
+            operation_id: Annotated[UUID | None, typer.Option(help="Stable write identity for safe replay.")] = None,
+            take_over: Annotated[bool, typer.Option("--take-over", envvar="OPENDIRECTOR_TAKE_OVER",
+                help="Take editing over from another window that holds the project, instead of failing.")] = False):
+    client = Client(project, url, session, operation_id, take_over)
     ctx.obj = client
 
     def close():
