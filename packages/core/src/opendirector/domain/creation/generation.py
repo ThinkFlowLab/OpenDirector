@@ -12,7 +12,6 @@ from opendirector.domain.image_presets import PRESETS
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationFailure, ResultCheck
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.reference_windows import windows_reference_videos
 from opendirector.domain.rule_facts import (
     CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LYRICS_MAX_LENGTH, MAX_REFERENCES,
     MUSIC_SECONDS_INITIAL, MUSIC_SECONDS_MAX, MUSIC_SECONDS_MIN, PROMPT_MAX_LENGTH,
@@ -563,8 +562,7 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         minimum = 2 if kind == 'audio' or rules.profile == 'minimax-h3-official' else 0
         minimum = rules.referenceMediaMinSeconds if rules.referenceMediaMinSeconds is not None else minimum
         maximum = rules.referenceMediaSeconds if rules.referenceMediaSeconds is not None else REFERENCE_MEDIA_SECONDS
-        windowed = kind == 'video' and windows_reference_videos(rules.profile)
-        if any(value is None or value < minimum or value <= 0 for value in seconds) or (not windowed and sum(seconds) > maximum):
+        if any(value is None or value < minimum or value <= 0 for value in seconds) or sum(seconds) > maximum:
             label = '视频' if kind == 'video' else '音频'
             if rules.referenceMediaSeconds is not None:
                 raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')

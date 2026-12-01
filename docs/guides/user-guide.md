@@ -61,8 +61,6 @@ example vLLM's 4096 default) rejects every request with HTTP 400.
 
 For vLLM-Omni video connections, enter fractional seconds directly, for example `6.583333`. The CLI accepts `opendirector video create --duration 6.583333` together with the other required options. Read `opendirector video create --help` and `opendirector model list` first; `inputRules.fractionalDuration` identifies support, and each output's duration list defines the allowed range. H3 can align output to its supported frame count, so inspect the actual result duration before assembling segments.
 
-A vLLM-Omni material-reference model (the FastH3-Omni request shape, which Pika H3 adapters also use) reads at most 15 seconds of reference video in total. A longer video is accepted and sent as its final part: one video contributes its last 15 seconds, and when several videos together exceed the limit, the short ones stay whole while the longest are cut to an equal length, each keeping its end. **Extend** therefore continues from the end of a long clip. The project keeps the original video; only the uploaded reference is cut, with its sound. Trim the clip yourself first when you need a different part. Other providers still refuse reference videos beyond their own limit.
-
 Self-hosted H3 models add four ways to condition a video. They work on native MiniMax-H3 and on models using the FastH3-Omni request shape alike, except where noted:
 
 - **Continue**: generate a video with the model, choose **Extend** on it, and the next clip continues from where it ended, picture and sound. This only continues clips this same service generated and still holds; for an uploaded video, **Extend** uses the video as a reference instead.

@@ -27,7 +27,6 @@ from opendirector.integrations.model_adapters import (BigModelImages, MinimaxH3I
                                                     VllmOmniMusic, VllmOmniScore, ZhipuSpeech, image_parts)
 from opendirector.domain.capabilities import ImageRequest, MusicRequest, ScoreRequest, SpeechRequest
 from opendirector.media.probe import require_ffprobe
-from opendirector.media.processing import clip
 
 
 class GenerationProviders(VolcengineGeneration):
@@ -201,12 +200,6 @@ class GenerationProviders(VolcengineGeneration):
                                 if fast and str(meta['id']) == str(prepared.get('control')):
                                     # FastH3 + ControlNet: the structure video conditions every frame, not as a reference clip.
                                     files.append(('control_reference', (meta['name'], data, meta['type'])))
-                                elif source_kind == 'video' and str(meta['id']) in (prepared.get('windows') or {}):
-                                    start, end = prepared['windows'][str(meta['id'])]
-                                    window = await asyncio.to_thread(clip, data, start / 1000, end / 1000)
-                                    if len(window) > input_rules(config)['videoBytes']:
-                                        raise ProjectError(f'“{meta["name"]}”截取后的参考片段仍超过当前接口参考视频大小限制。', 413, code='reference_video_window')
-                                    files.append(('input_references' if fast else 'input_reference', (meta['name'], window, 'video/mp4')))
                                 elif source_kind in {'image', 'video', 'audio'}:
                                     files.append(('input_references' if fast else 'input_reference', (meta['name'], data, image_type(data) if source_kind == 'image' else meta['type'])))
                         parameters = task['parameters']

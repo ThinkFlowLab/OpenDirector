@@ -9,7 +9,6 @@ from opendirector.domain.rule_facts import (
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.minimax_image import validate_minimax_image_reference
-from opendirector.domain.reference_windows import reference_video_windows, windows_reference_videos
 from opendirector.domain.references import project_content
 from opendirector.media import heif_type
 
@@ -103,7 +102,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
     prompt = project_content(task['promptContent'], speech=kind == 'audio')[0] if task.get('promptContent') is not None else task['prompt']
-    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'windows': {}, 'guides': []}
+    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': []}
     if kind == 'text':
         result['content'] = reference_content(store, task['projectId'], {'text': task['prompt'], 'content': task.get('promptContent'), 'assets': [{'id': asset_id} for asset_id in task['referenceIds']]}, manifest=result['manifest'], overrides=overrides)
         request_size(result['content'], rules['requestBytes'])
@@ -130,14 +129,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     for value in task.get('referenceRoles') or []:
         roles_by_asset.setdefault(str(value['assetId']), []).append(value['role'])
     slot_roles = set()
-    sources = list(references(store, task['projectId'], task['referenceIds'], overrides))
-    windows = {}
-    if kind == 'video' and mode == 'reference' and windows_reference_videos(rules['profile']):
-        clips = [(position, meta.get('durationMs')) for position, (_, meta, source_kind) in enumerate(sources, 1) if source_kind == 'video']
-        if clips and all(duration and duration > 0 for _, duration in clips):
-            planned = reference_video_windows([duration for _, duration in clips])
-            windows = {position: window for (position, _), window in zip(clips, planned) if window}
-    for index, (data, meta, source_kind) in enumerate(sources, 1):
+    for index, (data, meta, source_kind) in enumerate(references(store, task['projectId'], task['referenceIds'], overrides), 1):
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': source_kind, 'transmission': 'content'}
         if source_kind == 'video' and kind == 'video' and mode == 'continuation':
             if result['continueFrom']:
@@ -242,14 +234,8 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             duration = meta.get('durationMs')
             if meta['type'] not in {'video/mp4', 'video/quicktime'} or len(data) > rules['videoBytes']:
                 raise ProjectError(f'参考视频需为不超过 {rules["videoBytes"] // (1024 * 1024)} MB 的 MP4 或 MOV。')
-            window = windows.get(index)
-            if duration is None or duration <= 0 or (window is None and duration > REFERENCE_MEDIA_SECONDS * 1000):
+            if duration is None or not 0 < duration <= REFERENCE_MEDIA_SECONDS * 1000:
                 raise ProjectError(f'参考视频需为不超过 {REFERENCE_MEDIA_SECONDS} 秒的有效视频。')
-            if window is not None:
-                start, end = window
-                entry['window'] = {'startMs': start, 'endMs': end}
-                result['windows'][str(meta['id'])] = window
-                duration = end - start
             total_video_ms += duration
             result['videos'].append(data_uri(data, meta['type']))
             number = len(result['videos'])
