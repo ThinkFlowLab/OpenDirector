@@ -38,7 +38,7 @@ function fixture() {
           revision: snapshot.generationSpecs[index].revision }] }
       } else {
         const spec = snapshot.generationSpecs.find(spec => spec.id === command.payload.specId)
-        const job = { id: randomUUID(), status: 'succeeded', inputSnapshot: {
+        const job = { id: uuid5(command.commandId, 'job'), originItemId: command.payload.originItemId, status: 'succeeded', inputSnapshot: {
           spec: structuredClone(spec), model: { modelId: 'frozen-model', apiKey: 'PRIVATE' },
         } }
         snapshot.jobs.push(job)
@@ -180,7 +180,8 @@ test('lost generation response resumes exact child operations without duplicate 
   assert.equal(f.snapshot.jobs.length, 2)
   assert.equal((await actionPackRequest({ ...input, action: 'check', packAction: 'generate' }, f.io)).status, 'applied')
   const submits = f.commands.filter(command => command.type === 'generation.submit')
-  assert.deepEqual(submits.map(command => command.commandId), input.itemIds.map(id => uuid5(input.operationId, 'action:' + id)))
+  assert.deepEqual(submits.map(command => command.commandId),
+    [uuid5(input.operationId, 'pack.generate'), uuid5(input.operationId, 'action:' + input.itemIds[1])])
   assert.ok(submits.every(command => command.payload.adoptionPolicy === 'candidate_only' && !command.payload.batchId))
   assert.ok(f.snapshot.generationSpecs.every(spec => !spec.currentResultId))
   await actionPackRequest({ ...input, operationId: randomUUID() }, f.io)
@@ -283,6 +284,8 @@ test('a receipt read outage after a partial group keeps the original operation r
   const plan = packState(f.snapshot, packId, f.io.canRetry)
   const input = { action: 'generate', projectId: f.input.projectId, packId,
     operationId: randomUUID(), itemIds: plan.actions.map(action => action.itemId) }
+  f.lose()
+  assert.equal((await actionPackRequest(input, f.io)).status, 'unknown')
   const read = f.io.receipt
   f.io.receipt = async id => {
     if (f.snapshot.jobs.length === 1) throw new Error('offline')
@@ -294,6 +297,48 @@ test('a receipt read outage after a partial group keeps the original operation r
   await actionPackRequest(input, f.io)
   assert.equal(f.snapshot.jobs.length, 2)
   assert.equal(f.commands.filter(command => command.type === 'generation.submit').length, 2)
+})
+
+test('generation keeps the original roster and redo policy, including across a lost first receipt', async () => {
+  const f = fixture()
+  const { packId } = await actionPackRequest(f.input, f.io)
+  const [idle, wave] = packState(f.snapshot, packId, f.io.canRetry).actions.map(action => action.itemId)
+  const request = { action: 'generate', projectId: f.input.projectId, packId, operationId: randomUUID(), itemIds: [idle] }
+  f.lose()
+  assert.equal((await actionPackRequest(request, f.io)).status, 'unknown')
+  for (const changes of [{ itemIds: [idle, wave] }, { itemIds: [wave] }, { redo: true }]) {
+    const replay = { ...request, ...changes }
+    assert.equal((await actionPackRequest(replay, f.io)).code, 'command_conflict')
+    assert.equal((await actionPackRequest({ ...replay, action: 'check', packAction: 'generate' }, f.io)).code, 'command_conflict')
+  }
+  const match = await actionPackRequest(request, f.io)
+  assert.deepEqual(match.jobIds, [f.snapshot.jobs[0].id])
+  assert.equal(f.snapshot.jobs.length, 1)
+  const pair = { ...request, operationId: randomUUID(), itemIds: [idle, wave], redo: true }
+  f.lose()
+  assert.equal((await actionPackRequest(pair, f.io)).status, 'unknown')
+  assert.equal((await actionPackRequest({ ...pair, itemIds: [idle] }, f.io)).code, 'command_conflict')
+  const completed = await actionPackRequest({ ...pair, itemIds: [wave, idle] }, f.io)
+  assert.equal(completed.status, 'accepted')
+  assert.deepEqual(completed.jobIds, f.snapshot.jobs.slice(1).map(job => job.id))
+  assert.deepEqual(f.snapshot.jobs.map(job => job.originItemId), [idle, idle, wave])
+  assert.equal((await actionPackRequest({ ...pair, action: 'check', packAction: 'generate', redo: undefined }, f.io)).status, 'applied')
+
+  const edit = f.io.edit
+  f.io.edit = () => assert.fail('A completed generation must replay without opening another edit lease')
+  assert.deepEqual((await actionPackRequest(pair, f.io)).jobIds, completed.jobIds)
+  f.io.edit = edit
+  const legacy = { ...request, operationId: randomUUID(), itemIds: [idle] }
+  const legacyCommand = uuid5(legacy.operationId, 'action:' + idle)
+  const legacyJob = uuid5(legacyCommand, 'job')
+  f.snapshot.jobs.push({ ...f.snapshot.jobs[0], id: legacyJob })
+  f.receipts.set(legacyCommand, { status: 'accepted', jobIds: [legacyJob] })
+  assert.deepEqual((await actionPackRequest({ ...legacy, action: 'check', packAction: 'generate' }, f.io)).jobIds, [legacyJob])
+  assert.equal((await actionPackRequest({ ...legacy, itemIds: [wave], redo: true }, f.io)).code, 'pack.unverified_receipt')
+  const oldFailure = { ...pair, operationId: randomUUID() }
+  f.receipts.set(uuid5(oldFailure.operationId, 'action:' + wave), { status: 'rejected', issues: [{ code: 'revision_conflict' }] })
+  assert.equal((await actionPackRequest(oldFailure, f.io)).code, 'pack.unverified_receipt')
+  assert.equal(f.snapshot.jobs.length, 4)
 })
 
 test('revising one action preserves pinned references, sibling prompts, selected results and frozen jobs', async () => {

@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto'
-import { buildCreateGeneration, buildSubmitCommand, imageOutputParameters, requireUuid, requireString, uuid5 } from './operations.js'
+import { buildCreateGeneration, buildSubmitCommand, imageOutputParameters, intentFingerprint, requireUuid, requireString, uuid5 } from './operations.js'
 import { HttpError, InputError, UnknownOperationError } from './errors.js'
 import { mediaDetails, resultMediaDetails } from './presentation.js'
 import { resultVersionInfo } from './versions.js'
@@ -75,13 +74,83 @@ function validatePlan(input) {
 
 function packItemIds(input) {
   if (!Array.isArray(input.itemIds) || !input.itemIds.length || input.itemIds.length > 6) throw new InputError('pack.plan')
-  const ids = input.itemIds.map(id => requireUuid(id, 'itemIds'))
+  const ids = input.itemIds.map(id => requireUuid(id, 'itemIds').toLowerCase())
   if (new Set(ids).size !== ids.length) throw new InputError('pack.plan')
   return ids
 }
 
-function intentFingerprint(intent) {
-  return createHash('sha256').update(JSON.stringify(intent)).digest('hex')
+function generationIntent(packId, ids, redo) {
+  return intentFingerprint(['generate', packId, [...ids].sort(), redo])
+}
+
+async function packGeneration(input, packId, snapshot, io, execute, first) {
+  const { nodes, specs } = packNodes(snapshot, packId)
+  const selected = packItemIds(input)
+  const items = nodes.filter(item => selected.includes(item.id))
+  if (items.length !== selected.length) throw new InputError('pack.missing')
+  const fingerprint = generationIntent(packId, selected, input.redo === true)
+  const firstCommand = uuid5(input.operationId, 'pack.generate')
+  const childCommand = id => uuid5(input.operationId, 'action:' + id)
+  async function readReceipt(id) {
+    try { return await io.receipt(id) }
+    catch (cause) { throw new UnknownOperationError({ projectId: input.projectId, operationId: id, cause }) }
+  }
+  const accepted = []
+  const result = (status, code) => ({ status, packId, jobIds: accepted, ...(code && { code }) })
+  let firstItem, missing = false
+  try {
+    first ??= await readReceipt(firstCommand)
+    const fresh = execute && !first
+    if (first) {
+      if (!first.clientIntentFingerprint) return result('rejected', 'pack.unverified_receipt')
+      if (first.clientIntentFingerprint !== fingerprint
+        && (execute || input.redo != null || first.clientIntentFingerprint !== generationIntent(packId, selected, true))) {
+        return result('rejected', 'command_conflict')
+      }
+      if (first.status === 'rejected') return result('rejected', first.issues?.[0]?.code)
+      firstItem = snapshot.jobs.find(job => first.jobIds?.includes(job.id))?.originItemId
+      if (!selected.includes(firstItem)) return result('unknown')
+    } else if (fresh) {
+      const legacyJob = snapshot.jobs.some(job => job.originItemId && job.id === uuid5(childCommand(job.originItemId), 'job'))
+      if (legacyJob) return result('rejected', 'pack.unverified_receipt')
+      const legacy = await Promise.all(items.map(item => readReceipt(childCommand(item.id))))
+      if (legacy.some(Boolean)) return result('rejected', 'pack.unverified_receipt')
+    }
+    for (const item of items) {
+      const prior = item.id === firstItem ? first : fresh ? null : await readReceipt(childCommand(item.id))
+      if (prior) {
+        if (execute && !prior.clientIntentFingerprint) return result('rejected', 'pack.unverified_receipt')
+        if (first && prior.clientIntentFingerprint !== first.clientIntentFingerprint) return result('rejected', 'command_conflict')
+        if (prior.status === 'rejected') return result('rejected', prior.issues?.[0]?.code)
+        accepted.push(...(prior.jobIds ?? []))
+        continue
+      }
+      if (!execute) { missing = true; continue }
+      const spec = specs.get(item.binding.objectRef.id)
+      const jobs = snapshot.jobs.filter(job => job.inputSnapshot.spec.id === spec.id)
+      const latest = jobs.at(-1)
+      if (jobs.some(job => ['queued', 'running'].includes(job.status))) continue
+      if (latest && (!input.redo || (latest.status !== 'succeeded' && !io.canRetry(latest)))) continue
+      const command = buildSubmitCommand({ projectId: input.projectId, operationId: first ? childCommand(item.id) : firstCommand,
+        specId: spec.id, originItemId: item.id, expectedSpecRevision: spec.revision, expectedItemRevision: item.revision,
+        ...(latest && io.canRetry(latest) && { previousJobId: latest.id }) })
+      const receipt = await execute({ ...command, clientIntentFingerprint: fingerprint })
+      if (!receipt.clientIntentFingerprint) return result('unknown')
+      if (receipt.clientIntentFingerprint !== fingerprint) return result('rejected', 'command_conflict')
+      if (receipt.status !== 'accepted') return result('rejected', receipt.issues?.[0]?.code ?? 'unavailable')
+      first ??= receipt
+      accepted.push(...receipt.jobIds)
+    }
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 422 && error.code === 'invalid_input') {
+      return result('rejected', 'pack.command_invalid')
+    }
+    if (error instanceof HttpError && error.code === 'command_conflict') return result('rejected', error.code)
+    if (error instanceof UnknownOperationError) return result('unknown')
+    throw error
+  }
+  if (!execute) return result(missing ? 'unknown' : 'applied')
+  return result(accepted.length ? 'accepted' : 'noop')
 }
 
 function revisionIntent(packId, itemId, input) {
@@ -185,11 +254,7 @@ export async function actionPackRequest(input, io) {
       code = receipt?.issues?.[0]?.code
     }
     if (action === 'check' && input.packAction === 'generate') {
-      const ids = packItemIds(input)
-      const receipts = await Promise.all(ids.map(id => io.receipt(uuid5(operationId, 'action:' + id))))
-      const rejected = receipts.find(receipt => receipt?.status === 'rejected')
-      status = rejected ? 'rejected' : receipts.every(receipt => ['accepted', 'applied', 'noop'].includes(receipt?.status)) ? 'applied' : 'unknown'
-      code = rejected?.issues?.[0]?.code
+      return { ...packState(snapshot, packId, io.canRetry), ...await packGeneration(input, packId, snapshot, io), found: true }
     }
     return { ...packState(snapshot, packId, io.canRetry), status, found: true, ...(code && { code }) }
   }
@@ -269,45 +334,14 @@ export async function actionPackRequest(input, io) {
     }, uuid5(operationId, 'action.revise:' + itemId))
   }
   if (action !== 'generate') throw new InputError('pack.action')
-  return io.edit(async (snapshot, execute) => {
-    const { nodes, specs } = packNodes(snapshot, packId)
-    const selected = packItemIds(input)
-    if (selected.some(id => !nodes.some(item => item.id === id))) throw new InputError('pack.missing')
-    const accepted = []
-    let blocked, uncertain = false
-    for (const item of nodes) {
-      if (!selected.includes(item.id)) continue
-      const commandId = uuid5(operationId, 'action:' + item.id)
-      let prior
-      try { prior = await io.receipt(commandId) }
-      catch { uncertain = true; break }
-      if (prior) {
-        if (['accepted', 'applied', 'noop'].includes(prior.status)) accepted.push(...(prior.jobIds ?? []))
-        else if (prior.status === 'rejected') { blocked = prior.issues?.[0]?.code; break }
-        continue
-      }
-      const spec = specs.get(item.binding.objectRef.id)
-      const jobs = snapshot.jobs.filter(job => job.inputSnapshot.spec.id === spec.id)
-      const latest = jobs.at(-1)
-      if (jobs.some(job => ['queued', 'running'].includes(job.status))) continue
-      if (latest && (!input.redo || (latest.status !== 'succeeded' && !io.canRetry(latest)))) continue
-      const command = buildSubmitCommand({ projectId: input.projectId, operationId: commandId,
-        specId: spec.id, originItemId: item.id, expectedSpecRevision: spec.revision,
-        expectedItemRevision: item.revision,
-        ...(latest && io.canRetry(latest) && { previousJobId: latest.id }) })
-      try {
-        const receipt = await execute(command)
-        if (receipt.status === 'accepted') accepted.push(...receipt.jobIds)
-        else { blocked = receipt.issues?.[0]?.code ?? 'unavailable'; break }
-      } catch (error) {
-        if (!(error instanceof UnknownOperationError)) throw error
-        uncertain = true
-        break
-      }
-    }
-    return { status: uncertain ? 'unknown' : blocked ? 'rejected' : 'accepted',
-      packId, jobIds: accepted, ...(blocked && { code: blocked }) }
-  })
+  let first
+  try { first = await io.receipt(uuid5(operationId, 'pack.generate')) }
+  catch { return { status: 'unknown', packId, jobIds: [] } }
+  if (first) {
+    const checked = await packGeneration({ ...input, redo: input.redo === true }, packId, await io.read(), io, null, first)
+    if (checked.status !== 'unknown') return { ...checked, status: checked.status === 'applied' ? 'accepted' : checked.status }
+  }
+  return io.edit((snapshot, execute) => packGeneration(input, packId, snapshot, io, execute, first))
 }
 
 export async function actionPackArchive(input, io) {

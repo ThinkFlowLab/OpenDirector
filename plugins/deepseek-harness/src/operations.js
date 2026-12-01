@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import { InputError } from './errors.js'
 
+export function intentFingerprint(intent) {
+  return createHash('sha256').update(JSON.stringify(intent)).digest('hex')
+}
+
 export const GENERATION_KINDS = ['text', 'image', 'video', 'audio']
 export const REFERENCE_ROLES = ['reference', 'first_frame', 'last_frame', 'continuation']
 export const MEDIA_KINDS = ['text', 'image', 'video', 'audio', 'file']

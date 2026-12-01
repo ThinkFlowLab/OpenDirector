@@ -723,6 +723,7 @@ window.__ModuleLoader__.load({
             method: 'POST', headers: { 'Content-Type': 'application/json', 'X-OpenDirector-Action': '1' },
             body: JSON.stringify(item.packAction ? { action: 'check', projectId, operationId,
               packId: item.packId, packAction: item.packAction, itemIds: item.packItemIds,
+              ...(item.packAction === 'generate' && { redo: item.packRedo }),
               ...(draft && { prompt: draft.prompt, expectedSpecRevision: draft.revision }) } : { projectId, operationId, ...(repeatJobId && { repeatJobId }),
               ...(projectName != null && { projectName }), ...(candidateCount && { candidateCount }), check: true }),
           })
