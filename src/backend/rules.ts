@@ -780,7 +780,7 @@ export function backendBlocker(
     if (!limit) return tNow("errors.rules.keyframeUnsupported");
     if (keyframes.length > limit) return tNow("errors.rules.keyframeCount", { limit });
     const frames = keyframes.map((item) => keyframeFrame(item.seconds ?? 0));
-    if (frames.some((frame) => frame >= Math.round(settings.durationSeconds * KEYFRAME_FPS)))
+    if (frames.some((frame) => frame >= Math.round(settings.durationSeconds * RULE_FACTS.keyframeFps)))
       return tNow("errors.rules.keyframeTime", { seconds: settings.durationSeconds });
     if (new Set(frames).size !== frames.length) return tNow("errors.rules.keyframeDuplicate");
     if (!references.some((item) => item.role === "reference" && ["image", "video"].includes(String(item.node.data.kind))))
@@ -812,9 +812,8 @@ export function backendBlocker(
   return null;
 }
 
-export const KEYFRAME_FPS = 24;
 export const keyframeFrame = (seconds: number) =>
-  Math.round((Math.round(seconds * 1000) * KEYFRAME_FPS) / 1000);
+  Math.round((Math.round(seconds * 1000) * RULE_FACTS.keyframeFps) / 1000);
 
 /** The same budget applies to following nodes, pinned assets and expanded subjects. */
 export function referenceBudgetIssue(
