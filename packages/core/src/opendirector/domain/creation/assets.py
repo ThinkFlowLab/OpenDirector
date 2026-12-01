@@ -1,8 +1,8 @@
 """Stable file identities and frozen content references, without browser URLs."""
-from typing import Literal
+from typing import ClassVar, Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
 from .base import Contract, Fingerprint, MediaKind, NonNegative, Positive, PositiveInt, ProjectEntity, Revision
@@ -17,6 +17,8 @@ class AssetRef(Contract):
 
 
 class MediaMetadata(Contract):
+    _codec_fields: ClassVar[frozenset[str]] = frozenset({'videoCodec', 'audioCodecs'})
+
     mimeType: str = Field(min_length=1, max_length=255, description='Verified media MIME type.')
     size: int = Field(ge=0, strict=True, description='Content size in bytes.')
     width: PositiveInt | None = Field(default=None, description='Width in pixels.')
@@ -28,6 +30,22 @@ class MediaMetadata(Contract):
     channels: PositiveInt | None = Field(default=None, description='Audio channel count.')
     videoCodec: str | None = Field(default=None, min_length=1, max_length=64, description='Primary video stream codec name.')
     audioCodecs: tuple[str, ...] | None = Field(default=None, description='Audio stream codec names in stream order.')
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):
+        schema = super().__get_pydantic_json_schema__(core_schema, handler)
+        if handler.mode == 'serialization':
+            schema['required'] = [name for name in schema.get('required', ()) if name not in cls._codec_fields]
+        return schema
+
+    @model_serializer(mode='wrap')
+    def preserve_codec_field_presence(self, serialize):
+        # Frozen job and command fingerprints include this metadata. Older
+        # records omit these keys, while newer records may store explicit nulls.
+        data = serialize(self)
+        for name in self._codec_fields - self.model_fields_set:
+            data.pop(name, None)
+        return data
 
     @model_validator(mode='after')
     def dimensions(self):
