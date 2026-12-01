@@ -141,9 +141,7 @@ test("keyframe pictures share the request byte budget but not the reference coun
     modelConfigId: guided.id,
     pinnedFrames: nodes.map((node, index) => ({ nodeId: node.id, seconds: index + 1 })),
   });
-  // One reference picture plus a keyframe fits, and the keyframe is not a second reference image.
   assert.equal(referenceBudgetIssue([costume, left], guided, pin(left)), null);
-  // The guides are uploaded too: two of them take the request over its 64 MB.
   setActiveLocale("zh-CN");
   assert.ok(referenceBudgetIssue([costume, left, right], guided, pin(left, right)));
 });

@@ -13,7 +13,6 @@ from .bigmodel_image import is_bigmodel_image
 from .zhipu_speech import ZHIPU_DEFAULT_VOICE, ZHIPU_SPEECH_CHARACTERS, is_zhipu_speech
 
 VideoMode = Literal['first_frame', 'reference', 'continuation']
-# H3 timeline guides: pictures pinned at chosen frames of the output; the service accepts eight entries.
 H3_KEYFRAMES = 8
 
 
@@ -121,8 +120,6 @@ def _adapter_rules(config):
                      maxImages=9, maxVideos=3, maxAudios=3, imageBytes=30 * 1024 * 1024,
                      requestBytes=160 * 1024 * 1024, videoModes=['reference', 'control', 'continuation'],
                      outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES)
-        # continuation: every H3 weight set continues its own clips from cached latents (continue_from);
-        # the source video is named by job ID and never uploaded.
         if adapter == 'fasth3_dual':
             rules.update(videoModes=['reference', 'first_frame', 'control', 'continuation'], frameRoles=['first_frame', 'last_frame'])
         return rules

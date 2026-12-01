@@ -11,22 +11,20 @@ import {
 import { tNow } from "../i18n/messages.ts";
 import { createNode, type CanvasDocument, type CanvasNode } from "./model.ts";
 
-/** Source toolbar action creates a new connected draft; generation later fills that draft. */
-/**
- * Whether a clip can be continued from the service's own cached latents: only one that the same model
- * configuration generated. An upload, an edit or another model's clip is extended as a reference video.
- */
 export function continuesOwnClip(
   source: Pick<CanvasNode, "data">,
+  jobs: readonly { id: string; inputSnapshot: { model: { modelConfigId: string } } }[],
   modelConfigId: string | undefined,
 ): boolean {
+  const provenance = source.data.generationProvenance;
   return (
     Boolean(modelConfigId) &&
-    source.data.generationProvenance?.source === "generated" &&
-    source.data.settings?.modelConfigId === modelConfigId
+    provenance?.source === "generated" &&
+    jobs.find((job) => job.id === provenance.jobId)?.inputSnapshot.model.modelConfigId === modelConfigId
   );
 }
 
+/** Source toolbar action creates a new connected draft; generation later fills that draft. */
 export function createVideoExtensionDraft(
   document: CanvasDocument,
   source: Readonly<ResultSource>,

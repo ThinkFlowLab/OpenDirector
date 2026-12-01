@@ -19,7 +19,6 @@ CONFIG = {'kind': 'video', 'protocol': 'vllm_omni', 'url': 'http://localhost:180
 def test_fasth3_shaped_models_provide_local_redraw_only(adapter):
     config = {**CONFIG, 'videoAdapter': adapter}
     assert isinstance(adapter_for(config), FastH3VideoEdit)
-    # A Ref2VA service has no text-to-video or first-frame task, so only editing is offered to tools.
     assert capabilities_of(config) == {'video.edit'}
     assert capabilities_of({**CONFIG, 'videoAdapter': 'minimax_h3'}) == VllmOmniVideo.capabilities
 
@@ -34,27 +33,31 @@ def recorded(monkeypatch, adapter):
             await submitted(f'job-{len(calls)}')
         return MediaResult(f'draft-{len(calls)}'.encode(), 'mp4')
 
-    async def submitted(external_id):
-        reported.append(external_id)
+    async def remote_job(run):
+        ids = []
+        reported.append(ids)
+
+        async def submitted(external_id):
+            ids.append(external_id)
+        return await run(submitted)
 
     monkeypatch.setattr(adapter, '_job', job)
     monkeypatch.setattr(adapter, '_conformed', lambda source, *_: source)
     monkeypatch.setattr(adapter, '_source_still', lambda source, mask: b'source-still-of-' + source)
     monkeypatch.setattr(adapter, '_last_edited_frame', lambda clip, end: b'last-frame-before-%r-of-' % end + clip)
-    return calls, reported, submitted
+    return calls, reported, remote_job
 
 
 def test_edit_request_is_ref2va_on_the_fixed_schedule_with_a_source_frame_as_reference(monkeypatch):
     adapter = FastH3VideoEdit()
-    calls, _, submitted = recorded(monkeypatch, adapter)
+    calls, _, remote_job = recorded(monkeypatch, adapter)
     checked = capability_parameters(*adapter.edit_parameters(5, 768, 1344))
     asyncio.run(adapter.edit_video(CONFIG, VideoEditRequest(prompt='把背景换成月夜', source=b'video', seconds=5, width=768, height=1344,
-                                                         picture=EditMask(1.0, region=((0.0, 1.0),)), avoid='凳子'), submitted=submitted))
+                                                         picture=EditMask(1.0, region=((0.0, 1.0),)), avoid='凳子'), remote_job=remote_job))
     fields, files = calls[0]
     extra = json.loads(fields['extra_params'])
     assert extra == {'task': 'ref2va', 'audio_flow_shift': 3}
     assert (fields['num_inference_steps'], fields['guidance_scale'], fields['num_frames'], fields['size']) == ('8', '1', '124', '768x1344')
-    # The checked parameters are the transmitted ones.
     sent = {key: value for key, value in fields.items() if key not in {'model', 'prompt', 'extra_params'}} | extra
     assert {key: str(value) for key, value in checked.items() if key not in {'width', 'height'}} == {key: str(value) for key, value in sent.items()}
     assert fields['prompt'] == '<Picture 1> 把背景换成月夜' and 'negative_prompt' not in fields
@@ -66,22 +69,20 @@ def test_edit_request_is_ref2va_on_the_fixed_schedule_with_a_source_frame_as_ref
 def test_a_boxed_redraw_runs_again_with_its_own_last_edited_frame_as_reference(monkeypatch):
     """A Ref2VA model opens the clip on its reference picture, so the edit must already be in that picture."""
     adapter = FastH3VideoEdit()
-    calls, reported, submitted = recorded(monkeypatch, adapter)
+    calls, reported, remote_job = recorded(monkeypatch, adapter)
     result = asyncio.run(adapter.edit_video(CONFIG, VideoEditRequest(prompt='moon', source=b'video', seconds=5, width=768, height=1344,
-                                                                    picture=EditMask(1.0, region=((1.0, 0.0),))), submitted=submitted))
+                                                                    picture=EditMask(1.0, region=((1.0, 0.0),))), remote_job=remote_job))
     assert [files[0][1][1] for _, files in calls] == [b'source-still-of-video', b'last-frame-before-None-of-draft-1']
-    # Apart from the reference picture the second request is the first one again, on the same source and mask.
     assert calls[0][0] == calls[1][0] and calls[0][1][1:] == calls[1][1][1:]
     assert result.data == b'draft-2'
-    # Both jobs are reported, so a cancel reaches whichever is running.
-    assert reported == ['job-1', 'job-2']
+    assert reported == [['job-1'], ['job-2']]
 
 
 def test_a_boxed_redraw_that_stops_early_takes_the_last_frame_it_covers(monkeypatch):
     adapter = FastH3VideoEdit()
-    calls, _, submitted = recorded(monkeypatch, adapter)
+    calls, _, remote_job = recorded(monkeypatch, adapter)
     asyncio.run(adapter.edit_video(CONFIG, VideoEditRequest(prompt='moon', source=b'video', seconds=5, width=768, height=1344,
-                                                           picture=EditMask(1.0, region=((1.0, 0.0),), start=1.0, end=3.0)), submitted=submitted))
+                                                           picture=EditMask(1.0, region=((1.0, 0.0),), start=1.0, end=3.0)), remote_job=remote_job))
     assert calls[1][1][0][1][1] == b'last-frame-before-3.0-of-draft-1'
 
 
@@ -89,9 +90,9 @@ def test_a_boxed_redraw_that_stops_early_takes_the_last_frame_it_covers(monkeypa
                          ids=['span-inside', 'span-opens-clip', 'whole-clip', 'sound-only'])
 def test_a_whole_frame_redraw_runs_once(monkeypatch, mask):
     adapter = FastH3VideoEdit()
-    calls, _, submitted = recorded(monkeypatch, adapter)
+    calls, _, remote_job = recorded(monkeypatch, adapter)
     result = asyncio.run(adapter.edit_video(CONFIG, VideoEditRequest(prompt='green dress', source=b'video', seconds=5, width=768, height=1344,
-                                                                    picture=mask, sound=EditMask(1.0)), submitted=submitted))
+                                                                    picture=mask, sound=EditMask(1.0)), remote_job=remote_job))
     assert len(calls) == 1 and result.data == b'draft-1'
     assert calls[0][1][0][1][1] == b'source-still-of-video'
 
@@ -119,14 +120,14 @@ def colour(still):
 
 
 @pytest.mark.parametrize('mask, expected', [
-    (None, 'red'),                                # nothing redrawn in the picture: the clip's first frame
-    (EditMask(1.0, ((1.0, 0.0),)), 'red'),        # a boxed redraw starts from the first frame too
-    (EditMask(1.0, None, 1.0, 1.5), 'red'),       # the clip opens on kept frames
-    (EditMask(1.0, None, 0.0, 1.0), 'blue'),      # the span opens the clip: the first kept frame is frame 24
-    (EditMask(1.0, None, None, 0.5), 'red'),      # ... and here frame 12, still in the first second
-    (EditMask(1.0, None, 0.0, 2.0), 'red'),       # the span runs to the clip's real end: nothing is kept after it
-    (EditMask(1.0, None, 0.0, 2.9), 'red'),       # ... also when it ends inside the sound that outlasts the picture
-    (EditMask(1.0, None, 0.0, 47 / 24), 'blue'),  # the very last frame is kept
+    (None, 'red'),
+    (EditMask(1.0, ((1.0, 0.0),)), 'red'),
+    (EditMask(1.0, None, 1.0, 1.5), 'red'),
+    (EditMask(1.0, None, 0.0, 1.0), 'blue'),
+    (EditMask(1.0, None, None, 0.5), 'red'),
+    (EditMask(1.0, None, 0.0, 2.0), 'red'),
+    (EditMask(1.0, None, 0.0, 2.9), 'red'),
+    (EditMask(1.0, None, 0.0, 47 / 24), 'blue'),
 ], ids=['no-picture-mask', 'boxed', 'span-inside', 'span-opens-clip', 'short-opening-span', 'span-to-the-end', 'span-past-the-picture', 'last-frame-kept'])
 def test_the_source_still_is_a_frame_the_edit_keeps(two_tone, mask, expected):
     assert colour(FastH3VideoEdit._source_still(two_tone, mask)) == expected
@@ -140,7 +141,6 @@ def test_the_final_picture_is_found_when_the_sound_runs_longer(tmp_path):
     if not shutil.which('ffmpeg'):
         pytest.skip('FFmpeg is required to build the clip')
     clip = tmp_path / 'clip.mp4'
-    # One second of red, then one frame short of a second of blue, under three seconds of sound.
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=64x48:r=24:d=1', '-f', 'lavfi', '-i', 'color=c=blue:s=64x48:r=24',
                     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-filter_complex', '[1:v]trim=end_frame=23[b];[0:v][b]concat=n=2:v=1:a=0[v]',
                     '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(clip)], check=True)

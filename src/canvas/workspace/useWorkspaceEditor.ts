@@ -334,14 +334,17 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
         return;
       }
       // A model that continues its own clips (H3) extends seamlessly from cached latents.
-      // Any other clip has no latents on the service and stays a reference video.
       const draft = next.document.nodes.find((node) => node.id === next.ids[0]);
       const settings =
         draft && getNodeGenerationSettings(draft, backendCatalog.models);
       if (
         draft &&
         settings &&
-        continuesOwnClip(source, settings.modelConfigId) &&
+        continuesOwnClip(
+          source,
+          creationClient(historyRef.current.present.id).snapshot?.jobs ?? [],
+          settings.modelConfigId,
+        ) &&
         backendModel(
           settings,
           backendCatalog.models,

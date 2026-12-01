@@ -54,7 +54,6 @@ def spec(target, mode='reference', seconds=5):
 def test_submission_accepts_keyframes_beside_a_reference():
     omni = model()
     validate_generation(spec(omni), omni, (picture(), picture('keyframe', 1250), picture('keyframe', 4583)), submitting=True)
-    # Keyframes are guides: nine reference pictures plus eight keyframes stay within both limits.
     validate_generation(spec(omni), omni, (*[picture() for _ in range(9)], *[picture('keyframe', 100 * n) for n in range(8)]), submitting=True)
 
 
@@ -63,7 +62,6 @@ def test_submission_accepts_keyframes_beside_a_reference():
     (lambda: (picture(), picture('keyframe', None)), '时间点'),
     (lambda: (picture(), picture('keyframe', 5000)), '早于视频结束'),
     (lambda: (picture(), picture('keyframe', 1000), picture('keyframe', 1000)), '同一帧'),
-    # A guide is pinned to a frame: 1.00 s and 1.02 s are both frame 24, and 4.99 s rounds to the frame past the last.
     (lambda: (picture(), picture('keyframe', 1000), picture('keyframe', 1020)), '同一帧'),
     (lambda: (picture(), picture('keyframe', 4990)), '早于视频结束'),
     (lambda: (picture(), *[picture('keyframe', 100 * n) for n in range(9)]), '最多指定 8 个'),
@@ -137,7 +135,8 @@ def test_keyframe_codes_reach_clients_and_read_in_english():
     def flat(annotation):
         return {name for item in get_args(annotation) for name in (flat(item) if get_args(item) else {item})}
 
-    codes = {'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time'}
+    codes = {'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time',
+             'keyframe_image'}
     assert codes <= flat(IssueCode)
     for code in codes:
         english = localized_error_for_language('en-US', chinese='关键帧必须是图片。', status=422, code=code)
@@ -153,6 +152,52 @@ def test_the_cli_refuses_a_time_that_is_not_a_finite_number():
         result = CliRunner().invoke(app, ['--project', str(uuid4()), 'video', 'create', '--model', str(uuid4()), '--prompt', 'x', '--duration', '5',
                                           '--x', '0', '--y', '0', '--reference-item', str(uuid4()), '--keyframe', f'{uuid4()}@{moment}'])
         assert not isinstance(result.exception, OverflowError), moment
+
+
+def test_the_cli_creates_a_video_with_a_keyframe_at_its_time(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from typer.testing import CliRunner
+
+    from opendirector import cli
+    from opendirector.infrastructure.local_projects import LocalProjects
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector_api.main import create_app
+
+    api = TestClient(create_app(LocalProjects(tmp_path)), headers={'X-OpenDirector-Request': '1'})
+    client = httpx.Client
+
+    def forward(request):
+        response = api.request(request.method, request.url.path, headers=dict(request.headers), content=request.read())
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    monkeypatch.setattr(cli.httpx, 'Client', lambda **kwargs: client(**kwargs, transport=httpx.MockTransport(forward)))
+    project = str(uuid4())
+
+    def invoke(*arguments):
+        result = CliRunner().invoke(cli.app, ['--project', project, *arguments])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    invoke('project', 'create', '--name', 'Keyframes')
+    items = []
+    for name in ('costume.png', 'pose.png'):
+        file = tmp_path / name
+        Image.new('RGB', (64, 48), 'blue').save(file)
+        invoke('asset', 'import', str(file), '--kind', 'image')
+        asset = next(value for value in invoke('project', 'show')['assets'] if value['name'] == name)
+        items.append(invoke('canvas', 'add-material', '--asset', asset['id'], '--x', str(400 * len(items)), '--y', '0')['canvasItems'][0]['id'])
+    costume, pose = items
+    model = ModelConfigs(tmp_path).save('video', 'http://127.0.0.1:9999/v1', 'FastVideo/FastVideo-FastH3-Omni-8-Step-V1', '',
+                                        connection_type='self_hosted', protocol='vllm_omni', auth_mode='none', video_adapter='fasth3')
+    created = invoke('video', 'create', '--model', model['id'], '--prompt', 'A dance', '--duration', '5', '--x', '900', '--y', '0',
+                     '--reference-item', costume, '--keyframe', f'{pose}@1.25')
+    snapshot = invoke('project', 'show')
+    spec = next(value for value in snapshot['generationSpecs'] if value['id'] == created['specId'])
+    assert spec['parameters']['videoMode'] == 'reference'
+    stored = sorted((value for value in snapshot['references'] if value['targetSpecId'] == spec['id']), key=lambda value: value['order'])
+    assert [(value['source']['id'], value['role'], value.get('frameTimeMs')) for value in stored] == [
+        (costume, 'reference', None), (pose, 'keyframe', 1250)]
 
 
 def fixture(times=(1250, 4583)):
@@ -173,7 +218,6 @@ def test_a_keyframe_is_a_guide_and_not_a_reference_picture():
     prepared = generation_references(store, task, OMNI)
     assert len(prepared['images']) == 1
     assert [(guide['name'], guide['frame']) for guide in prepared['guides']] == [('pose-0.png', 30), ('pose-1.png', 110)]
-    # Only the reference picture is labelled; guides never shift <Picture N>.
     assert prepared['prompt'].count('<Picture') == 1 and 'pose-' not in prepared['prompt']
     roles = [(entry['role'], entry.get('frameTimeMs')) for entry in prepared['manifest']]
     assert ('keyframe', 1250) in roles and ('keyframe', 4583) in roles
@@ -222,7 +266,6 @@ def test_the_wire_carries_timeline_guides_on_the_fasth3_path():
                                                           {'frame_index': 110, 'image': {'upload_index': 1}}]
     assert [name for name, _ in seen['guide_files']] == ['pose-0.png', 'pose-1.png']
     assert seen['quality'][0][1] == b'lossless'
-    # The costume is the only reference picture; the poses are not uploaded twice.
     assert [name for name, _ in seen['input_references']] == ['costume.png']
     assert seen['prompt'][0][1].decode().count('<Picture') == 1
 
@@ -238,9 +281,8 @@ def test_native_h3_requests_carry_the_same_guides():
     assert json.loads(fields['extra_params'])['task'] == 'ref2va'
 
 
-# --- Stored references --------------------------------------------------------------------------------------
 
-from test_creation_canvas_service import media, project, send, ver  # noqa: E402,F401  (project is a fixture)
+from test_creation_canvas_service import media, project, send, ver  # noqa: E402,F401
 
 
 def pinned_reference(project, **fields):
@@ -271,7 +313,6 @@ def test_a_keyframe_reference_stores_its_time_and_unpinning_clears_it(project):
     receipt = send(store, pid, 'reference.update', session=session, versions=[ver('reference', stored)], reference=plain)
     assert receipt.status == 'applied', receipt
     stored = store.snapshot(pid).references[-1]
-    # The update replaces the pin: no stale time is left behind on an ordinary reference.
     assert (stored.role, stored.frameTimeMs) == ('reference', None)
 
 

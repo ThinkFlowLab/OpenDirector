@@ -20,7 +20,7 @@ from opendirector.integrations.minimax_video import MinimaxVideoGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
-from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, timeline_guide_parts
+from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
 from opendirector.integrations.model_adapters import (BigModelImages, MinimaxH3Images, MinimaxSpeech, MossImages, MossSpeech, OpenAISpeech,
@@ -84,10 +84,12 @@ class GenerationProviders(VolcengineGeneration):
         if kind == 'video' and config.get('protocol') != 'vllm_omni':
             raise ProjectError('视频模型请选择 vLLM-Omni 视频接口。')
 
-    async def _json(self, client, method, url, config, **kwargs):
+    async def _json(self, client, method, url, config, *, continuation=False, **kwargs):
         if kwargs.get('files'):
             kwargs['extensions'] = {'model_parameters': {'fields': kwargs.get('data'), 'file_count': len(kwargs['files'])}}
         async with client.stream(method, url, headers=auth_headers(config), **kwargs) as response:
+            if continuation and response.status_code == 400:
+                await continuation_rejection(response, 'submit', (config.get('apiKey', ''),))
             await checked(response, stage='poll' if method == 'GET' else 'submit', secrets=(config.get('apiKey', ''),))
             data = bytearray()
             async for chunk in response.aiter_bytes():
@@ -95,17 +97,6 @@ class GenerationProviders(VolcengineGeneration):
                 if len(data) > 1024 * 1024:
                     raise protocol_failure('poll' if method == 'GET' else 'submit')
             return json.loads(data)
-
-    async def _submit_continuation(self, client, url, config, form, files):
-        """Submit a continue_from request; a 400 for a clip the service no longer holds gets its own explanation."""
-        secrets = (config.get('apiKey', ''),)
-        async with client.stream('POST', url, headers=auth_headers(config), data=form, files=files,
-                                 extensions={'model_parameters': {'fields': form, 'file_count': len(files)}}) as response:
-            if response.status_code == 400:
-                value = json.loads(await response.aread())
-                raise _continuation_failure('submit') if _missing_latents(value) else provider_failure(
-                    value, stage='submit', headers=response.headers, http_status=400, secrets=secrets)
-            return json.loads(await bounded(response, stage='submit', secrets=secrets))
 
     async def resume_result(self, config, suffix, url):
         # Accepted results remain downloadable after a model leaves the catalog.
@@ -204,18 +195,17 @@ class GenerationProviders(VolcengineGeneration):
                                 roles.setdefault(str(value['assetId']), set()).add(value['role'])
                             for data, meta, source_kind in references(self.store, task['projectId'], task['referenceIds']):
                                 if continuing and source_kind == 'video':
-                                    continue  # Continued from the service's cached latents by job ID; never uploaded.
+                                    continue
                                 if roles.get(str(meta['id'])) == {'keyframe'}:
-                                    continue  # A keyframe travels as a timeline guide below, not as a reference picture.
+                                    continue
                                 if fast and str(meta['id']) == str(prepared.get('control')):
                                     # FastH3 + ControlNet: the structure video conditions every frame, not as a reference clip.
                                     files.append(('control_reference', (meta['name'], data, meta['type'])))
                                 elif source_kind == 'video' and str(meta['id']) in (prepared.get('windows') or {}):
-                                    # An over-long reference video travels as its planned final window, cut once as the job runs.
                                     start, end = prepared['windows'][str(meta['id'])]
                                     window = await asyncio.to_thread(clip, data, start / 1000, end / 1000)
                                     if len(window) > input_rules(config)['videoBytes']:
-                                        raise ProjectError(f'“{meta["name"]}”截取后的参考片段仍超过当前接口参考视频大小限制。', 413)
+                                        raise ProjectError(f'“{meta["name"]}”截取后的参考片段仍超过当前接口参考视频大小限制。', 413, code='reference_video_window')
                                     files.append(('input_references' if fast else 'input_reference', (meta['name'], window, 'video/mp4')))
                                 elif source_kind in {'image', 'video', 'audio'}:
                                     files.append(('input_references' if fast else 'input_reference', (meta['name'], data, image_type(data) if source_kind == 'image' else meta['type'])))
@@ -236,9 +226,8 @@ class GenerationProviders(VolcengineGeneration):
                         form.update(guide_fields)
                         files.extend(guide_files)
                         # Force multipart even for an empty reference list.
-                        files = files or {'_multipart': (None, '1')}
-                        value = (await self._submit_continuation(client, url, config, form, files) if prepared.get('continueFrom')
-                                 else await self._json(client, 'POST', url, config, data=form, files=files))
+                        value = await self._json(client, 'POST', url, config, data=form, files=files or {'_multipart': (None, '1')},
+                                                 continuation=bool(prepared.get('continueFrom')))
                         external_id = value['id']
                         if not isinstance(external_id, str) or not external_id or len(external_id) > 200:
                             raise protocol_failure(stage)

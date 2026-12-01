@@ -403,7 +403,6 @@ def validate_keyframes(spec, rules, keyframes, *, has_reference):
     times = [ref.frameTimeMs for ref in keyframes]
     if any(value is None for value in times):
         raise ProjectError('每个关键帧都需要指定时间点。', 422, code='keyframe_time')
-    # A guide is pinned to one output frame, so times are compared as the frames they land on.
     frames = [keyframe_frame(value) for value in times]
     if seconds is not None and any(frame >= round(seconds * KEYFRAME_FPS) for frame in frames):
         raise ProjectError(f'关键帧的时间点必须早于视频结束（{seconds:g} 秒）。', 422, code='keyframe_time')
@@ -451,12 +450,9 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     unique([(ref.referenceId, ref.asset.assetId) for ref in references], 'resolved reference assets')
     if spec.promptContent and any(isinstance(part, PromptReference) and part.referenceId not in {ref.referenceId for ref in references} for part in spec.promptContent):
         raise ValueError('提示词引用了未解析的参考素材。')
-    # Every keyframe is checked, also one a mode would otherwise leave out as context: it must be refused, not dropped.
     keyframes = [ref for ref in references if ref.role == 'keyframe']
-    # A keyframe is pinned to the output's timeline as a guide; it is not one of the model's reference pictures.
     references = tuple(ref for ref in references if ref not in keyframes)
     transmitted = [ref for ref in references if ref.role != 'continuation' and ref.transmission != 'context_only']
-    # Keyframes are uploaded too (as timeline guides), so their bytes count toward the request.
     if sum(ref.metadata.size for ref in (*transmitted, *keyframes)) > rules.requestBytes:
         raise ValueError('参考素材总大小超过模型请求上限。')
     for ref in transmitted:
@@ -567,7 +563,6 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         minimum = 2 if kind == 'audio' or rules.profile == 'minimax-h3-official' else 0
         minimum = rules.referenceMediaMinSeconds if rules.referenceMediaMinSeconds is not None else minimum
         maximum = rules.referenceMediaSeconds if rules.referenceMediaSeconds is not None else REFERENCE_MEDIA_SECONDS
-        # Over-long videos are sent as their final window on these profiles, so only a known length is required.
         windowed = kind == 'video' and windows_reference_videos(rules.profile)
         if any(value is None or value < minimum or value <= 0 for value in seconds) or (not windowed and sum(seconds) > maximum):
             label = '视频' if kind == 'video' else '音频'

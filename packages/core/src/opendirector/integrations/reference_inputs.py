@@ -120,7 +120,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                               for _, meta, source_kind in references(store, task['projectId'], task['referenceIds'], overrides)]
         return result
     if kind == 'video' and mode not in rules['videoModes']:
-        raise ProjectError('当前模型不支持接续生成，请选择 vLLM-Omni MiniMax-H3。' if mode == 'continuation'
+        raise ProjectError('当前模型不支持接续生成，请选择支持接续的 MiniMax-H3 模型。' if mode == 'continuation'
                            else '当前模型接口尚未接通素材参考模式，请选择该模型支持的生成方式。')
     dual_frames = kind == 'video' and mode == 'first_frame' and config.get('videoAdapter') == 'fasth3_dual'
     total_audio_ms, total_video_ms, media_bytes = 0, 0, 0
@@ -131,9 +131,6 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         roles_by_asset.setdefault(str(value['assetId']), []).append(value['role'])
     slot_roles = set()
     sources = list(references(store, task['projectId'], task['referenceIds'], overrides))
-    # Reference videos beyond the model's budget travel as their final window. The plan
-    # depends only on asset durations, so admission and execution agree; the sender cuts
-    # the planned range when the job runs, and the source stays the size-checked input here.
     windows = {}
     if kind == 'video' and mode == 'reference' and windows_reference_videos(rules['profile']):
         clips = [(position, meta.get('durationMs')) for position, (_, meta, source_kind) in enumerate(sources, 1) if source_kind == 'video']
@@ -185,8 +182,6 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             text_context.append(context)
             entry['role'] = 'text'
         elif source_kind == 'image':
-            # A keyframe is a timeline guide: pinned to one output frame, uploaded apart from the reference
-            # pictures and never given a <Picture N> label. The same asset may also be an ordinary reference.
             asset_roles = [value for value in task.get('referenceRoles') or [] if str(value['assetId']) == str(meta['id'])]
             pinned = [value['frameTimeMs'] for value in asset_roles if value['role'] == 'keyframe']
             if pinned:
@@ -194,15 +189,13 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                     raise ProjectError('当前模型或生成模式不支持指定帧生成，请移除关键帧。', 422, code='keyframe_unsupported')
                 guide_mime = image_type(data)
                 if guide_mime not in {'image/png', 'image/jpeg', 'image/webp'} or len(data) > rules['imageBytes']:
-                    raise ProjectError(f'“{meta["name"]}”不能作为关键帧：需为不超过大小限制的 PNG、JPEG 或 WEBP 图片。')
+                    raise ProjectError(f'“{meta["name"]}”不能作为关键帧：需为不超过大小限制的 PNG、JPEG 或 WEBP 图片。', 422, code='keyframe_image')
                 for milliseconds in pinned:
                     result['guides'].append({'assetId': str(meta['id']), 'name': meta['name'], 'data': data, 'mime': guide_mime,
                                              'frame': keyframe_frame(milliseconds)})
                     result['manifest'].append({**entry, 'role': 'keyframe', 'frameTimeMs': milliseconds})
-                # Every pinned time uploads the picture once more as a guide.
                 media_bytes += len(data) * len(pinned)
                 if all(value['role'] == 'keyframe' for value in asset_roles):
-                    # Not also a reference picture: the source itself is never uploaded.
                     media_bytes -= len(data)
                     source_metadata.pop()
                     continue
@@ -320,7 +313,6 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         validate_moss_image_prompt(result['prompt'])
     if len(result['prompt']) > 20000:
         raise ProjectError('正文及文本参考超过当前生成长度限制，请缩短后重试。')
-    # Guides travel beside the data-URI inputs; reserve their encoded size from the same request budget.
     guide_bytes = sum(4 * ((len(guide['data']) + 2) // 3) for guide in result['guides'])
     request_size({key: result[key] for key in ('prompt', 'images', 'audios', 'videos')}, rules['requestBytes'] - 4096 - guide_bytes)
     return result

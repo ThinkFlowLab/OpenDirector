@@ -22,6 +22,8 @@ ENGLISH_BY_CODE = {
     'keyframe_count': 'There are more keyframes than this model accepts.',
     'keyframe_needs_reference': 'Keyframes also need at least one ordinary reference image or video.',
     'keyframe_time': 'Each keyframe needs its own time, earlier than the end of the video and at least 1/24 second from the others.',
+    'keyframe_image': 'A keyframe must be a PNG, JPEG or WebP image within the size limit.',
+    'reference_video_window': 'The part of the reference video that would be sent is still larger than this service accepts. Use a shorter or smaller video.',
     'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',

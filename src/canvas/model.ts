@@ -64,7 +64,6 @@ export interface GenerationSettings {
   firstFrameNodeId?: string;
   lastFrameNodeId?: string;
   frameSlotsInitialized?: boolean;
-  /** Reference mode on H3: connected images pinned at a moment of the output (seconds from its start). */
   pinnedFrames?: { nodeId: string; seconds: number }[];
   audioCreationType?: "audio" | "music";
   audioMode?: "unified" | "tts";
@@ -1218,7 +1217,6 @@ export function mapSettingsNodeReferences(
     else next[key] = after;
   }
   if (settings.pinnedFrames?.length) {
-    // A time whose picture is not part of the copy has nothing to pin and is dropped.
     const pinned = settings.pinnedFrames.flatMap((frame) => {
       const nodeId = resolve(frame.nodeId);
       return nodeId === undefined ? [] : [{ ...frame, nodeId }];

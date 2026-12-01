@@ -479,7 +479,7 @@ def typescript_module():
     return _TYPESCRIPT.replace('__FACTS__', facts).replace('__VECTORS__', vectors)
 
 
-KEYFRAME_FPS = 24  # H3 output rate; timeline guides are addressed by frame
+KEYFRAME_FPS = 24
 
 
 def keyframe_frame(milliseconds: int) -> int:

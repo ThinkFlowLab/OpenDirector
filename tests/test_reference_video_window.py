@@ -34,7 +34,6 @@ OMNI = {'kind': 'video', 'protocol': 'vllm_omni', 'url': 'http://localhost:18091
     ([15000], [None]),
     ([78000], [(63000, 78000)]),
     ([10000, 4000], [None, None]),
-    # The short clip stays whole; the two long ones share what is left equally.
     ([20000, 4000, 30000], [(14500, 20000), None, (24500, 30000)]),
     ([6000, 6000, 6000], [(1000, 6000)] * 3),
 ])
@@ -44,7 +43,7 @@ def test_windows_keep_the_end_and_fill_the_budget(durations, expected):
     sent = [window[1] - window[0] if window else value for value, window in zip(durations, windows)]
     assert sum(sent) <= 15000
     if sum(durations) > 15000:
-        assert sum(sent) > 15000 - len(durations)  # Only integer rounding is left unused.
+        assert sum(sent) > 15000 - len(durations)
 
 
 def test_windows_reject_unknown_lengths():
@@ -74,10 +73,8 @@ def test_submission_accepts_a_long_reference_video_only_where_it_is_windowed():
     omni = model()
     validate_generation(spec(omni), omni, (reference(78),), submitting=True)
     validate_generation(spec(omni), omni, (reference(78), reference(40)), submitting=True)
-    # The length still has to be known to plan a window.
     with pytest.raises(ValueError, match='时长必须已知'):
         validate_generation(spec(omni), omni, (reference(None),), submitting=True)
-    # Audio keeps its total limit on the same profile.
     audio = ResolvedReference(referenceId=uuid4(), role='reference',
         asset=AssetRef(assetId=uuid4(), revision=1, fingerprint='sha256:' + '0' * 64, kind='audio'),
         metadata=MediaMetadata(mimeType='audio/wav', size=10, durationSeconds=20))
@@ -106,7 +103,6 @@ def test_planning_records_the_window_without_cutting_anything():
     assets = [long, short]
     prepared = generation_references(store_for(assets), task_for(assets), OMNI)
     entries = {entry['assetId']: entry for entry in prepared['manifest']}
-    # 15 s budget minus the whole 4 s clip leaves the last 11 s of the long one.
     assert entries[long[0]['id']]['window'] == {'startMs': 67000, 'endMs': 78000}
     assert 'window' not in entries[short[0]['id']]
     assert prepared['windows'] == {long[0]['id']: (67000, 78000)}
@@ -154,7 +150,6 @@ def test_clip_is_the_requested_range_with_its_sound(two_tone_video, tmp_path):
     duration, streams, (red, _, blue) = probe(clip(two_tone_video, 4.0, 6.0), tmp_path)
     assert duration == pytest.approx(2.0, abs=0.15)
     assert streams == {'video', 'audio'}
-    # The range starts after the cut to blue, so its first frame is blue.
     assert blue > 150 and red < 100
 
 
@@ -190,3 +185,11 @@ def test_the_wire_carries_the_final_window(two_tone_video, tmp_path, monkeypatch
     duration, streams, (red, _, blue) = probe(body, tmp_path)
     assert duration == pytest.approx(2.0, abs=0.15) and streams == {'video', 'audio'}
     assert blue > 150 and red < 100
+
+
+def test_a_window_that_is_still_too_large_has_its_own_english_message():
+    from opendirector_api.localization import localized_error_for_language
+    chinese = '“dance.mp4”截取后的参考片段仍超过当前接口参考视频大小限制。'
+    english = localized_error_for_language('en-US', chinese=chinese, status=413, code='reference_video_window')
+    assert english.isascii() and 'reference video' in english
+    assert localized_error_for_language('zh-CN', chinese=chinese, status=413, code='reference_video_window') == chinese

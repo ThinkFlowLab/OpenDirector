@@ -10,7 +10,6 @@ range its snapshot implies.
 
 from opendirector.domain.rule_facts import REFERENCE_MEDIA_SECONDS
 
-# Self-hosted vLLM-Omni Ref2VA (FastH3-Omni request shape, also Pika H3 adapters).
 WINDOWED_PROFILES = frozenset({'fasth3-omni'})
 
 

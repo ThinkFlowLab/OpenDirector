@@ -30,7 +30,6 @@ def test_every_fasth3_shaped_model_offers_continuation(adapter):
 def test_fields_name_the_source_job_and_keep_its_canvas():
     fields, extra = generation_fields({'duration': 5, 'size': '832x480'}, continue_from='video_gen_1', continue_size=(768, 1344))
     assert extra['continue_from'] == 'video_gen_1' and extra['task'] == 'ref2va'
-    # Latents cannot change size: the source canvas replaces the panel's size.
     assert fields['size'] == '768x1344' and fields['num_inference_steps'] == 8
     assert 'continue_from' not in generation_fields({'duration': 5})[1]
 
@@ -85,7 +84,6 @@ def test_the_wire_carries_the_job_id_and_not_the_source_video():
     extra = json.loads(seen['extra_params'][0])
     assert extra['continue_from'] == 'video_gen_1' and extra['task'] == 'ref2va'
     assert seen['size'] == [b'768x1344'] and seen['num_inference_steps'] == [b'8']
-    # The picture still travels as a reference; the source clip stays server-side.
     assert len(seen['input_references']) == 1 and b'source-video-bytes' not in b''.join(seen['input_references'])
 
 

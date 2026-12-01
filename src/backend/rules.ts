@@ -47,7 +47,6 @@ export interface InputRules {
   audioBytes?: number | null;
   referenceMediaMinSeconds?: number | null;
   referenceMediaSeconds?: number | null;
-  /** Pictures that can be pinned at chosen moments of a generated video; absent when unsupported. */
   maxKeyframes?: number;
   requestBytes?: number;
   maxPromptCharacters?: number | null;
@@ -102,7 +101,6 @@ export interface ModelConfig {
 export interface BackendReference {
   node: CanvasNode;
   role: "reference" | "firstFrame" | "lastFrame" | "continuation" | "control" | "keyframe";
-  /** For role keyframe: seconds from the start of the output where the picture is pinned. */
   seconds?: number;
 }
 
@@ -334,7 +332,6 @@ export function backendReferences(
   });
 }
 
-/** Seconds at which a connected image is pinned to the output, when the node is in reference mode. */
 export function pinnedFrameSeconds(
   settings: Pick<GenerationSettings, "videoMode" | "pinnedFrames"> | undefined,
   sourceKind: string | undefined,
@@ -345,12 +342,24 @@ export function pinnedFrameSeconds(
   return settings.pinnedFrames?.find((frame) => frame.nodeId === sourceId)?.seconds;
 }
 
-/** Keyframe time for a saved reference, in the backend's milliseconds; undefined for every other role. */
 export function canvasReferenceFrameTime(
   settings: Pick<GenerationSettings, "videoMode" | "pinnedFrames"> | undefined,
   sourceKind: string | undefined,
-  ref: { binding: string; source: { id?: string } | { assetId: string } },
+  ref: {
+    binding: string;
+    role?: string | null;
+    frameTimeMs?: number | null;
+    source: { id?: string } | { assetId: string };
+  },
 ): number | undefined {
+  if (ref.binding === "pinned")
+    return settings &&
+      sourceKind === "image" &&
+      (settings.videoMode ?? "reference") === "reference" &&
+      ref.role === "keyframe" &&
+      typeof ref.frameTimeMs === "number"
+      ? ref.frameTimeMs
+      : undefined;
   const sourceId = ref.binding === "follow_current" && "id" in ref.source ? ref.source.id : undefined;
   const seconds = pinnedFrameSeconds(settings, sourceKind, sourceId);
   return seconds === undefined ? undefined : Math.round(seconds * 1000);
@@ -767,11 +776,9 @@ export function backendBlocker(
   }
   const keyframes = references.filter((item) => item.role === "keyframe");
   if (keyframes.length) {
-    // Keyframes are timeline guides beside the reference pictures, with their own limit.
     const limit = rules.maxKeyframes ?? 0;
     if (!limit) return tNow("errors.rules.keyframeUnsupported");
     if (keyframes.length > limit) return tNow("errors.rules.keyframeCount", { limit });
-    // A guide is pinned to one output frame (24 per second), so times are compared as the frames they land on.
     const frames = keyframes.map((item) => keyframeFrame(item.seconds ?? 0));
     if (frames.some((frame) => frame >= Math.round(settings.durationSeconds * KEYFRAME_FPS)))
       return tNow("errors.rules.keyframeTime", { seconds: settings.durationSeconds });
@@ -805,7 +812,6 @@ export function backendBlocker(
   return null;
 }
 
-/** H3 output rate: a keyframe time is pinned to one of these frames. Mirrors rule_facts.keyframe_frame. */
 export const KEYFRAME_FPS = 24;
 export const keyframeFrame = (seconds: number) =>
   Math.round((Math.round(seconds * 1000) * KEYFRAME_FPS) / 1000);
@@ -819,7 +825,6 @@ export function referenceBudgetIssue(
   const sent = settings
     ? backendReferences(settings, sources, config).filter((ref) => ref.role !== "continuation")
     : undefined;
-  // Keyframes are uploaded as timeline guides: their bytes count, but not toward reference counts or lengths.
   const usable = sent
     ? sent.filter((ref) => ref.role !== "keyframe").map((ref) => ref.node)
     : sources.flatMap((node) =>

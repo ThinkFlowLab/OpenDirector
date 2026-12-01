@@ -714,7 +714,6 @@ class CreationCanvas:
                     raise ContractError('reference_invalid', '该参考来源已连接到目标配置。', payload.reference.id)
                 old.update(ref)
                 if 'frameTimeMs' not in ref:
-                    # An unset pin is omitted from the dump, so merging alone would keep the previous time.
                     old.pop('frameTimeMs', None)
             if ref['binding'] == 'follow_current':
                 source = self._get(data, 'canvas_item', ref['source']['id'])

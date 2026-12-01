@@ -29,8 +29,6 @@ def generation_fields(parameters, *, frame_indices=None, continue_from=None, con
                   guidance_scale=1, fps=24, seed=parameters.get('seed', 1234))
     if continue_from is not None:
         extra['continue_from'] = continue_from
-    # The service samples a window over the earlier job's cached latent tail; latents cannot change size.
-    # The capability check knows the size before the job has an ID to continue from, and checks what is sent.
     width, height = continue_size or (None, None)
     if width and height:
         fields['size'] = f'{width}x{height}'
@@ -101,7 +99,6 @@ def video_parameters(node, records, *, duration_seconds=None):
     # Legacy callers without that field retain the prompt/source/default policy.
     seconds = float(duration_seconds) if duration_seconds is not None else (
         float(next(group for group in explicit.groups() if group)) if explicit else (
-            # An over-long source is sent as its final reference window, so an edit covers that window.
             max(4.0, min(basis['durationMs'] / 1000, REFERENCE_MEDIA_SECONDS)) if edit else 5.0))
     if not 4 <= seconds <= 15:
         raise ProjectError('当前 FastH3 支持生成 4—15 秒的视频，请调整输出时长；未提交生成。')

@@ -62,17 +62,19 @@ def capability_parameters(fields, extra):
     return result
 
 
-def timeline_guide_parts(prepared):
-    """H3 timeline guides for the prepared keyframes: the manifest field and its uploads, or nothing.
+def timeline_guide_fields(frames):
+    """Form fields of a request guided at these output frames: lossless quality, since the service rejects cache acceleration with guides."""
+    if not frames:
+        return {}
+    manifest = [{'frame_index': frame, 'image': {'upload_index': index}} for index, frame in enumerate(frames)]
+    return {'timeline_guides': json.dumps(manifest), 'quality': 'lossless'}
 
-    Guided requests must ask for lossless quality; cache acceleration is rejected with guides.
-    """
+
+def timeline_guide_parts(prepared):
+    """H3 timeline guides for the prepared keyframes: their form fields and uploads, or nothing."""
     guides = prepared.get('guides') or []
-    if not guides:
-        return {}, []
-    manifest = [{'frame_index': guide['frame'], 'image': {'upload_index': index}} for index, guide in enumerate(guides)]
     files = [('guide_files', (guide['name'], guide['data'], guide['mime'])) for guide in guides]
-    return {'timeline_guides': json.dumps(manifest), 'quality': 'lossless'}, files
+    return timeline_guide_fields([guide['frame'] for guide in guides]), files
 
 
 def _upload(data_uri, name):
@@ -91,6 +93,21 @@ def _continuation_failure(stage):
     return GenerationError(GenerationFailure(category='reference', stage=stage,
         message='服务端已没有上一段视频的接续缓存（服务重启、缓存淘汰或任务不属于当前服务）。',
         suggestion='请重新生成上一段视频后再接续，或改用首帧/素材参考模式；当前输入已保留。'), 409)
+
+
+async def continuation_rejection(response, stage, secrets):
+    """Raise for a 400 answer to a continue_from request; a clip the service no longer holds gets its own explanation."""
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk[:max(0, 65536 - len(body))])
+        if len(body) >= 65536:
+            break
+    try:
+        value = json.loads(body)
+    except (ValueError, UnicodeError):
+        value = None
+    raise _continuation_failure(stage) if _missing_latents(value) else provider_failure(
+        value, stage=stage, headers=response.headers, http_status=400, secrets=secrets)
 
 
 class VllmOmniGeneration:
@@ -142,9 +159,7 @@ class VllmOmniGeneration:
                     parts = [(name, (None, value)) for name, value in fields.items()] + files
                     async with client.stream('POST', base, headers=headers, files=parts, extensions={'model_parameters': {'fields': fields, 'file_count': len(files)}}) as response:
                         if response.status_code == 400 and task.get('videoMode') == 'continuation':
-                            value = json.loads(await response.aread())
-                            raise _continuation_failure(stage) if _missing_latents(value) else provider_failure(
-                                value, stage=stage, headers=response.headers, http_status=400, secrets=secrets)
+                            await continuation_rejection(response, stage, secrets)
                         external_id = json.loads(await bounded(response, stage=stage, secrets=secrets))['id']
                     if not isinstance(external_id, str) or not external_id or len(external_id) > 200:
                         raise protocol_failure(stage)

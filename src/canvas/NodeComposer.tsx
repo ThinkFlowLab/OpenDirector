@@ -429,9 +429,6 @@ export function NodeComposer({
   const frameCandidates = incomingNodes.filter(
     (node) => node.data.kind === "image",
   );
-  // H3 reference mode: any connected image can also be pinned at a moment of the output.
-  // The boxes stay while a time is set, also after a change to a model or mode without keyframes:
-  // otherwise the blocker would ask to clear times that nothing on screen can clear.
   const pinnableFrames =
     mode === "video" &&
     backend &&
@@ -752,7 +749,6 @@ export function NodeComposer({
               );
             })}
             {!!settings.pinnedFrames?.length && (
-              // The service rejects cache acceleration with guides, so guided requests always ask for lossless.
               <small className="cw-keyframes-note">{t("generation.keyframes.lossless")}</small>
             )}
           </div>
