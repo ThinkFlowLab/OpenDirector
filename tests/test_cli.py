@@ -333,6 +333,33 @@ def test_cli_write_explains_and_takes_over_a_project_another_window_edits(tmp_pa
     assert again.exit_code == 0, again.output
     assert api.post(path + "/edit-session", headers=window).json() == {"mode": "edit"}
 
+    monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", "zh-CN")
+    chinese = runner.invoke(cli.app, ["--project", project, *write])
+    assert chinese.exit_code == 1
+    assert str(chinese.exception).startswith("该项目正在其他窗口中打开")
+    assert "--take-over" in str(chinese.exception) and "在此编辑" in str(chinese.exception)
+    monkeypatch.delenv("OPENDIRECTOR_LANGUAGE")
+
+    kept = str(uuid4())
+    held = runner.invoke(cli.app, ["--project", project, "--session", kept, "--take-over", *write])
+    assert held.exit_code == 0, held.output
+    assert api.get(path + "/edit-session", headers={"X-OpenDirector-Session": kept}).json() == {"mode": "edit"}
+
+
+def test_a_cli_takeover_lease_expires_like_any_cli_lease(tmp_path, monkeypatch):
+    from opendirector.infrastructure import local_projects
+    api = TestClient(create_app(LocalProjects(tmp_path)), headers={"X-OpenDirector-Request": "1"})
+    project = str(uuid4())
+    path = f"/api/creation/projects/{project}"
+    assert api.post(path + "/commands", json={"commandId": str(uuid4()), "projectId": project, "type": "project.create",
+                                               "payload": {"name": "Lease"}}).is_success
+    window, killed = {"X-OpenDirector-Session": str(uuid4())}, {"X-OpenDirector-Session": str(uuid4())}
+    assert api.post(path + "/open", headers={**window, "X-OpenDirector-Persistent": "true"}).is_success
+    assert api.post(path + "/edit-session", headers={**killed, "X-OpenDirector-Persistent": "false"}).json() == {"mode": "edit"}
+    later = local_projects.time.time() + LocalProjects.LEASE_SECONDS + 1
+    monkeypatch.setattr(local_projects.time, "time", lambda: later)
+    assert api.post(path + "/open", headers={"X-OpenDirector-Session": str(uuid4())}).is_success
+
 
 def test_all_cli_business_commands_have_help(help_color):
     runner = CliRunner()
