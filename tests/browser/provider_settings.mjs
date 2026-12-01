@@ -110,7 +110,7 @@ try {
   const firstFold = page.locator(".cw-model-row-details").first();
   await firstFold.waitFor();
   if (!(await firstFold.evaluate((element) => element.open)))
-    await firstFold.locator("summary").click();
+    await firstFold.locator("> summary").click();
   await page.locator(".cw-model-editor .cw-model-availability").first().waitFor();
   await page
     .getByText("Text-to-video / first-last frame / multimodal references", { exact: true }).first()

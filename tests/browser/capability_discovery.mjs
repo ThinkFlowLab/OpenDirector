@@ -284,11 +284,11 @@ try {
     "the folded row offers exactly one action",
   );
   assert.equal(
-    (await fold.locator("summary").innerText()).trim(),
+    (await fold.locator("> summary").innerText()).trim(),
     "Capabilities and parameters",
     "the fold is labelled",
   );
-  await fold.locator("summary").click();
+  await fold.locator("> summary").click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   await draft.waitFor();
   assert.equal(
