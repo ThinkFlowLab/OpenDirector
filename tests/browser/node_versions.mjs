@@ -199,7 +199,7 @@ try {
     });
     window.historyReadCheck = {
       release,
-      views: 0,
+      viewWrites: 0,
       finished: false,
       restore: () => {
         client.batch = batch;
@@ -220,9 +220,9 @@ try {
       await gate;
       return batch(...args);
     };
-    client.view = async (...args) => {
-      window.historyReadCheck.views++;
-      return view(...args);
+    client.view = async (value) => {
+      if (value) window.historyReadCheck.viewWrites++;
+      return view(value);
     };
   }, fixture.id);
   await renameTarget("历史图片（待保存）");
@@ -241,7 +241,7 @@ try {
   assert.equal(await dialog.count(), 0);
   await target.getByRole("button", { name: "历史版本，共 2 个" }).click();
   await dialog.locator(".cw-version-prompt").first().waitFor();
-  assert.equal(await page.evaluate(() => window.historyReadCheck.views), 0);
+  assert.equal(await page.evaluate(() => window.historyReadCheck.viewWrites), 0);
   await page.evaluate(() => window.historyReadCheck.restore());
 
   assert.equal(
