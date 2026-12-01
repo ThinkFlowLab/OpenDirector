@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { CreationClient, type CreationOperation } from "../src/backend/creationClient.ts";
+import { CreationProjection } from "../src/backend/creationProjection.ts";
 import {
   canvasReferenceFrameTime,
   canvasReferenceRole,
@@ -8,6 +11,7 @@ import {
 } from "../src/backend/rules.ts";
 import { mapSettingsNodeReferences } from "../src/canvas/model.ts";
 import { continuesOwnClip } from "../src/canvas/nodeActionWorkflow.ts";
+import type { CanvasItem, GenerationSpec, ProjectSnapshot } from "../src/contracts/generated.ts";
 
 const follow = (id: string) => ({ binding: "follow_current", role: "reference", source: { id } });
 
@@ -93,4 +97,66 @@ test("a node switched to another model after generating does not continue the ol
     data: { generationProvenance: { source: "generated", jobId: "by-pika" }, settings: { modelConfigId: "native-h3" } },
   } as never;
   assert.equal(continuesOwnClip(switched, jobs, "native-h3"), false);
+});
+
+test("a canvas save rewrites a changed keyframe time and leaves a pinned-asset keyframe alone", async () => {
+  const base = JSON.parse(
+    readFileSync(new URL("./fixtures/creation-project.json", import.meta.url), "utf8"),
+  ) as ProjectSnapshot;
+  const picture = {
+    ...base.canvasItems.find((item) => item.kind === "image" && item.binding.role === "material")!,
+    editors: [],
+  } as CanvasItem;
+  const asset = base.assets.find((entry) => entry.kind === "image")!;
+  const spec = {
+    ...base.generationSpecs.find((entry) => entry.kind === "image")!,
+    kind: "video",
+    currentResultId: null,
+    parameters: { videoMode: "reference", durationSeconds: 5, aspectRatio: "9:16", generateAudio: true },
+  } as GenerationSpec;
+  const video = {
+    ...base.canvasItems.find((item) => item.kind === "image" && item.binding.role === "generation")!,
+    kind: "video",
+    binding: { role: "generation", materialOverride: null, objectRef: { objectType: "generation_spec", id: spec.id } },
+    editors: [],
+  } as CanvasItem;
+  const shared = { projectId: base.project.id, revision: 1, targetSpecId: spec.id, role: "keyframe", active: true };
+  const following = {
+    ...shared, id: crypto.randomUUID(), order: 0, frameTimeMs: 1250,
+    binding: "follow_current", source: { objectType: "canvas_item", id: picture.id },
+  };
+  const pinned = {
+    ...shared, id: crypto.randomUUID(), order: 1, frameTimeMs: 4000,
+    binding: "pinned", source: { assetId: asset.id, revision: asset.revision, fingerprint: asset.fingerprint, kind: "image" },
+  };
+  const snapshot = {
+    ...base, canvasItems: [picture, video], generationSpecs: [spec], references: [following, pinned],
+    editorDocuments: [], jobs: [], results: [],
+  } as unknown as ProjectSnapshot;
+  const client = new CreationClient(base.project.id);
+  client.install(snapshot);
+  client.view = async () => ({
+    projectId: client.id, clientId: crypto.randomUUID(), viewport: { x: 0, y: 0, zoom: 1 },
+    selectedItemIds: [], activeEditorId: null, playheads: [], generationCounts: {},
+  });
+  const batches: CreationOperation[][] = [];
+  client.batch = async (operations) => {
+    batches.push(operations);
+    return undefined;
+  };
+  const projection = new CreationProjection(client);
+  const restored = await projection.read();
+  const settings = restored.nodes.find((node) => node.id === video.id)!.data.settings!;
+  assert.deepEqual(settings.pinnedFrames, [{ nodeId: picture.id, seconds: 1.25 }]);
+  projection.baseline = restored;
+  projection.basis = snapshot;
+  const next = structuredClone(restored);
+  next.nodes.find((node) => node.id === video.id)!.data.settings!.pinnedFrames = [{ nodeId: picture.id, seconds: 2 }];
+  await projection.save(next);
+  const rewritten = batches.flat().flatMap((operation) =>
+    operation.type === "reference.update"
+      ? [[operation.payload.reference.id, operation.payload.reference.role, operation.payload.reference.frameTimeMs]]
+      : [],
+  );
+  assert.deepEqual(rewritten, [[following.id, "keyframe", 2000]]);
 });

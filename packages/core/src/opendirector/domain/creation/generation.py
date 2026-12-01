@@ -401,8 +401,10 @@ def validate_keyframes(spec, rules, keyframes, *, has_reference):
     times = [ref.frameTimeMs for ref in keyframes]
     if any(value is None for value in times):
         raise ProjectError('每个关键帧都需要指定时间点。', 422, code='keyframe_time')
+    if seconds is None:
+        raise ProjectError('指定关键帧时需要先设置视频时长。', 422, code='keyframe_time')
     frames = [keyframe_frame(value) for value in times]
-    if seconds is not None and any(frame >= round(seconds * KEYFRAME_FPS) for frame in frames):
+    if any(frame >= round(seconds * KEYFRAME_FPS) for frame in frames):
         raise ProjectError(f'关键帧的时间点必须早于视频结束（{seconds:g} 秒）。', 422, code='keyframe_time')
     if len(set(frames)) != len(frames):
         raise ProjectError('两个关键帧不能落在同一帧上，请把时间点至少错开 1/24 秒。', 422, code='keyframe_time')

@@ -4,7 +4,6 @@ import re
 
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.references import project_content
-from opendirector.domain.rule_facts import REFERENCE_MEDIA_SECONDS
 
 
 def generation_fields(parameters, *, frame_indices=None, continue_from=None, continue_size=None):
@@ -99,7 +98,7 @@ def video_parameters(node, records, *, duration_seconds=None):
     # Legacy callers without that field retain the prompt/source/default policy.
     seconds = float(duration_seconds) if duration_seconds is not None else (
         float(next(group for group in explicit.groups() if group)) if explicit else (
-            max(4.0, min(basis['durationMs'] / 1000, REFERENCE_MEDIA_SECONDS)) if edit else 5.0))
+            max(4.0, basis['durationMs'] / 1000) if edit else 5.0))
     if not 4 <= seconds <= 15:
         raise ProjectError('当前 FastH3 支持生成 4—15 秒的视频，请调整输出时长；未提交生成。')
     requested_frames = round(seconds * 24)

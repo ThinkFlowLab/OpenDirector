@@ -155,6 +155,8 @@ def tool_request(config, capability, *, actual=False):
         return request
     profile = request.profile
     roles = frozenset(capability_contract.required_roles_for(upstream_capability))
+    if upstream_capability == 'video.edit' and input_rules(config)['profile'] == 'fasth3-omni':
+        roles |= {'reference_image'}
     request = replace(request, required_roles=roles)
     # These video tools always transmit the same input roles and counts, so
     # their directory entries can check those facts before a task is selected.
@@ -167,6 +169,8 @@ def tool_request(config, capability, *, actual=False):
         inputs.add('image')
     elif profile == 'video_to_video':
         inputs.add('video')
+        if 'reference_image' in roles:
+            inputs.add('image')
     elif profile == 'lyrics_to_music':
         inputs.add('instructions')
     inputs.update(roles)

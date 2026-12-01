@@ -50,7 +50,7 @@ vLLM-Omni 已经让每一种 H3 权重都能使用这四项能力（vllm-project
 3. `integrations/providers.py`：接续模式下不上传源视频。来源解析沿用 `reference_inputs.continuation_source`。
 4. `domain/creation/generation.py`、`model_availability.py`、`rule_facts.py` 的用例向量：把 `fasth3-omni` 纳入接续的校验与可用性判断。
 
-来源必须是同一服务生成且缓存还在的任务，上传的视频不能接续。对上传的视频，「延长」继续走素材参考模式并截取结尾时间窗。Ref2VA 权重对潜变量尾部跟得较松，接缝可能可见，应在模式说明里写明。
+来源必须是同一服务生成且缓存还在的任务，上传的视频不能接续。对上传的视频，「延长」继续走素材参考模式，把该视频作为参考视频（长度仍受参考视频时长上限限制）。Ref2VA 权重对潜变量尾部跟得较松，接缝可能可见，应在模式说明里写明。
 
 ### 4.2 局部重绘
 
@@ -104,8 +104,8 @@ Pika、LightX2V Turbo、PAI Acc 都要求每个请求带 `lora` 字段，并使�
 已实现：
 
 - **潜空间接续（4.1）**：`fasth3-omni` 档案声明 `continuation`；请求发送 `continue_from` 并沿用来源画幅，不上传源视频；服务端已无缓存时给出专门的说明。
-- **局部重绘（4.2）**：`FastH3VideoEdit` 适配器为 `fasth3-omni` 提供 `video.edit`，按 Ref2VA 发请求。框选重绘跑两遍，第二遍以第一遍结果的最后一帧作参考图，让修改尽量从片头就出现（多数情况有效，并不可靠，见 4.2）。
-- **指定帧（4.4）**：引用新增角色 `keyframe` 和字段 `frameTimeMs`，输入规则新增 `maxKeyframes`（两个 H3 档案均为 8）；画布设置为 `pinnedFrames`；两条 H3 请求路径都发送 `timeline_guides`。目前只在素材参考模式下提供。
+- **局部重绘（4.2）**：`FastH3VideoEdit` 适配器为 `fasth3-omni` 提供 `video.edit`，按 Ref2VA 发请求。框选重绘跑两遍，第二遍以第一遍结果的最后一帧作参考图，让修改尽量从片头就出现（多数情况有效，并不可靠，见 4.2）。请求附带的参考图已计入三个编辑工具的准入检查。
+- **指定帧（4.4）**：引用新增角色 `keyframe` 和字段 `frameTimeMs`，输入规则新增 `maxKeyframes`（两个 H3 档案均为 8）；画布设置为 `pinnedFrames`；两条 H3 请求路径都发送 `timeline_guides`。目前只在素材参考模式下提供；规格没有时长时拒绝关键帧，因为时间点无从比较。
 
 未实现：
 

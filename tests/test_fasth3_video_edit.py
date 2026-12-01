@@ -22,6 +22,20 @@ def test_fasth3_shaped_models_provide_local_redraw_only(adapter):
     assert capabilities_of({**CONFIG, 'videoAdapter': 'minimax_h3'}) == VllmOmniVideo.capabilities
 
 
+def test_edit_admission_declares_the_reference_picture_the_request_uploads():
+    from opendirector.application.model_availability import tool_request
+    from opendirector.domain.omni_capabilities import RequestConstraints
+    from opendirector.domain.request_constraints import constraint_failure
+    edit = tool_request(CONFIG, 'video.edit', actual=True)
+    assert {'image', 'reference_image', 'source_video', 'video_noise_mask', 'audio_noise_mask'} <= edit.inputs
+    assert 'reference_image' in edit.required_roles and dict(edit.input_counts)['reference_image'] == 1
+    native = tool_request({**CONFIG, 'videoAdapter': 'minimax_h3'}, 'video.edit', actual=True)
+    assert 'image' not in native.inputs and 'reference_image' not in native.required_roles
+    refusing = RequestConstraints.model_validate({'inputs': {'reference_image': {'support': 'unsupported'}}})
+    assert constraint_failure(refusing, dict(edit.input_counts), {}) == ('input_unsupported', {'input': 'reference_image'})
+    assert constraint_failure(refusing, dict(native.input_counts), {}) is None
+
+
 def recorded(monkeypatch, adapter):
     calls, reported = [], []
 

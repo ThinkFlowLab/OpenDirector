@@ -186,11 +186,11 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                     result['guides'].append({'assetId': str(meta['id']), 'name': meta['name'], 'data': data, 'mime': guide_mime,
                                              'frame': keyframe_frame(milliseconds)})
                     result['manifest'].append({**entry, 'role': 'keyframe', 'frameTimeMs': milliseconds})
-                media_bytes += len(data) * len(pinned)
                 if all(value['role'] == 'keyframe' for value in asset_roles):
-                    media_bytes -= len(data)
+                    media_bytes += len(data) * (len(pinned) - 1)
                     source_metadata.pop()
                     continue
+                media_bytes += len(data) * len(pinned)
             mime = image_type(data)
             if rules['profile'] == 'minimax-h3-image':
                 mime = mime or heif_type(data)

@@ -17,7 +17,7 @@ from opendirector.domain.capability_messages import english_capability_message, 
 
 ENGLISH_BY_CODE = {
     'keyframe_unsupported': 'This model or mode does not support keyframes. Clear the keyframe times or choose another model.',
-    'keyframe_mode': 'Keyframes work in material-reference mode only, not with first/last frames, continuation or structure control.',
+    'keyframe_mode': 'Keyframes work in Universal reference mode only, not with first/last frames, continuation or structure control.',
     'keyframe_kind': 'A keyframe must be an image.',
     'keyframe_count': 'There are more keyframes than this model accepts.',
     'keyframe_needs_reference': 'Keyframes also need at least one ordinary reference image or video.',

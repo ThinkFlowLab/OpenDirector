@@ -71,6 +71,13 @@ def test_submission_rejects_invalid_keyframes(references, message):
         validate_generation(spec(omni), omni, references(), submitting=True)
 
 
+def test_a_keyframe_needs_a_duration_to_be_checked_against():
+    omni = model()
+    with pytest.raises(ProjectError) as error:
+        validate_generation(spec(omni, seconds=None), omni, (picture(), picture('keyframe', 14000)), submitting=True)
+    assert error.value.code == 'keyframe_time'
+
+
 def test_keyframe_bytes_count_toward_the_request():
     omni = model()
     def sized(role, size, time=None):

@@ -748,7 +748,7 @@ export function NodeComposer({
                 </label>
               );
             })}
-            {!!settings.pinnedFrames?.length && (
+            {frameCandidates.some((node) => settings.pinnedFrames?.some((frame) => frame.nodeId === node.id)) && (
               <small className="cw-keyframes-note">{t("generation.keyframes.lossless")}</small>
             )}
           </div>
