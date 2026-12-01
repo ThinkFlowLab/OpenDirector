@@ -562,7 +562,8 @@ def optimize_prompt(ctx: typer.Context,
 def add_material(ctx: typer.Context, asset: Annotated[UUID, typer.Option(help="Registered project asset ID.")],
                  x: Annotated[float, typer.Option(help="Canvas X coordinate. Choose using the current item positions and sizes.")],
                  y: Annotated[float, typer.Option(help="Canvas Y coordinate. Choose using the current item positions and sizes.")],
-                 item_id: Annotated[UUID | None, typer.Option(help="New canvas item UUID.")] = None):
+                 item_id: Annotated[UUID | None, typer.Option(help="New canvas item UUID.")] = None,
+                 title: Annotated[str | None, typer.Option(help="Node title shown on the canvas and in the timeline media library; defaults to the asset name.")] = None):
     client = ctx.obj
     client.command = ctx.command_path
     snapshot = client.snapshot()
@@ -573,7 +574,7 @@ def add_material(ctx: typer.Context, asset: Annotated[UUID, typer.Option(help="R
     reference["assetId"] = source["id"]
     emit(client.execute("canvas.show", {"item": {
         "id": str(item_id or client.operation_id or uuid4()), "projectId": snapshot["project"]["id"],
-        "kind": source["kind"], "position": {"x": x, "y": y},
+        "kind": source["kind"], "title": (source["name"] if title is None else title)[:255], "position": {"x": x, "y": y},
         "binding": {"role": "material", "objectRef": reference},
     }}))
 

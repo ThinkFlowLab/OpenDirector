@@ -158,6 +158,10 @@ def test_cli_project_write_replay_and_lock(tmp_path, monkeypatch):
     assert shown["canvasItems"][0]["width"] == 352
     item = invoke(["project", "show"])["canvasItems"][0]
     assert item["binding"]["objectRef"]["assetId"] == asset["id"]
+    assert item["title"] == "plan.txt"
+    named = invoke(["canvas", "add-material", "--asset", asset["id"], "--x", "20", "--y", "400", "--title", "Plan B"])
+    assert next(value for value in invoke(["project", "show"])["canvasItems"]
+                if value["id"] == named["canvasItems"][0]["id"])["title"] == "Plan B"
 
     file = tmp_path / "upload.txt"
     file.write_text("Imported text")
