@@ -356,9 +356,14 @@ def test_a_cli_takeover_lease_expires_like_any_cli_lease(tmp_path, monkeypatch):
     window, killed = {"X-OpenDirector-Session": str(uuid4())}, {"X-OpenDirector-Session": str(uuid4())}
     assert api.post(path + "/open", headers={**window, "X-OpenDirector-Persistent": "true"}).is_success
     assert api.post(path + "/edit-session", headers={**killed, "X-OpenDirector-Persistent": "false"}).json() == {"mode": "edit"}
+    browser = {"X-OpenDirector-Session": str(uuid4())}
     later = local_projects.time.time() + LocalProjects.LEASE_SECONDS + 1
     monkeypatch.setattr(local_projects.time, "time", lambda: later)
     assert api.post(path + "/open", headers={"X-OpenDirector-Session": str(uuid4())}).is_success
+    assert api.post(path + "/edit-session", headers=browser).json() == {"mode": "edit"}
+    much_later = later + 10 * LocalProjects.LEASE_SECONDS
+    monkeypatch.setattr(local_projects.time, "time", lambda: much_later)
+    assert api.get(path + "/edit-session", headers=browser).json() == {"mode": "edit"}
 
 
 def test_all_cli_business_commands_have_help(help_color):
