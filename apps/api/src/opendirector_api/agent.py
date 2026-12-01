@@ -73,6 +73,7 @@ class Turn(BaseModel):
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
     skills: list[str] = Field(default_factory=list, max_length=1)
+    delivery: Literal['queue', 'insert'] = 'queue'
 
 
 def draft_content_is_empty(content):
@@ -285,6 +286,35 @@ class Conversations:
             durable_json(file, value)
         return queued
 
+    def insert(self, project_id: UUID, session: str, message: dict,
+               conversation_id: UUID | None = None) -> dict:
+        """Store a message that was handed to the turn already running.
+
+        It is written directly before the streaming reply, so the transcript
+        reads the way the model met it: after the user's first message and
+        before the answer was finished.
+        """
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, _, _ = self.projects._load(db, project_id)
+            self.projects._lease(db, project_id, directory, session)
+            folder = child(directory, 'agent-runs')
+            folder.mkdir(exist_ok=True)
+            file = child(folder, 'conversation.json')
+            value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
+            value['conversationId'] = value.get('conversationId') or str(uuid5(project_id, 'assistant'))
+            if conversation_id is not None and str(conversation_id) != value['conversationId']:
+                raise ProjectError('当前对话已切换，请重新加载后重试；原对话未覆盖。', 409)
+            if any(item['id'] == message['id'] for item in value['messages']):
+                raise ProjectError('这条消息已接受，请读取对话，不要重复发送。', 409)
+            inserted = {**message, 'status': 'inserted'}
+            index = len(value['messages'])
+            if index and value['messages'][-1].get('status') == 'streaming':
+                index -= 1
+            value['messages'].insert(index, inserted)
+            durable_json(file, value)
+        return inserted
+
     def dispatch(self, project_id: UUID, session: str | None = None,
                  agent_session: str | None = None) -> dict | None:
         """Start the oldest queued message as this turn's user message.
@@ -321,7 +351,8 @@ class Conversations:
             with self._started_lock:
                 self._started[reply_id] = _monotonic()
             result = public_conversation(value)
-        return {'message': pending, 'conversation': with_trace_sources(result, directory)}
+        return {'message': pending, 'conversation': with_trace_sources(result, directory),
+                'directory': str(directory)}
 
     def cancel_queued(self, project_id: UUID, session: str | None = None) -> list[dict]:
         """Mark messages that will not run as cancelled, keeping them readable."""
@@ -341,6 +372,52 @@ class Conversations:
                 item['status'] = 'cancelled'
             durable_json(file, value)
         return cancelled
+
+    def retract(self, project_id: UUID, session: str, message_id: UUID) -> dict:
+        """Take a message back while it is still waiting in the queue.
+
+        A message that already started belongs to the conversation now: it can
+        be stopped, but removing it would leave the reply it produced without
+        the words that asked for it.
+        """
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, _, _ = self.projects._load(db, project_id)
+            self.projects._lease(db, project_id, directory, session)
+            file = child(child(directory, 'agent-runs'), 'conversation.json')
+            value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
+            found = next((item for item in value['messages'] if item['id'] == str(message_id)), None)
+            if found is None:
+                raise ProjectError('这条消息不在当前对话里，请重新加载。', 404)
+            if found.get('status') != 'queued':
+                raise ProjectError('这条消息已经开始执行，停止回复后才能撤回。', 409)
+            value['messages'] = [item for item in value['messages'] if item['id'] != str(message_id)]
+            durable_json(file, value)
+            result = public_conversation(value)
+        return {'retracted': str(message_id), 'conversation': with_trace_sources(result, directory)}
+
+    def retract(self, project_id: UUID, session: str, message_id: UUID) -> dict:
+        """Take a message back while it is still waiting in the queue.
+
+        A message that already started belongs to the conversation now: it can
+        be stopped, but removing it would leave the reply it produced without
+        the words that asked for it.
+        """
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, _, _ = self.projects._load(db, project_id)
+            self.projects._lease(db, project_id, directory, session)
+            file = child(child(directory, 'agent-runs'), 'conversation.json')
+            value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
+            found = next((item for item in value['messages'] if item['id'] == str(message_id)), None)
+            if found is None:
+                raise ProjectError('这条消息不在当前对话里，请重新加载。', 404)
+            if found.get('status') != 'queued':
+                raise ProjectError('这条消息已经开始执行，停止回复后才能撤回。', 409)
+            value['messages'] = [item for item in value['messages'] if item['id'] != str(message_id)]
+            durable_json(file, value)
+            result = public_conversation(value)
+        return {'retracted': str(message_id), 'conversation': with_trace_sources(result, directory)}
 
     def list(self, project_id: UUID) -> dict:
         directory = self.path(project_id)
@@ -513,6 +590,7 @@ class Chain:
     task: asyncio.Task | None = None
     stopped: bool = False
     last: dict | None = None
+    steer: asyncio.Queue[str] | None = None
 
 
 def agent_routes(projects, generation, configs, provider=None, *, active=None) -> APIRouter:
@@ -809,7 +887,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 session=run_session, directory=plan['directory'], config=plan['config'], messages=context,
                 selected_skills=message.get('skills') or [], thinking=plan['thinking'],
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
-                skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents)
+                skills=plan['available'], conversation_id=chain.conversation_id,
+                edited_documents=edited_documents, steer=chain.steer)
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
                     if event['type'] == 'delta':
@@ -902,6 +981,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         run_session = plan['run_session']
         try:
             while True:
+                chain.steer = asyncio.Queue()
                 saved, error, status = await produce_one(chain, plan)
                 turn_id = UUID(plan['message']['id'])
                 if status != 'complete' or chain.stopped:
@@ -931,6 +1011,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             status, error = 'stopped', None
             raise
         finally:
+            chain.steer = None
             if run_session is not None:
                 await release_session(run_session)
             chain.events.put({'type': 'end', 'turnId': str(turn_id), 'nextTurnId': None,
@@ -1032,8 +1113,32 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         """
         session = str(x_opendirector_session)
         async with admission.setdefault(project_id, asyncio.Lock()):
+            if value.delivery == 'insert' and (value.assets or value.content or value.skills):
+                # Checked before the run settings are rebuilt: a supplement is
+                # text for the turn that is already running, nothing else.
+                raise ProjectError('运行中插入只支持文字，请等回复结束后再附带素材或技能。', 409)
             plan = await prepare(project_id, value, session, accept_language)
             chain = active.get(project_id)
+            if value.delivery == 'insert':
+                # Text handed to the turn that is already running. It reaches the
+                # model through the runtime's own channel, never through a second
+                # turn, so the answer keeps the work it has already done.
+                if chain is None:
+                    raise ProjectError('当前没有正在执行的回复，直接发送即可。', 409)
+                if value.conversationId is not None and chain.conversation_id is not None \
+                        and str(value.conversationId) != str(chain.conversation_id):
+                    raise ProjectError('当前对话已切换，请重新加载后重试；原对话未覆盖。', 409)
+                spec = runtime_spec(value.runtime)
+                if not spec.supportsSteering:
+                    raise ProjectError(f'{spec.label} 不支持在回复执行中插入内容，请改用排队。', 409)
+                if chain.steer is None:
+                    raise ProjectError('这一轮回复刚刚结束，请重新发送。', 409)
+                chain.steer.put_nowait(value.text)
+                inserted = await asyncio.to_thread(conversations.insert, project_id, session,
+                                                   plan['message'], value.conversationId)
+                chain.events.put({'type': 'steered', 'message': inserted})
+                return JSONResponse({'inserted': inserted, 'chainId': str(chain.id),
+                                     'turnId': str(chain.turn)}, status_code=202)
             if chain is not None:
                 if value.conversationId is not None and chain.conversation_id is not None \
                         and str(value.conversationId) != str(chain.conversation_id):
@@ -1055,5 +1160,43 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             started['start'] = dispatched['conversation']
             started['run_session'] = start_session
             return launch(project_id, started, UUID(dispatched['conversation']['conversationId']))
+
+    @router.delete('/messages/{message_id}')
+    async def retract(project_id: UUID, message_id: UUID, x_opendirector_session: UUID = Header()):
+        """Take back a message that has not started yet.
+
+        Retracting under the admission lock is what keeps it from being picked
+        up in the same instant: the message is either still waiting and goes
+        away, or it has started and the caller is told to stop it instead.
+        """
+        session = str(x_opendirector_session)
+        async with admission.setdefault(project_id, asyncio.Lock()):
+            result = await asyncio.to_thread(conversations.retract, project_id, session, message_id)
+            chain = active.get(project_id)
+            if chain is not None:
+                chain.events.put({'type': 'retracted', 'messageId': str(message_id)})
+        return result
+
+    @router.post('/queue/dispatch')
+    async def dispatch(project_id: UUID, x_opendirector_session: UUID = Header(),
+                       accept_language: str | None = Header(default=None, alias='Accept-Language')):
+        """Continue the queue when nothing is running.
+
+        Messages outlive a restart, and a turn that failed leaves them waiting;
+        this starts the oldest one so the user does not have to retype it.
+        """
+        session = str(x_opendirector_session)
+        async with admission.setdefault(project_id, asyncio.Lock()):
+            if project_id in active:
+                raise ProjectError('当前工程已有回复正在执行。', 409)
+            start_session = str(uuid4())
+            dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session)
+            if dispatched is None:
+                raise ProjectError('没有等待执行的排队消息。', 409)
+            plan = await plan_for(project_id, dispatched['message'], session,
+                                 Path(dispatched['directory']), accept_language)
+            plan['start'] = dispatched['conversation']
+            plan['run_session'] = start_session
+            return launch(project_id, plan, UUID(dispatched['conversation']['conversationId']))
 
     return router
