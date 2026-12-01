@@ -602,8 +602,9 @@ export class CreationClient {
       this.mediaListeners.delete(listener);
     };
   }
-  thumbnailUrl(assetId: string) {
-    const key = `thumbnail:${assetId}`;
+  thumbnailUrl(assetId: string, kind: "image" | "video" = "image") {
+    const rendition = kind === "video" ? "preview" : "thumbnail";
+    const key = `${rendition}:${assetId}`;
     let pending = this.media.get(key);
     if (!pending) {
       pending = this.mediaReader.run(
@@ -611,7 +612,7 @@ export class CreationClient {
           resilientRead(
             async (signal) => {
               const response = await fetch(
-                `/api${creationPath(this.id)}/assets/${assetId}/thumbnail`,
+                `/api${creationPath(this.id)}/assets/${assetId}/${rendition}`,
                 { headers, signal },
               );
               if (!response.ok) throw await responseError(response);
