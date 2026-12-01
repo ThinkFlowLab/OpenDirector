@@ -2247,6 +2247,7 @@ window.__ModuleLoader__.load({
       const outcome = providerUnknown ? 'providerUnknown'
         : status === 'failed' ? generationMessages.get(progress.category) ?? 'failed'
           : ['cancelled', 'interrupted'].includes(status) ? 'stopped' : status === 'accepted' ? 'queued' : status
+      const partialGroup = groupId && result?.requestedCount > result?.acceptedCount
       const submitLabel = submitting ? 'submitting' : unknown ? 'checkGeneration'
         : result?.status === 'rejected' ? 'retrySubmission' : 'generate'
       const generateLabel = submitLabel === 'generate' && form.candidateCount > 1
@@ -2392,7 +2393,7 @@ window.__ModuleLoader__.load({
           continuation && h('small', null, t('continuationHint')),
           source && !videoMode && h(ReferencePicker, { projectId: source.projectId, references, setReferences, limit: referenceLimit, locked, t }),
           tooManyReferences && h('p', { role: 'alert' }, t('referencesChanged')),
-          (!locked || submitting || unknown) && h(SubmitRow, { label: generateLabel, busy: submitting,
+          (!locked || submitting || unknown) && !(unknown && partialGroup) && h(SubmitRow, { label: generateLabel, busy: submitting,
             reason: !unknown && missing ? t(missing) : null, focusModel: !unknown && missing === 'needsModel' }))),
         templateOf?.canvasUrl && catalog?.error && canvasLink(templateOf.canvasUrl, t),
         result?.status === 'rejected' && h('p', { role: 'alert' }, t(submissionMessages.get(result.code) ?? 'failedToSubmit')),
@@ -2411,7 +2412,7 @@ window.__ModuleLoader__.load({
             job.category && h('small', null, t(generationMessages.get(job.category) ?? 'failed')),
             h(JobCancellation, { projectId, jobId: job.jobId, progress: job, t,
               onChange: () => setPollRun(value => value + 1) })))),
-        groupId && result.requestedCount > result.acceptedCount && h('div', null,
+        partialGroup && h('div', null,
           h('p', { role: 'status' }, result.groupComplete ? t('groupStopped')
             : t('groupUnsubmitted').replace('{count}', result.requestedCount - result.acceptedCount)),
           !result.groupComplete && button(t('checkGeneration'), checkGroup, { disabled: submitting }),
