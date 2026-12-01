@@ -387,7 +387,6 @@ def implicit_text_prompt(spec: GenerationSpec, references: tuple[ResolvedReferen
 
 
 def validate_keyframes(spec, rules, keyframes, *, has_reference):
-    """Pictures pinned at chosen moments of the output (H3 timeline guides)."""
     if not rules.maxKeyframes:
         raise ProjectError('当前模型不支持指定帧生成，请移除关键帧或更换模型。', 422, code='keyframe_unsupported')
     if spec.parameters.videoMode != 'reference':

@@ -63,7 +63,6 @@ def capability_parameters(fields, extra):
 
 
 def timeline_guide_fields(frames):
-    """Form fields of a request guided at these output frames: lossless quality, since the service rejects cache acceleration with guides."""
     if not frames:
         return {}
     manifest = [{'frame_index': frame, 'image': {'upload_index': index}} for index, frame in enumerate(frames)]
@@ -71,7 +70,6 @@ def timeline_guide_fields(frames):
 
 
 def timeline_guide_parts(prepared):
-    """H3 timeline guides for the prepared keyframes: their form fields and uploads, or nothing."""
     guides = prepared.get('guides') or []
     files = [('guide_files', (guide['name'], guide['data'], guide['mime'])) for guide in guides]
     return timeline_guide_fields([guide['frame'] for guide in guides]), files
@@ -96,7 +94,6 @@ def _continuation_failure(stage):
 
 
 async def continuation_rejection(response, stage, secrets):
-    """Raise for a 400 answer to a continue_from request; a clip the service no longer holds gets its own explanation."""
     body = bytearray()
     async for chunk in response.aiter_bytes():
         body.extend(chunk[:max(0, 65536 - len(body))])

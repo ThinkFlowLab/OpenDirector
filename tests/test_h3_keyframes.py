@@ -1,4 +1,3 @@
-"""Keyframes: pictures pinned at chosen moments of an H3 video, sent as timeline guides."""
 import asyncio
 import json
 from email.parser import BytesParser
@@ -73,7 +72,6 @@ def test_submission_rejects_invalid_keyframes(references, message):
 
 
 def test_keyframe_bytes_count_toward_the_request():
-    """Guides are uploaded with the request, so they share its byte budget with the reference pictures."""
     omni = model()
     def sized(role, size, time=None):
         return picture(role, time).model_copy(update={'metadata': MediaMetadata(mimeType='image/png', size=size, width=32, height=24)})
@@ -86,7 +84,6 @@ def test_keyframe_bytes_count_toward_the_request():
 
 
 def test_native_h3_request_size_includes_its_guides():
-    """The native H3 request has a 64 MB budget; guides must not slip past it beside the data-URI inputs."""
     native = {**OMNI, 'videoAdapter': 'minimax_h3'}
     megabyte = 1024 * 1024
     costume = {'id': str(uuid4()), 'name': 'costume.png', 'kind': 'image', 'type': 'image/png', 'fingerprint': 'fixture'}
@@ -118,7 +115,6 @@ def test_keyframes_need_reference_mode_and_a_supporting_model():
 
 
 def test_a_keyframe_a_mode_leaves_out_is_refused_and_not_dropped():
-    """First-frame mode resolves an extra picture as context only; a keyframe among them must still be answered."""
     omni = model(videoAdapter='fasth3_dual')
     first = picture('first_frame')
     with pytest.raises(ProjectError, match='素材参考模式') as error:

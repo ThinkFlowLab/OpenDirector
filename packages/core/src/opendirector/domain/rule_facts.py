@@ -482,5 +482,4 @@ def typescript_module():
 
 
 def keyframe_frame(milliseconds: int) -> int:
-    """The output frame a keyframe time is pinned to."""
     return round(milliseconds * KEYFRAME_FPS / 1000)

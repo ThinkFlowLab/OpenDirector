@@ -153,7 +153,6 @@ def frame_at(path: Path, seconds: float, out: Path) -> bytes:
 
 
 def last_frame_time(path: Path) -> float:
-    """When a clip shows its final picture. Its sound may run longer, so the file's length does not say."""
     value = json.loads(_run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets',
                              '-show_entries', 'stream=nb_read_packets,r_frame_rate', '-of', 'json', str(path)], timeout=60))
     picture = (value.get('streams') or [{}])[0]

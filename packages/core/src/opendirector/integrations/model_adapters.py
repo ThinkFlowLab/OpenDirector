@@ -768,14 +768,6 @@ class VllmOmniVideo(ModelAdapter):
 
 
 class FastH3VideoEdit(VllmOmniVideo):
-    """Latent-mask editing on a Ref2VA-only H3 service: FastH3 Omni and the few-step adapters served the same way.
-
-    These weights run Ref2VA on a fixed eight-step schedule and need a reference picture. A Ref2VA model
-    opens a clip close to that picture: whatever the picture shows where the edit redraws is what the first
-    frames show there, and the prompt only takes over as the clip runs. No frame of the source shows the
-    edited look, so a boxed redraw runs twice. The first pass takes the source's first frame and arrives at
-    the edit by its end; the second takes that pass's last edited frame, so the edit is there from the start.
-    """
 
     capabilities = frozenset({'video.edit'})
 
@@ -786,7 +778,6 @@ class FastH3VideoEdit(VllmOmniVideo):
 
     @classmethod
     def _last_edited_frame(cls, data, end: float | None):
-        """The last frame a redraw covers: the clip's final picture, or the one before `end` when the edit stops earlier."""
         with media.Workspace() as work:
             path = work.write('in.mp4', data)
             moment = media.last_frame_time(path)
@@ -796,12 +787,6 @@ class FastH3VideoEdit(VllmOmniVideo):
 
     @classmethod
     def _source_still(cls, data, mask: EditMask | None):
-        """The frame of the source clip that shows the look to keep: its first, unless that frame is redrawn whole.
-
-        A redraw of a whole-frame time span that opens the clip takes the first frame after the span, which
-        shows the look the kept part has, rather than a frame the edit replaces. A span that runs to the
-        clip's real end keeps nothing, so the first frame stays the only look there is.
-        """
         with media.Workspace() as work:
             path = work.write('in.mp4', data)
             moment = 0.0

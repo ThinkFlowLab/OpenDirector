@@ -1,4 +1,3 @@
-"""Latent-mask editing for Ref2VA-only H3 services (FastH3 Omni and few-step adapters served the same way)."""
 import asyncio
 import json
 
@@ -24,7 +23,6 @@ def test_fasth3_shaped_models_provide_local_redraw_only(adapter):
 
 
 def recorded(monkeypatch, adapter):
-    """Run the adapter without a service: every submitted request is kept, and each answers with its own draft."""
     calls, reported = [], []
 
     async def job(config, fields, files, submitted):
@@ -67,7 +65,6 @@ def test_edit_request_is_ref2va_on_the_fixed_schedule_with_a_source_frame_as_ref
 
 
 def test_a_boxed_redraw_runs_again_with_its_own_last_edited_frame_as_reference(monkeypatch):
-    """A Ref2VA model opens the clip on its reference picture, so the edit must already be in that picture."""
     adapter = FastH3VideoEdit()
     calls, reported, remote_job = recorded(monkeypatch, adapter)
     result = asyncio.run(adapter.edit_video(CONFIG, VideoEditRequest(prompt='moon', source=b'video', seconds=5, width=768, height=1344,
@@ -99,7 +96,6 @@ def test_a_whole_frame_redraw_runs_once(monkeypatch, mask):
 
 @pytest.fixture(scope='module')
 def two_tone(tmp_path_factory):
-    """Two seconds at 24 fps: red for the first second, blue for the second, under three seconds of sound."""
     import shutil
     import subprocess
     if not shutil.which('ffmpeg'):

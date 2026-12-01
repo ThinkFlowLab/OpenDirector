@@ -686,7 +686,7 @@
   overflow: hidden;
 }
 .cw-workspace .cw-composer .cw-keyframe input {
-  width: 7em;  /* room for the English placeholder */
+  width: 7em;
   min-width: 0;
   padding: 2px 4px;
   border: 0;

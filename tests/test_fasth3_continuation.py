@@ -1,4 +1,3 @@
-"""Latent continuation (continue_from) on the FastH3-style Ref2VA request path."""
 import asyncio
 import json
 from email.parser import BytesParser
@@ -35,7 +34,6 @@ def test_fields_name_the_source_job_and_keep_its_canvas():
 
 
 def test_the_capability_check_sees_the_size_the_continuation_sends():
-    """The check runs before the job has an ID to continue from, and must still see the source's size."""
     from opendirector.integrations.generation_capability_parameters import generation_capability_parameters
     config = {'kind': 'video', 'protocol': 'vllm_omni', 'url': 'http://localhost:18091/v1', 'modelId': 'Pika-H3', 'videoAdapter': 'fasth3'}
     parameters = {'duration': 5, 'size': '832x480'}
