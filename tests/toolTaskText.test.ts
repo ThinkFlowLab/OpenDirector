@@ -15,6 +15,7 @@ test("tool progress messages are localized, including counters", () => {
   );
   assert.equal(toolTaskPhase("正在补帧到 60 fps"), "Interpolating to 60 fps");
   assert.equal(toolTaskPhase("正在识别并跟踪「猫、狗」"), 'Detecting and tracking "猫、狗"');
+  assert.equal(toolTaskPhase("正在渲染白模"), "Rendering the blockout");
   assert.equal(toolTaskPhase("provider custom text"), "provider custom text");
   assert.equal(toolTaskPhase(null), undefined);
   assert.equal(toolTaskPhase("正在生成人物三视图（1/1）"), "Generating Character three-view (1/1)");
@@ -36,6 +37,10 @@ test("tool task errors never leak persisted Chinese", () => {
   assert.equal(
     toolTaskError("工具执行出错，请检查素材和参数后重试。"),
     "The tool failed. Check the media and parameters and try again.",
+  );
+  assert.match(
+    toolTaskError("跟踪结果与深度结果的帧数不一致，无法逐帧对齐，请重试。")!,
+    /different frame counts/,
   );
   assert.equal(
     toolTaskError("unexpected provider exception"),

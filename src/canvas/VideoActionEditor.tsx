@@ -791,6 +791,12 @@ function VideoActionSession({
               label: "tools.videoEditor.prompt.mattingLabel",
               placeholder: "tools.videoEditor.prompt.mattingPlaceholder",
             }
+          : tool === "video-blockout"
+            ? {
+                key: "prompt",
+                label: "tools.videoEditor.prompt.blockoutLabel",
+                placeholder: "tools.videoEditor.prompt.blockoutPlaceholder",
+              }
           : tool === "audio-separation" && parameters.mode === "description"
             ? {
                 key: "description",
@@ -1245,6 +1251,14 @@ function VideoActionSession({
             ["480P", "480P"],
             ["720P", "720P"],
           ])}
+        {tool === "video-blockout" &&
+          choices(t("tools.videoEditor.blockout.resolution"), "resolution", [
+            ["480P", "480P"],
+            ["720P", "720P"],
+          ])}
+        {tool === "video-blockout" && (
+          <p className="cw-va-hint">{t("tools.videoEditor.blockout.hint")}</p>
+        )}
         {tool === "video-frame-interpolation" &&
           choices(t("tools.videoEditor.interpolation.fps"), "fps", [
             [30, "30 FPS"],

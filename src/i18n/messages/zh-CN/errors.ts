@@ -251,6 +251,7 @@ export const errors = {
   "errors.tools.phase.track": "正在识别并跟踪「{labels}」",
   "errors.tools.phase.matteVideo": "正在合成抠像视频",
   "errors.tools.phase.depth": "正在估计每一帧的深度",
+  "errors.tools.phase.blockout": "正在渲染白模",
   "errors.tools.phase.separateAudio": "正在分离音轨",
   "errors.tools.phase.upscaleVideo": "正在放大视频",
   "errors.tools.phase.interpolate": "正在补帧到 {fps} fps",
@@ -258,6 +259,8 @@ export const errors = {
   "errors.tools.phase.generic": "正在处理素材…",
   "errors.tools.error.interrupted": "服务重启，任务已中断，请重新提交。",
   "errors.tools.error.cancelled": "已取消。",
+  "errors.tools.error.blockoutMisaligned":
+    "跟踪结果与深度结果的帧数不一致，无法逐帧对齐，请重试。",
   "errors.tools.error.failed": "工具执行出错，请检查素材和参数后重试。",
   "errors.tools.error.resultProcessing":
     "生成结果处理失败，请检查服务协议；不会自动重新提交。",
@@ -354,6 +357,7 @@ export const errors = {
   "errors.videoAction.minDuration": "视频编辑需要 4–30 秒的素材。",
   "errors.videoAction.maskSource": "请选择画布上的遮罩视频。",
   "errors.videoAction.depthDuration": "深度动作捕捉需要不超过 30 秒的素材。",
+  "errors.videoAction.blockoutDuration": "视频脱模需要不超过 30 秒的素材。",
   "errors.videoAction.audioDescription": "请描述要分离的声音。",
   "errors.videoAction.confirmSubtitles": "请确认擦除字幕。",
   "errors.videoAction.frameNotReady": "当前视频帧尚未解码完成，请稍候再截取。",

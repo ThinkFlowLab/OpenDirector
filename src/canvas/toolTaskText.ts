@@ -36,6 +36,7 @@ const PHASE: Record<string, MessageKey> = {
   正在整理视频: "errors.tools.phase.organizeVideo",
   正在合成抠像视频: "errors.tools.phase.matteVideo",
   正在估计每一帧的深度: "errors.tools.phase.depth",
+  正在渲染白模: "errors.tools.phase.blockout",
   正在分离音轨: "errors.tools.phase.separateAudio",
   正在放大视频: "errors.tools.phase.upscaleVideo",
   正在保存结果: "errors.tools.phase.save",
@@ -44,6 +45,8 @@ const PHASE: Record<string, MessageKey> = {
 const ERROR: Record<string, MessageKey> = {
   "服务重启，任务已中断，请重新提交。": "errors.tools.error.interrupted",
   "已取消。": "errors.tools.error.cancelled",
+  "跟踪结果与深度结果的帧数不一致，无法逐帧对齐，请重试。":
+    "errors.tools.error.blockoutMisaligned",
   "工具执行出错，请检查素材和参数后重试。": "errors.tools.error.failed",
   "生成结果处理失败，请检查服务协议；不会自动重新提交。":
     "errors.tools.error.resultProcessing",

@@ -112,6 +112,8 @@ export function initialVideoActionParameters(
       return { resolution: "4K" };
     case "video-depth-capture":
       return { resolution: "480P" };
+    case "video-blockout":
+      return { resolution: "480P", prompt: "" };
     case "video-frame-interpolation":
       return { fps: 30 };
     case "video-matting":
@@ -142,6 +144,7 @@ export function videoActionInputError(
   > = {
     "video-upscale": { key: "resolution", values: ["2K", "4K"] },
     "video-depth-capture": { key: "resolution", values: ["480P", "720P"] },
+    "video-blockout": { key: "resolution", values: ["480P", "720P"] },
     "video-frame-interpolation": { key: "fps", values: [30, 60] },
     "video-matting": {
       key: "background",
@@ -187,6 +190,11 @@ export function videoActionInputError(
     (!Number.isFinite(duration) || duration <= 0 || duration > 30)
   )
     return tNow("errors.videoAction.depthDuration");
+  if (
+    tool === "video-blockout" &&
+    (!Number.isFinite(duration) || duration <= 0 || duration > 30)
+  )
+    return tNow("errors.videoAction.blockoutDuration");
   if (
     tool === "audio-separation" &&
     parameters.mode === "description" &&

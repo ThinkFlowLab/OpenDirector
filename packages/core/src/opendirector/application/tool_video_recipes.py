@@ -8,6 +8,7 @@ from opendirector.domain.capabilities import EditMask, Tracks
 from opendirector.domain.projects import ProjectError
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking
+from opendirector.media.blockout import write_blockout
 
 
 def _source_video(ctx: ToolContext) -> Source:
@@ -241,6 +242,39 @@ async def depth_capture(ctx: ToolContext):
         await ctx.progress('正在估计每一帧的深度')
         data = await ctx.depth(clip.read_bytes())
     return [Output('video', data, 'mp4', f'深度动作捕捉 {resolution}')]
+
+BLOCKOUT_CRF = 20
+
+async def video_blockout(ctx: ToolContext):
+    source = _source_video(ctx)
+    resolution = ctx.choice('resolution', tuple(DEPTH_SHORT_EDGES), '480P')
+    named = bool(ctx.text('prompt'))
+    pairs = await ctx.concepts(ctx.text('prompt'), ('人物',))
+    label = '、'.join(label for _, label in pairs)
+    with media.Workspace() as work:
+        raw = work.write('source', source.data)
+        info = await blocking(media.video_info, raw)
+        if not 0 < info['duration'] <= DEPTH_MAX_SECONDS + 0.05:
+            raise ProjectError(f'视频脱模需要不超过 {DEPTH_MAX_SECONDS} 秒的素材，请先裁剪视频。', 422)
+        if info['duration'] * info['fps'] > DEPTH_MAX_FRAMES:
+            raise ProjectError(f'视频脱模单次最多处理 {DEPTH_MAX_FRAMES} 帧，请先裁剪视频或降低帧率。', 422)
+        await ctx.progress('正在整理视频')
+        width, height = _depth_size(info['width'], info['height'], DEPTH_SHORT_EDGES[resolution])
+        clip = await blocking(media.picture, raw, work.path / 'clip.mp4', width=width, height=height)
+        await ctx.progress(f'正在识别并跟踪「{label}」')
+        tracks = await ctx.track(clip.read_bytes(), tuple(concept for concept, _ in pairs))
+        if named and not any(tracks.frames):
+            raise ToolInputError(f'视频中没有识别到「{label}」，请换一种描述后重试。', code='tool_no_video_match', label=label)
+        await ctx.progress('正在估计每一帧的深度')
+        depth = work.write('depth.mp4', await ctx.depth(clip.read_bytes()))
+        await ctx.progress('正在渲染白模')
+        frames = await blocking(media.frames_of, depth, work.path / 'depth-frames', gray=True)
+        if abs(len(frames) - len(tracks.frames)) > 1:
+            raise ProjectError('跟踪结果与深度结果的帧数不一致，无法逐帧对齐，请重试。', 502)
+        await blocking(write_blockout, frames, tracks, work.path / 'blockout')
+        data = await blocking(media.encode_frames, str(work.path / 'blockout' / '%05d.png'), info['fps'], work.path / 'blockout.mp4',
+                              crf=BLOCKOUT_CRF)
+    return [Output('video', data, 'mp4', f'视频脱模 {resolution}')]
 
 async def video_edit(ctx: ToolContext):
     source = _source_video(ctx)

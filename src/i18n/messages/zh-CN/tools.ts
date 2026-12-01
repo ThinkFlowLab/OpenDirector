@@ -210,6 +210,9 @@ export const tools = {
   "tools.videoEditor.prompt.mattingLabel": "抠像对象",
   "tools.videoEditor.prompt.mattingPlaceholder":
     "默认抠出人物；可写多个对象，用逗号分隔，如：人物，狗",
+  "tools.videoEditor.prompt.blockoutLabel": "着色对象",
+  "tools.videoEditor.prompt.blockoutPlaceholder":
+    "默认给人物着色；可写多个对象，用逗号分隔，如：人物，狗",
   "tools.videoEditor.prompt.soundLabel": "声音描述",
   "tools.videoEditor.prompt.soundPlaceholder":
     "例如：雨声、脚步声或画面中的人声…",
@@ -252,6 +255,9 @@ export const tools = {
     "选框默认覆盖底部字幕带，可拖动到字幕实际位置；声音保持不变。",
   "tools.videoEditor.upscale.resolution": "输出清晰度",
   "tools.videoEditor.depth.resolution": "输出清晰度",
+  "tools.videoEditor.blockout.resolution": "输出清晰度",
+  "tools.videoEditor.blockout.hint":
+    "输出与原片逐帧对齐的无声白模视频：场景为灰色浮雕，每个跟踪到的对象固定一种颜色，不带原片的外观。可作为参考视频，让生成沿用原片的动作、节奏和机位。",
   "tools.videoEditor.interpolation.fps": "目标帧率",
   "tools.videoEditor.matting.mask": "遮罩（黑底白色对象）",
   "tools.videoEditor.composite.mask": "遮罩视频",

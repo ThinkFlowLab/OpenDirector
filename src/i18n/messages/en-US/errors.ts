@@ -328,6 +328,7 @@ export const errors = {
   "errors.tools.phase.track": 'Detecting and tracking "{labels}"',
   "errors.tools.phase.matteVideo": "Compositing the matte video",
   "errors.tools.phase.depth": "Estimating depth for every frame",
+  "errors.tools.phase.blockout": "Rendering the blockout",
   "errors.tools.phase.separateAudio": "Separating the audio track",
   "errors.tools.phase.upscaleVideo": "Upscaling the video",
   "errors.tools.phase.interpolate": "Interpolating to {fps} fps",
@@ -336,6 +337,8 @@ export const errors = {
   "errors.tools.error.interrupted":
     "The service restarted and the task was interrupted. Submit it again.",
   "errors.tools.error.cancelled": "Cancelled.",
+  "errors.tools.error.blockoutMisaligned":
+    "Tracking and depth returned different frame counts, so the frames cannot be aligned. Try again.",
   "errors.tools.error.failed":
     "The tool failed. Check the media and parameters and try again.",
   "errors.tools.error.resultProcessing":
@@ -458,6 +461,8 @@ export const errors = {
   "errors.videoAction.maskSource": "Choose a mask video from the canvas.",
   "errors.videoAction.depthDuration":
     "Depth motion capture needs media no longer than 30 seconds.",
+  "errors.videoAction.blockoutDuration":
+    "Video blockout needs media no longer than 30 seconds.",
   "errors.videoAction.audioDescription": "Describe the sound to separate.",
   "errors.videoAction.confirmSubtitles": "Confirm subtitle removal.",
   "errors.videoAction.frameNotReady":

@@ -974,6 +974,109 @@ def test_depth_capture_rejects_long_clips_and_unknown_resolutions_before_calling
     assert log == []
 
 
+def configure_blockout(store):
+    configs = configure(store, SAM3)
+    configs.save(*VDA, '', connection_type='self_hosted', protocol='vllm_omni_depth')
+    return configs
+
+
+def blockout_server(prompts, depths, tmp_path, *, empty=False, shade=40):
+    track, depth = tracking_server(prompts, empty=empty), depth_server(depths, tmp_path, shade=shade)
+    return lambda request: (track if request.url.path == '/v1/videos/segmentations' else depth)(request)
+
+
+def output_frames(store, project_id, task, tmp_path):
+    path = tmp_path / 'blockout.mp4'
+    path.write_bytes(CreationToolAssets(store).read_bytes(project_id, task['outputs'][0]['id']))
+    folder = tmp_path / f"frames-{task['id']}"
+    folder.mkdir()
+    subprocess.run(['ffmpeg', '-v', 'error', '-i', str(path), '-fps_mode', 'passthrough', str(folder / '%05d.png')],
+                   capture_output=True, check=True)
+    return [Image.open(item).convert('RGB') for item in sorted(folder.glob('*.png'))], probe(path, 'stream=r_frame_rate,codec_name')
+
+
+@pytest.mark.parametrize(('instance', 'expected'), [({'id': 4}, ((4,),) * 24), ({}, ()), ({'id': '4'}, ())],
+                         ids=['integer-identities', 'no-identities', 'non-integer-identities'])
+def test_tracking_reports_identities_only_when_every_instance_has_an_integer_one(project, instance, expected):
+    store, _, _ = project
+    config = configure(store, SAM3).list()[0]
+    config = ModelConfigs(store.local.repository).resolve(config['id'], config['kind'])
+
+    def handle(request):
+        value = {'score': 0.9, 'box': [0, 0, 32, 36], 'mask': {'size': [36, 64], 'counts': [0, 32 * 36, 32 * 36]}, **instance}
+        frames = [{'frame_index': index, 'instances': [value]} for index in range(24)]
+        return httpx.Response(200, json={'width': 64, 'height': 36, 'num_frames': 24, 'fps': 24.0, 'objects': [], 'frames': frames})
+
+    from opendirector.domain.capabilities import TrackRequest
+    tracks = asyncio.run(adapter_for(config, httpx.MockTransport(handle), 0).track(config, TrackRequest(video=b'clip', concepts=('person',))))
+    assert tracks.identities == expected and len(tracks.frames) == 24
+
+
+def test_video_blockout_needs_both_a_tracking_and_a_depth_model(project):
+    store, _, _ = project
+    tools = {item['id']: item for item in ToolTasks(store.local, configure(store, SAM3), None, projects=store).catalog()['tools']}
+    assert not tools['video-blockout']['available'] and tools['video-blockout']['reason'] == '需要接入具备「深度动作捕捉」能力的模型。'
+    tools = {item['id']: item for item in ToolTasks(store.local, configure_blockout(store), None, projects=store).catalog()['tools']}
+    assert tools['video-blockout']['available']
+    assert [item['capability'] for item in tools['video-blockout']['requires']] == ['video.matting', 'video.motion_capture']
+
+
+def test_video_blockout_keeps_every_frame_and_colours_the_tracked_subject(project, tmp_path):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1))
+    prompts, depths = [], []
+    task = run(store, configure_blockout(store), httpx.MockTransport(blockout_server(prompts, depths, tmp_path)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source], 'parameters': {'resolution': '480P'}})
+    assert task['status'] == 'succeeded', task['error']
+    assert prompts == ['person'] and [(item['width'], item['height'], item['frames']) for item in depths] == [(64, 36, 24)]
+    assert task['modelConfigIds'].keys() == {'video.matting', 'video.motion_capture'}
+    output = task['outputs'][0]
+    assert output['type'] == 'video/mp4' and (output['width'], output['height']) == (64, 36) and output['title'] == '视频脱模 480P'
+    frames, stream = output_frames(store, project_id, task, tmp_path)
+    assert len(frames) == 24 and stream == {'codec_name': 'h264', 'r_frame_rate': '24/1'}
+    for frame in (frames[0], frames[-1]):
+        red, green, blue = frame.getpixel((12, 18))
+        assert red > 120 and green < 70 and blue < 70
+        red, green, blue = frame.getpixel((52, 18))
+        assert abs(red - green) < 12 and abs(green - blue) < 12 and 90 < green < 200
+
+
+def test_video_blockout_without_a_subject_keeps_the_scene_unless_one_was_named(project, tmp_path):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1))
+    configs = configure_blockout(store)
+    prompts, depths = [], []
+    server = httpx.MockTransport(blockout_server(prompts, depths, tmp_path, empty=True))
+    task = run(store, configs, server, project_id, session, {'tool': 'video-blockout', 'sourceAssetIds': [source], 'parameters': {}})
+    assert task['status'] == 'succeeded', task['error']
+    frames, _ = output_frames(store, project_id, task, tmp_path)
+    red, green, blue = frames[0].getpixel((12, 18))
+    assert len(frames) == 24 and abs(red - green) < 12 and abs(green - blue) < 12
+    task = run(store, configs, server, project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source], 'parameters': {'prompt': '猫咪'}})
+    assert task['status'] == 'failed' and task['errorDetails'] == {'code': 'tool_no_video_match', 'params': {'label': '猫咪'}}
+    assert prompts == ['person', 'cat'] and len(depths) == 1
+
+
+def test_video_blockout_rejects_unusable_input_before_calling_a_model_and_misaligned_results_after(project, tmp_path):
+    store, project_id, session = project
+    configs = configure_blockout(store)
+    prompts, depths = [], []
+    server = httpx.MockTransport(blockout_server(prompts, depths, tmp_path))
+    long = upload(store, project_id, session, 'long.mp4', mp4(31))
+    task = run(store, configs, server, project_id, session, {'tool': 'video-blockout', 'sourceAssetIds': [long], 'parameters': {}})
+    assert task['status'] == 'failed' and '不超过 30 秒' in task['error']
+    short = upload(store, project_id, session, 'short.mp4', mp4(1))
+    task = run(store, configs, server, project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [short], 'parameters': {'resolution': '1080P'}})
+    assert task['status'] == 'failed' and '不在可选范围内' in task['error']
+    assert prompts == [] and depths == []
+    double = upload(store, project_id, session, 'double.mp4', mp4(2))
+    task = run(store, configs, server, project_id, session, {'tool': 'video-blockout', 'sourceAssetIds': [double], 'parameters': {}})
+    assert task['status'] == 'failed' and '帧数不一致' in task['error'] and task['outputs'] == []
+    assert depths[-1]['frames'] == 48
+
+
 def test_cancel_drains_an_inflight_write_so_the_task_never_stays_running(project):
     """A cancelled task must not be resurrected by the write it interrupted."""
     store, project_id, session = project
