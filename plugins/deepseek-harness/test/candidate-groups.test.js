@@ -17,6 +17,11 @@ function fixture(loss) {
         id: modelConfigId, kind: 'image', modelId: 'fixture', protocol: 'openai',
         inputRules: { allowedKinds: ['image'], maxImages: 2, imageOutputs: [{ size: '1024x1024', aspectRatio: '1:1' }] },
       }])
+      if (path.endsWith('/open') && ['storage_busy', 'project_open_elsewhere'].includes(loss) && submits === 2) {
+        const code = loss
+        loss = undefined
+        return Response.json({ code }, { status: 409 })
+      }
       if (path.endsWith('/open') || (request.method === 'GET' && path.endsWith('/' + projectId))) return Response.json(snapshot)
       if (request.method === 'DELETE') return Response.json({})
       if (path.includes('/receipts/')) {
@@ -33,26 +38,112 @@ function fixture(loss) {
       if (command.type === 'canvas.createGeneration') {
         const { spec, item } = command.payload
         snapshot.generationSpecs.push({ ...spec, revision: 1, currentResultId: null })
-        snapshot.canvasItems.push({ ...item, revision: 1 })
-        const receipt = { status: 'applied', changed: [{ id: spec.id, revision: 1 }, { id: item.id, revision: 1 }] }
+        snapshot.canvasItems.push({ ...item, width: 320, revision: 1 })
+        const receipt = { status: 'applied', clientIntentFingerprint: command.clientIntentFingerprint,
+          changed: [{ id: spec.id, revision: 1 }, { id: item.id, revision: 1 }] }
         receipts.set(command.commandId, receipt)
         return Response.json(receipt)
       }
       submits++
+      if (submits === 1 && loss === 'first-submit') throw new Error('Connection lost before the first job was accepted')
       if (submits === 2 && loss === 'before') throw new Error('Connection lost before acceptance')
       const spec = snapshot.generationSpecs.find(spec => spec.id === command.payload.specId)
       const id = uuid5(command.commandId, 'job')
       snapshot.jobs.push({ id, revision: 1, status: 'queued', batchId: command.payload.batchId,
         originItemId: command.payload.originItemId, inputSnapshot: { spec: structuredClone(spec) } })
-      const receipt = { status: 'accepted', jobIds: [id] }
+      const receipt = { status: 'accepted', jobIds: [id], clientIntentFingerprint: command.clientIntentFingerprint }
       receipts.set(command.commandId, receipt)
       if (submits === 2 && loss === 'after') throw new Error('Acceptance reply lost')
       return Response.json(receipt)
     },
   })
   const input = { projectId, operationId: randomUUID(), kind: 'image', modelConfigId, prompt: 'A quiet studio', candidateCount: 3 }
-  return { client, input, snapshot, commands, reads }
+  return { client, input, snapshot, commands, reads, receipts }
 }
+
+test('one creation operation cannot change its candidate count or prompt', async () => {
+  for (const originalCount of [2, 1]) {
+    const { client, input, snapshot } = fixture()
+    const original = { ...input, candidateCount: originalCount }
+    await client.startCreation(original)
+    const replies = []
+    for (const candidateCount of [4, originalCount === 2 ? 1 : 2]) {
+      replies.push(await client.startCreation({ ...original, candidateCount }))
+    }
+    const countAfterResize = snapshot.jobs.length
+    const changed = await client.startCreation({ ...original, prompt: 'Different scene' })
+    assert.deepEqual([countAfterResize, changed.status, ...replies.map(reply => reply.code)],
+      [originalCount, 'rejected', 'command_conflict', 'command_conflict'])
+    assert.equal(changed.code, 'command_conflict')
+    assert.equal(snapshot.jobs.length, originalCount)
+  }
+})
+
+for (const loss of ['first-lookup', 'first-submit']) {
+  test('an explicit continuation starts member zero after ' + loss, async () => {
+    const { client, input, snapshot, commands } = fixture(loss)
+    assert.equal((await client.startCreation(input)).acceptedCount, 0)
+    const writes = commands.length
+    const checked = await client.startCreation({ ...input, check: true })
+    assert.equal(commands.length, writes)
+    assert.equal(checked.canContinueGroup, true)
+    const complete = await client.startCreation({ ...input, continueGroup: true })
+    assert.equal(complete.acceptedCount, 3)
+    assert.equal(snapshot.jobs.length, 3)
+    assert.equal(snapshot.generationSpecs.length, 1)
+    assert.equal(snapshot.generationSpecs[0].prompt, input.prompt)
+  })
+}
+
+test('single creation recovers a saved draft and replays from the receipt alone', async () => {
+  const { client, input, snapshot, commands, reads } = fixture('first-submit')
+  const original = { ...input, candidateCount: 1 }
+  await assert.rejects(client.startCreation(original), { name: 'UnknownOperationError' })
+  const writeCount = commands.length
+  const checked = await client.startCreation({ ...original, check: true })
+  assert.equal(checked.draftSaved, true)
+  assert.equal(checked.canContinue, true)
+  assert.equal(commands.length, writeCount)
+  const changed = await client.startCreation({ ...original, prompt: 'Another prompt', resume: true })
+  assert.equal(changed.code, 'command_conflict')
+  assert.equal(snapshot.jobs.length, 0)
+  const accepted = await client.startCreation({ ...original, resume: true })
+  assert.equal(accepted.status, 'accepted')
+  const before = reads.length
+  assert.equal((await client.startCreation(original)).jobId, accepted.jobId)
+  assert.deepEqual(reads.slice(before), [reads[0]])
+  assert.equal(snapshot.jobs.length, 1)
+})
+
+test('older group receipts remain readable without adding jobs', async () => {
+  const { client, input, snapshot, commands, receipts } = fixture()
+  const legacyFirst = uuid5(input.operationId, 'candidate.0')
+  const jobId = randomUUID()
+  snapshot.jobs.push({ id: jobId, batchId: input.operationId })
+  receipts.set(uuid5(legacyFirst, 'creation.submit'), { status: 'accepted', jobIds: [jobId] })
+  const checked = await client.startCreation({ ...input, check: true })
+  assert.equal(checked.jobId, jobId)
+  assert.equal(checked.canContinueGroup, undefined)
+  assert.equal(checked.code, 'creation.unverified_receipt')
+  assert.equal((await client.startCreation({ ...input, continueGroup: true })).code, 'creation.unverified_receipt')
+  assert.equal(commands.length, 0)
+})
+
+for (const code of ['storage_busy', 'project_open_elsewhere']) test(code + ' pauses only the remaining candidates', async () => {
+  const { client, input, snapshot } = fixture(code)
+  const partial = await client.startCreation(input)
+  assert.equal(partial.acceptedCount, 2)
+  assert.equal(partial.code, code)
+  assert.equal(partial.groupComplete, false)
+  assert.equal(partial.canContinueGroup, true)
+  const editedCount = await client.startCreation({ projectId: input.projectId, operationId: input.operationId,
+    candidateCount: 4, continueGroup: true })
+  assert.equal(editedCount.status, 'rejected')
+  assert.equal(snapshot.jobs.length, 2)
+  const complete = await client.startCreation({ ...input, continueGroup: true })
+  assert.equal(complete.acceptedCount, 3)
+  assert.equal(snapshot.jobs.length, 3)
+})
 
 for (const loss of ['before', 'after', 'lookup']) {
   test('a candidate group recovers the original operations after a ' + loss + ' interruption', async () => {
@@ -65,14 +156,14 @@ for (const loss of ['before', 'after', 'lookup']) {
     const writes = commands.length
     const beforeRead = reads.length
     const checked = await client.startCreation({
-      projectId: input.projectId, operationId: input.operationId, candidateCount: 3, check: true,
+      ...input, check: true,
     })
     assert.equal(checked.status, 'unknown')
     assert.equal(checked.canContinueGroup, true)
     assert.equal(commands.length, writes)
     assert.ok(reads.slice(beforeRead).every(path => path.includes('/receipts/')))
     const complete = await client.startCreation({
-      projectId: input.projectId, operationId: input.operationId, candidateCount: 3, continueGroup: true,
+      ...input, continueGroup: true,
     })
     assert.equal(complete.status, 'accepted')
     assert.equal(complete.groupComplete, true)
@@ -131,7 +222,7 @@ test('candidate groups bound task count and stop when the source settings change
   snapshot.generationSpecs[0].revision++
   snapshot.generationSpecs[0].prompt = 'Changed in the canvas'
   const reply = await client.startCreation({
-    projectId: input.projectId, operationId: input.operationId, candidateCount: 3, continueGroup: true,
+    ...input, continueGroup: true,
   })
   assert.equal(reply.status, 'rejected')
   assert.equal(reply.code, 'revision_conflict')

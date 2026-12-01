@@ -9,6 +9,7 @@ import {
   buildResultSelectCommand,
   buildSubmitCommand,
   imageOutputParameters,
+  intentFingerprint,
   requireUuid,
   requireString,
   requireEnum,
@@ -27,6 +28,35 @@ const PROJECTS = '/api/creation/projects'
 const PROMPT_LIMIT = 20000
 const LIBRARY_PAGE_SIZE = 12
 const RETRYABLE_FAILURES = new Set(['quota', 'rate_limit', 'authentication', 'permission', 'temporary', 'provider'])
+
+function creationIntent(input, count) {
+  if (input.repeatJobId != null) return intentFingerprint(['repeat', count, input.batchId, input.repeatJobId])
+  if (typeof input.prompt !== 'string' || !input.modelConfigId || !input.kind) return null
+  return intentFingerprint(['create', count, input.batchId, input.projectName, input.kind, input.modelConfigId,
+    input.prompt.trim(), input.reuseResultId, input.sourceResultIds ?? (input.sourceResultId ? [input.sourceResultId] : []),
+    input.output?.size, input.output?.aspectRatio, input.videoMode, input.durationSeconds,
+    typeof input.voice === 'string' ? input.voice.trim() || null : null])
+}
+
+function receiptConflict(receipt, fingerprint) {
+  if (!receipt || !fingerprint) return
+  if (!receipt.clientIntentFingerprint) return 'creation.unverified_receipt'
+  if (receipt.clientIntentFingerprint !== fingerprint) return 'command_conflict'
+}
+
+function submittedCreation(receipt, input, fingerprint) {
+  const conflict = receipt.clientIntentFingerprint || !input.check ? receiptConflict(receipt, fingerprint) : undefined
+  return conflict ? { status: 'rejected', code: conflict }
+    : { status: receipt.status, jobId: receipt.jobIds?.[0], code: receipt.issues?.[0]?.code,
+      ...(input.repeatJobId == null && receipt.status === 'rejected' && { draftSaved: true }),
+      ...(input.projectName != null && { projectCreated: true }) }
+}
+
+function legacyGroup(snapshot, operationId) {
+  const legacyDraft = uuid5(uuid5(operationId, 'candidate.0'), 'creation.draft')
+  const specId = uuid5(legacyDraft, 'spec')
+  return snapshot.generationSpecs.some(spec => spec.id === specId) || snapshot.jobs?.some(job => job.batchId === operationId)
+}
 const MEDIA_TYPES = {
   image: ['image/webp', 'image/png', 'image/jpeg', 'image/gif', 'image/avif'],
   video: ['video/mp4', 'video/webm', 'video/quicktime'],
@@ -138,7 +168,9 @@ function responseError(response, payload, text) {
     : typeof payload?.message === 'string'
       ? payload.message
       : text || response.statusText
-  const code = typeof payload?.code === 'string' ? payload.code : `http_${response.status}`
+  const incompatible = response.status === 422 && Array.isArray(payload?.detail)
+    && payload.detail.some(issue => issue.type === 'extra_forbidden' && issue.loc?.at(-1) === 'clientIntentFingerprint')
+  const code = incompatible ? 'creation.incompatible' : typeof payload?.code === 'string' ? payload.code : `http_${response.status}`
   return new HttpError({
     status: response.status,
     code,
@@ -570,23 +602,40 @@ export class OpenDirectorClient {
     }
   }
 
-  async #startCandidateGroup(input, signal) {
+  async #startCandidateGroup(input, signal, fingerprint) {
     const projectId = requireUuid(input.projectId, 'projectId')
     const groupId = requireUuid(input.operationId, 'operationId')
     const count = input.candidateCount
     const accepted = []
     let blocked
+    let draft
+    let missing = false
+    let legacy = false
     for (let index = 0; index < count; index++) {
-      const child = uuid5(groupId, 'candidate.' + index)
+      const child = index === 0 ? groupId : uuid5(groupId, 'candidate.' + index)
       let reply
       try {
         reply = await this.#submissionReceipt(projectId, uuid5(child, 'creation.submit'), signal)
-        if (!reply && !input.check) {
-          if (index === 0 && input.continueGroup) break
-          const { candidateCount, continueGroup, check, ...base } = input
-          reply = await this.startCreation(index === 0
-            ? { ...base, operationId: child, batchId: groupId }
-            : { projectId, operationId: child, repeatJobId: accepted[0], batchId: groupId }, { signal })
+        if (!reply && !index && input.check) {
+          draft = await this.#submissionReceipt(projectId, uuid5(child, 'creation.draft'), signal)
+          if (!draft) {
+            const first = uuid5(groupId, 'candidate.0')
+            reply = await this.#submissionReceipt(projectId, uuid5(first, 'creation.submit'), signal)
+            if (!reply) draft = await this.#submissionReceipt(projectId, uuid5(first, 'creation.draft'), signal)
+            legacy = Boolean(reply || draft)
+          }
+        }
+        const prior = reply ?? draft
+        blocked = prior?.clientIntentFingerprint || !input.check ? receiptConflict(prior, fingerprint) : undefined
+        if (draft?.status === 'rejected') blocked ??= draft.issues?.[0]?.code ?? 'unavailable'
+        if (blocked) break
+        if (!reply) {
+          if (input.check || !fingerprint) {
+            missing = true
+            break
+          }
+          reply = await this.#startSingle(index === 0 ? { ...input, batchId: groupId }
+            : { projectId, operationId: child, repeatJobId: accepted[0], batchId: groupId }, signal, fingerprint)
         }
       } catch (error) {
         if (error instanceof UnknownOperationError || error instanceof NetworkError || error instanceof RequestTimeoutError
@@ -602,17 +651,17 @@ export class OpenDirectorClient {
         break
       } else break
     }
-    const complete = accepted.length === count || blocked != null
-    const firstDraft = input.check && !accepted.length
-      ? await this.receipt(projectId, uuid5(uuid5(groupId, 'candidate.0'), 'creation.draft'), { signal }) : null
+    const busy = blocked === 'storage_busy' || blocked === 'project_open_elsewhere'
+    const complete = accepted.length === count || blocked != null && !busy
     return {
-      status: blocked ? 'rejected' : complete ? 'accepted' : 'unknown',
+      status: complete ? blocked ? 'rejected' : 'accepted' : 'unknown',
       groupId, requestedCount: count, acceptedCount: accepted.length,
       jobId: accepted[0], jobIds: accepted, groupComplete: complete,
-      ...(firstDraft?.status === 'applied' && { draftSaved: true }),
-      ...(input.projectName != null && (accepted.length > 0 || firstDraft?.status === 'applied') && { projectCreated: true }),
+      ...(draft?.status === 'applied' && { draftSaved: true }),
+      ...(input.projectName != null && (accepted.length > 0 || draft?.status === 'applied') && { projectCreated: true }),
       ...(blocked && { code: blocked }),
-      ...(!complete && accepted.length > 0 && { canContinueGroup: true }),
+      ...(missing && (!fingerprint || legacy) && !blocked && { code: 'creation.unverified_receipt' }),
+      ...(!complete && !legacy && fingerprint && (accepted.length > 0 || missing || busy) && { canContinueGroup: true }),
     }
   }
 
@@ -635,12 +684,12 @@ export class OpenDirectorClient {
     }
   }
 
-  async createProject({ name, projectId, operationId, signal } = {}) {
+  async createProject({ name, projectId, operationId, signal, clientIntentFingerprint } = {}) {
     const command = buildProjectCreateCommand({ name, projectId, operationId })
     return this.#command({
       projectId: command.projectId,
       operationId: command.commandId,
-      command,
+      command: clientIntentFingerprint ? { ...command, clientIntentFingerprint } : command,
       session: randomUUID(),
       signal,
     })
@@ -677,25 +726,39 @@ export class OpenDirectorClient {
   async startCreation(input, { signal } = {}) {
     const count = input.candidateCount ?? 1
     if (!Number.isInteger(count) || count < 1 || count > 4) throw new InputError('creation.candidate_count')
-    if (count > 1) return this.#startCandidateGroup(input, signal)
+    const fingerprint = creationIntent(input, count)
+    if (!input.check && !fingerprint) {
+      if (input.continueGroup || input.resume) return { status: 'rejected', code: 'creation.unverified_receipt' }
+      throw new InputError('creation.prompt')
+    }
     if (input.batchId != null) requireUuid(input.batchId, 'batchId')
+    if (count > 1) return this.#startCandidateGroup(input, signal, fingerprint)
+    if (!input.check) {
+      const submitted = await this.#submissionReceipt(requireUuid(input.projectId, 'projectId'),
+        uuid5(requireUuid(input.operationId, 'operationId'), 'creation.submit'), signal)
+      if (submitted) return submittedCreation(submitted, input, fingerprint)
+    }
+    return this.#startSingle(input, signal, fingerprint)
+  }
+
+  async #startSingle(input, signal, fingerprint) {
     const projectId = requireUuid(input.projectId, 'projectId')
     const intent = requireUuid(input.operationId, 'operationId')
     const createId = uuid5(intent, 'creation.draft')
     const submitId = uuid5(intent, 'creation.submit')
     if (input.check === true) {
       const submitted = await this.receipt(projectId, submitId, { signal })
-      if (submitted) return { status: submitted.status, jobId: submitted.jobIds?.[0], code: submitted.issues?.[0]?.code,
-        ...(input.repeatJobId == null && submitted.status === 'rejected' && { draftSaved: true }),
-        ...(input.projectName != null && { projectCreated: true }) }
-      if (input.repeatJobId != null) return { status: 'unknown' }
+      if (submitted) return submittedCreation(submitted, input, fingerprint)
+      if (input.repeatJobId != null) return { status: 'unknown', canContinue: true }
       const draft = await this.receipt(projectId, createId, { signal })
+      if (draft?.clientIntentFingerprint && receiptConflict(draft, fingerprint)) return { status: 'rejected', code: 'command_conflict' }
       return draft?.status === 'rejected'
         ? { status: 'rejected', code: draft.issues?.[0]?.code, ...(input.projectName != null && { projectCreated: true }) }
-        : { status: 'unknown', draftSaved: draft?.status === 'applied' }
+        : { status: 'unknown', ...(input.repeatJobId == null && { draftSaved: draft?.status === 'applied' }),
+          ...(fingerprint && (!draft || draft.clientIntentFingerprint) && { canContinue: true }) }
     }
     if (input.repeatJobId != null) {
-      return this.#repeatCreation(projectId, submitId, requireUuid(input.repeatJobId, 'repeatJobId'), signal, input.batchId)
+      return this.#repeatCreation(projectId, intent, requireUuid(input.repeatJobId, 'repeatJobId'), signal, input.batchId, fingerprint)
     }
     const prompt = requireString(input.prompt, 'prompt').trim()
     const modelConfigId = requireUuid(input.modelConfigId, 'modelConfigId')
@@ -740,54 +803,62 @@ export class OpenDirectorClient {
     if (input.projectName != null) {
       if (sourceIds.length) throw new InputError('creation.references')
       const project = await this.createProject({
-        projectId, name: input.projectName, operationId: uuid5(intent, 'creation.project'), signal,
+        projectId, name: input.projectName, operationId: uuid5(intent, 'creation.project'), clientIntentFingerprint: fingerprint, signal,
       })
       if (project.status !== 'applied' && project.status !== 'noop') {
         return { status: 'rejected', code: project.issues?.[0]?.code }
       }
     }
     const started = await this.#withLease(projectId, signal, async (session, snapshot) => {
-      const existing = snapshot.generationSpecs.some(spec => spec.id === uuid5(createId, 'spec'))
-      if (existing) {
+      const specId = uuid5(createId, 'spec'), itemId = uuid5(createId, 'item')
+      const existing = snapshot.generationSpecs.some(spec => spec.id === specId)
+      if (existing || snapshot.jobs?.length) {
         const receipt = await this.#submissionReceipt(projectId, submitId, signal)
-        return receipt ? { status: receipt.status, jobId: receipt.jobIds?.[0], code: receipt.issues?.[0]?.code,
-          ...(receipt.status === 'rejected' && { draftSaved: true }) }
-          : { status: 'unknown', draftSaved: true }
+        if (receipt) return submittedCreation(receipt, input, fingerprint)
       }
-      const seed = reuseResultId ? creationSeed(snapshot, reuseResultId, model) : null
-      let references = sourceIds.map((id, order) => {
-        const source = snapshot.results.find(result => result.id === id)?.asset
-        if (source?.kind !== (videoSource?.kind ?? 'image')) {
-          throw new InputError(isVideo ? 'creation.video_source' : 'result.candidate_missing')
+      if (legacyGroup(snapshot, intent)) return { status: 'rejected', code: 'creation.unverified_receipt' }
+      let draft
+      if (existing) {
+        draft = await this.#submissionReceipt(projectId, createId, signal)
+        const conflict = receiptConflict(draft, fingerprint)
+        if (conflict) return { status: 'rejected', code: conflict }
+        if (!draft || !input.continueGroup && !input.resume) return { status: 'unknown', draftSaved: true }
+      } else {
+        const seed = reuseResultId ? creationSeed(snapshot, reuseResultId, model) : null
+        let references = sourceIds.map((id, order) => {
+          const source = snapshot.results.find(result => result.id === id)?.asset
+          if (source?.kind !== (videoSource?.kind ?? 'image')) {
+            throw new InputError(isVideo ? 'creation.video_source' : 'result.candidate_missing')
+          }
+          return { binding: 'pinned', role: videoSource?.role ?? 'reference', order, source }
+        })
+        if (seed) {
+          if (model.kind === 'audio' && input.voice != null && input.voice !== (seed.spec.parameters.voice ?? '')) {
+            throw new InputError('creation.template_unavailable')
+          }
+          const inherited = { ...seed.spec.parameters }
+          if (model.kind === 'image' && input.output != null) {
+            delete inherited.size
+            delete inherited.aspectRatio
+          }
+          parameters = { ...inherited, ...parameters }
+          references = seed.references.map((ref, order) => ({
+            binding: 'pinned', role: ref.role, order, source: ref.asset,
+            ...(ref.sourceVersion && { sourceVersion: ref.sourceVersion }),
+          }))
         }
-        return { binding: 'pinned', role: videoSource?.role ?? 'reference', order, source }
-      })
-      if (seed) {
-        if (model.kind === 'audio' && input.voice != null && input.voice !== (seed.spec.parameters.voice ?? '')) {
-          throw new InputError('creation.template_unavailable')
+        if (new Set(references.map(reference => reference.source.assetId)).size !== references.length) {
+          throw new InputError('creation.references')
         }
-        const inherited = { ...seed.spec.parameters }
-        if (model.kind === 'image' && input.output != null) {
-          delete inherited.size
-          delete inherited.aspectRatio
-        }
-        parameters = { ...inherited, ...parameters }
-        references = seed.references.map((ref, order) => ({
-          binding: 'pinned', role: ref.role, order, source: ref.asset,
-          ...(ref.sourceVersion && { sourceVersion: ref.sourceVersion }),
-        }))
+        const right = snapshot.canvasItems.filter(item => item.parentId == null)
+          .reduce((x, item) => Math.max(x, item.position.x + item.width + 48), 0)
+        const { command } = buildCreateGeneration({
+          projectId, operationId: createId, kind: model.kind, modelConfigId, prompt, parameters,
+          position: { x: right, y: 0 },
+          references,
+        })
+        draft = await this.#command({ projectId, operationId: createId, command: { ...command, clientIntentFingerprint: fingerprint }, session, signal })
       }
-      if (new Set(references.map(reference => reference.source.assetId)).size !== references.length) {
-        throw new InputError('creation.references')
-      }
-      const right = snapshot.canvasItems.filter(item => item.parentId == null)
-        .reduce((x, item) => Math.max(x, item.position.x + item.width + 48), 0)
-      const { command, specId, itemId } = buildCreateGeneration({
-        projectId, operationId: createId, kind: model.kind, modelConfigId, prompt, parameters,
-        position: { x: right, y: 0 },
-        references,
-      })
-      const draft = await this.#command({ projectId, operationId: createId, command, session, signal })
       if (draft.status !== 'applied') return { status: 'rejected', code: draft.issues?.[0]?.code }
       const submit = buildSubmitCommand({
         projectId, operationId: submitId, specId, originItemId: itemId,
@@ -796,7 +867,7 @@ export class OpenDirectorClient {
         batchId: input.batchId,
       })
       try {
-        const accepted = await this.#command({ projectId, operationId: submitId, command: submit, session, signal })
+        const accepted = await this.#command({ projectId, operationId: submitId, command: { ...submit, clientIntentFingerprint: fingerprint }, session, signal })
         return { status: accepted.status, jobId: accepted.jobIds?.[0], code: accepted.issues?.[0]?.code, draftSaved: true }
       } catch (error) {
         if (error instanceof HttpError) return { status: 'rejected', code: error.code, draftSaved: true }
@@ -812,10 +883,17 @@ export class OpenDirectorClient {
     return input.projectName == null ? started : { ...started, projectCreated: true }
   }
 
-  async #repeatCreation(projectId, submitId, jobId, signal, batchId) {
+  async #repeatCreation(projectId, intent, jobId, signal, batchId, fingerprint) {
+    const submitId = uuid5(intent, 'creation.submit')
     return this.#withLease(projectId, signal, async (session, snapshot) => {
       const existing = await this.#submissionReceipt(projectId, submitId, signal)
+      const conflict = receiptConflict(existing, fingerprint)
+      if (conflict) return { status: 'rejected', code: conflict }
       if (existing) return { status: existing.status, jobId: existing.jobIds?.[0], code: existing.issues?.[0]?.code }
+      if (legacyGroup(snapshot, intent)) return { status: 'rejected', code: 'creation.unverified_receipt' }
+      if (snapshot.generationSpecs.some(spec => spec.id === uuid5(uuid5(intent, 'creation.draft'), 'spec'))) {
+        return { status: 'rejected', code: 'command_conflict' }
+      }
       const job = snapshot.jobs.find(item => item.id === jobId)
       const spec = snapshot.generationSpecs.find(item => item.id === job?.inputSnapshot?.spec?.id)
       const item = snapshot.canvasItems.find(item => item.id === job?.originItemId)
@@ -831,7 +909,7 @@ export class OpenDirectorClient {
         expectedSpecRevision: spec.revision, expectedItemRevision: item.revision,
         ...(job.status === 'failed' && { previousJobId: job.id }),
       })
-      const receipt = await this.#command({ projectId, operationId: submitId, command, session, signal })
+      const receipt = await this.#command({ projectId, operationId: submitId, command: { ...command, clientIntentFingerprint: fingerprint }, session, signal })
       return { status: receipt.status, jobId: receipt.jobIds?.[0], code: receipt.issues?.[0]?.code }
     })
   }

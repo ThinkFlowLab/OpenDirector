@@ -62,8 +62,8 @@ window.__ModuleLoader__.load({
       packRevise: 'Adjust action', packEditPrompt: 'Action description', packSaveGenerate: 'Generate with this description',
       packCancelEdit: 'Cancel changes', packRevised: 'Description saved. Review it, then generate a candidate when ready.',
       packActive: 'Wait for this action’s task to finish before changing its description.',
-      packConflict: 'This operation ID belongs to a different request. Use a new ID for changed inputs.',
-      packUnverified: 'This receipt has no record of the original inputs. Check the saved operation before making another change.',
+      packConflict: 'These settings have changed since the original request. Check the saved result, or submit a new request with these settings.',
+      packUnverified: 'The original settings were not recorded. Check the saved results in your project before generating again.',
       packCommandInvalid: 'OpenDirector could not validate the action-pack request. Check the inputs and update OpenDirector if you are using an older version.',
 
       actionPacks: 'Action packs', newActionPack: 'Make an action pack', packTitle: 'Pack name',
@@ -111,6 +111,9 @@ window.__ModuleLoader__.load({
       groupSummary: '{done}/{total} ready · {failed} failed', groupTask: 'Candidate {number}',
       groupUnsubmitted: '{count} planned candidates have not been confirmed.',
       continueGroup: 'Continue the original group', groupCompare: 'Compare selected images',
+      resumeSubmission: 'Continue original submission',
+      incompatibleCreation: 'Update OpenDirector to the version that came with this plugin, then try again.',
+      invalidCreation: 'OpenDirector could not validate these settings. Check the inputs. If you installed the plugin separately, use the OpenDirector version it came with.',
       candidateCountInvalid: 'Choose between 1 and 4 candidates.',
       create: 'Create media', brief: 'Describe what to change', copyId: 'Copy result ID', copied: 'Result ID copied.',
       firstFrameSource: 'First frame', motion: 'Describe the motion', shot: 'Describe the next shot',
@@ -263,8 +266,8 @@ window.__ModuleLoader__.load({
       packRevise: '调整动作', packEditPrompt: '动作描述', packSaveGenerate: '按这份描述生成',
       packCancelEdit: '取消修改', packRevised: '描述已保存。确认后可以再生成一版候选。',
       packActive: '请等待这个动作的任务结束，再修改描述。',
-      packConflict: '这个操作编号已用于其他请求。修改输入后请使用新的操作编号。',
-      packUnverified: '这张回执没有记录原始输入。请先查询已保存的操作，再决定是否修改。',
+      packConflict: '这次重试和上次的设置不同。可以查看原来的结果，或者用新设置重新提交。',
+      packUnverified: '这次提交没有留下原始设置。请先查看工程里已保存的结果，再决定是否重新生成。',
       packCommandInvalid: 'OpenDirector 无法验证这次动作素材包请求。请检查输入；如果使用旧版 OpenDirector，请先升级。',
 
       actionPacks: '动作素材包', newActionPack: '制作动作素材包', packTitle: '素材包名称',
@@ -312,6 +315,9 @@ window.__ModuleLoader__.load({
       groupSummary: '已完成 {done}/{total} · 失败 {failed}', groupTask: '候选 {number}',
       groupUnsubmitted: '还有 {count} 个计划候选尚未确认提交。',
       continueGroup: '继续提交原候选组', groupCompare: '对比所选图片',
+      resumeSubmission: '继续原来的提交',
+      incompatibleCreation: '请将 OpenDirector 更新为与这个插件配套的版本，再试一次。',
+      invalidCreation: 'OpenDirector 无法识别这次提交的设置。请检查输入；如果单独安装了插件，请确认 OpenDirector 与插件版本配套。',
       candidateCountInvalid: '请选择 1 至 4 个候选。',
       create: '创作素材', brief: '描述你想改什么', copyId: '复制结果 ID', copied: '已复制结果 ID。',
       firstFrameSource: '首帧', motion: '描述画面怎么动', shot: '描述接下来的镜头',
@@ -478,6 +484,9 @@ window.__ModuleLoader__.load({
     `
     const libraryDefaults = { kind: 'all', selection: 'all', order: 'newest', status: 'all' }
     const submissionMessages = new Map([
+      ['command_conflict', 'packConflict'], ['creation.unverified_receipt', 'packUnverified'],
+      ['creation.incompatible', 'incompatibleCreation'], ['invalid_input', 'invalidCreation'], ['http_422', 'invalidCreation'],
+      ['project_open_elsewhere', 'adoptBusy'],
       ['creation.candidate_count', 'candidateCountInvalid'],
       ['storage_busy', 'adoptBusy'], ['creation.unavailable', 'connectionUnavailable'],
       ['creation.repeat_unavailable', 'repeatUnavailable'], ['revision_conflict', 'adoptConflict'],
@@ -653,6 +662,8 @@ window.__ModuleLoader__.load({
             label: typeof item.label === 'string' ? item.label.slice(0, 160) : '',
             ...(typeof item.projectName === 'string' && { projectName: item.projectName.slice(0, 255) }),
             ...(item.repeatJobId && { repeatJobId: item.repeatJobId }),
+            ...(item.originalInput?.operationId === item.operationId && item.originalInput.projectId === item.projectId
+              && { originalInput: item.originalInput }),
             ...(['prepare', 'generate', 'revise'].includes(item.packAction) && {
               packAction: item.packAction, packRedo: item.packRedo === true,
               ...(uuid.test(item.packId) && { packId: item.packId }),
@@ -683,15 +694,18 @@ window.__ModuleLoader__.load({
       for (const listener of pendingListeners) listener()
     }
     function rememberSubmission(input, context, label) {
+      const previous = readPendingSubmissions().filter(item => pendingIdentity(item) !== pendingIdentity(input))
+      if (!input.packAction && previous.length !== readPendingSubmissions().length) return
       const item = {
         projectId: input.projectId, operationId: input.operationId, context, label: label.slice(0, 160),
         ...(input.projectName != null && { projectName: input.projectName.slice(0, 255) }),
         ...(input.repeatJobId && { repeatJobId: input.repeatJobId }),
+        ...(!input.packAction && (input.kind || input.repeatJobId) && { originalInput: input }),
         ...(input.packAction && { packAction: input.packAction, packId: input.packId,
           packItemIds: input.packItemIds, packRedo: input.packRedo === true }),
         ...(input.candidateCount > 1 && { candidateCount: input.candidateCount }),
       }
-      writePendingSubmissions([...readPendingSubmissions().filter(value => pendingIdentity(value) !== pendingIdentity(item)), item])
+      writePendingSubmissions([...previous, item])
     }
     function forgetSubmission(item) {
       if (!item) return
@@ -724,7 +738,7 @@ window.__ModuleLoader__.load({
             body: JSON.stringify(item.packAction ? { action: 'check', projectId, operationId,
               packId: item.packId, packAction: item.packAction, itemIds: item.packItemIds,
               ...(item.packAction === 'generate' && { redo: item.packRedo }),
-              ...(draft && { prompt: draft.prompt, expectedSpecRevision: draft.revision }) } : { projectId, operationId, ...(repeatJobId && { repeatJobId }),
+              ...(draft && { prompt: draft.prompt, expectedSpecRevision: draft.revision }) } : { ...item.originalInput, projectId, operationId, ...(repeatJobId && { repeatJobId }),
               ...(projectName != null && { projectName }), ...(candidateCount && { candidateCount }), check: true }),
           })
           if (!response.ok) throw new Error('Receipt unavailable')
@@ -732,12 +746,13 @@ window.__ModuleLoader__.load({
           if (item.packAction && value.found) {
             setFeedback(previous => ({ ...previous, [key]: { message: value.status === 'unknown' ? 'generationUnknown' : 'pendingConfirmed' } }))
             onRecovered({ ...value, projectId, recovery: item })
-          } else if (value.jobId && (value.groupId || ['accepted', 'applied', 'noop'].includes(value.status))) {
+          } else if (value.jobId && (value.groupId || ['accepted', 'applied', 'noop'].includes(value.status))
+            || item.originalInput && (value.canContinueGroup || value.canContinue)) {
             onRecovered({ ...value, projectId, prompt: item.label, recovery: item,
               ...(value.groupId && { requestedCount: candidateCount }) })
           } else {
             setFeedback(previous => ({ ...previous, [key]: {
-              message: value.status === 'unknown' ? 'generationUnknown'
+              message: value.status === 'unknown' ? submissionMessages.get(value.code) ?? 'generationUnknown'
                 : value.status === 'rejected' ? 'pendingNotAccepted' : 'pendingConfirmed',
               canvasUrl: value.draftSaved || value.projectCreated ? value.canvasUrl : undefined,
             } }))
@@ -2065,7 +2080,9 @@ window.__ModuleLoader__.load({
       }, [fromResult, existingJob, templateOf?.projectId, templateOf?.resultId, restoringPending, catalogRun])
       useEffect(() => {
         if (existingJob?.recovery) rememberTask(taskSession, existingJob.projectId, existingJob, existingJob.kind, existingJob.prompt)
-        if (existingJob?.recovery && (!existingJob.groupId || existingJob.groupComplete)) forgetSubmission(existingJob.recovery)
+        if (existingJob?.recovery && existingJob.status !== 'unknown' && (!existingJob.groupId || existingJob.groupComplete)) {
+          forgetSubmission(existingJob.recovery)
+        }
       }, [existingJob?.recovery])
       useEffect(() => {
         if (!jobId || !visible) return
@@ -2141,12 +2158,12 @@ window.__ModuleLoader__.load({
           if (value.groupId && value.jobId) setPollRun(value => value + 1)
           if (value.projectCreated && current?.projectName) {
             const project = { id: current.projectId, name: current.projectName }
-            setCatalog(previous => previous.projects.some(item => item.id === project.id) ? previous
+            setCatalog(previous => !previous || previous.projects.some(item => item.id === project.id) ? previous
               : { ...previous, projects: [...previous.projects, project] })
             setForm(previous => ({ ...previous, projectId: project.id }))
             rememberRecent(catalog?.scope, { projectId: project.id })
           }
-          if (attempt.current?.repeatJobId && !value.jobId) {
+          if (attempt.current?.repeatJobId && !value.jobId && !value.canContinue && !value.groupId) {
             setRepeatStatus(value.status === 'unknown' ? 'generationUnknown'
               : submissionMessages.get(value.code) ?? 'failedToSubmit')
           } else {
@@ -2250,13 +2267,15 @@ window.__ModuleLoader__.load({
         requestAnimationFrame(() => page.current?.querySelector('form textarea')?.focus())
       }
       function checkGroup() {
-        attempt.current ??= { projectId, operationId: groupId, candidateCount: result.requestedCount }
+        attempt.current ??= originalSubmission ?? { projectId, operationId: groupId, candidateCount: result.requestedCount }
         return send(() => ({}))
       }
-      async function continueGroup() {
-        const identity = { projectId, operationId: groupId, candidateCount: result.requestedCount }
+      const operationId = groupId ?? attempt.current?.operationId ?? existingJob?.recovery?.operationId
+      const originalSubmission = pending.find(item => item.operationId === operationId && item.projectId === projectId)?.originalInput
+      async function resumeSubmission() {
+        if (!originalSubmission) return
         attempt.current = null
-        await send(() => ({ ...identity, continueGroup: true }))
+        await send(() => ({ ...originalSubmission, ...(groupId ? { continueGroup: true } : { resume: true }) }))
       }
       const previewSource = videoMode ? videoSource : source
       const sourcePreview = previewSource && h(Preview, {
@@ -2377,7 +2396,8 @@ window.__ModuleLoader__.load({
             reason: !unknown && missing ? t(missing) : null, focusModel: !unknown && missing === 'needsModel' }))),
         templateOf?.canvasUrl && catalog?.error && canvasLink(templateOf.canvasUrl, t),
         result?.status === 'rejected' && h('p', { role: 'alert' }, t(submissionMessages.get(result.code) ?? 'failedToSubmit')),
-        unknown && h('p', { role: 'status' }, t('generationUnknown')),
+        unknown && h('p', { role: 'status' }, t(submissionMessages.get(result.code) ?? 'generationUnknown')),
+        result?.canContinue && originalSubmission && button(t('resumeSubmission'), resumeSubmission, { disabled: submitting }),
         result?.draftSaved && !jobId && h('p', null, t('draftSaved')),
         jobId && h('p', { role: status === 'failed' || providerUnknown ? 'alert' : 'status' }, t(outcome ?? 'waiting')),
         jobId && h('small', null, t(taskSession && getChatTasks().some(item => item.sessionId === taskSession && taskKey(item) === taskKey(result))
@@ -2395,7 +2415,7 @@ window.__ModuleLoader__.load({
           h('p', { role: 'status' }, result.groupComplete ? t('groupStopped')
             : t('groupUnsubmitted').replace('{count}', result.requestedCount - result.acceptedCount)),
           !result.groupComplete && button(t('checkGeneration'), checkGroup, { disabled: submitting }),
-          result.canContinueGroup && button(t('continueGroup'), continueGroup, { disabled: submitting })),
+          result.canContinueGroup && originalSubmission && button(t('continueGroup'), resumeSubmission, { disabled: submitting })),
         jobId && !groupId && h(JobCancellation, { key: jobId, projectId, jobId, progress: progress?.jobId === jobId ? progress : null, t,
           onChange: () => setPollRun(value => value + 1) }),
         continuation && status === 'failed' && progress.category === 'reference' && h('p', null, t('continuationUnavailable')),

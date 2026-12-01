@@ -59,7 +59,7 @@ function fixture(kind = 'image') {
         return Response.json(receipt)
       }
       assert.equal(command.type, 'generation.submit')
-      const receipt = { status: 'accepted', jobIds: [randomUUID()] }
+      const receipt = { status: 'accepted', jobIds: [randomUUID()], clientIntentFingerprint: command.clientIntentFingerprint }
       receipts.set(command.commandId, receipt)
       if (loseSubmission) { loseSubmission = false; throw new TypeError('Lost response') }
       return Response.json(receipt)

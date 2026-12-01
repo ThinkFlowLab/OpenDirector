@@ -6,6 +6,8 @@ Create media from a DSH conversation, follow generation progress, and open the s
 
 ## Install and connect
 
+For this preview, run the OpenDirector service from the same revision as the plugin. The service records the original request so the plugin can resume an interrupted submission. You can still look up receipts from older projects.
+
 Start OpenDirector using the [installation guide](https://github.com/ThinkFlowLab/OpenDirector/blob/main/docs/guides/installation.md). The plugin supports DSH **0.2.2-rc.1, rc.2, rc.3 and rc.5**. In Desktop, open **Plugins** and add the local `.tgz` file. To build the package and use it in a Web profile, run these commands from the plugin directory with Node.js **24.9.0 or newer** and `pnpm` on your path.
 
 ```sh
@@ -83,7 +85,7 @@ In DSH Web, choose **OpenDirector → Create media** next to the composer. Selec
 
 Choose **Number of candidates** (1–4) to create a group in one action. Each candidate is a separate generation task on the same node. The group shows saved progress and completed media together; select two images to compare, then adopt the version you prefer. Groups also work with voiceover and video forms. A failed member keeps its error while successful siblings remain available.
 
-When a group submission is unconfirmed, check its original receipts. **Continue the original group** explicitly submits any remaining members with their original operation IDs. It keeps accepted jobs and stops if the source node’s settings have changed. Saved task history reopens the whole group after reloading DSH.
+If the connection drops, check the submission first. Checking shows how many jobs OpenDirector accepted. Choose **Continue the original group** to submit the missing candidates, or **Continue original submission** for a single candidate. The retry uses the saved prompt, settings and count. If the source node has changed, start a new request with the settings you want. You can reopen the group after reloading DSH.
 
 After a submission is accepted, **Generation settings** folds away so the candidates stay in view. Expand it to inspect the submitted settings. The plugin follows DSH’s light and dark themes, with distinct generation, adoption and current-result controls.
 

@@ -45,7 +45,7 @@ test('a direct edit pins saved assets in order and recovers the original submiss
         receipts.set(command.commandId, receipt)
         return Response.json(receipt)
       }
-      receipts.set(command.commandId, { status: 'accepted', jobIds: [jobId] })
+      receipts.set(command.commandId, { status: 'accepted', jobIds: [jobId], clientIntentFingerprint: command.clientIntentFingerprint })
       throw new Error('submission response lost')
     },
   })
@@ -100,6 +100,7 @@ test('direct video uses published durations and pins the exact source for each m
             outputs: [{ resolution: '480P', durations: [5, 6] }, { resolution: '768P', durations: [5, 7] }],
           } },
       }])
+      if (path.includes('/receipts/')) return Response.json({}, { status: 404 })
       if (path.endsWith('/open')) return Response.json(snapshot)
       if (request.method === 'DELETE') return Response.json({})
       assert.ok(path.endsWith('/commands'))
@@ -158,12 +159,12 @@ test('another video candidate reuses the node and reconciles a lost response wit
       commands.push(JSON.parse(request.body))
       jobs.push({ ...prior, id: repeatId })
       snapshot.results.push({ id: secondId, specId, jobId: repeatId, asset: { assetId: secondAsset, kind: 'video' } })
-      receipt = { status: 'accepted', jobIds: [repeatId] }
+      receipt = { status: 'accepted', jobIds: [repeatId], clientIntentFingerprint: commands.at(-1).clientIntentFingerprint }
       throw new Error('submission response lost')
     },
   })
   const input = { projectId, operationId, repeatJobId: jobId }
-  assert.deepEqual(await client.startCreation({ ...input, check: true }), { status: 'unknown' })
+  assert.deepEqual(await client.startCreation({ ...input, check: true }), { status: 'unknown', canContinue: true })
   await assert.rejects(client.startCreation(input), { name: 'UnknownOperationError' })
   assert.deepEqual(await client.startCreation({ ...input, check: true }), { status: 'accepted', jobId: repeatId, code: undefined })
   assert.deepEqual(await client.startCreation(input), { status: 'accepted', jobId: repeatId, code: undefined })
@@ -238,6 +239,7 @@ test('known rejections keep a newly created project and any saved draft identifi
     async fetchImpl(url, request) {
       const path = new URL(url).pathname
       if (path === '/api/model-configs') return Response.json([{ id: modelConfigId, kind: 'image', protocol: 'openai' }])
+      if (path.includes('/receipts/')) return Response.json({}, { status: 404 })
       if (path.endsWith('/open')) return busy
         ? Response.json({ code: 'storage_busy' }, { status: 409 })
         : Response.json({ generationSpecs: [], canvasItems: [], results: [] })
