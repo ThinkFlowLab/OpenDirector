@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { buildCreateGeneration, buildSubmitCommand, imageOutputParameters, requireUuid, requireString, uuid5 } from './operations.js'
-import { InputError, UnknownOperationError } from './errors.js'
+import { HttpError, InputError, UnknownOperationError } from './errors.js'
 import { mediaDetails, resultMediaDetails } from './presentation.js'
 import { resultVersionInfo } from './versions.js'
 
@@ -79,6 +80,68 @@ function packItemIds(input) {
   return ids
 }
 
+function intentFingerprint(intent) {
+  return createHash('sha256').update(JSON.stringify(intent)).digest('hex')
+}
+
+function revisionIntent(packId, itemId, input) {
+  const prompt = requireString(input.prompt, 'prompt').trim()
+  if (!prompt || Array.from(prompt).length > 20000) throw new InputError('pack.plan')
+  if (!Number.isInteger(input.expectedSpecRevision) || input.expectedSpecRevision < 1) {
+    throw new InputError('input.positiveInteger', { field: 'expectedSpecRevision' })
+  }
+  return { action: 'revise', packId, itemId, expectedSpecRevision: input.expectedSpecRevision, prompt }
+}
+
+async function revisionCheck(input, snapshot, packId, io) {
+  const ids = packItemIds(input)
+  if (ids.length !== 1) throw new InputError('pack.plan')
+  const itemId = ids[0].toLowerCase()
+  const { nodes } = packNodes(snapshot, packId)
+  const item = nodes.find(node => node.id === itemId)
+  if (!item) throw new InputError('pack.missing')
+  const commandId = uuid5(input.operationId, 'pack.revise')
+  const receipt = await io.receipt(commandId)
+  if (!receipt) return io.receipt(uuid5(input.operationId, 'action.revise:' + itemId))
+  const matches = original => receipt.clientIntentFingerprint === intentFingerprint(revisionIntent(packId, itemId, original))
+  if (input.prompt != null || input.expectedSpecRevision != null) return matches(input) ? receipt : null
+  if (!receipt.changed?.length) return { status: 'unknown', recordedStatus: receipt.status }
+  return receipt.changed.some(version => version.objectType === 'generation_spec' && version.id === item.binding.objectRef.id)
+    ? receipt : null
+}
+
+async function writePack(io, projectId, packId, commandId, intent, build, legacyId) {
+  const fingerprint = intentFingerprint(intent)
+  function outcome(receipt) {
+    if (!receipt.clientIntentFingerprint) throw new InputError('pack.unverified_receipt')
+    if (receipt.clientIntentFingerprint !== fingerprint) throw new InputError('command_conflict')
+    return { status: receipt.status, packId, code: receipt.issues?.[0]?.code }
+  }
+  async function prior() {
+    try { return await io.receipt(commandId) ?? (legacyId && await io.receipt(legacyId)) }
+    catch (cause) { throw new UnknownOperationError({ projectId, operationId: commandId, cause }) }
+  }
+  const existing = await prior()
+  if (existing) return outcome(existing)
+  return io.edit(async (snapshot, execute) => {
+    let receipt
+    try {
+      const command = await build(snapshot)
+      receipt = await execute({ ...command, projectId, commandId, clientIntentFingerprint: fingerprint })
+    } catch (error) {
+      if (error instanceof InputError || error.code === 'command_conflict') {
+        const concurrent = await prior()
+        if (concurrent) return outcome(concurrent)
+      }
+      if (error instanceof HttpError && error.status === 422 && error.code === 'invalid_input') {
+        throw new InputError('pack.command_invalid')
+      }
+      throw error
+    }
+    return outcome(receipt)
+  })
+}
+
 export async function actionPackRequest(input, io) {
   const action = input.action ?? 'get'
   if (!['list', 'get', 'check', 'prepare', 'generate', 'revise'].includes(action)) throw new InputError('pack.action')
@@ -101,15 +164,29 @@ export async function actionPackRequest(input, io) {
   }
   const operationId = input.operationId == null ? null : requireUuid(input.operationId, 'operationId')
   if (input.packId == null && !operationId) throw new InputError('input.uuid', { field: 'packId' })
-  const packId = action === 'prepare' || input.packId == null ? uuid5(operationId, 'action-pack') : requireUuid(input.packId, 'packId')
+  const packId = action === 'prepare' || input.packId == null ? uuid5(operationId, 'action-pack') : requireUuid(input.packId, 'packId').toLowerCase()
   if (action === 'get' || action === 'check') {
     const snapshot = await io.read()
     const exists = snapshot.canvasItems.some(item => item.id === packId && item.tags?.includes(TAG))
-    if (!exists && action === 'check') return { status: 'unknown', projectId: input.projectId, packId, found: false }
     let status = 'applied', code
-    if (action === 'check' && ['generate', 'revise'].includes(input.packAction)) {
+    if (action === 'check' && operationId && (input.packAction === 'prepare' || (!input.packAction && !input.packId))) {
+      if (packId !== uuid5(operationId, 'action-pack')) throw new InputError('pack.missing')
+      const receipt = await io.receipt(uuid5(operationId, 'pack.prepare'))
+      status = receipt?.status ?? 'unknown'
+      code = receipt?.issues?.[0]?.code
+    }
+    if (!exists && action === 'check') return { status: code ? status : 'unknown', projectId: input.projectId, packId,
+      found: false, ...(code && { code }) }
+    if (action === 'check' && input.packAction === 'revise') {
+      const receipt = await revisionCheck(input, snapshot, packId, io)
+      if (receipt?.recordedStatus) return { ...packState(snapshot, packId, io.canRetry), status: 'unknown',
+        recordedStatus: receipt.recordedStatus, found: true }
+      status = receipt?.status ?? 'unknown'
+      code = receipt?.issues?.[0]?.code
+    }
+    if (action === 'check' && input.packAction === 'generate') {
       const ids = packItemIds(input)
-      const receipts = await Promise.all(ids.map(id => io.receipt(uuid5(operationId, (input.packAction === 'revise' ? 'action.revise:' : 'action:') + id))))
+      const receipts = await Promise.all(ids.map(id => io.receipt(uuid5(operationId, 'action:' + id))))
       const rejected = receipts.find(receipt => receipt?.status === 'rejected')
       status = rejected ? 'rejected' : receipts.every(receipt => ['accepted', 'applied', 'noop'].includes(receipt?.status)) ? 'applied' : 'unknown'
       code = rejected?.issues?.[0]?.code
@@ -118,29 +195,37 @@ export async function actionPackRequest(input, io) {
   }
   if (!operationId) throw new InputError('input.uuid', { field: 'operationId' })
   if (action === 'prepare') {
-    const prior = await io.receipt(uuid5(operationId, 'pack.prepare'))
-    if (prior) return { status: prior.status, packId, code: prior.issues?.[0]?.code }
     const plan = validatePlan(input)
-    const models = await io.models()
-    const model = models.find(model => model.id === input.modelConfigId)
-    if (!model || !['image', 'video'].includes(model.kind)
-      || (model.kind === 'image' ? !(model.maxImages >= 1) : !model.videoChoices?.first_frame)) throw new InputError('pack.model')
-    let parameters
-    if (model.kind === 'image') {
-      parameters = imageOutputParameters(model.imageOutputs, input.output)
-    } else {
-      const video = model.videoChoices.first_frame
-      const durationSeconds = input.durationSeconds ?? video.defaultDuration
-      if (durationSeconds != null && !video.durations.includes(durationSeconds)) throw new InputError('creation.video_duration')
-      parameters = { videoMode: 'first_frame', resolution: video.resolution,
-        ...(durationSeconds != null && { durationSeconds }) }
+    const modelId = requireUuid(input.modelConfigId, 'modelConfigId').toLowerCase()
+    const resultId = requireUuid(input.sourceResultId, 'sourceResultId').toLowerCase()
+    const output = input.output == null ? null : {
+      size: requireString(input.output.size, 'size'), aspectRatio: requireString(input.output.aspectRatio, 'aspectRatio'),
     }
-    if (plan.actions.some(action => Array.from(action.prompt).length > Math.min(model.maxPromptCharacters ?? 20000, 20000))) {
-      throw new InputError('pack.plan')
-    }
-    return io.edit(async (snapshot, execute) => {
-      if (snapshot.canvasItems.some(item => item.id === packId)) return { status: 'noop', packId }
-      const source = snapshot.results.find(result => result.id === input.sourceResultId)?.asset
+    const duration = input.durationSeconds ?? null
+    if (duration !== null && (!Number.isFinite(duration) || duration <= 0)) throw new InputError('creation.video_duration')
+    const intent = [action, resultId, modelId, plan, output, duration]
+    return writePack(io, input.projectId, packId, uuid5(operationId, 'pack.prepare'), intent, async snapshot => {
+      if (snapshot.canvasItems.some(item => item.id === packId)) throw new InputError('command_conflict')
+      const models = await io.models()
+      const model = models.find(model => model.id === modelId)
+      if (!model || !['image', 'video'].includes(model.kind)
+        || (model.kind === 'image' ? !(model.maxImages >= 1) : !model.videoChoices?.first_frame)) throw new InputError('pack.model')
+      let parameters
+      if (model.kind === 'image') {
+        if (duration !== null) throw new InputError('creation.video_duration')
+        parameters = imageOutputParameters(model.imageOutputs, output)
+      } else {
+        if (output) throw new InputError('creation.output')
+        const video = model.videoChoices.first_frame
+        const durationSeconds = duration ?? video.defaultDuration
+        if (durationSeconds != null && !video.durations.includes(durationSeconds)) throw new InputError('creation.video_duration')
+        parameters = { videoMode: 'first_frame', resolution: video.resolution,
+          ...(durationSeconds != null && { durationSeconds }) }
+      }
+      if (plan.actions.some(action => Array.from(action.prompt).length > Math.min(model.maxPromptCharacters ?? 20000, 20000))) {
+        throw new InputError('pack.plan')
+      }
+      const source = snapshot.results.find(result => result.id === resultId)?.asset
       if (source?.kind !== 'image') throw new InputError('result.candidate_missing')
       const right = snapshot.canvasItems.filter(item => item.parentId == null)
         .reduce((x, item) => Math.max(x, item.position.x + item.width + 48), 0)
@@ -163,22 +248,13 @@ export async function actionPackRequest(input, io) {
           { type: 'canvas.show', payload: { item } },
           ...references.map(reference => ({ type: 'reference.add', payload: { reference } })))
       })
-      const receipt = await execute({ commandId: uuid5(operationId, 'pack.prepare'), projectId: input.projectId,
-        type: 'creation.batch', expectedVersions: [], payload: { operations } })
-      return { status: receipt.status, packId, code: receipt.issues?.[0]?.code }
+      return { type: 'creation.batch', expectedVersions: [], payload: { operations } }
     })
   }
   if (action === 'revise') {
-    const itemId = requireUuid(input.itemId, 'itemId')
-    const commandId = uuid5(operationId, 'action.revise:' + itemId)
-    const prior = await io.receipt(commandId)
-    if (prior) return { status: prior.status, packId, code: prior.issues?.[0]?.code }
-    const prompt = requireString(input.prompt, 'prompt').trim()
-    if (!prompt || Array.from(prompt).length > 20000) throw new InputError('pack.plan')
-    if (!Number.isInteger(input.expectedSpecRevision) || input.expectedSpecRevision < 1) {
-      throw new InputError('input.positiveInteger', { field: 'expectedSpecRevision' })
-    }
-    return io.edit(async (snapshot, execute) => {
+    const itemId = requireUuid(input.itemId, 'itemId').toLowerCase()
+    const intent = revisionIntent(packId, itemId, input)
+    return writePack(io, input.projectId, packId, uuid5(operationId, 'pack.revise'), intent, snapshot => {
       const { nodes, specs } = packNodes(snapshot, packId)
       const item = nodes.find(item => item.id === itemId)
       if (!item) throw new InputError('pack.missing')
@@ -187,11 +263,10 @@ export async function actionPackRequest(input, io) {
       if (snapshot.jobs.some(job => job.inputSnapshot.spec.id === spec.id && ['queued', 'running'].includes(job.status))) {
         throw new InputError('pack.active')
       }
-      const receipt = await execute({ commandId, projectId: input.projectId, type: 'generationSpec.update',
+      return { type: 'generationSpec.update',
         expectedVersions: [{ objectType: 'generation_spec', id: spec.id, revision: spec.revision }],
-        payload: { spec: { ...spec, prompt } } })
-      return { status: receipt.status, packId, code: receipt.issues?.[0]?.code }
-    })
+        payload: { spec: { ...spec, prompt: intent.prompt } } }
+    }, uuid5(operationId, 'action.revise:' + itemId))
   }
   if (action !== 'generate') throw new InputError('pack.action')
   return io.edit(async (snapshot, execute) => {

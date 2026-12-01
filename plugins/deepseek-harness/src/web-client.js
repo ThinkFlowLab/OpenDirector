@@ -62,6 +62,9 @@ window.__ModuleLoader__.load({
       packRevise: 'Adjust action', packEditPrompt: 'Action description', packSaveGenerate: 'Generate with this description',
       packCancelEdit: 'Cancel changes', packRevised: 'Description saved. Review it, then generate a candidate when ready.',
       packActive: 'Wait for this action’s task to finish before changing its description.',
+      packConflict: 'This operation ID belongs to a different request. Use a new ID for changed inputs.',
+      packUnverified: 'This receipt has no record of the original inputs. Check the saved operation before making another change.',
+      packCommandInvalid: 'OpenDirector could not validate the action-pack request. Check the inputs and update OpenDirector if you are using an older version.',
 
       actionPacks: 'Action packs', newActionPack: 'Make an action pack', packTitle: 'Pack name',
       packHint: 'Keep one reference image, make each action separately, then choose one version per action.',
@@ -260,6 +263,9 @@ window.__ModuleLoader__.load({
       packRevise: '调整动作', packEditPrompt: '动作描述', packSaveGenerate: '按这份描述生成',
       packCancelEdit: '取消修改', packRevised: '描述已保存。确认后可以再生成一版候选。',
       packActive: '请等待这个动作的任务结束，再修改描述。',
+      packConflict: '这个操作编号已用于其他请求。修改输入后请使用新的操作编号。',
+      packUnverified: '这张回执没有记录原始输入。请先查询已保存的操作，再决定是否修改。',
+      packCommandInvalid: 'OpenDirector 无法验证这次动作素材包请求。请检查输入；如果使用旧版 OpenDirector，请先升级。',
 
       actionPacks: '动作素材包', newActionPack: '制作动作素材包', packTitle: '素材包名称',
       packHint: '固定一张角色参考图，分别生成各个动作，再为每个动作选一版。',
@@ -712,10 +718,12 @@ window.__ModuleLoader__.load({
         setFeedback(previous => ({ ...previous, [key]: { message: 'submitting' } }))
         try {
           const { projectId, operationId, repeatJobId, projectName, candidateCount } = item
+          const draft = item.packAction === 'revise' && readMediaDraft('pack-revise:' + projectId + ':' + item.packId + ':' + item.packItemIds?.[0])?.form
           const response = await fetch(item.packAction ? '/api/opendirector/action-packs' : '/api/opendirector/creation', {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'X-OpenDirector-Action': '1' },
             body: JSON.stringify(item.packAction ? { action: 'check', projectId, operationId,
-              packId: item.packId, packAction: item.packAction, itemIds: item.packItemIds } : { projectId, operationId, ...(repeatJobId && { repeatJobId }),
+              packId: item.packId, packAction: item.packAction, itemIds: item.packItemIds,
+              ...(draft && { prompt: draft.prompt, expectedSpecRevision: draft.revision }) } : { projectId, operationId, ...(repeatJobId && { repeatJobId }),
               ...(projectName != null && { projectName }), ...(candidateCount && { candidateCount }), check: true }),
           })
           if (!response.ok) throw new Error('Receipt unavailable')
@@ -1791,6 +1799,9 @@ window.__ModuleLoader__.load({
           onAdopted: refresh, t, onClose: () => setComparing(false) }))
     }
     function packError(code) {
+      if (code === 'command_conflict') return 'packConflict'
+      if (code === 'pack.unverified_receipt') return 'packUnverified'
+      if (code === 'pack.command_invalid') return 'packCommandInvalid'
       if (code === 'storage_busy') return 'adoptBusy'
       if (['pack.plan', 'input.string', 'input.required'].includes(code)) return 'packInvalid'
       if (code === 'pack.model') return 'noModels'

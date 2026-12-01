@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { actionPackRequest, actionPackArchive, packState } from '../src/action-packs.js'
-import { UnknownOperationError } from '../src/errors.js'
+import { HttpError, UnknownOperationError } from '../src/errors.js'
 import { uuid5 } from '../src/operations.js'
 
 function fixture() {
@@ -34,7 +34,8 @@ function fixture() {
       } else if (command.type === 'generationSpec.update') {
         const index = snapshot.generationSpecs.findIndex(spec => spec.id === command.payload.spec.id)
         snapshot.generationSpecs[index] = { ...command.payload.spec, revision: command.payload.spec.revision + 1 }
-        receipt = { status: 'applied' }
+        receipt = { status: 'applied', changed: [{ objectType: 'generation_spec', id: command.payload.spec.id,
+          revision: snapshot.generationSpecs[index].revision }] }
       } else {
         const spec = snapshot.generationSpecs.find(spec => spec.id === command.payload.specId)
         const job = { id: randomUUID(), status: 'succeeded', inputSnapshot: {
@@ -43,6 +44,7 @@ function fixture() {
         snapshot.jobs.push(job)
         receipt = { status: 'accepted', jobIds: [job.id] }
       }
+      if (command.clientIntentFingerprint) receipt.clientIntentFingerprint = command.clientIntentFingerprint
       receipts.set(command.commandId, receipt)
       if (loseNext) { loseNext = false; throw new UnknownOperationError({ projectId, operationId: command.commandId }) }
       return receipt
@@ -94,6 +96,52 @@ test('an action pack keeps the chosen image size and only uses automatic sizing 
   model.imageOutputs = [{ size: '1024x1024', aspectRatio: '1:1' }, output]
   await actionPackRequest({ ...f.input, operationId: randomUUID(), output }, f.io)
   assert.deepEqual(f.snapshot.generationSpecs.at(-1).parameters, output)
+})
+
+test('prepare replays its original input after the canvas and model defaults change', async () => {
+  const f = fixture()
+  const { packId } = await actionPackRequest(f.input, f.io)
+  const saved = f.receipts.get(uuid5(f.input.operationId, 'pack.prepare'))
+  assert.match(saved.clientIntentFingerprint, /^[0-9a-f]{64}$/)
+  f.snapshot.canvasItems[0].title = 'Renamed'
+  f.io.models = f.io.edit = () => assert.fail('Replay must use only the saved receipt')
+  assert.equal((await actionPackRequest({ ...f.input, title: '  ' + f.input.title + '  ' }, f.io)).status, 'applied')
+  for (const change of [{ title: 'Another pack' }, { sourceResultId: randomUUID() }, { modelConfigId: randomUUID() },
+    { actions: [...f.input.actions].reverse() }, { sharedPrompt: 'another look' },
+    { output: { size: '1024x1024', aspectRatio: '1:1' } }]) {
+    await assert.rejects(actionPackRequest({ ...f.input, ...change }, f.io), { key: 'command_conflict' })
+  }
+  saved.status = 'rejected'
+  saved.issues = [{ code: 'storage_unavailable' }]
+  assert.equal((await actionPackRequest(f.input, f.io)).code, 'storage_unavailable')
+  f.snapshot.canvasItems.length = 0
+  const checked = await actionPackRequest({ action: 'check', packAction: 'prepare', operationId: f.input.operationId,
+    projectId: f.input.projectId, packId }, f.io)
+  assert.deepEqual([checked.status, checked.code, checked.found], ['rejected', 'storage_unavailable', false])
+})
+
+test('a legacy receipt or service never causes a second submission without the intent fingerprint', async () => {
+  const f = fixture()
+  const { packId } = await actionPackRequest(f.input, f.io)
+  const pack = packState(f.snapshot, packId, f.io.canRetry)
+  const revise = { action: 'revise', operationId: randomUUID(), projectId: f.input.projectId,
+    packId, itemId: pack.actions[0].itemId, expectedSpecRevision: 1, prompt: 'new description' }
+  delete f.receipts.get(uuid5(f.input.operationId, 'pack.prepare')).clientIntentFingerprint
+  f.receipts.set(uuid5(revise.operationId, 'action.revise:' + revise.itemId), { status: 'applied' })
+  await assert.rejects(actionPackRequest(f.input, f.io), { key: 'pack.unverified_receipt' })
+  await assert.rejects(actionPackRequest(revise, f.io), { key: 'pack.unverified_receipt' })
+  assert.equal((await actionPackRequest({ ...revise, action: 'check', packAction: 'revise', itemIds: [revise.itemId] }, f.io)).status, 'applied')
+  let attempts = 0
+  f.io.edit = fn => fn(f.snapshot, command => {
+    attempts++
+    assert.match(command.clientIntentFingerprint, /^[0-9a-f]{64}$/)
+    throw new HttpError({ status: 422, code: 'invalid_input' })
+  })
+  await assert.rejects(actionPackRequest({ ...f.input, operationId: randomUUID() }, f.io), { key: 'pack.command_invalid' })
+  assert.equal(attempts, 1)
+  f.io.receipt = () => { throw new Error('offline') }
+  await assert.rejects(actionPackRequest(revise, f.io), { name: 'UnknownOperationError' })
+  assert.equal(attempts, 1)
 })
 
 test('invalid plans and unsupported references never write; video actions pin the first frame', async () => {
@@ -299,4 +347,50 @@ test('lost action-edit response can be confirmed without generating or rewriting
   assert.equal(f.snapshot.jobs.length, 0)
   await actionPackRequest(input, f.io)
   assert.equal(f.snapshot.generationSpecs[0].revision, 2)
+})
+
+test('a revised sibling or changed description cannot reuse an operation, even after a later edit', async () => {
+  const f = fixture()
+  const { packId } = await actionPackRequest(f.input, f.io)
+  const [first, sibling] = packState(f.snapshot, packId, f.io.canRetry).actions
+  const change = { action: 'revise', packId, projectId: f.input.projectId, operationId: randomUUID(),
+    itemId: first.itemId, expectedSpecRevision: 1, prompt: 'slow wave' }
+  await actionPackRequest(change, f.io)
+  await actionPackRequest({ ...change, operationId: randomUUID(), expectedSpecRevision: 2, prompt: 'quick wave' }, f.io)
+  f.io.edit = () => assert.fail('Replays and checks must be read-only')
+  assert.equal((await actionPackRequest({ ...change, prompt: '  slow wave ' }, f.io)).status, 'applied')
+  for (const other of [{ itemId: sibling.itemId }, { prompt: 'another wave' }, { expectedSpecRevision: 2 }, { packId: randomUUID() }]) {
+    await assert.rejects(actionPackRequest({ ...change, ...other }, f.io), { key: 'command_conflict' })
+  }
+  const check = { action: 'check', packAction: 'revise', projectId: change.projectId, packId,
+    operationId: change.operationId, itemIds: [first.itemId] }
+  const historical = await actionPackRequest(check, f.io)
+  assert.deepEqual([historical.status, historical.actions[0].prompt], ['applied', 'quick wave'])
+  const confirmed = await actionPackRequest({ ...check, prompt: change.prompt, expectedSpecRevision: 1 }, f.io)
+  assert.deepEqual([confirmed.status, confirmed.actions[0].prompt], ['applied', 'quick wave'])
+  assert.equal((await actionPackRequest({ ...check, itemIds: [sibling.itemId] }, f.io)).status, 'unknown')
+  const receipt = f.receipts.get(uuid5(change.operationId, 'pack.revise'))
+  Object.assign(receipt, { status: 'noop', changed: [] })
+  const ambiguous = await actionPackRequest(check, f.io)
+  assert.deepEqual([ambiguous.status, ambiguous.recordedStatus], ['unknown', 'noop'])
+  assert.equal(f.commands.length, 3)
+})
+
+test('a prepare or revision committed between the initial lookup and the edit lease is recovered', async () => {
+  const f = fixture()
+  async function interleave(input) {
+    const real = f.io.edit
+    f.io.edit = async run => {
+      f.io.edit = real
+      await actionPackRequest(input, f.io)
+      return real(run)
+    }
+    return actionPackRequest(input, f.io)
+  }
+  const { packId } = await interleave(f.input)
+  const first = packState(f.snapshot, packId, f.io.canRetry).actions[0]
+  const result = await interleave({ action: 'revise', operationId: randomUUID(), projectId: f.input.projectId, packId,
+    itemId: first.itemId, expectedSpecRevision: first.revision, prompt: 'a slower wave' })
+  assert.equal(result.status, 'applied')
+  assert.equal(f.commands.length, 2)
 })

@@ -231,6 +231,8 @@ The reference image is pinned for every action. Character consistency, motion qu
 
 In conversation, use `opendirector_action_pack` to list, read, prepare, generate or check a pack. Preparing saves its nodes without calling a model. Generating requires explicit action item IDs and keeps the results as candidates. For a lost response, check the original operation ID and continue the same submission. Use `revise` with `itemId`, `prompt` and `expectedSpecRevision` to save one action’s description without generating. Selection uses the existing adoption tool. Closing the dialog leaves accepted jobs running.
 
+Keep the original operation ID and inputs when retrying `prepare` or `revise`. A changed plan, target, prompt, or expected revision needs a new operation ID. With an older receipt, use `check` to see what was recorded. New writes for these two actions require a service that records the request fingerprint.
+
 ## Development checks
 
 ```sh
