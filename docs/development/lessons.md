@@ -164,3 +164,15 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Adding a nested input model to an Agent query.
 - **Lesson:** [PR #565](https://github.com/ThinkFlowLab/OpenDirector/pull/565) added Pipeline scopes to the query schema. Removing host-provided IDs from every definition raised `KeyError: 'queryId'` on a scope definition and prevented Agent turns from starting.
 - **Check:** Project host-owned fields out of the root query branches. Verify that the exposed tool schema preserves nested discriminators and required fields, and that an Agent turn can initialize its tool gateway.
+
+## Optional fields can change persisted fingerprints
+
+- **Trigger:** Adding defaulted fields to a model nested inside immutable job inputs or commands.
+- **Lesson:** [PR #563](https://github.com/ThinkFlowLab/OpenDirector/pull/563) added video and audio codec facts. Serialization inserted null codec fields into historical job inputs, changing their fingerprints and blocking project reads.
+- **Check:** Validate saved snapshots and command receipts from both sides of the schema change. Preserve the distinction between absent fields and explicitly stored nulls when either form is already part of a fingerprint. Verify that changed contents still fail integrity checks.
+
+## A harness's own sandbox can block the CLI's path back to the app
+
+- **Trigger:** Adding an external harness whose CLI runs shell commands in its own sandbox.
+- **Lesson:** Antigravity CLI turns its terminal sandbox on by default in auto mode. With only permission rules passed, every `opendirector` command that reached the app failed with `Operation not permitted`: the macOS sandbox blocked the local socket outside the execution directory, and executables under `~/Documents`. `opendirector --help` still worked and the reply was a well-formed refusal, so a mocked CLI test and a successful turn status both passed while no project change was possible.
+- **Check:** Accept a harness only after a real turn changes the project through `opendirector` and the result is read back. Pin the harness's sandbox and approval mode per run instead of inheriting the user's global settings, and let only `opendirector` leave the sandbox rather than every command.

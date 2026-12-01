@@ -209,8 +209,9 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return projects.editing_state(project_id, str(x_opendirector_session))
 
     @router.post('/projects/{project_id}/edit-session')
-    def take_edit_ownership(project_id: UUID, x_opendirector_session: UUID = Header()):
-        return projects.take_edit_ownership(project_id, str(x_opendirector_session))
+    def take_edit_ownership(project_id: UUID, x_opendirector_session: UUID = Header(),
+                            x_opendirector_persistent: bool = Header(default=True)):
+        return projects.take_edit_ownership(project_id, str(x_opendirector_session), persistent=x_opendirector_persistent)
 
     @router.put('/sessions/{session_id}')
     def heartbeat(session_id: UUID, value: Session):
