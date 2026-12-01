@@ -112,6 +112,7 @@ export const models = {
   "models.service.existingConnections": "已有相同地址的连接",
   "models.service.reuseConnection": "复用已保存连接 · {model}",
   "models.service.reuseHint": "不复用则保存为独立连接。",
+  "models.service.capabilityDetails": "服务能力与参数",
   "models.service.loadSupportedModels": "载入支持的模型",
   "models.service.minimaxNote":
     "模型列表来自内置声明，载入不验证密钥，也不创建视频任务。",

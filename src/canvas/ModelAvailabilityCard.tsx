@@ -20,12 +20,15 @@ export function ModelAvailabilityCard({
   checking = false,
   title,
   error,
+  actions = true,
 }: {
   value?: ModelAvailability | null;
   onRefresh?: () => void;
   checking?: boolean;
   title?: string;
   error?: string;
+  /** The service form owns the single check entry on the row itself. */
+  actions?: boolean;
 }) {
   const { t, locale } = useI18n();
   const [tick, setTick] = useState(0);
@@ -40,14 +43,12 @@ export function ModelAvailabilityCard({
   }, [value, tick]);
   const current = value ? currentAvailability(value) : null;
   const notice = availabilityNotice(current);
-  // An expired observation shows on every chip and on the row, so a banner would
-  // only repeat it. A model that was never checked still needs the sentence.
+  // Every shared notice keeps one readable sentence. Chips alone are not enough:
+  // an expired observation greys them out and the row still reads "tested", so
+  // the reason has to stay in words.
   const message = checking
     ? null
-    : error ||
-      (notice && notice !== "observation_expired"
-        ? availabilityReason(notice)
-        : null);
+    : error || (notice ? availabilityReason(notice) : null);
   const details = availabilityCardDetails(current?.operations ?? []);
   const commonSource =
     details.length > 0 &&
@@ -88,7 +89,7 @@ export function ModelAvailabilityCard({
             </span>
           ) : null}
         </div>
-        {onRefresh && (
+        {actions && onRefresh && (
           <button
             type="button"
             className="cw-settings-button"

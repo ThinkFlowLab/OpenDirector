@@ -7,8 +7,9 @@ import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
 /** One model row of the service form.
  *
  * The check action sits on the model line: it offers the check until the
- * service answers, then reports the result. The capability card follows on its
- * own line, so keeping the action on the row removes a summary line per model.
+ * service answers, then reports the result. Everything else — chips, input
+ * rules, the per-kind parameters — stays folded behind one summary, so a list
+ * of selected models keeps one line per model until the row is opened.
  */
 export function ModelRowDetails({
   modelId,
@@ -46,13 +47,16 @@ export function ModelRowDetails({
           )}
         </button>
       )}
-      <ModelAvailabilityCard
-        value={draft.value}
-        checking={draft.checking}
-        error={draft.error}
-        onRefresh={draft.check}
-      />
-      {children}
+      <details className="cw-model-row-details">
+        <summary>{t("models.service.capabilityDetails")}</summary>
+        <ModelAvailabilityCard
+          value={draft.value}
+          checking={draft.checking}
+          error={draft.error}
+          actions={false}
+        />
+        {children}
+      </details>
     </>
   );
 }

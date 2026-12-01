@@ -213,7 +213,7 @@ export function ModelPicker({
           <div className="cw-model-bulk">
             <span>
               {denseCount && loaded && !loading && !error && available.length
-                ? t("generation.picker.fetched", { count: visible.length })
+                ? t("generation.picker.fetched", { count: available.length })
                 : t("generation.picker.count", { count: visible.length })}
             </span>
             <button

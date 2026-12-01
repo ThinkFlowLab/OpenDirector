@@ -268,7 +268,34 @@ try {
     "Test",
     "a model that was never checked offers the check action",
   );
+  // #574: a selected model keeps one line until its summary is opened, and the
+  // only check entry on that line is the row action.
+  const row = page.locator(".cw-model-option").first();
+  const fold = row.locator(".cw-model-row-details");
+  await fold.waitFor();
+  assert.equal(
+    await fold.evaluate((element) => element.open),
+    false,
+    "capability details stay folded by default",
+  );
+  assert.equal(
+    await row.locator("button").count(),
+    1,
+    "the folded row offers exactly one action",
+  );
+  assert.equal(
+    (await fold.locator("summary").innerText()).trim(),
+    "Capabilities and parameters",
+    "the fold is labelled",
+  );
+  await fold.locator("summary").click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
+  await draft.waitFor();
+  assert.equal(
+    await row.locator("button").count(),
+    1,
+    "opening the fold does not add a second action",
+  );
   async function presentInBothLanguages(state, expected) {
     for (const locale of ["en-US", "zh-CN"]) {
       await page.evaluate((next) => {
@@ -658,7 +685,12 @@ try {
   // repeating one banner line.
   await draft.locator(".cw-availability-chip[data-stale]").first().waitFor();
   assert.equal(await draft.locator(".cw-availability-chip[data-stale]").count(), 3);
-  await presentInBothLanguages("expired", null);
+  // #574 review: an expired observation keeps a readable sentence, not just grey
+  // chips, because the row action still reads "Tested".
+  await presentInBothLanguages("expired", {
+    "en-US": "Results expired. Refresh to check again.",
+    "zh-CN": "检查结果已过期，请刷新",
+  });
   assert.equal(await draftUrl.inputValue(), serviceUrl);
   await page.clock.resume();
   await page.clock.setSystemTime(new Date());

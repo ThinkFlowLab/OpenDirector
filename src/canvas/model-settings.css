@@ -676,6 +676,41 @@
 .cw-model-editor-scroll > .cw-model-connection-details { margin: 0 0 16px; }
 .cw-model-editor-scroll > .cw-provider-key { margin: 0 0 18px; }
 
+/* The row keeps one line until the summary is opened: the fold label sits
+   inline with the model name and the test action. */
+.cw-model-option > .cw-model-row-details {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.cw-model-option > .cw-model-row-details[open] {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+.cw-model-row-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--settings-muted);
+  font-size: var(--settings-caption-size);
+  white-space: nowrap;
+}
+.cw-model-row-details > summary::-webkit-details-marker {
+  display: none;
+}
+.cw-model-row-details > summary::before {
+  content: "▸";
+  font-size: 10px;
+  line-height: 1;
+}
+.cw-model-row-details[open] > summary::before {
+  content: "▾";
+}
+.cw-model-row-details[open] > summary {
+  margin-bottom: 8px;
+}
+
 .cw-model-availability { padding: 12px 0; font-size: var(--settings-label-size, 13px); }
 .cw-model-option > .cw-model-availability { flex-basis: 100%; width: 100%; min-width: 0; border-top: 1px solid var(--settings-border); }
 .cw-model-availability-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
