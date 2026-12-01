@@ -547,8 +547,8 @@ def sanitize_source_svg(raw_svg: str) -> dict[str, Any]:
         ET.register_namespace("", "http://www.w3.org/2000/svg")
         ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
         root = ET.fromstring(stripped)
-    except ET.ParseError as exc:
-        return {"ok": False, "error": f"Failed to parse SVG XML: {exc}"}
+    except ET.ParseError:
+        return {"ok": False, "error": "Failed to parse SVG XML."}
 
     root_tag = root.tag.split("}")[-1].lower() if isinstance(root.tag, str) else ""
     if root_tag != "svg":

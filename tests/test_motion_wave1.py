@@ -1432,3 +1432,45 @@ def test_render_html_csp_reconstructs_validated_loopback_origin() -> None:
     assert "img-src blob: data: http://127.0.0.1:18000;" in html
     assert "/extra/path" not in html
     assert "script-src%20*" not in html
+
+
+def test_openai_search_url_matching_and_html_script_stripping() -> None:
+    from opendirector.application.motion_director_agent import _is_openai_api_url
+    from opendirector.application.motion_web_render import _strip_script_elements
+
+    assert _is_openai_api_url("https://api.openai.com/v1") is True
+    assert _is_openai_api_url("https://evil.example/api.openai.com/v1") is False
+    assert _is_openai_api_url("https://api.openai.com.evil.example/v1") is False
+    assert _is_openai_api_url("javascript://api.openai.com") is False
+
+    deep_nested = "alert(deep)"
+    for _ in range(20):
+        deep_nested = f"<scr<script></script>ipt>{deep_nested}</script>"
+
+    cleaned = _strip_script_elements(
+        '<svg viewBox="0 0 100 100"><defs><linearGradient id="g"></linearGradient></defs></svg>'
+        '<div data-clip-id="a">A &amp; B</div>'
+        "<script>evil()</script >"
+        '<SCRIPT type="text/javascript">x</script\t>'
+        "<<script></script>script>alert(2)<</script>/script>"
+        "<<script></script>script>alert(3)</script>"
+        "<scr<script></script>ipt>alert(4)</scr<script></script>ipt>"
+        + deep_nested
+        + "<script>unclosed"
+    )
+    assert '<linearGradient id="g">' in cleaned
+    assert '<div data-clip-id="a">A &amp; B</div>' in cleaned
+    assert "<script" not in cleaned.lower()
+    assert "</script" not in cleaned.lower()
+    assert "evil()" not in cleaned
+    assert "alert(2)" not in cleaned
+    assert "alert(3)" not in cleaned
+    assert "alert(4)" not in cleaned
+    assert "alert(deep)" not in cleaned
+    assert "unclosed" not in cleaned
+
+    assert _strip_script_elements("\u0130<script>alert(1)</script>") == "\u0130"
+    assert (
+        _strip_script_elements('<script>var s = "\u0130";</script><div id="a">Hello</div>')
+        == '<div id="a">Hello</div>'
+    )

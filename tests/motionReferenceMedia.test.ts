@@ -6,7 +6,9 @@ import {
   MAX_SVG_SOURCE_CHARS,
   REF_IMAGE_MAX_EDGE,
   analyzeRgbaTransparency,
+  captureReferenceMediaAsJpeg,
   extractSvgSourceIfApplicable,
+  isAllowedReferenceUrl,
   isSvgReferenceSource,
   parseSvgIntrinsicSize,
   pickTransparentBackdropColor,
@@ -400,4 +402,27 @@ test("native SVG uploads extract lossless SVG source and intrinsic viewBox size 
 
   const hugeSvg = `<svg viewBox="0 0 100 100">${"a".repeat(MAX_SVG_SOURCE_CHARS + 50)}</svg>`;
   assert.equal(await extractSvgSourceIfApplicable(new Blob([hugeSvg], { type: "image/svg+xml" }), false), undefined);
+});
+
+test("reference media URL guard rejects unsafe schemes and HTML metacharacters while permitting blob, http(s), and image data URLs", async () => {
+  assert.equal(isAllowedReferenceUrl("blob:http://127.0.0.1:5179/a1b2c3", false), true);
+  assert.equal(isAllowedReferenceUrl("blob:http://127.0.0.1:5179/a1b2c3", true), true);
+  assert.equal(isAllowedReferenceUrl("https://example.com/poster.png", false), true);
+  assert.equal(isAllowedReferenceUrl("data:image/png;base64,iVBORw0KGgo=", true), true);
+  assert.equal(isAllowedReferenceUrl("data:image/png;base64,iVBORw0KGgo=", false), false);
+
+  assert.equal(isAllowedReferenceUrl("javascript:alert(1)", true), false);
+  assert.equal(isAllowedReferenceUrl("data:text/html,<script>alert(1)</script>", true), false);
+  assert.equal(isAllowedReferenceUrl('https://example.com/x"onerror=1', true), false);
+  assert.equal(isAllowedReferenceUrl("https://example.com/x<script>", false), false);
+  assert.equal(isAllowedReferenceUrl("https://example.com/a?x=1&y=2", true), false);
+
+  await assert.rejects(
+    () => captureReferenceMediaAsJpeg("javascript:alert(1)", false),
+    /Unsupported reference image URL|Invalid reference image URL/,
+  );
+  await assert.rejects(
+    () => captureReferenceMediaAsJpeg("https://example.com/v<script>.mp4", true),
+    /Invalid reference video URL/,
+  );
 });

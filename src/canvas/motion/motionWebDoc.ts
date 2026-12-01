@@ -1034,6 +1034,87 @@ export function updateNestedTextInWebDoc(
   });
 }
 
+function isAsciiSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
+}
+
+function isScriptTagBoundary(html: string, pos: number): boolean {
+  if (pos >= html.length) return true;
+  const ch = html.charCodeAt(pos);
+  return isAsciiSpace(ch) || ch === 47 || ch === 62;
+}
+
+function findTagClose(html: string, start: number): number {
+  let quote = 0;
+  for (let i = start; i < html.length; i += 1) {
+    const ch = html.charCodeAt(i);
+    if (quote !== 0) {
+      if (ch === quote) quote = 0;
+    } else if (ch === 34 || ch === 39) {
+      quote = ch;
+    } else if (ch === 62) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function stripScriptElementsOnce(html: string): string {
+  const lower = html.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+  const out: string[] = [];
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) {
+      out.push(html.slice(i));
+      break;
+    }
+    out.push(html.slice(i, lt));
+    if (lower.startsWith("<script", lt) && isScriptTagBoundary(lower, lt + 7)) {
+      const openEnd = findTagClose(html, lt + 7);
+      if (openEnd < 0) break;
+      const selfClosing = html.slice(lt + 7, openEnd).trimEnd().endsWith("/");
+      if (selfClosing) {
+        i = openEnd + 1;
+        continue;
+      }
+      let searchFrom = openEnd + 1;
+      let closedAt = -1;
+      while (searchFrom < html.length) {
+        const closeStart = lower.indexOf("</script", searchFrom);
+        if (closeStart < 0) break;
+        if (isScriptTagBoundary(lower, closeStart + 8)) {
+          const closeEnd = html.indexOf(">", closeStart + 8);
+          closedAt = closeEnd >= 0 ? closeEnd + 1 : html.length;
+          break;
+        }
+        searchFrom = closeStart + 8;
+      }
+      if (closedAt < 0) break;
+      i = closedAt;
+      continue;
+    }
+    if (lower.startsWith("</script", lt) && isScriptTagBoundary(lower, lt + 8)) {
+      const closeEnd = html.indexOf(">", lt + 8);
+      i = closeEnd >= 0 ? closeEnd + 1 : html.length;
+      continue;
+    }
+    out.push("<");
+    i = lt + 1;
+  }
+  return out.join("");
+}
+
+export function stripScriptElements(html: string): string {
+  let prev = "";
+  let cur = String(html || "");
+  while (cur !== prev) {
+    prev = cur;
+    cur = stripScriptElementsOnce(cur);
+  }
+  return cur;
+}
+
 export function stripOuterStageWrapper(rawHtml: string): string {
   const s = String(rawHtml || "").trim();
   const m = /^<div\b([^>]*)>([\s\S]*)<\/div>\s*$/i.exec(s);

@@ -62,20 +62,52 @@ try {
     name: "加载全元素可交互汇报样板",
     exact: true,
   });
-  if (await loadTemplateBtn.isVisible().catch(() => false)) {
-    await loadTemplateBtn.click();
-  }
+  await loadTemplateBtn.waitFor();
+  await loadTemplateBtn.click();
+  await overlay.locator(".cw-motion-web-iframe").waitFor();
 
   const durationInput = overlay.locator(".cw-mt-duration-input").first();
   await durationInput.waitFor();
   await durationInput.fill("10");
   await durationInput.blur();
+  assert.equal(await durationInput.inputValue(), "10");
 
   const saveBtn = overlay.getByRole("button", { name: "保存修改", exact: true });
+  const isMotionSaveOp = (op) =>
+    (op?.type === "editor.save" || op?.type === "editor.create") &&
+    op?.payload?.document?.kind === "motion";
+  const saveResponsePromise = page.waitForResponse((response) => {
+    if (response.request().method() !== "POST") return false;
+    if (!response.url().includes(`/api/creation/projects/${projectId}/commands`)) return false;
+    try {
+      const payload = JSON.parse(response.request().postData() ?? "{}");
+      if (isMotionSaveOp(payload)) return true;
+      return (
+        payload?.type === "creation.batch" &&
+        Array.isArray(payload?.payload?.operations) &&
+        payload.payload.operations.some(isMotionSaveOp)
+      );
+    } catch {
+      return false;
+    }
+  });
   await saveBtn.click();
+  const saveResponse = await saveResponsePromise;
+  const saveReceipt = await saveResponse.json().catch(() => null);
+  assert.equal(
+    saveResponse.status(),
+    200,
+    `Motion save command failed: status=${saveResponse.status()} receipt=${JSON.stringify(saveReceipt)}`,
+  );
+  assert.equal(
+    saveReceipt?.status,
+    "applied",
+    `Motion save command was not applied: receipt=${JSON.stringify(saveReceipt)}`,
+  );
 
   const deadline = Date.now() + 15000;
   let persistedDoc = null;
+  let lastSnapshot = null;
   while (Date.now() < deadline) {
     const snapResp = await page.request.get(
       `${base}/api/creation/projects/${projectId}`,
@@ -84,13 +116,22 @@ try {
     assert.ok(snapResp.ok());
     const snap = await snapResp.json();
     const doc = (snap.editorDocuments ?? []).find((d) => d.kind === "motion");
+    lastSnapshot = {
+      docFound: Boolean(doc),
+      duration: doc?.data?.duration ?? null,
+      hasWeb: Boolean(doc?.data?.web),
+      hasWebHtml: Boolean(doc?.data?.web?.html),
+    };
     if (doc && Number(doc.data?.duration) === 10 && doc.data?.web?.html) {
       persistedDoc = doc;
       break;
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  assert.ok(persistedDoc, "Motion document duration=10 was not persisted to project storage");
+  assert.ok(
+    persistedDoc,
+    `Motion document duration=10 was not persisted to project storage (saveStatus=${saveResponse.status()}, receiptStatus=${saveReceipt?.status ?? "none"}, lastSnapshot=${JSON.stringify(lastSnapshot)})`,
+  );
 
   await page.reload();
   await page.getByText("已保存到本机", { exact: true }).waitFor();

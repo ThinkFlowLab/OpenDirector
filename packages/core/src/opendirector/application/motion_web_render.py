@@ -32,7 +32,6 @@ from opendirector.installation import SOURCE_ROOT, web_root
 
 logger = logging.getLogger(__name__)
 
-_SCRIPT_TAG_RE = re.compile(r"<script\b[^>]*>[\s\S]*?</script>", re.I)
 _DATA_URL_RE = re.compile(r"^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$", re.I)
 _SAFE_DATA_MEDIA_RE = re.compile(r"^data:(?:image|video|audio)/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+$", re.I)
 _SAFE_PROJECT_ASSET_CONTENT_RE = re.compile(
@@ -46,6 +45,18 @@ _SAFE_EXACT_STATIC_PATHS = frozenset(
     }
 )
 _CHROME_CONCURRENCY_SEMAPHORE = threading.BoundedSemaphore(value=3)
+
+_MOTION_RENDER_ERROR_MESSAGES: dict[str, str] = {
+    "motion_media_missing": "动效引用的媒体资产缺失或无法读取，请重新连接素材节点后重试。",
+    "motion_chrome_not_found": "本机未找到 Chrome / Chromium 浏览器，无法渲染 Web 动效。请安装 Chrome 或设置 OPENDIRECTOR_CHROME_BIN。",
+    "motion_ffmpeg_not_found": "本机未找到 FFmpeg，无法导出 MP4。请安装 ffmpeg 并确保其在 PATH 中。",
+    "motion_render_failed": "Web 动效导出失败。",
+    "motion_render_cancelled": "已取消 Web 动效导出。",
+    "motion_inspect_failed": "动效帧检查失败，请稍后重试。",
+    "motion_inspect_cancelled": "动效帧检查已取消。",
+    "motion_inspect_timeout": "动效帧检查超时，请重试。",
+    "invalid_input": "请求参数无效，请检查字段后重试。",
+}
 
 
 def _loopback_origin(url: str | None) -> tuple[str, str, int] | None:
@@ -282,9 +293,10 @@ def resolve_motion_media_bindings(
                 resolved.append(entry)
                 continue
             except Exception as exc:
+                logger.debug("motion_web_render.asset_resolve_failed: %s", exc)
                 entry["src"] = ""
                 entry["available"] = False
-                entry["missingReason"] = str(exc) or "project_asset_unavailable"
+                entry["missingReason"] = "project_asset_unavailable"
                 resolved.append(entry)
                 continue
 
@@ -731,6 +743,86 @@ def _load_motion_runtime_asset(filename: str) -> str:
     return content
 
 
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _is_script_tag_boundary(lower: str, index: int) -> bool:
+    if index >= len(lower):
+        return True
+    ch = ord(lower[index])
+    return ch <= 32 or ch == 47 or ch == 62
+
+
+def _find_tag_close(html: str, start: int) -> int:
+    quote = ""
+    for idx in range(start, len(html)):
+        ch = html[idx]
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in {'"', "'"}:
+            quote = ch
+        elif ch == ">":
+            return idx
+    return -1
+
+
+def _strip_script_elements_once(html: str) -> str:
+    lower = html.translate(_ASCII_LOWER_TABLE)
+    out: list[str] = []
+    idx = 0
+    length = len(html)
+    while idx < length:
+        lt = html.find("<", idx)
+        if lt < 0:
+            out.append(html[idx:])
+            break
+        out.append(html[idx:lt])
+        if lower.startswith("<script", lt) and _is_script_tag_boundary(lower, lt + 7):
+            open_end = _find_tag_close(html, lt + 7)
+            if open_end < 0:
+                break
+            if html[lt + 7 : open_end].rstrip().endswith("/"):
+                idx = open_end + 1
+                continue
+            search_from = open_end + 1
+            closed_at = -1
+            while search_from < length:
+                close_start = lower.find("</script", search_from)
+                if close_start < 0:
+                    break
+                if _is_script_tag_boundary(lower, close_start + 8):
+                    close_end = html.find(">", close_start + 8)
+                    closed_at = close_end + 1 if close_end >= 0 else length
+                    break
+                search_from = close_start + 8
+            if closed_at < 0:
+                break
+            idx = closed_at
+            continue
+        if lower.startswith("</script", lt) and _is_script_tag_boundary(lower, lt + 8):
+            close_end = html.find(">", lt + 8)
+            idx = close_end + 1 if close_end >= 0 else length
+            continue
+        out.append("<")
+        idx = lt + 1
+    return "".join(out)
+
+
+def _strip_script_elements(raw_html: str) -> str:
+    if not raw_html:
+        return ""
+    prev = ""
+    cur = str(raw_html)
+    while cur != prev:
+        prev = cur
+        cur = _strip_script_elements_once(cur)
+    return cur
+
+
 def build_web_motion_render_html(
     *,
     web: dict[str, Any],
@@ -749,7 +841,7 @@ def build_web_motion_render_html(
     raw_css = str(web.get("css") or "")
     raw_script = str(web.get("script") or "")
 
-    safe_html = _strip_outer_stage_wrapper(_SCRIPT_TAG_RE.sub("", raw_html))
+    safe_html = _strip_outer_stage_wrapper(_strip_script_elements(raw_html))
     safe_css = _escape_style_close(raw_css)
     pixel_font_url = _resolve_bundled_pixel_font_url(base_url)
     needs_three = bool(re.search(r"\bTHREE\b", raw_script))
@@ -1786,10 +1878,11 @@ class MotionWebRenderManager:
             except Exception as exc:
                 if not cancel_event.is_set():
                     logger.exception("motion_web_render.failed")
+                    err_code = exc.code if isinstance(exc, ProjectError) and exc.code else "motion_render_failed"
                     with self._lock:
                         job["status"] = "failed"
-                        job["error"] = str(exc) if isinstance(exc, ProjectError) else "Web 动效导出失败。"
-                        job["errorCode"] = exc.code if isinstance(exc, ProjectError) and exc.code else "motion_render_failed"
+                        job["error"] = _MOTION_RENDER_ERROR_MESSAGES.get(err_code, "Web 动效导出失败。")
+                        job["errorCode"] = err_code
                         job["updatedAt"] = time.monotonic()
             finally:
                 self.remove_page(page_token)
@@ -2954,7 +3047,7 @@ def inspect_web_motion_frames(
         err_code = exc.code or "motion_chrome_not_found"
         return {
             "ok": False,
-            "error": str(exc),
+            "error": _MOTION_RENDER_ERROR_MESSAGES.get(err_code, "动效帧检查失败，请稍后重试。"),
             "code": err_code,
             "errorCode": err_code,
             "inputHash": input_hash,
@@ -3530,7 +3623,7 @@ def inspect_web_motion_frames(
         return {
             "ok": False,
             "errorCode": err_code,
-            "error": str(exc),
+            "error": _MOTION_RENDER_ERROR_MESSAGES.get(err_code, "动效帧检查失败，请稍后重试。"),
             "inputHash": input_hash,
         }
     except Exception:

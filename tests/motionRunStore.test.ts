@@ -22,6 +22,7 @@ import {
   startMotionExport,
   stopMotionAiTurn,
   subscribeMotionRun,
+  updateMotionRun,
   type MotionAiRunEnv,
   type MotionExportRunEnv,
   type QueuedMotionTurn,
@@ -481,4 +482,38 @@ test("auto-dequeue never flickers generating=false or drops queued turn on bound
   });
   assert.equal(fresh.actionError, null);
   abortMotionRun(projectId, "node-err");
+});
+
+test("reattaching after idle detach notifies subscribers and accepts subsequent draft updates", () => {
+  const projectId = "proj-strict-remount";
+  const nodeId = "node-strict";
+  const key = motionRunKey(projectId, nodeId);
+
+  attachMotionRun({ projectId, nodeId, persistedMotion: defaultMotionData() });
+  detachMotionRunIfIdle(key);
+  assert.equal(getMotionRunSnapshot(projectId, nodeId), null);
+
+  let notifications = 0;
+  const unsub = subscribeMotionRun(key, () => {
+    notifications += 1;
+  });
+  try {
+    attachMotionRun({
+      projectId,
+      nodeId,
+      persistedMotion: defaultMotionData(),
+      notify: true,
+    });
+    assert.equal(notifications, 1);
+    const updated = updateMotionRun(key, (prev) => ({
+      ...prev,
+      draft: { ...prev.draft, duration: 10 },
+    }));
+    assert.equal(updated?.draft.duration, 10);
+    assert.equal(getMotionRunSnapshot(projectId, nodeId)?.draft.duration, 10);
+    assert.equal(notifications, 2);
+  } finally {
+    unsub();
+    abortMotionRun(projectId, nodeId);
+  }
 });

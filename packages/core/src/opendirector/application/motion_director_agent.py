@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 from typing import Any, AsyncIterator
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from opendirector.application.motion_generation import (
@@ -2449,18 +2450,29 @@ def _execute_director_tool(
     return {"ok": False, "error": f"Unknown tool '{name}'."}, working_web, working_duration, False, "unknown tool"
 
 
+def _is_openai_api_url(raw: Any) -> bool:
+    text = str(raw or "").strip()
+    if not text:
+        return False
+    parts = urlsplit(text)
+    return parts.scheme.lower() in {"http", "https"} and (parts.hostname or "").lower() == "api.openai.com"
+
+
 def _find_openai_search_config(motion_generation: MotionGeneration, active_config: dict[str, Any]) -> dict[str, Any] | None:
-    active_url = str(active_config.get("url") or "").lower()
-    if "api.openai.com" in active_url and active_config.get("apiKey"):
+    if _is_openai_api_url(active_config.get("url")) and str(active_config.get("apiKey") or "").strip():
         return active_config
     try:
         cfg_store = getattr(motion_generation, "model_configs", None) or getattr(motion_generation, "configs", None)
         if cfg_store is None:
             return None
-        for item in cfg_store._read():
+        if hasattr(cfg_store, "catalog_snapshot"):
+            entries = [private for _public, private in cfg_store.catalog_snapshot()]
+        else:
+            entries = list(cfg_store.list()) if hasattr(cfg_store, "list") else []
+        for item in entries:
             if (
                 item.get("kind") == "agent"
-                and "api.openai.com" in str(item.get("url") or "").lower()
+                and _is_openai_api_url(item.get("url"))
                 and str(item.get("apiKey") or "").strip()
             ):
                 return item
@@ -3009,13 +3021,13 @@ async def stream_motion_director_chat(
                         "parsed_args": parsed_args,
                         "parse_error": None,
                     })
-                except json.JSONDecodeError as exc:
+                except json.JSONDecodeError:
                     prepared_calls.append({
                         "call_id": call_id,
                         "fn_name": fn_name,
                         "raw_args": raw_args,
                         "parsed_args": None,
-                        "parse_error": exc,
+                        "parse_error": True,
                     })
 
             def _parse_uploaded_ref_index(src_norm: str) -> tuple[int | None, str | None]:
@@ -3118,8 +3130,9 @@ async def stream_motion_director_chat(
                                 data = stream.read(320_000)
                             if is_svg_bytes(data):
                                 return data.decode("utf-8", errors="replace"), None
-                        except Exception as exc:
-                            return None, f"Failed to load connected image '{src}' asset: {exc}"
+                        except Exception:
+                            logger.warning("connected_image_svg_read_failed")
+                            return None, f"Failed to load connected image '{src}' asset."
                     return (
                         None,
                         f"Connected image '{src}' is a raster image, not a native `.svg` file. "
@@ -3174,12 +3187,12 @@ async def stream_motion_director_chat(
                     summ = (
                         f"mount · {res.get('width')}x{res.get('height')}{bg_tag}{alpha_tag}"
                         if res.get("ok")
-                        else str(res.get("error") or "mount failed")[:80]
+                        else "mount failed"
                     )
                     return res, summ
                 except Exception as exc:
                     logger.warning("prepare_reference_asset.failed: %s", exc)
-                    return {"ok": False, "error": f"Failed to prepare reference asset: {exc}"}, "prepare failed"
+                    return {"ok": False, "error": "Failed to prepare reference asset."}, "prepare failed"
 
             async def _run_generate_image_tool(p_args: dict[str, Any]) -> tuple[dict[str, Any], str]:
                 use_ref = bool(p_args.get("useReferenceImage", False))
@@ -3235,7 +3248,7 @@ async def stream_motion_director_chat(
                 summ = (
                     f"{res.get('model')} · {res.get('size')}{ref_tag}"
                     if res.get("ok")
-                    else str(res.get("error") or "image gen failed")[:80]
+                    else "image gen failed"
                 )
                 return res, summ
 
@@ -3282,7 +3295,7 @@ async def stream_motion_director_chat(
                     sk_name = str(p_args.get("name") or "").strip()
                     sk_file = str(p_args.get("file") or "").strip() or None
                     res = read_motion_skill(sk_name, sk_file)
-                    summ = f"{res['name']} ({res['file']})" if res.get("ok") else str(res.get("error") or "Skill not found")
+                    summ = f"{res['name']} ({res['file']})" if res.get("ok") else "read skill failed"
                     return item["call_id"], res, summ
 
                 gathered = await asyncio.gather(*(_run_parallel_io(it) for it in valid_parallel))
@@ -3293,12 +3306,11 @@ async def stream_motion_director_chat(
                 call_id = item["call_id"]
                 fn_name = item["fn_name"]
                 raw_args = item["raw_args"]
-                if item["parse_error"] is not None:
-                    exc = item["parse_error"]
+                if item["parse_error"]:
                     if call_id not in early_started_ids:
                         yield {"type": "tool_start", "id": call_id, "name": fn_name, "arguments": {"raw": raw_args[:400]}}
                     inflight_tools.pop(call_id, None)
-                    err_res = {"ok": False, "error": f"Invalid JSON arguments: {exc}"}
+                    err_res = {"ok": False, "error": "Invalid JSON arguments."}
                     yield {"type": "tool_end", "id": call_id, "name": fn_name, "status": "failed", "summary": "Invalid JSON arguments", "result": json.dumps(err_res, ensure_ascii=False)}
                     chat_messages.append({"role": "tool", "tool_call_id": call_id, "content": json.dumps(err_res, ensure_ascii=False)})
                     total_tool_calls += 1

@@ -77,10 +77,36 @@ export function sourceMayHaveTransparency(
   return /\.(?:png|webp|gif|svg)$/.test(name);
 }
 
+export function isAllowedReferenceUrl(url: string, allowDataImage: boolean): boolean {
+  const trimmed = url.trim();
+  if (!trimmed || /["'&<>]/.test(trimmed)) return false;
+  try {
+    const baseHref = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1/";
+    const parsed = new URL(trimmed, baseHref);
+    if (parsed.protocol === "blob:" || parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return true;
+    }
+    if (allowDataImage && parsed.protocol === "data:") {
+      return /^data:image\/[a-z0-9.+-]+;/i.test(trimmed);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function loadBitmapFromImageElement(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     if (!url || !url.trim()) {
       reject(new Error("Empty reference image URL"));
+      return;
+    }
+    if (/["'&<>]/.test(url)) {
+      reject(new Error("Invalid reference image URL"));
+      return;
+    }
+    if (!isAllowedReferenceUrl(url, true)) {
+      reject(new Error("Unsupported reference image URL"));
       return;
     }
     const img = new Image();
@@ -95,6 +121,14 @@ function captureVideoPosterElement(url: string): Promise<HTMLCanvasElement> {
   return new Promise((resolve, reject) => {
     if (!url || !url.trim()) {
       reject(new Error("Empty reference video URL"));
+      return;
+    }
+    if (/["'&<>]/.test(url)) {
+      reject(new Error("Invalid reference video URL"));
+      return;
+    }
+    if (!isAllowedReferenceUrl(url, false)) {
+      reject(new Error("Unsupported reference video URL"));
       return;
     }
     const video = document.createElement("video");

@@ -1022,8 +1022,8 @@ export function MotionTimelinePanel({
     } catch {}
   };
 
-  const commitDurationInput = () => {
-    const parsed = Number(durationDraft);
+  const commitDurationInput = (rawValue?: string) => {
+    const parsed = Number(rawValue ?? durationDraft);
     if (!Number.isFinite(parsed)) {
       setDurationDraft(String(Number(safeDuration.toFixed(1))));
       return;
@@ -1298,7 +1298,7 @@ export function MotionTimelinePanel({
                   onChangeDuration(Math.round(parsed * 10) / 10);
                 }
               }}
-              onBlur={commitDurationInput}
+              onBlur={(e) => commitDurationInput(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
               }}

@@ -3,6 +3,7 @@ import motionRuntimeCoreJs from "../../../packages/core/src/opendirector/applica
 import {
   copyMotionWebDoc,
   stripOuterStageWrapper,
+  stripScriptElements,
   type MotionWebDoc,
   type MotionWebMediaBinding,
 } from "./motionWebDoc.ts";
@@ -60,9 +61,7 @@ export function buildWebMotionSrcdoc(options: {
     }),
   );
 
-  const safeHtml = stripOuterStageWrapper(
-    web.html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ""),
-  );
+  const safeHtml = stripOuterStageWrapper(stripScriptElements(web.html));
   const safeCss = escapeStyleClose(web.css);
   const baseTag = baseHref ? `<base href="${baseHref}" />\n` : "";
   const cspTag = origin

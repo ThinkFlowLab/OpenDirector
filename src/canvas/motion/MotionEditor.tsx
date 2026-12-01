@@ -63,6 +63,7 @@ import {
   detachMotionRunIfIdle,
   discardMotionRunIfIdle,
   enqueueMotionAiTurn,
+  getMotionRunSnapshot,
   markMotionRunSaved,
   motionPersistSignature,
   motionRunKey,
@@ -544,13 +545,21 @@ export function MotionEditor({
   useEffect(() => {
     mountedRef.current = true;
     audioMixerRef.current = new MotionPreviewAudioMixer();
+    if (!getMotionRunSnapshot(projectId, node.id)) {
+      initialSnapRef.current = attachMotionRun({
+        projectId,
+        nodeId: node.id,
+        persistedMotion: draftRef.current,
+        notify: true,
+      });
+    }
     return () => {
       mountedRef.current = false;
       audioMixerRef.current?.dispose();
       audioMixerRef.current = null;
       detachMotionRunIfIdle(runKey);
     };
-  }, [runKey]);
+  }, [runKey, projectId, node.id]);
 
   useEffect(() => {
     let active = true;

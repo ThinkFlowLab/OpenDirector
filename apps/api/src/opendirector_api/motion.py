@@ -25,6 +25,7 @@ from opendirector.application.motion_web_render import (
     resolve_bundled_static_file,
 )
 from opendirector.domain.creation.assets import UploadInfo
+from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -32,6 +33,49 @@ from opendirector.ports.files import CHUNK_BYTES
 from opendirector_api.localization import localized_error, localized_error_for_language
 
 logger = logging.getLogger(__name__)
+
+_CHINESE_MOTION_ERROR_BY_CODE: dict[str, str] = {
+    "motion_model_missing": "未配置对话 / Agent 模型，请先在「模型设置」中添加 Agent 模型。",
+    "motion_empty_message": "请输入动效指令后再发送。",
+    "motion_media_missing": "动效引用的媒体资产缺失或无法读取，请重新连接素材节点后重试。",
+    "motion_chrome_not_found": "本机未找到 Chrome / Chromium 浏览器，无法渲染 Web 动效。请安装 Chrome 或设置 OPENDIRECTOR_CHROME_BIN。",
+    "motion_ffmpeg_not_found": "本机未找到 FFmpeg，无法导出 MP4。请安装 ffmpeg 并确保其在 PATH 中。",
+    "motion_render_not_found": "未找到对应的动效导出任务。",
+    "motion_render_not_ready": "动效导出任务尚未完成。",
+    "motion_render_missing": "动效导出视频文件不存在。",
+    "motion_render_failed": "Web 动效导出失败。",
+    "motion_render_cancelled": "已取消 Web 动效导出。",
+    "motion_render_project_mismatch": "该导出任务不属于目标项目。",
+    "motion_inspect_failed": "动效帧检查失败，请稍后重试。",
+    "motion_inspect_cancelled": "动效帧检查已取消。",
+    "motion_inspect_timeout": "动效帧检查超时，请重试。",
+    "motion_chat_failed": "AI 动效导演对话失败，请稍后重试。",
+    "motion_output_length_limit": "本次生成的动效代码超过模型单次输出长度上限而被截断。建议将左下角「思考强度」调低或关闭，或分步生成。",
+    "motion_thinking_length_limit": "模型思考过程耗尽了单次输出上限，未能输出动效代码。请将左下角「思考强度」调为「关闭」或「低」后重试。",
+    "chat_content_filtered": "模型回复被内容安全规则拦截，请调整描述后重试。",
+    "chat_incomplete_response": "模型回复未正常完成，已生成内容已保留，请重试。",
+    "invalid_input": "请求参数无效，请检查字段后重试。",
+    "invalid_project": "项目或资产标识无效。",
+    "missing_object": "请求的对象不存在。",
+    "not_found": "请求的对象不存在。",
+    "storage_unavailable": "项目存储服务不可用，请稍后重试。",
+}
+
+_SAFE_MOTION_ERROR_CODES: dict[str, str] = {code: code for code in _CHINESE_MOTION_ERROR_BY_CODE}
+
+_CHINESE_GENERATION_FAILURE_BY_CATEGORY: dict[str, tuple[str, str]] = {
+    "input": ("motion_provider_input", "生成服务拒绝了输入内容或参数。请检查生成要求、参数和模型支持范围。"),
+    "reference": ("motion_provider_reference", "生成服务拒绝了参考素材。请更换符合服务要求的参考素材后重试。"),
+    "authentication": ("motion_provider_authentication", "生成服务鉴权失败。请在模型设置中检查 API Key。"),
+    "permission": ("motion_provider_permission", "生成服务拒绝了访问请求。请检查 API Key、模型调用权限和服务安全策略。"),
+    "quota": ("motion_provider_quota", "模型账户余额或套餐额度不足。请核对账户余额和套餐额度。"),
+    "rate_limit": ("motion_provider_rate_limit", "模型服务繁忙或请求受限。请稍后再试。"),
+    "temporary": ("motion_provider_temporary", "生成服务暂时不可用，请稍后重试。"),
+    "submission_unknown": ("motion_provider_temporary", "生成请求状态未知，请稍后重试。"),
+    "local": ("motion_chat_failed", "本地动效请求准备失败，请检查配置后重试。"),
+    "protocol": ("motion_provider_protocol", "模型服务返回了异常响应，请检查模型配置后重试。"),
+    "provider": ("motion_provider_error", "模型服务未能完成当前操作，请稍后重试。"),
+}
 
 _RASTER_IMAGE_DATA_URL_RE = re.compile(
     r"^data:image/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$",
@@ -277,16 +321,23 @@ def motion_routes(
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except asyncio.CancelledError:
                 raise
+            except GenerationError as exc:
+                lang_pref = request.headers.get("accept-language") or body.language
+                err_code, chinese_msg = _CHINESE_GENERATION_FAILURE_BY_CATEGORY.get(
+                    exc.details.category,
+                    ("motion_provider_error", "模型服务未能完成当前操作，请稍后重试。"),
+                )
+                err_msg = localized_error_for_language(lang_pref, chinese=chinese_msg, status=exc.status, code=err_code)
+                yield f"data: {json.dumps({'type': 'error', 'message': err_msg}, ensure_ascii=False)}\n\n"
             except ProjectError as exc:
                 lang_pref = request.headers.get("accept-language") or body.language
-                err_code = exc.code or "operation_rejected"
-                chinese_msg = str(exc)
-                if err_code == "chat_output_length_limit":
-                    err_code = "motion_output_length_limit"
-                    chinese_msg = "本次生成的动效代码超过模型单次输出长度上限而被截断。建议将左下角「思考强度」调低或关闭，或分步生成。"
-                elif err_code == "chat_thinking_length_limit":
-                    err_code = "motion_thinking_length_limit"
-                    chinese_msg = "模型思考过程耗尽了单次输出上限，未能输出动效代码。请将左下角「思考强度」调为「关闭」或「低」后重试。"
+                raw_code = exc.code or "motion_chat_failed"
+                if raw_code == "chat_output_length_limit":
+                    raw_code = "motion_output_length_limit"
+                elif raw_code == "chat_thinking_length_limit":
+                    raw_code = "motion_thinking_length_limit"
+                err_code = _SAFE_MOTION_ERROR_CODES.get(raw_code, "motion_chat_failed")
+                chinese_msg = _CHINESE_MOTION_ERROR_BY_CODE[err_code]
                 err_msg = localized_error_for_language(lang_pref, chinese=chinese_msg, status=exc.status, code=err_code)
                 yield f"data: {json.dumps({'type': 'error', 'message': err_msg}, ensure_ascii=False)}\n\n"
             except Exception:
@@ -342,12 +393,14 @@ def motion_routes(
             )
             if isinstance(result, dict) and result.get("ok") is False:
                 out = dict(result)
-                err_code = str(out.get("errorCode") or out.get("code") or "motion_inspect_failed")
+                raw_code = str(out.get("errorCode") or out.get("code") or "motion_inspect_failed")
+                err_code = _SAFE_MOTION_ERROR_CODES.get(raw_code, "motion_inspect_failed")
                 err_status = 400 if err_code == "invalid_input" else 500
+                chinese_msg = _CHINESE_MOTION_ERROR_BY_CODE[err_code]
                 out["errorCode"] = err_code
                 out["error"] = localized_error(
                     request,
-                    chinese=str(out.get("error") or "动效帧检查失败，请稍后重试。"),
+                    chinese=chinese_msg,
                     status=err_status,
                     code=err_code,
                 )
@@ -357,11 +410,12 @@ def motion_routes(
             cancel_ev.set()
             raise
         except ProjectError as exc:
-            err_code = exc.code or "motion_inspect_failed"
+            err_code = _SAFE_MOTION_ERROR_CODES.get(exc.code or "", "motion_inspect_failed")
+            chinese_msg = _CHINESE_MOTION_ERROR_BY_CODE[err_code]
             return {
                 "ok": False,
                 "errorCode": err_code,
-                "error": localized_error(request, chinese=str(exc), status=exc.status, code=err_code),
+                "error": localized_error(request, chinese=chinese_msg, status=exc.status, code=err_code),
             }
         except Exception:
             logger.exception("motion_api.inspect_frames_failed")
@@ -426,11 +480,12 @@ def motion_routes(
     async def get_motion_render_job(job_id: str, request: Request):
         status = dict(motion_web_render_manager.get_status(job_id))
         if status.get("status") == "failed" and status.get("error"):
+            err_code = _SAFE_MOTION_ERROR_CODES.get(str(status.get("errorCode") or ""), "motion_render_failed")
             status["error"] = localized_error(
                 request,
-                chinese=str(status["error"]),
+                chinese=_CHINESE_MOTION_ERROR_BY_CODE[err_code],
                 status=500,
-                code=str(status.get("errorCode") or "motion_render_failed"),
+                code=err_code,
             )
         return status
 

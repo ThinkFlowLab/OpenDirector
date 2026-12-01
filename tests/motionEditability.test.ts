@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   canEditElementText,
+  stripScriptElements,
   type MotionWebClipInfo,
   type TextEditableElementChildLike,
   type TextEditableElementLike,
@@ -695,4 +696,141 @@ test("motion-runtime-core enforces data-user-edited and overrides.text precedenc
   sandbox.__OD_MOTION__.seek(5.56, false);
   assert.equal(editedNumSpan.textContent, "12.5");
   assert.equal(titleClip.textContent, "Custom Patched Title");
+});
+
+test("stripScriptElements removes spaced end tags, nested reassembly, and unclosed script tags while preserving SVG", () => {
+  let deepNested = "alert(deep)";
+  for (let i = 0; i < 20; i += 1) {
+    deepNested = `<scr<script></script>ipt>${deepNested}</script>`;
+  }
+  const input = [
+    '<svg viewBox="0 0 100 100"><defs><linearGradient id="g"></linearGradient></defs></svg>',
+    "<script>alert(1)</script >",
+    '<SCRIPT type="text/javascript">alert(2)</script\tfoo>',
+    "<<script></script>script>alert(3)<</script>/script>",
+    "<scr<script></script>ipt>alert(4)</scr<script></script>ipt>",
+    deepNested,
+    "<script>unclosed()",
+  ].join("");
+  const out = stripScriptElements(input);
+  assert.ok(out.includes("<linearGradient"));
+  assert.ok(!out.toLowerCase().includes("<script"));
+  assert.ok(!out.toLowerCase().includes("</script"));
+  assert.ok(!out.includes("alert(1)"));
+  assert.ok(!out.includes("alert(2)"));
+  assert.ok(!out.includes("alert(3)"));
+  assert.ok(!out.includes("alert(4)"));
+  assert.ok(!out.includes("alert(deep)"));
+  assert.ok(!out.includes("unclosed()"));
+  assert.equal(stripScriptElements("\u0130<script>alert(1)</script>"), "\u0130");
+  assert.equal(
+    stripScriptElements('<script>var s = "\u0130";</script><div id="a">Hello</div>'),
+    '<div id="a">Hello</div>',
+  );
+});
+
+test("motion runtime stores base media src in WeakMap without writing data-base-media-src DOM attributes", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const vm = await import("node:vm");
+  const runtimeSrc = fs.readFileSync(
+    path.resolve("packages/core/src/opendirector/application/motion_runtime/motion-runtime-core.js"),
+    "utf8",
+  );
+  assert.ok(!runtimeSrc.includes("data-base-media-src"));
+
+  const makeEl = (tag: string, attrs: Record<string, string>, children: any[] = []) => {
+    const attrMap = new Map<string, string>(Object.entries(attrs));
+    const el: any = {
+      tagName: tag.toUpperCase(),
+      src: "",
+      style: { setProperty() {}, removeProperty() {} },
+      classList: { contains: () => false, add() {}, remove() {} },
+      children,
+      childElementCount: children.length,
+      getAttribute(k: string) { return attrMap.get(k) ?? null; },
+      hasAttribute(k: string) { return attrMap.has(k); },
+      setAttribute(k: string, v: string) { attrMap.set(k, String(v)); },
+      removeAttribute(k: string) { attrMap.delete(k); },
+      closest() { return null; },
+      querySelector(sel: string) {
+        if (sel.includes("img")) return children.find((c) => c.tagName === "IMG") ?? null;
+        return null;
+      },
+      querySelectorAll() { return []; },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 }; },
+    };
+    return el;
+  };
+
+  const imgEl = makeEl("img", { "data-media-index": "0" });
+  const clipEl = makeEl(
+    "div",
+    { "data-clip-id": "m1", "data-track": "video", "data-media-kind": "image", "data-start": "0", "data-end": "4" },
+    [imgEl],
+  );
+  const stageEl: any = {
+    style: { setProperty() {} },
+    querySelectorAll(sel: string) {
+      if (sel === "[data-clip-id]") return [clipEl];
+      if (sel.includes("img[data-media-slot]")) return [imgEl];
+      return [];
+    },
+    querySelector() { return null; },
+  };
+  const sandbox: any = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    Set,
+    WeakMap,
+    Promise,
+    parseFloat,
+    parseInt,
+    isFinite,
+    isNaN,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    addEventListener: () => {},
+    getComputedStyle: () => ({ opacity: "1", transform: "none" }),
+    document: {
+      documentElement: { style: { setProperty() {} } },
+      body: { style: {} },
+      getElementById: (id: string) => (id === "stage" ? stageEl : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.__OD_BOOT__ = {
+    baseWidth: 640,
+    baseHeight: 360,
+    duration: 4,
+    fps: 30,
+    initialTime: 0.5,
+    interactive: false,
+    exportMode: false,
+    theme: {},
+    overrides: {},
+    mediaBindings: [
+      { id: "img-0", kind: "image", src: "https://example.com/base.png" },
+      { id: "img-1", kind: "image", src: "https://example.com/alt.png" },
+    ],
+    script: "",
+  };
+  vm.runInNewContext(runtimeSrc, sandbox);
+  assert.equal(imgEl.src, "https://example.com/base.png");
+  assert.equal(imgEl.getAttribute("data-base-media-src"), null);
+
+  sandbox.__OD_MOTION__.setOverrides({ m1: { mediaIndex: 1 } });
+  assert.equal(imgEl.src, "https://example.com/alt.png");
+  assert.equal(imgEl.getAttribute("data-base-media-src"), null);
+
+  sandbox.__OD_MOTION__.setOverrides({});
+  assert.equal(imgEl.src, "https://example.com/base.png");
+  assert.equal(imgEl.getAttribute("data-base-media-src"), null);
 });

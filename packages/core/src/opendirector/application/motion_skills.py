@@ -1,11 +1,14 @@
 """Dedicated skill discovery & safe reading for the Motion Director Agent."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import re
 from typing import Any
 
 from opendirector.installation import SOURCE_ROOT, builtin_skills, data_root
+
+logger = logging.getLogger(__name__)
 
 MAX_SKILL_FILE_BYTES = 65536
 _FRONTMATTER_RE = re.compile(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)", re.S)
@@ -170,7 +173,8 @@ def read_motion_skill(name: str, relative_file: str | None = None) -> dict[str, 
             return {"ok": False, "error": f"Skill file '{rel}' exceeds {MAX_SKILL_FILE_BYTES} bytes."}
         content = target_path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        return {"ok": False, "error": f"Failed to read skill file: {exc}"}
+        logger.warning("motion_skills.read_failed: %s", exc)
+        return {"ok": False, "error": "Failed to read skill file."}
 
     return {
         "ok": True,

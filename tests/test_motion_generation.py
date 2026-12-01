@@ -1885,3 +1885,116 @@ def test_deepseek_thinking_cap_and_parallel_tool_call_limit():
     stream_events = asyncio.run(_collect_stream())
     asst_ev = next(e for e in stream_events if e.get("type") == "assistant_message")
     assert len(asst_ev["message"]["tool_calls"]) == 10
+
+
+def test_motion_api_redacts_exception_text_and_localizes_provider_errors(tmp_path: Path, monkeypatch):
+    from opendirector.domain.generation import GenerationError, GenerationFailure
+    from opendirector.domain.projects import ProjectError
+    from opendirector_api import motion as motion_api
+
+    secret_gen = "INTERNAL_SECRET_GEN_TRACE_9876"
+    secret_proj = "INTERNAL_SECRET_PROJ_TRACE_9876"
+    secret_inspect = "INTERNAL_SECRET_INSPECT_TRACE_9876"
+    secret_skill = "INTERNAL_SECRET_SKILL_PATH_9876"
+
+    class SecretGenerationFailingChat:
+        async def stream(self, config, payload):
+            raise GenerationError(
+                GenerationFailure(
+                    category="input",
+                    stage="submit",
+                    message=secret_gen,
+                    suggestion=secret_gen,
+                    httpStatus=400,
+                )
+            )
+            yield  # pragma: no cover
+
+    configs = ModelConfigs(tmp_path)
+    created = configs.save("agent", "https://api.openai.com/v1", "gpt-5.6-luna", "sk-test")
+    app = FastAPI()
+    app.include_router(motion_routes(MotionGeneration(configs, SecretGenerationFailingChat())))
+    client = TestClient(app)
+
+    for lang, expected_substr in (
+        ("zh-CN", "生成服务拒绝了输入内容或参数"),
+        ("en-US", "The model service rejected the input or parameters."),
+    ):
+        resp = client.post(
+            "/api/creation/motion/chat",
+            headers={"Accept-Language": lang},
+            json={
+                "messages": [{"role": "user", "content": "test"}],
+                "modelId": created["id"],
+                "language": lang,
+                "duration": 6.0,
+            },
+        )
+        assert resp.status_code == 200
+        events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+        assert len(events) == 1
+        assert events[0]["type"] == "error"
+        assert expected_substr in events[0]["message"]
+        assert secret_gen not in events[0]["message"]
+
+    class SecretProjectFailingChat:
+        async def stream(self, config, payload):
+            raise ProjectError(secret_proj, status=400, code="motion_empty_message")
+            yield  # pragma: no cover
+
+    app_proj = FastAPI()
+    app_proj.include_router(motion_routes(MotionGeneration(configs, SecretProjectFailingChat())))
+    client_proj = TestClient(app_proj)
+    resp_proj = client_proj.post(
+        "/api/creation/motion/chat",
+        headers={"Accept-Language": "en-US"},
+        json={
+            "messages": [{"role": "user", "content": "test"}],
+            "modelId": created["id"],
+            "language": "en-US",
+            "duration": 6.0,
+        },
+    )
+    assert resp_proj.status_code == 200
+    events_proj = [json.loads(line[6:]) for line in resp_proj.text.splitlines() if line.startswith("data: ")]
+    assert events_proj[0]["type"] == "error"
+    assert secret_proj not in events_proj[0]["message"]
+    assert "Enter a motion instruction" in events_proj[0]["message"]
+
+    def _raising_inspect(**_kwargs):
+        raise ProjectError(secret_inspect, status=500, code="motion_inspect_failed")
+
+    monkeypatch.setattr(motion_api, "inspect_web_motion_frames", _raising_inspect)
+    resp_insp = client.post(
+        "/api/creation/motion/inspect-frames",
+        headers={"Accept-Language": "en-US"},
+        json={
+            "web": {"baseWidth": 640, "baseHeight": 360, "html": "<div>x</div>", "css": "", "script": ""},
+            "width": 640,
+            "height": 360,
+            "fps": 30,
+            "duration": 2.0,
+        },
+    )
+    assert resp_insp.status_code == 200
+    body_insp = resp_insp.json()
+    assert body_insp["ok"] is False
+    assert secret_inspect not in json.dumps(body_insp)
+    assert body_insp["errorCode"] == "motion_inspect_failed"
+
+    orig_read_text = Path.read_text
+
+    def _boom_read_text(self: Path, *args, **kwargs):
+        if self.name == "SKILL.md":
+            raise OSError(secret_skill)
+        return orig_read_text(self, *args, **kwargs)
+
+    catalog = motion_skills.discover_motion_skills()
+    assert catalog
+    first_skill = catalog[0]["name"]
+    monkeypatch.setattr(motion_skills, "discover_motion_skills", lambda: catalog)
+    monkeypatch.setattr(Path, "read_text", _boom_read_text)
+    skill_res = motion_skills.read_motion_skill(first_skill, "SKILL.md")
+    assert skill_res["ok"] is False
+    assert skill_res["error"] == "Failed to read skill file."
+    assert secret_skill not in json.dumps(skill_res)

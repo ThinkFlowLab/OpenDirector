@@ -179,6 +179,7 @@ export function attachMotionRun(params: {
   nodeId: string;
   persistedMotion: MotionData;
   defaultPrompt?: string;
+  notify?: boolean;
 }): MotionNodeRunSnapshot {
   const key = motionRunKey(params.projectId, params.nodeId);
   const existing = entries.get(key);
@@ -221,6 +222,9 @@ export function attachMotionRun(params: {
     hasUnpersistedResult: false,
     disposed: false,
   });
+  if (params.notify) {
+    emitChange(key);
+  }
   return snapshot;
 }
 
