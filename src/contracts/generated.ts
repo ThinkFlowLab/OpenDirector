@@ -1453,10 +1453,16 @@ export interface ShotBreakdownDocumentInput extends EditorDocumentBaseInput {
   readonly data: ShotBreakdownDataInput;
 }
 
+export interface ShotDraftCutInput extends ContractInput {
+  readonly startPts: number;
+  readonly description?: string;
+}
+
 export interface ShotEditInput extends ContractInput {
   readonly startPts: number;
   readonly endPts: number;
   readonly description?: string;
+  readonly cuts?: ReadonlyArray<ShotDraftCutInput>;
   readonly joinPrevious?: boolean;
 }
 
@@ -3389,10 +3395,16 @@ export interface ShotBreakdownDocument extends EditorDocumentBase {
   readonly data: ShotBreakdownData;
 }
 
+export interface ShotDraftCut extends Contract {
+  readonly startPts: number;
+  readonly description: string;
+}
+
 export interface ShotEdit extends Contract {
   readonly startPts: number;
   readonly endPts: number;
   readonly description: string;
+  readonly cuts?: ReadonlyArray<ShotDraftCut>;
   readonly joinPrevious?: boolean;
 }
 

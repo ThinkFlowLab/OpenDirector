@@ -454,17 +454,27 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     def read_shots(project_id: UUID, asset_id: UUID):
         return shots.get(project_id, asset_id)
 
+    def shot_result(response, result):
+        document, stop = result
+        if stop is not None:
+            response.headers['X-OpenDirector-Shot-Stop'] = stop
+        return document
+
     @router.post('/projects/{project_id}/assets/{asset_id}/shot-breakdown', response_model=ShotBreakdownDocument)
-    async def analyze_shots(project_id: UUID, asset_id: UUID, value: ShotBreakdownRequest, request: Request,
+    async def analyze_shots(project_id: UUID, asset_id: UUID, value: ShotBreakdownRequest, request: Request, response: Response,
                             x_opendirector_session: UUID = Header()):
-        return await shots.create(project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
-                                  language='en-US' if wants_english(request) else 'zh-CN')
+        result = await shots.create(
+            project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
+            language='en-US' if wants_english(request) else 'zh-CN')
+        return shot_result(response, result)
 
     @router.post('/projects/{project_id}/assets/{asset_id}/shot-breakdown/suggestions', response_model=ShotBreakdownDocument)
-    async def fill_shot_suggestions(project_id: UUID, asset_id: UUID, value: ShotSuggestionsRequest, request: Request,
+    async def fill_shot_suggestions(project_id: UUID, asset_id: UUID, value: ShotSuggestionsRequest, request: Request, response: Response,
                                     x_opendirector_session: UUID = Header()):
-        return await shots.fill_missing(project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
-                                        language='en-US' if wants_english(request) else 'zh-CN')
+        result = await shots.fill_missing(
+            project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
+            language='en-US' if wants_english(request) else 'zh-CN')
+        return shot_result(response, result)
 
     @router.get('/projects/{project_id}/assets/{asset_id}/thumbnail')
     def thumbnail(project_id: UUID, asset_id: UUID):

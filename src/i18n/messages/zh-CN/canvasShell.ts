@@ -78,6 +78,8 @@ export const canvasShell = {
 
   "canvas.selection.toolbar": "节点操作",
   "canvas.selection.locked": "{label} · 请先解锁节点",
+  "canvas.selection.groupLocked": "{label} · 请先解锁父分组",
+  "canvas.selection.preview": "当前为预览模式。点击“在此编辑”后即可使用“{label}”。",
   "canvas.selection.unavailable": "{label} · 此操作暂不可用",
 
   "canvas.selection.gridSplit": "网格切分",

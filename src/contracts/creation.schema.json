@@ -13907,6 +13907,29 @@
         "title": "ShotBreakdownDocument",
         "type": "object"
       },
+      "ShotDraftCut": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Inclusive start of an additional draft shot inside the edited interval.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "description": "Note for the draft shot starting at this cut.",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startPts"
+        ],
+        "title": "ShotDraftCut",
+        "type": "object"
+      },
       "ShotEdit": {
         "additionalProperties": false,
         "properties": {
@@ -13928,6 +13951,15 @@
             "maxLength": 2000,
             "title": "Description",
             "type": "string"
+          },
+          "cuts": {
+            "default": [],
+            "description": "Additional user cuts in strictly increasing source ticks. The first segment uses the outer description.",
+            "items": {
+              "$ref": "#/$defs/ShotDraftCut"
+            },
+            "title": "Cuts",
+            "type": "array"
           },
           "joinPrevious": {
             "default": false,
@@ -32957,6 +32989,30 @@
         "title": "ShotBreakdownDocument",
         "type": "object"
       },
+      "ShotDraftCut": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Inclusive start of an additional draft shot inside the edited interval.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "description": "Note for the draft shot starting at this cut.",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startPts",
+          "description"
+        ],
+        "title": "ShotDraftCut",
+        "type": "object"
+      },
       "ShotEdit": {
         "additionalProperties": false,
         "properties": {
@@ -32978,6 +33034,15 @@
             "maxLength": 2000,
             "title": "Description",
             "type": "string"
+          },
+          "cuts": {
+            "default": [],
+            "description": "Additional user cuts in strictly increasing source ticks. The first segment uses the outer description.",
+            "items": {
+              "$ref": "#/$defs/ShotDraftCut"
+            },
+            "title": "Cuts",
+            "type": "array"
           },
           "joinPrevious": {
             "default": false,

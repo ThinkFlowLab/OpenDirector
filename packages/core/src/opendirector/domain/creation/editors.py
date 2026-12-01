@@ -657,10 +657,17 @@ class ShotFrameSuggestion(Contract):
     framing: str = Field(min_length=1, max_length=1200, description='Framing visible in the representative frame.')
 
 
+class ShotDraftCut(Contract):
+    startPts: ShotTick = Field(description='Inclusive start of an additional draft shot inside the edited interval.')
+    description: str = Field(default='', max_length=2000, description='Note for the draft shot starting at this cut.')
+
+
 class ShotEdit(Contract):
     startPts: ShotTick = Field(description='Edited inclusive start in normalized source ticks.')
     endPts: PositiveInt = Field(description='Edited exclusive end in normalized source ticks.')
     description: str = Field(default='', max_length=2000, description='Description entered by the user or Agent.')
+    cuts: tuple[ShotDraftCut, ...] = Field(default=(), exclude_if=lambda cuts: not cuts,
+        description='Additional user cuts in strictly increasing source ticks. The first segment uses the outer description.')
     joinPrevious: StrictBool = Field(default=False, exclude_if=lambda value: not value,
         description='Remove the cut before this shot in the edited sequence. The preceding and current edited intervals must touch.')
 
@@ -692,6 +699,11 @@ class ShotBreakdownData(Contract):
             cursor = shot.measured.endPts
             if not shot.edit.startPts < shot.edit.endPts <= self.durationPts:
                 raise ValueError('Edited shot exceeds the analyzed video interval')
+            start = shot.edit.startPts
+            for cut in shot.edit.cuts:
+                if not start < cut.startPts < shot.edit.endPts:
+                    raise ValueError('Draft cuts must be strictly ordered inside the edited shot')
+                start = cut.startPts
             if shot.edit.joinPrevious and shot.edit.startPts != previous_edit_end:
                 raise ValueError('A shot can only join a contiguous preceding shot')
             previous_edit_end = shot.edit.endPts

@@ -468,6 +468,12 @@ export const editors = {
   "editors.shotBreakdown.suggestion.empty":
     "This shot has no model suggestion. Detection remains available.",
   "editors.shotBreakdown.edit.title": "Shot draft",
+  "editors.shotBreakdown.edit.split": "Split at playhead",
+  "editors.shotBreakdown.edit.splitHint": "Move the playhead inside this shot to add a draft cut.",
+  "editors.shotBreakdown.edit.segment": "Draft segment",
+  "editors.shotBreakdown.edit.segmentRange": "Segment {number} · {start}–{end}",
+  "editors.shotBreakdown.edit.removeCut": "Remove this draft cut",
+  "editors.shotBreakdown.edit.removeCutConfirm": "Remove this cut and discard the selected segment’s description? The preceding segment keeps its description.",
   "editors.shotBreakdown.edit.joinPrevious": "Join previous shot",
   "editors.shotBreakdown.edit.restoreCut": "Restore cut",
   "editors.shotBreakdown.edit.joinHint": "Align this start with the previous draft end to join them.",
@@ -490,7 +496,10 @@ export const editors = {
   "editors.shotBreakdown.durationAria": "Total duration PTS",
   "editors.shotBreakdown.notice.analyzed": "Shots detected and saved.",
   "editors.shotBreakdown.notice.partial":
-    "Shots saved. The model completed {described} of {total} descriptions. You can edit every shot.",
+    "Shots saved. The model completed {described} of {total} descriptions.",
+  "editors.shotBreakdown.notice.rateLimited": "The model reached its rate limit. Try filling the missing suggestions later.",
+  "editors.shotBreakdown.notice.invalidResponse": "The model returned an unreadable suggestion. Try again or select another model.",
+  "editors.shotBreakdown.notice.modelError": "The model request failed. Check the model connection and try again.",
   "editors.shotBreakdown.notice.noProgress":
     "No new suggestions were saved. Try again later or choose another model.",
   "editors.shotBreakdown.notice.batchPartial":
@@ -499,8 +508,8 @@ export const editors = {
   "editors.shotBreakdown.notice.reloaded": "Loaded the latest saved breakdown.",
   "editors.shotBreakdown.notice.empty": "No saved breakdown exists now.",
   "editors.shotBreakdown.notice.saved": "Shot breakdown saved.",
-  "editors.shotBreakdown.notice.draft":
-    "Draft changed. Save breakdown to keep it.",
+  "editors.shotBreakdown.notice.draft": "Unsaved changes",
+  "editors.shotBreakdown.notice.saving": "Saving…",
   "editors.shotBreakdown.conflict":
     "The saved version changed. Your draft is kept; choose Reload only when you want the server version.",
   "editors.shotBreakdown.discardReload":
@@ -515,5 +524,5 @@ export const editors = {
   "editors.shotBreakdown.error.save":
     "Could not save the shot breakdown: {reason}",
   "editors.shotBreakdown.error.interval":
-    "Shot {number} needs integer start and end PTS values within the video, and the end must be after the start.",
+    "Check shot {number}. Draft boundaries must be whole PTS values in increasing order within the video.",
 } as const;

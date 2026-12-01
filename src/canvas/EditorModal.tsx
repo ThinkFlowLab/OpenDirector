@@ -14,6 +14,7 @@ export function EditorModal({
   onClose,
   onApply,
   applyLabel,
+  applyStatus,
   disabled = false,
   error,
   className = "",
@@ -25,6 +26,7 @@ export function EditorModal({
   onClose: () => void;
   onApply?: () => void;
   applyLabel?: string;
+  applyStatus?: ReactNode;
   disabled?: boolean;
   error?: string;
   className?: string;
@@ -120,6 +122,7 @@ export function EditorModal({
           <div>{actions}</div>
           <div>
             <button onClick={onClose}>{t("common.cancel")}</button>
+            {applyStatus}
             {onApply && (
               <button
                 className="cw-domain-primary"

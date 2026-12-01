@@ -6,6 +6,14 @@
   flex-direction: column;
   gap: 16px;
 }
+.cw-shot-breakdown-save-state {
+  color: var(--cw-control-muted, #a992b9);
+  font-size: 11px;
+}
+.cw-shot-breakdown-save-state[data-dirty="true"] {
+  color: var(--cw-control-accent, #dab78f);
+  font-weight: 600;
+}
 .cw-shot-breakdown-start {
   display: flex;
   max-width: 660px;

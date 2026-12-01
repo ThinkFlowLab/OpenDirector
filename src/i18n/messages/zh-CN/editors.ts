@@ -425,6 +425,12 @@ export const editors = {
   "editors.shotBreakdown.suggestion.empty":
     "该镜头没有模型建议，检测结果仍可使用。",
   "editors.shotBreakdown.edit.title": "镜头草稿",
+  "editors.shotBreakdown.edit.split": "在播放位置拆分",
+  "editors.shotBreakdown.edit.splitHint": "将播放位置移到本镜头区间内，即可添加草稿切点。",
+  "editors.shotBreakdown.edit.segment": "草稿分段",
+  "editors.shotBreakdown.edit.segmentRange": "第 {number} 段 · {start}–{end}",
+  "editors.shotBreakdown.edit.removeCut": "移除此草稿切点",
+  "editors.shotBreakdown.edit.removeCutConfirm": "移除这个切点并丢弃当前分段的描述？合并后保留前一段的描述。",
   "editors.shotBreakdown.edit.joinPrevious": "与上一镜合并",
   "editors.shotBreakdown.edit.restoreCut": "恢复此切点",
   "editors.shotBreakdown.edit.joinHint": "让这一镜的起点与上一镜的草稿终点对齐，就能合并。",
@@ -447,14 +453,18 @@ export const editors = {
   "editors.shotBreakdown.durationAria": "总时长 PTS",
   "editors.shotBreakdown.notice.analyzed": "分镜已检测并保存。",
   "editors.shotBreakdown.notice.partial":
-    "分镜已保存。模型完成了 {described}/{total} 条描述，每个镜头仍可编辑。",
+    "分镜已保存。模型完成了 {described}/{total} 条描述。",
+  "editors.shotBreakdown.notice.rateLimited": "模型请求已被限流，可稍后再补全缺失建议。",
+  "editors.shotBreakdown.notice.invalidResponse": "模型返回的建议无法解析，可重试或换一个模型。",
+  "editors.shotBreakdown.notice.modelError": "模型请求失败，请检查连接后重试。",
   "editors.shotBreakdown.notice.noProgress": "这次没有新增建议。可以稍后再试，也可以换一个模型。",
   "editors.shotBreakdown.notice.batchPartial": "已有 {described}/{total} 个镜头保存了建议，可继续补全下一批。",
   "editors.shotBreakdown.notice.suggestionsComplete": "所有镜头都已有模型建议。",
   "editors.shotBreakdown.notice.reloaded": "已加载最新保存的分镜。",
   "editors.shotBreakdown.notice.empty": "当前没有已保存的分镜。",
   "editors.shotBreakdown.notice.saved": "分镜已保存。",
-  "editors.shotBreakdown.notice.draft": "草稿已修改，保存分镜后才会写入工程。",
+  "editors.shotBreakdown.notice.draft": "有未保存的修改",
+  "editors.shotBreakdown.notice.saving": "正在保存…",
   "editors.shotBreakdown.conflict":
     "保存的版本已变化。草稿已保留；只有需要服务器版本时才选择“重新加载”。",
   "editors.shotBreakdown.discardReload": "丢弃未保存的修改，加载最新分镜？",
@@ -464,5 +474,5 @@ export const editors = {
   "editors.shotBreakdown.error.suggestions": "无法补全缺失建议：{reason}",
   "editors.shotBreakdown.error.save": "无法保存分镜：{reason}",
   "editors.shotBreakdown.error.interval":
-    "镜头 {number} 的起止必须是视频范围内的整数 PTS，且终点必须晚于起点。",
+    "请检查镜头 {number} 的草稿边界。起点、各切点和终点均须为视频范围内的整数 PTS，并按时间递增。",
 } as const;

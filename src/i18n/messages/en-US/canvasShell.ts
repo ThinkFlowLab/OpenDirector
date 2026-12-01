@@ -78,6 +78,8 @@ export const canvasShell = {
 
   "canvas.selection.toolbar": "Node actions",
   "canvas.selection.locked": "{label} · Unlock the node first",
+  "canvas.selection.groupLocked": "{label} · Unlock the parent group first",
+  "canvas.selection.preview": "To use {label}, choose “Edit in this window”.",
   "canvas.selection.unavailable": "{label} · Not available right now",
 
   "canvas.selection.gridSplit": "Grid split",

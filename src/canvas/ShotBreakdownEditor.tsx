@@ -12,26 +12,22 @@ import { creationClient, objectVersion } from "../backend/creationClient.ts";
 import type { ModelConfig } from "../backend/rules.ts";
 import type {
   AssetRef,
-  BreakdownShot,
+  ShotEdit,
   ShotBreakdownDocument,
 } from "../contracts/generated.ts";
 import { useT } from "../i18n/I18nProvider.tsx";
 import { CanvasIcon } from "./CanvasIcon";
+import { ShotBreakdownDetail } from "./ShotBreakdownDetail";
+import { formatShotSeconds, validShotEdit } from "./shotDraft.ts";
 import { EditorModal } from "./EditorModal";
 import type { CanvasNode } from "./model";
 import "./shot-breakdown-editor.css";
 
-function validInterval(
-  { startPts, endPts }: BreakdownShot["edit"],
-  durationPts: number,
-) {
-  return (
-    Number.isInteger(startPts) &&
-    Number.isInteger(endPts) &&
-    startPts >= 0 &&
-    endPts > startPts &&
-    endPts <= durationPts
-  );
+function sameEdit(a: ShotEdit, b: ShotEdit) {
+  const aCuts = a.cuts ?? [], bCuts = b.cuts ?? [];
+  return a.startPts === b.startPts && a.endPts === b.endPts && a.description === b.description &&
+    !!a.joinPrevious === !!b.joinPrevious && aCuts.length === bCuts.length &&
+    aCuts.every((cut, i) => cut.startPts === bCuts[i]!.startPts && cut.description === bCuts[i]!.description);
 }
 
 export function ShotBreakdownEditor({
@@ -87,6 +83,7 @@ export function ShotBreakdownEditor({
   const [videoTime, setVideoTime] = useState(0);
   const [playbackOrigin, setPlaybackOrigin] = useState<number | null>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const requestedFrame = useRef<number | null>(null);
   const mounted = useRef(true);
 
   const attachVideo = useCallback((element: HTMLVideoElement | null) => {
@@ -167,24 +164,13 @@ export function ShotBreakdownEditor({
       )
     : 0;
   const selectedShot = draft?.shots[selectedIndex] ?? null;
-  const previousShot = draft?.shots[selectedIndex - 1];
-  const joinsPrevious = selectedShot?.edit.joinPrevious === true;
-  const nextJoins = draft?.shots[selectedIndex + 1]?.edit.joinPrevious === true;
-  const canJoinPrevious =
-    draft != null &&
-    selectedShot != null &&
-    previousShot != null &&
-    validInterval(previousShot.edit, draft.durationPts) &&
-    validInterval(selectedShot.edit, draft.durationPts) &&
-    previousShot.edit.endPts === selectedShot.edit.startPts;
-  let firstJoined = selectedIndex;
-  let lastJoined = selectedIndex;
-  while (draft?.shots[firstJoined]?.edit.joinPrevious) firstJoined--;
-  while (draft?.shots[lastJoined + 1]?.edit.joinPrevious) lastJoined++;
   const canSeek = !!videoSrc && playbackOrigin !== null && timeScale !== null;
-  const canSeekDraft =
-    canSeek && selectedShot != null && draft != null &&
-    validInterval(selectedShot.edit, draft.durationPts);
+  const playheadPts = canSeek ? Math.round((videoTime - playbackOrigin) / timeScale) : null;
+  const readPlayhead = () => {
+    if (!canSeek || !video.current) return null;
+    video.current.pause();
+    return Math.round((video.current.currentTime - playbackOrigin) / timeScale);
+  };
 
   const runAnalysis = async (action: "analysis" | "suggestions") => {
     const fillMissing = action === "suggestions";
@@ -193,26 +179,33 @@ export function ShotBreakdownEditor({
     setError("");
     setNotice("");
     try {
+      let stopReason: string | null | undefined;
       const value = await request<ShotBreakdownDocument>(
         fillMissing ? `${path}/suggestions` : path,
-        json("POST", modelConfigId ? { modelConfigId } : {}),
+        {
+          ...json("POST", modelConfigId ? { modelConfigId } : {}),
+          onResponseHeaders: (headers) => { stopReason = headers.get("X-OpenDirector-Shot-Stop"); },
+        },
       );
       const total = value.data.shots.length;
       const described = value.data.shots.filter((shot) => shot.frameSuggestion).length;
       if (!mounted.current) return;
-      if (fillMissing) {
-        const remaining = total - described;
-        if (remaining === 0) {
-          setNotice(t("editors.shotBreakdown.notice.suggestionsComplete"));
-        } else if (remaining >= missing) {
+      const remaining = total - described;
+      if (!modelConfigId) {
+        setNotice(t("editors.shotBreakdown.notice.analyzed"));
+      } else if (remaining === 0) {
+        setNotice(t("editors.shotBreakdown.notice.suggestionsComplete"));
+      } else {
+        const reason = stopReason === "rate_limited" ? "editors.shotBreakdown.notice.rateLimited"
+          : stopReason === "invalid_response" ? "editors.shotBreakdown.notice.invalidResponse"
+          : stopReason === "model_error" ? "editors.shotBreakdown.notice.modelError" : null;
+        if (reason) {
+          setNotice(t("editors.shotBreakdown.notice.partial", { described, total }) + " " + t(reason));
+        } else if (fillMissing && remaining >= missing) {
           setNotice(t("editors.shotBreakdown.notice.noProgress"));
         } else {
           setNotice(t("editors.shotBreakdown.notice.batchPartial", { described, total }));
         }
-      } else if (modelConfigId && described < total) {
-        setNotice(t("editors.shotBreakdown.notice.partial", { described, total }));
-      } else {
-        setNotice(t("editors.shotBreakdown.notice.analyzed"));
       }
     } catch (failure) {
       if (mounted.current)
@@ -255,28 +248,24 @@ export function ShotBreakdownEditor({
     }
   };
 
-  const editShot = (patch: (shot: BreakdownShot) => BreakdownShot) => {
-    if (!document || !draft || !selectedShot) return;
+  const editShot = (edit: ShotEdit) => {
+    if (!document || !selectedShot || busy) return;
     setPending((current) => {
-      const data = current?.data ?? draft;
-      return {
-        base: current?.base ?? document,
-        data: {
-          ...data,
-          shots: data.shots.map((shot) =>
-            shot.id === selectedShot.id ? patch(shot) : shot,
-          ),
-        },
-      };
+      const base = current?.base ?? document;
+      const data = current?.data ?? base.data;
+      const shots = data.shots.map((shot, i) => {
+        if (shot.id !== selectedShot.id) return shot;
+        const original = base.data.shots[i]!;
+        return sameEdit(edit, original.edit) ? original : { ...shot, edit };
+      });
+      return shots.every((shot, i) => shot === base.data.shots[i])
+        ? null : { base, data: { ...data, shots } };
     });
-    setNotice(t("editors.shotBreakdown.notice.draft"));
+    setNotice("");
     setError("");
   };
 
-  const editRange = (value: string): number =>
-    value.trim() === "" ? Number.NaN : Number(value);
-
-  const seek = (pts: number) => {
+  const seek = useCallback((pts: number) => {
     const element = video.current;
     const scale = timeScale;
     if (!element || !scale || playbackOrigin === null || !Number.isFinite(pts))
@@ -286,14 +275,22 @@ export function ShotBreakdownEditor({
       ? Math.min(seconds, element.duration)
       : seconds;
     element.pause();
-  };
+  }, [timeScale, playbackOrigin]);
+
+  // A click can arrive before the first decoded frame establishes the video's time origin.
+  useEffect(() => {
+    if (canSeek && requestedFrame.current !== null) {
+      seek(requestedFrame.current);
+      requestedFrame.current = null;
+    }
+  }, [canSeek, seek]);
 
   const invalidShot = draft?.shots.findIndex(
-    (shot) => !validInterval(shot.edit, draft.durationPts),
+    (shot) => !validShotEdit(shot.edit, draft.durationPts),
   ) ?? -1;
 
   const save = async () => {
-    if (!draft || !document || busy) return;
+    if (!pending || !draft || !document || busy) return;
     if (invalidShot !== -1) {
       setError(t("editors.shotBreakdown.error.interval", { number: invalidShot + 1 }));
       return;
@@ -309,7 +306,7 @@ export function ShotBreakdownEditor({
       );
       if (!mounted.current) return;
       setPending(null);
-      setNotice(t("editors.shotBreakdown.notice.saved"));
+      setNotice("");
     } catch (failure) {
       if (!mounted.current) return;
       setError(
@@ -363,7 +360,13 @@ export function ShotBreakdownEditor({
       onClose={close}
       onApply={document ? () => void save() : undefined}
       applyLabel={t("editors.shotBreakdown.save")}
-      disabled={busy || !document}
+      applyStatus={document && (
+        <span className="cw-shot-breakdown-save-state" data-dirty={!!pending} role="status">
+          {t(operation === "save" ? "editors.shotBreakdown.notice.saving"
+            : pending ? "editors.shotBreakdown.notice.draft" : "editors.shotBreakdown.notice.saved")}
+        </span>
+      )}
+      disabled={busy || !pending}
       error={error}
       className="cw-shot-breakdown-dialog"
       actions={
@@ -421,13 +424,13 @@ export function ShotBreakdownEditor({
               </span>
               <span>
                 {t("editors.shotBreakdown.summary.draftShots", {
-                  count: draft.shots.filter((shot) => !shot.edit.joinPrevious).length,
+                  count: draft.shots.reduce((n, { edit }) => n + (edit.joinPrevious ? 0 : 1) + (edit.cuts?.length ?? 0), 0),
                 })}
               </span>
               <span>
                 {t("editors.shotBreakdown.summary.duration")} ·{" "}
-                {formatPts(draft.durationPts)} ·{" "}
-                {formatSeconds(draft.durationPts, timeScale)}
+                {String(draft.durationPts)} ·{" "}
+                {formatShotSeconds(draft.durationPts, timeScale)}
               </span>
               <span>
                 {t("editors.shotBreakdown.summary.timeBase")} · {draft.timeBase}
@@ -518,7 +521,12 @@ export function ShotBreakdownEditor({
                       aria-label={t("editors.shotBreakdown.shotAria", {
                         number: index + 1,
                       })}
-                      onClick={() => setSelectedShotId(shot.id)}
+                      onClick={() => {
+                        if (shot.id === selectedShot?.id) return;
+                        if (canSeek) seek(shot.measured.representativePts);
+                        else requestedFrame.current = shot.measured.representativePts;
+                        setSelectedShotId(shot.id);
+                      }}
                     >
                       <RepresentativeThumbnail
                         projectId={projectId}
@@ -534,10 +542,10 @@ export function ShotBreakdownEditor({
                           })}
                         </strong>
                         <small>
-                          {formatPts(shot.measured.startPts)} –{" "}
-                          {formatPts(shot.measured.endPts)} ·{" "}
-                          {formatSeconds(shot.measured.startPts, timeScale)} –{" "}
-                          {formatSeconds(shot.measured.endPts, timeScale)}
+                          {String(shot.measured.startPts)} –{" "}
+                          {String(shot.measured.endPts)} ·{" "}
+                          {formatShotSeconds(shot.measured.startPts, timeScale)} –{" "}
+                          {formatShotSeconds(shot.measured.endPts, timeScale)}
                         </small>
                         <span className="cw-shot-breakdown-card-tags">
                           <span className="cw-shot-breakdown-badge is-detected">
@@ -560,315 +568,10 @@ export function ShotBreakdownEditor({
                 ))}
               </ol>
             </div>
-            {selectedShot && draft && (
-              <section
-                className="cw-shot-breakdown-detail"
-                aria-label={t("editors.shotBreakdown.detailAria", {
-                  number: selectedIndex + 1,
-                })}
-              >
-                <div className="cw-shot-breakdown-detail-head">
-                  <h3>
-                    {t("editors.shotBreakdown.shotNumber", {
-                      number: selectedIndex + 1,
-                    })}
-                  </h3>
-                  <span>{t("editors.shotBreakdown.detailHint")}</span>
-                </div>
-                <div className="cw-shot-breakdown-columns">
-                  <div className="cw-shot-breakdown-block">
-                    <h4>
-                      <span className="cw-shot-breakdown-badge is-detected">
-                        {t("editors.shotBreakdown.badge.detected")}
-                      </span>
-                      {t("editors.shotBreakdown.measured.title")}
-                    </h4>
-                    <dl>
-                      <div>
-                        <dt>{t("editors.shotBreakdown.measured.start")}</dt>
-                        <dd>
-                          {formatSeconds(
-                            selectedShot.measured.startPts,
-                            timeScale,
-                          )}{" "}
-                          · PTS {formatPts(selectedShot.measured.startPts)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>{t("editors.shotBreakdown.measured.end")}</dt>
-                        <dd>
-                          {formatSeconds(
-                            selectedShot.measured.endPts,
-                            timeScale,
-                          )}{" "}
-                          · PTS {formatPts(selectedShot.measured.endPts)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>
-                          {t("editors.shotBreakdown.measured.representative")}
-                        </dt>
-                        <dd>
-                          {formatSeconds(
-                            selectedShot.measured.representativePts,
-                            timeScale,
-                          )}{" "}
-                          · PTS{" "}
-                          {formatPts(selectedShot.measured.representativePts)}
-                        </dd>
-                      </div>
-                    </dl>
-                    <div className="cw-domain-row">
-                      <button
-                        type="button"
-                        aria-label={t(
-                          "editors.shotBreakdown.locate.measuredStartAria",
-                        )}
-                        disabled={!canSeek}
-                        onClick={() => seek(selectedShot.measured.startPts)}
-                      >
-                        <CanvasIcon name="clock" size={14} />
-                        {t("editors.shotBreakdown.locate.measuredStart")}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t(
-                          "editors.shotBreakdown.locate.measuredEndAria",
-                        )}
-                        disabled={!canSeek}
-                        onClick={() => seek(selectedShot.measured.endPts)}
-                      >
-                        <CanvasIcon name="clock" size={14} />
-                        {t("editors.shotBreakdown.locate.measuredEnd")}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t(
-                          "editors.shotBreakdown.locate.representativeAria",
-                        )}
-                        disabled={!canSeek}
-                        onClick={() =>
-                          seek(selectedShot.measured.representativePts)
-                        }
-                      >
-                        <CanvasIcon name="image" size={14} />
-                        {t("editors.shotBreakdown.locate.representative")}
-                      </button>
-                    </div>
-                  </div>
-                  {selectedShot.frameSuggestion ? (
-                    <div className="cw-shot-breakdown-block is-model">
-                      <h4>
-                        <span className="cw-shot-breakdown-badge is-model">
-                          {t("editors.shotBreakdown.badge.model")}
-                        </span>
-                        {t("editors.shotBreakdown.suggestion.title", {
-                          model: selectedShot.frameSuggestion.modelId,
-                        })}
-                      </h4>
-                      <p className="cw-domain-note">
-                        {t("editors.shotBreakdown.suggestion.note")}
-                      </p>
-                      <dl>
-                        <div>
-                          <dt>
-                            {t("editors.shotBreakdown.suggestion.subject")}
-                          </dt>
-                          <dd>{selectedShot.frameSuggestion.subject}</dd>
-                        </div>
-                        <div>
-                          <dt>{t("editors.shotBreakdown.suggestion.scene")}</dt>
-                          <dd>{selectedShot.frameSuggestion.scene}</dd>
-                        </div>
-                        <div>
-                          <dt>
-                            {t("editors.shotBreakdown.suggestion.framing")}
-                          </dt>
-                          <dd>{selectedShot.frameSuggestion.framing}</dd>
-                        </div>
-                      </dl>
-                    </div>
-                  ) : (
-                    <div className="cw-shot-breakdown-block is-muted">
-                      <h4>
-                        {t("editors.shotBreakdown.suggestion.titleEmpty")}
-                      </h4>
-                      <p className="cw-domain-note">
-                        {t("editors.shotBreakdown.suggestion.empty")}
-                      </p>
-                    </div>
-                  )}
-                  <div className="cw-shot-breakdown-block is-draft">
-                    <h4>
-                      <span className="cw-shot-breakdown-badge is-draft">
-                        {t("editors.shotBreakdown.badge.draft")}
-                      </span>
-                      {t("editors.shotBreakdown.edit.title")}
-                    </h4>
-                    {firstJoined !== lastJoined && (
-                      <p className="cw-domain-note">
-                        {t("editors.shotBreakdown.edit.joinedRange", {
-                          first: firstJoined + 1,
-                          last: lastJoined + 1,
-                          start: formatSeconds(draft.shots[firstJoined]!.edit.startPts, timeScale),
-                          end: formatSeconds(draft.shots[lastJoined]!.edit.endPts, timeScale),
-                        })}
-                      </p>
-                    )}
-                    {previousShot && (
-                      <div className="cw-domain-row">
-                        <button
-                          type="button"
-                          disabled={busy || (!joinsPrevious && !canJoinPrevious)}
-                          onClick={() =>
-                            editShot((shot) => ({
-                              ...shot,
-                              edit: { ...shot.edit, joinPrevious: !joinsPrevious },
-                            }))
-                          }
-                        >
-                          {t(joinsPrevious
-                            ? "editors.shotBreakdown.edit.restoreCut"
-                            : "editors.shotBreakdown.edit.joinPrevious")}
-                        </button>
-                        {!joinsPrevious && !canJoinPrevious && (
-                          <small>{t("editors.shotBreakdown.edit.joinHint")}</small>
-                        )}
-                      </div>
-                    )}
-                    <label className="cw-domain-field">
-                      <span>{t("editors.shotBreakdown.edit.start")}</span>
-                      <input
-                        type="number"
-                        disabled={busy || joinsPrevious}
-                        aria-label={t("editors.shotBreakdown.edit.startAria", {
-                          number: selectedIndex + 1,
-                        })}
-                        value={
-                          Number.isFinite(selectedShot.edit.startPts)
-                            ? selectedShot.edit.startPts
-                            : ""
-                        }
-                        step={1}
-                        onChange={(event) =>
-                          editShot((shot) => ({
-                            ...shot,
-                            edit: {
-                              ...shot.edit,
-                              startPts: editRange(event.target.value),
-                            },
-                          }))
-                        }
-                      />
-                      <small>
-                        {formatSeconds(selectedShot.edit.startPts, timeScale)}
-                      </small>
-                    </label>
-                    <label className="cw-domain-field">
-                      <span>{t("editors.shotBreakdown.edit.end")}</span>
-                      <input
-                        type="number"
-                        disabled={busy || nextJoins}
-                        aria-label={t("editors.shotBreakdown.edit.endAria", {
-                          number: selectedIndex + 1,
-                        })}
-                        value={
-                          Number.isFinite(selectedShot.edit.endPts)
-                            ? selectedShot.edit.endPts
-                            : ""
-                        }
-                        step={1}
-                        onChange={(event) =>
-                          editShot((shot) => ({
-                            ...shot,
-                            edit: {
-                              ...shot.edit,
-                              endPts: editRange(event.target.value),
-                            },
-                          }))
-                        }
-                      />
-                      <small>
-                        {formatSeconds(selectedShot.edit.endPts, timeScale)}
-                      </small>
-                    </label>
-                    <label className="cw-domain-field">
-                      <span>{t("editors.shotBreakdown.edit.description")}</span>
-                      <textarea
-                        disabled={busy}
-                        maxLength={2000}
-                        aria-label={t(
-                          "editors.shotBreakdown.edit.descriptionAria",
-                          { number: selectedIndex + 1 },
-                        )}
-                        rows={3}
-                        value={selectedShot.edit.description}
-                        onChange={(event) =>
-                          editShot((shot) => ({
-                            ...shot,
-                            edit: {
-                              ...shot.edit,
-                              description: event.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </label>
-                    <div className="cw-domain-row">
-                      <button
-                        type="button"
-                        aria-label={t(
-                          "editors.shotBreakdown.locate.editStartAria",
-                        )}
-                        disabled={!canSeekDraft}
-                        onClick={() => seek(selectedShot.edit.startPts)}
-                      >
-                        <CanvasIcon name="clock" size={14} />
-                        {t("editors.shotBreakdown.locate.editStart")}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t(
-                          "editors.shotBreakdown.locate.editEndAria",
-                        )}
-                        disabled={!canSeekDraft}
-                        onClick={() => seek(selectedShot.edit.endPts)}
-                      >
-                        <CanvasIcon name="clock" size={14} />
-                        {t("editors.shotBreakdown.locate.editEnd")}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t("editors.shotBreakdown.edit.resetAria")}
-                        disabled={busy || joinsPrevious || nextJoins}
-                        onClick={() =>
-                          editShot((shot) => ({
-                            ...shot,
-                            edit: {
-                              ...shot.edit,
-                              startPts: shot.measured.startPts,
-                              endPts: shot.measured.endPts,
-                            },
-                          }))
-                        }
-                      >
-                        <CanvasIcon name="rotate" size={14} />
-                        {t("editors.shotBreakdown.edit.reset")}
-                      </button>
-                    </div>
-                    <p className="cw-domain-note">
-                      {t("editors.shotBreakdown.edit.note")}
-                    </p>
-                  </div>
-                </div>
-                <div className="cw-domain-field cw-shot-breakdown-duration">
-                  <span>{t("editors.shotBreakdown.durationLabel")}</span>
-                  <output aria-label={t("editors.shotBreakdown.durationAria")}>
-                    PTS {formatPts(draft.durationPts)} ·{" "}
-                    {formatSeconds(draft.durationPts, timeScale)}
-                  </output>
-                </div>
-              </section>
+            {selectedShot && (
+              <ShotBreakdownDetail key={selectedShot.id} shots={draft.shots} index={selectedIndex}
+                durationPts={draft.durationPts} timeScale={timeScale} busy={busy}
+                playheadPts={playheadPts} readPlayhead={readPlayhead} onSeek={seek} onEdit={editShot} />
             )}
           </>
         )}
@@ -890,15 +593,6 @@ function parseTimeBase(value: string): number | null {
   )
     return null;
   return numerator / denominator;
-}
-
-function formatSeconds(pts: number, scale: number | null): string {
-  if (!scale || !Number.isFinite(pts)) return "—";
-  return `${(pts * scale).toFixed(3)} s`;
-}
-
-function formatPts(pts: number): string {
-  return Number.isFinite(pts) ? String(pts) : "—";
 }
 
 function RepresentativeThumbnail({

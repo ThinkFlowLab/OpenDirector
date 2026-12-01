@@ -26,8 +26,8 @@ from opendirector_api.main import create_app
 
 
 @requires_ffmpeg()
-@pytest.mark.parametrize('model_failure', [None, 'rate-limit', 'malformed-content', 'detect-only'],
-                         ids=['model-ok', 'provider-429', 'bad-provider-content', 'detect-only'])
+@pytest.mark.parametrize('model_failure', [None, 'rate-limit', 'malformed-content', 'invalid-json', 'unavailable', 'detect-only'],
+                         ids=['model-ok', 'provider-429', 'bad-provider-content', 'bad-description', 'provider-503', 'detect-only'])
 def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, model_failure):
     media = tmp_path / 'input.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=32x32:r=24:d=1',
@@ -63,6 +63,10 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
             return httpx.Response(429, json={'error': {'code': 'rate_limit'}})
         description = json.dumps(dict(subject='Red square', scene='Plain frame', framing='Full frame'))
         content = [{'text': description}] if len(requests) == 2 and model_failure == 'malformed-content' else description
+        if len(requests) == 2 and model_failure == 'unavailable':
+            return httpx.Response(503)
+        if len(requests) == 2 and model_failure == 'invalid-json':
+            content = 'one unstructured sentence'
         return httpx.Response(200, json={'choices': [{'message': {'content': content}}]})
 
     monkeypatch.setattr(creation_shots, 'inspect_video_shots', scan)
@@ -104,12 +108,16 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         detect_only = model_failure == 'detect-only'
         created = client.post(route, json={} if detect_only else selected_model)
         assert created.status_code == 200, created.text
+        stop_header = 'X-OpenDirector-Shot-Stop'
+        expected_stop = {'rate-limit': 'rate_limited', 'malformed-content': 'invalid_response',
+                         'invalid-json': 'invalid_response', 'unavailable': 'model_error'}
+        assert created.headers.get(stop_header) == expected_stop.get(model_failure)
         original = created.json()
         assert original['data']['originPts'] == 900
         assert original['data']['source']['assetId'] == asset
         shot, *other_shots = original['data']['shots']
         assert len(other_shots) == 2
-        assert all('joinPrevious' not in row['edit'] for row in original['data']['shots'])
+        assert all(not {'joinPrevious', 'cuts'}.intersection(row['edit']) for row in original['data']['shots'])
         if detect_only:
             assert shot['frameSuggestion'] is None
         else:
@@ -126,7 +134,13 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         assert [entry['used'] for entry in deletion.json()['usage']] == [True, True]
 
         user_edit = deepcopy(original)
-        user_edit['data']['shots'][0]['edit'].update(startPts=1, endPts=7, description='User correction')
+        cuts = [dict(startPts=4, description='Right of the missed cut')]
+        user_edit['data']['shots'][0]['edit'].update(startPts=1, endPts=7, description='User correction', cuts=cuts)
+        if detect_only:
+            for invalid_ticks in ([1], [7], [5, 4], [4, 4], [4.25]):
+                invalid = deepcopy(user_edit)
+                invalid['data']['shots'][0]['edit']['cuts'] = [dict(startPts=pts) for pts in invalid_ticks]
+                command('editor.save', dict(document=invalid), version(original), status=422)
         for index in (0, 1):
             invalid = deepcopy(user_edit)
             invalid['data']['shots'][index]['edit']['joinPrevious'] = True
@@ -157,7 +171,7 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         assert remaining == expected_remaining
         assert updated['measured'] == shot['measured']
         assert updated['frameSuggestion'] == shot['frameSuggestion']
-        assert updated['edit'] == dict(startPts=1, endPts=7, description='User correction and Agent review')
+        assert updated['edit'] == dict(startPts=1, endPts=7, description='User correction and Agent review', cuts=cuts)
         tampered = deepcopy(reopened)
         tampered['data']['shots'][0]['frameSuggestion'] = dict(modelId='fake', subject='Overwritten',
                                                                 scene='Fake', framing='Fake')
@@ -172,7 +186,9 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         assert len(requests) == initial_calls
         if model_failure == 'rate-limit':
             rate_limited = True
-            assert client.post(resume, json=selected_model).json() == reopened
+            stopped = client.post(resume, json=selected_model)
+            assert stopped.json() == reopened
+            assert stopped.headers[stop_header] == 'rate_limited'
             assert len(requests) == initial_calls + 1
             rate_limited = False
         if detect_only:
@@ -203,6 +219,7 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
             monkeypatch.setattr(creation_shots, 'MAX_DESCRIBED_SHOTS', 2)
         resumed = client.post(resume, json=selected_model)
         assert resumed.status_code == 200, resumed.text
+        assert stop_header not in resumed.headers
         if detect_only:
             assert [bool(s['frameSuggestion']) for s in resumed.json()['data']['shots']] == [True, True, False]
             resumed = client.post(resume, json=selected_model)
@@ -260,3 +277,151 @@ def test_cancellation_keeps_scan_files_and_slot_until_worker_stops(monkeypatch):
         assert not service.analysis_slot.locked()
 
     asyncio.run(run())
+
+
+def _pause_after_two_staged_frames(repository, project_id, source_id, analysis, directory, session, ready):
+    from opendirector.wiring import configure_runtime
+
+    configure_runtime()
+    service = creation_shots.CreationShots(CreationProjects(LocalProjects(repository)), None)
+    stage = service.assets.stage_output
+    count = 0
+
+    def pause(*args, **kwargs):
+        nonlocal count
+        upload = stage(*args, **kwargs)
+        count += 1
+        if count == 2:
+            ready.set()
+            Event().wait(60)
+        return upload
+
+    service.assets.stage_output = pause
+    source = service.assets.get(project_id, source_id)
+    service._save_detection(project_id, source, analysis, directory, session)
+
+
+@requires_ffmpeg()
+@pytest.mark.parametrize('failure', ['staging', 'publication', 'process-exit'])
+def test_detection_publishes_all_frames_with_the_document(tmp_path, monkeypatch, failure):
+    import multiprocessing
+    from uuid import uuid5
+
+    from opendirector.application.creation_tool_assets import CreationToolAssets
+    from test_creation_assets import command, import_asset, ref
+
+    project_id, session = uuid4(), str(uuid4())
+    local = LocalProjects(tmp_path / 'projects')
+    projects = CreationProjects(local)
+    projects.execute(command(project_id, name='Shots'))
+    projects.open(project_id, session)
+    video = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=32x32:r=24:d=1',
+                    '-threads', '1', '-c:v', 'mpeg4', str(video)], check=True)
+    source, _, _ = import_asset((projects, project_id, session), video.name, video.read_bytes())
+    frames = []
+    for color in ('red', 'green', 'blue'):
+        buffer = BytesIO()
+        Image.new('RGB', (16, 16), color).save(buffer, 'JPEG')
+        frames.append(buffer.getvalue())
+
+    def scan(_video, directory):
+        shots = []
+        for index, data in enumerate(frames):
+            name = f'{index}.jpg'
+            (directory / name).write_bytes(data)
+            shots.append(dict(id=f'shot-{index}', startPts=index * 8, endPts=index * 8 + 8,
+                              representative=dict(path=name, pts=index * 8 + 4)))
+        return dict(source=dict(sha256=source.fingerprint[7:], timeBase='1/24', originPts=0), shots=shots)
+
+    monkeypatch.setattr(creation_shots, 'inspect_video_shots', scan)
+    service = creation_shots.CreationShots(projects, None)
+    if failure == 'staging':
+        frame_id = uuid5(uuid5(source.id, 'reference-shot-breakdown'), 'shot-0:4')
+        old_frame = CreationToolAssets(projects).import_file(project_id, frame_id, 'old-name.jpg', frames[0],
+                                                             session, sources=(ref(source),))
+        changed_id = uuid5(uuid5(source.id, 'reference-shot-breakdown'), 'shot-1:12')
+        old_encoding = CreationToolAssets(projects).import_file(project_id, changed_id, 'old-encoding.jpg', frames[0],
+                                                                session, sources=(ref(source),))
+    before = projects.snapshot(project_id)
+    manifest = projects.root / 'Shots' / 'project.json'
+    old_manifest = manifest.read_bytes()
+    failure_count = 0
+    upload_dir = projects.state_dir / 'creation-uploads' / str(project_id)
+    retained_uploads = set()
+
+    def fail_second():
+        nonlocal failure_count
+        failure_count += 1
+        if failure_count == 2:
+            raise OSError('second frame interrupted')
+
+    if failure == 'process-exit':
+        ctx = multiprocessing.get_context('spawn')
+        ready = ctx.Event()
+        analysis = scan(video, tmp_path)
+        worker = ctx.Process(target=_pause_after_two_staged_frames,
+            args=(local.repository, project_id, source.id, analysis, tmp_path, session, ready))
+        worker.start()
+        try:
+            assert ready.wait(30)
+            assert len(list(upload_dir.glob('*/content'))) == 2
+            with pytest.raises(ProjectError) as busy:
+                service._save_detection(project_id, source, analysis, tmp_path, session)
+            assert busy.value.code == 'shot_analysis_busy'
+            assert len(list(upload_dir.glob('*/content'))) == 2
+            handle = uuid4()
+            other_data = frames[-1]
+            writer = service.assets.uploads.begin(project_id, handle, session, 'unrelated.jpg')
+            try:
+                writer.write(other_data)
+                writer.finish()
+            finally:
+                writer.abort()
+            other_content = upload_dir / str(handle) / 'content'
+            retained_uploads.add(other_content)
+        finally:
+            worker.kill()
+            worker.join(10)
+        assert not worker.is_alive()
+        assert worker.exitcode != 0
+        assert manifest.read_bytes() == old_manifest
+        del frames[1:]
+    else:
+        with monkeypatch.context() as fault:
+            if failure == 'staging':
+                stage = service.assets.stage_output
+
+                def interrupt_stage(*args, **kwargs):
+                    fail_second()
+                    return stage(*args, **kwargs)
+
+                fault.setattr(service.assets, 'stage_output', interrupt_stage)
+            else:
+                fault.setattr(projects, '_checkpoint', lambda stage: fail_second() if stage == 'asset_installed' else None)
+            with pytest.raises(OSError, match='second frame interrupted'):
+                asyncio.run(service.create(project_id, source.id, session))
+            assert failure_count == 2
+            assert manifest.read_bytes() == old_manifest
+    if failure == 'staging':
+        assert projects.snapshot(project_id) == before
+        assert not list(upload_dir.glob('*/content'))
+    restarted = creation_shots.CreationShots(CreationProjects(local), None)
+    document, stop_reason = asyncio.run(restarted.create(project_id, source.id, session))
+    assert stop_reason is None
+    current = restarted.projects.snapshot(project_id)
+    assert current.editorDocuments == (document,)
+    assert len(current.assets) == len(frames) + 1 + (failure == 'staging')
+    assert current.eventCursor == before.eventCursor + 1
+    if failure == 'staging':
+        assert str(document.data.shots[0].measured.representative.assetId) == old_frame['id']
+        assert restarted.assets.get(project_id, old_frame['id']).name == 'old-name.jpg'
+        assert str(document.data.shots[1].measured.representative.assetId) != old_encoding['id']
+        assert CreationToolAssets(restarted.projects).read_bytes(project_id, old_encoding['id']) == frames[0]
+    for shot, expected in zip(document.data.shots, frames, strict=True):
+        stream, _ = restarted.assets.open_media(project_id, shot.measured.representative.assetId)
+        with stream:
+            assert stream.read() == expected
+    assert set(upload_dir.glob('*/content')) == retained_uploads
+    if failure == 'process-exit':
+        assert other_content.read_bytes() == other_data

@@ -27,6 +27,7 @@ export type SelectionEditorMode =
 export interface NodeSelectionToolbarProps {
   node: CanvasNode;
   locked?: boolean;
+  readOnly?: boolean;
   /** The caller owns positioning in screen space, outside the zoomed viewport. */
   style?: CSSProperties;
   className?: string;
@@ -139,7 +140,8 @@ const editLabels: Partial<Record<CanvasNode["type"], MessageKey>> = {
  */
 export function NodeSelectionToolbar({
   node,
-  locked = false,
+  locked: nodeLocked = false,
+  readOnly = false,
   style,
   className = "",
   onTool,
@@ -173,6 +175,10 @@ export function NodeSelectionToolbar({
   onGroupColor,
 }: NodeSelectionToolbarProps) {
   const t = useT();
+  const locked = readOnly || nodeLocked;
+  const disabledReason = readOnly ? "canvas.selection.preview"
+    : node.parentId && !node.locked ? "canvas.selection.groupLocked"
+    : "canvas.selection.locked";
   const toolbar = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
@@ -667,7 +673,7 @@ export function NodeSelectionToolbar({
                 shortcut={action.id === "output" ? (navigator.platform.includes("Mac") ? "⌘ Enter" : "Ctrl Enter") : undefined}
                 label={
                   action.disabled && locked
-                    ? t("canvas.selection.locked", { label: action.label })
+                    ? t(disabledReason, { label: action.label })
                     : action.tooltip ?? action.label
                 }
                 tooltipSide="top"

@@ -9,13 +9,16 @@ from uuid import uuid4, uuid5
 
 from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_canvas import CreationCanvas, asset_ref
-from opendirector.application.creation_tool_assets import CreationToolAssets
-from opendirector.application.shot_descriptions import describe_shot_frame, validate_frame_description_config
+from opendirector.application.shot_descriptions import InvalidShotDescription, describe_shot_frame, validate_frame_description_config
+from opendirector.domain.creation.assets import Asset, AssetProvenance
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.editors import ShotFrameSuggestion
+from opendirector.domain.generation import GenerationError, ProviderProtocolError
 from opendirector.domain.projects import ProjectError
 from opendirector.media.async_work import blocking
 from opendirector.media.shot_detection import DEFAULT_MAX_DURATION_SECONDS, inspect_video_shots
+from opendirector.ports.files import AssetFileWrite
+from opendirector.ports.gateway import gateway
 
 MAX_SHOTS = 48
 MAX_DESCRIBED_SHOTS = 12
@@ -26,7 +29,6 @@ class CreationShots:
         self.projects = projects
         self.model_configs = model_configs
         self.assets = CreationAssets(projects)
-        self.outputs = CreationToolAssets(projects)
         self.analysis_slot = asyncio.Lock()
 
     def get(self, project_id, asset_id):
@@ -72,29 +74,72 @@ class CreationShots:
     def _save_detection(self, project_id, source, analysis, directory, session):
         self._require_session(project_id, session)
         document_id = uuid5(source.id, 'reference-shot-breakdown')
+        guard = self.assets.uploads.lock(project_id, document_id)
+        try:
+            guard.acquire()
+        except TimeoutError as exc:
+            raise ProjectError('正在保存这段参考视频的分镜。', 409, code='shot_analysis_busy') from exc
+        try:
+            slots = tuple(uuid5(document_id, f'staged-frame:{i}') for i in range(MAX_SHOTS))
+            if not self.assets.uploads.discard_outputs(project_id, slots):
+                raise ProjectError('分镜文件提交尚未恢复。', 409, code='storage_unavailable')
+            saved = self.get(project_id, source.id)
+            if saved is not None:
+                return saved
+            return self._publish_detection(project_id, source, analysis, directory, session, document_id, slots)
+        finally:
+            guard.release()
+
+    def _publish_detection(self, project_id, source, analysis, directory, session, document_id, slots):
         source_ref = asset_ref(source)
-        shots = []
-        for shot in analysis['shots']:
-            frame = shot['representative']
-            start, end = shot['startPts'], shot['endPts']
-            frame_id = uuid5(document_id, f"{shot['id']}:{frame['pts']}")
-            path = directory / frame['path']
-            imported = self.outputs.import_file(project_id, frame_id, f"{source.fingerprint[7:15]}-{path.name}",
-                                                path.read_bytes(), session, sources=(source_ref,))
-            image = self.assets.get(project_id, imported['id'])
-            shots.append(dict(id=shot['id'], measured=dict(startPts=start, endPts=end,
-                representativePts=frame['pts'], representative=asset_ref(image)),
-                edit=dict(startPts=start, endPts=end, description='')))
-        video = analysis['source']
-        command = parse_command(dict(commandId=uuid5(document_id, 'create'), projectId=project_id,
-            type='editor.create', payload=dict(document=dict(id=document_id, projectId=project_id,
-                kind='shot_breakdown', data=dict(source=source_ref, timeBase=video['timeBase'],
-                    originPts=video['originPts'], durationPts=shots[-1]['measured']['endPts'], shots=shots)))))
-        receipt = self.projects.execute(command, session=session)
-        if receipt.status != 'applied':
+        provenance = AssetProvenance(source='manual', sources=(source_ref,))
+        existing = {asset.id: asset for asset in self.assets.list(project_id)}
+        shots, images, writes, staged = [], [], [], []
+        try:
+            for index, shot in enumerate(analysis['shots']):
+                frame = shot['representative']
+                start, end = shot['startPts'], shot['endPts']
+                frame_id = uuid5(document_id, f"{shot['id']}:{frame['pts']}")
+                asset_id = gateway().upload_asset_id(project_id, uuid5(frame_id, 'tool-output'))
+                path = directory / frame['path']
+                image = existing.get(asset_id)
+                if image is not None and (image.kind != 'image' or image.provenance != provenance
+                                          or gateway().file_identity(path) != (image.fingerprint, image.metadata.size)):
+                    asset_id, image = uuid4(), None
+                if image is None:
+                    handle = slots[index]
+                    staged.append(handle)
+                    name = f"{source.fingerprint[7:15]}-{path.name}"
+                    upload = self.assets.stage_output(project_id, handle, name, path, expected_kind='image')
+                    image = Asset(id=asset_id, projectId=project_id, name=name, kind='image', path=f'assets/{asset_id}',
+                                  fingerprint=upload.fingerprint, metadata=upload.metadata, provenance=provenance)
+                    images.append(image)
+                    writes.append(AssetFileWrite(assetId=asset_id, uploadHandle=handle,
+                                                 fingerprint=image.fingerprint, size=image.metadata.size))
+                else:
+                    self.assets.reference_available(project_id, image.id)
+                shots.append(dict(id=shot['id'], measured=dict(startPts=start, endPts=end,
+                    representativePts=frame['pts'], representative=asset_ref(image)),
+                    edit=dict(startPts=start, endPts=end, description='')))
+            video = analysis['source']
+            command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='editor.create',
+                payload=dict(document=dict(id=document_id, projectId=project_id, kind='shot_breakdown',
+                    data=dict(source=source_ref, timeBase=video['timeBase'], originPts=video['originPts'],
+                              durationPts=shots[-1]['measured']['endPts'], shots=shots)))))
+
+            def publish(before):
+                with_frames = before.model_copy(update={'assets': (*before.assets, *images)})
+                return CreationCanvas(self.projects).apply(with_frames, command)
+
+            receipt = self.projects.commit(command, publish, session=session, files=tuple(writes))
+            saved = self.get(project_id, source.id)
+            if saved is not None:
+                return saved
             code = receipt.issues[0].code if receipt.issues else 'operation_rejected'
             raise ProjectError('保存分镜失败，请重新打开工程后再试。', 409, code=code)
-        return self.get(project_id, source.id)
+        finally:
+            if staged:
+                self.assets.uploads.discard_outputs(project_id, staged)
 
     @asynccontextmanager
     async def _analysis(self):
@@ -115,7 +160,7 @@ class CreationShots:
         async with self._analysis():
             saved = await asyncio.to_thread(self.get, project_id, asset_id)
             if saved is not None:
-                return saved
+                return saved, None
             config = await asyncio.to_thread(self._model, model_config_id) if model_config_id is not None else None
             with TemporaryDirectory(prefix='opendirector-shots-') as temporary:
                 directory = Path(temporary)
@@ -123,14 +168,14 @@ class CreationShots:
                 if len(analysis['shots']) > MAX_SHOTS:
                     raise ProjectError('切镜超过 48 个。请截取较短的参考片段再试。', code='shot_count_limit')
                 saved = await blocking(self._save_detection, project_id, source, analysis, directory, session)
-            return saved if config is None else await self._describe_missing(saved, config, session, language)
+            return (saved, None) if config is None else await self._describe_missing(saved, config, session, language)
 
     async def fill_missing(self, project_id, asset_id, session, *, model_config_id, language):
         async with self._analysis():
             await asyncio.to_thread(self._require_session, project_id, session)
             saved = await asyncio.to_thread(self._require_breakdown, project_id, asset_id)
             if all(shot.frameSuggestion is not None for shot in saved.data.shots):
-                return saved
+                return saved, None
             config = await asyncio.to_thread(self._model, model_config_id)
             return await self._describe_missing(saved, config, session, language)
 
@@ -183,11 +228,18 @@ class CreationShots:
                 dispatched = True
                 try:
                     row = await describe_shot_frame(config, reference, frame, language=language)
-                except (ProjectError, ValueError):
-                    return await asyncio.to_thread(self._require_breakdown, document.projectId, document.data.source.assetId)
+                except (ProjectError, ValueError) as exc:
+                    if isinstance(exc, (InvalidShotDescription, ProviderProtocolError)):
+                        reason = 'invalid_response'
+                    elif isinstance(exc, GenerationError) and exc.details.category == 'rate_limit':
+                        reason = 'rate_limited'
+                    else:
+                        reason = 'model_error'
+                    saved = await asyncio.to_thread(self._require_breakdown, document.projectId, document.data.source.assetId)
+                    return saved, reason
                 suggestion = ShotFrameSuggestion(modelId=row['model']['modelId'], **row['description'])
                 document = await blocking(self._record_suggestion, document, shot, suggestion, session)
-            return document
+            return document, None
         except ProjectError as exc:
             if exc.code != 'session_expired' or not dispatched:
                 raise

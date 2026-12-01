@@ -1616,7 +1616,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <NodeSelectionToolbar
             key={`${single.id}:${toolRevision}`}
             node={single}
-            locked={readOnly || lockedIds.has(single.id)}
+            locked={lockedIds.has(single.id)}
+            readOnly={readOnly}
             style={{ maxWidth: selectionPresentation.toolbarMaxWidth }}
             onOutput={!readOnly && single.type === "timeline" ? () => void timelineOutput.run(single, () => persist(doc, false)) : undefined}
             outputBusy={timelineOutput.busy || !!(timelineOutput.blockedItemId && timelineOutput.blockedItemId !== single.id)}

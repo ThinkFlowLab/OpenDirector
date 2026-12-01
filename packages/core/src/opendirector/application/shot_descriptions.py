@@ -166,9 +166,13 @@ def _messages(shot_id, frame, image_bytes, language):
     ]
 
 
+class InvalidShotDescription(ValueError):
+    """The returned text does not contain a usable shot description."""
+
+
 def _parse_description(content):
     if not isinstance(content, str) or not content.strip():
-        raise ValueError("模型没有返回镜头描述。")
+        raise InvalidShotDescription("模型没有返回镜头描述。")
     text = content.strip()
     match = _FENCE.match(text)
     if match:
@@ -176,19 +180,19 @@ def _parse_description(content):
     try:
         value = json.loads(text)
     except (TypeError, ValueError):
-        raise ValueError("模型返回的镜头描述不是有效 JSON。") from None
+        raise InvalidShotDescription("模型返回的镜头描述不是有效 JSON。") from None
     if not isinstance(value, dict) or set(value) != {"subject", "scene", "framing"}:
-        raise ValueError(
+        raise InvalidShotDescription(
             "模型返回的镜头描述必须且只能包含 subject、scene、framing。"
         )
     description = {}
     for key in ("subject", "scene", "framing"):
         item = value[key]
         if not isinstance(item, str):
-            raise ValueError(f"模型返回的 {key} 必须是非空字符串。")
+            raise InvalidShotDescription(f"模型返回的 {key} 必须是非空字符串。")
         item = item.strip()
         if not item or len(item) > MAX_FIELD_CHARS:
-            raise ValueError(
+            raise InvalidShotDescription(
                 f"模型返回的 {key} 必须为 1–{MAX_FIELD_CHARS} 个字符。"
             )
         description[key] = item
