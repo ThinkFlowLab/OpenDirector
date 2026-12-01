@@ -62,6 +62,22 @@ def send(client, path, conversation_id, text):
     return response
 
 
+def test_a_replaced_reply_streams_and_persists_the_final_text(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': 'Draft that the harness revised'}
+        yield {'type': 'replace', 'text': 'Final reply'}
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    events = frames(send(client, path, cid, 'Revise'))
+    assert [event['type'] for event in events if event['type'] in {'delta', 'replace'}] == ['delta', 'replace']
+    saved = events[-1]['conversation']['messages'][-1]
+    assert (saved['text'], saved['status']) == ('Final reply', 'complete')
+    assert client.get(path).json()['messages'][-1]['text'] == 'Final reply'
+    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
+    assert json.loads(disk.read_text(encoding='utf-8'))['messages'][-1]['text'] == 'Final reply'
+
+
 def test_conversation_reads_remain_available_during_canvas_publication(assistant, monkeypatch):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
