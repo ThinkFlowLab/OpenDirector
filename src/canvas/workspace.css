@@ -929,12 +929,23 @@
 .cw-import-button:hover {
   background: #333336;
 }
-.cw-rail {
+.cw-canvas-tools {
   position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, var(--empty-width, 430px)) 1fr;
+  grid-template-rows: 100%;
+  column-gap: 12px;
+  padding-inline: 14px;
+  pointer-events: none;
+}
+.cw-rail {
+  grid-area: 1 / 1;
+  place-self: start;
+  pointer-events: auto;
   z-index: 10;
   --rail-top: 82px;
-  top: var(--rail-top);
-  left: 14px;
+  margin-top: var(--rail-top);
   display: flex;
   flex-direction: column;
   width: max-content;
@@ -1081,10 +1092,10 @@ html[data-desktop-chrome] .cw-rail {
 .cw-empty {
   position: absolute;
   z-index: 2;
-  left: 50%;
+  grid-area: 1 / 2 / 2 / 3;
+  inset-inline: 0;
   top: 48%;
-  width: min(calc(100% - 48px), 430px);
-  transform: translate(-50%, -50%);
+  transform: translateY(-50%);
   text-align: center;
   pointer-events: none;
 }
@@ -1831,9 +1842,11 @@ html[data-desktop-chrome] .cw-rail {
   .cw-topbar .cw-icon-button {
     width: 30px;
   }
+  .cw-canvas-tools {
+    padding-inline: 8px;
+  }
   .cw-rail {
     --rail-top: 72px;
-    left: 8px;
     max-height: calc(100% - var(--rail-top) - 112px);
   }
   .cw-rail-button {

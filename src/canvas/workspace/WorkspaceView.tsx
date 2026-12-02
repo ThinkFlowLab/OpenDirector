@@ -1316,27 +1316,29 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }}
         />
       )}
-      <CanvasToolRail
-        readOnly={readOnly}
-        libraryOpen={libraryOpen}
-        onCreate={(kind) => addNode(kind)}
-        onAssets={() => setLibraryOpen(true)}
-        onUpload={() => openFilePicker()}
-      />
-      {!doc.nodes.length && ready && (
-        <div className="cw-empty">
-          <h1>{t("canvas.workspace.empty.title")}</h1>
-          <p>{t("canvas.workspace.empty.hint")}</p>
-          <button
-            type="button"
-            disabled={readOnly || exampleLoading}
-            onClick={() => void openExamplePicker()}
-          >
-            {t("canvas.workspace.empty.browseExamples")}
-            <CanvasIcon name="chevronRight" size={14} />
-          </button>
-        </div>
-      )}
+      <div className="cw-canvas-tools">
+        <CanvasToolRail
+          readOnly={readOnly}
+          libraryOpen={libraryOpen}
+          onCreate={(kind) => addNode(kind)}
+          onAssets={() => setLibraryOpen(true)}
+          onUpload={() => openFilePicker()}
+        />
+        {!doc.nodes.length && ready && (
+          <div className="cw-empty">
+            <h1>{t("canvas.workspace.empty.title")}</h1>
+            <p>{t("canvas.workspace.empty.hint")}</p>
+            <button
+              type="button"
+              disabled={readOnly || exampleLoading}
+              onClick={() => void openExamplePicker()}
+            >
+              {t("canvas.workspace.empty.browseExamples")}
+              <CanvasIcon name="chevronRight" size={14} />
+            </button>
+          </div>
+        )}
+      </div>
       {!ready && <div className="cw-loading canvas-loading-message"><span className="canvas-loading-spinner" aria-hidden="true" />{t("canvas.workspace.loading.opening")}</div>}
 
       <div className="cw-bottom-left">
