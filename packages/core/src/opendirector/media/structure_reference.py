@@ -40,7 +40,7 @@ def _contours(depth: Image.Image) -> Image.Image:
     return step.point(lambda value: min(96, max(0, (value - 12) * 3))).resize(depth.size, Image.Resampling.BILINEAR)
 
 
-def blockout_frame(depth: Image.Image, subjects) -> Image.Image:
+def structure_frame(depth: Image.Image, subjects) -> Image.Image:
     fog, slope = _relief(depth)
     light = ImageChops.subtract(ImageChops.add(fog, slope, 1, -128), _contours(depth))
     albedo = Image.new('RGB', depth.size, SCENE)
@@ -53,7 +53,7 @@ def blockout_frame(depth: Image.Image, subjects) -> Image.Image:
     return ImageChops.multiply(albedo, Image.merge('RGB', (light, light, light)))
 
 
-def write_blockout(depth_frames: list[Path], tracks, folder: Path) -> None:
+def write_structure_reference(depth_frames: list[Path], tracks, folder: Path) -> None:
     if not depth_frames:
         raise ProjectError('视频中没有可处理的画面。', 422)
     identities = tracks.identities or tuple(tuple(range(len(frame))) for frame in tracks.frames)
@@ -65,7 +65,7 @@ def write_blockout(depth_frames: list[Path], tracks, folder: Path) -> None:
         if index < len(tracks.frames):
             subjects = [(colors[identity], rle_mask(counts, tracks.width, tracks.height))
                         for identity, counts in zip(identities[index], tracks.frames[index])]
-        blockout_frame(Image.open(depth_frames[index]).convert('L'), subjects).save(folder / f'{index:05d}.png', compress_level=1)
+        structure_frame(Image.open(depth_frames[index]).convert('L'), subjects).save(folder / f'{index:05d}.png', compress_level=1)
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         list(pool.map(render, range(len(depth_frames))))

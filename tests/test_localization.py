@@ -47,11 +47,11 @@ def test_matting_error_codes_remain_localized_when_backend_copy_changes() -> Non
         assert localized_error(request('zh-CN'), chinese='更新后的中文', status=422, code=code) == '更新后的中文'
 
 
-def test_blockout_error_codes_have_english_copy() -> None:
+def test_structure_reference_error_codes_have_english_copy() -> None:
     for code, expected in [
-        ('tool_blockout_duration', 'no longer than 30 seconds'),
-        ('tool_blockout_frames', 'at most 2048 frames'),
-        ('tool_blockout_misaligned', 'different frame counts'),
+        ('tool_structure_reference_duration', 'no longer than 30 seconds'),
+        ('tool_structure_reference_frames', 'at most 2048 frames'),
+        ('tool_structure_reference_misaligned', 'different frame counts'),
     ]:
         assert expected in localized_error(request('en-US'), chinese='更新后的中文', status=422, code=code)
         assert localized_error(request('zh-CN'), chinese='更新后的中文', status=422, code=code) == '更新后的中文'

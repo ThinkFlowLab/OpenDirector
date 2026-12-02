@@ -354,7 +354,7 @@ test("video edit uses actual 4–30 second source metadata and rejects invented 
   for (const resolution of ["480P", "720P"])
     assert.deepEqual(
       validateToolTask(
-        createCanvasToolTask("video-blockout", [video.nodeId], {
+        createCanvasToolTask("video-structure-reference", [video.nodeId], {
           resolution,
           prompt: "人物，狗",
         }),
@@ -365,7 +365,7 @@ test("video edit uses actual 4–30 second source metadata and rejects invented 
     );
   assert.ok(
     validateToolTask(
-      createCanvasToolTask("video-blockout", [video.nodeId], {
+      createCanvasToolTask("video-structure-reference", [video.nodeId], {
         resolution: "1080P",
       }),
       [video],

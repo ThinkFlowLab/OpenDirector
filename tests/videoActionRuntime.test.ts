@@ -42,7 +42,7 @@ test("dedicated video settings survive the shared task persistence boundary", ()
   for (const tool of [
     "video-upscale",
     "video-depth-capture",
-    "video-blockout",
+    "video-structure-reference",
     "video-frame-interpolation",
     "video-matting",
     "audio-separation",
@@ -122,11 +122,21 @@ test("AI video controls reject incomplete descriptions, invalid restored choices
     /30/,
   );
   assert.match(
-    videoActionInputError("video-blockout", { resolution: "720P" }, 31, range)!,
-    /视频脱模.*30/,
+    videoActionInputError(
+      "video-structure-reference",
+      { resolution: "720P" },
+      31,
+      range,
+    )!,
+    /结构参考.*30/,
   );
   assert.match(
-    videoActionInputError("video-blockout", { resolution: "1080P" }, 6, range)!,
+    videoActionInputError(
+      "video-structure-reference",
+      { resolution: "1080P" },
+      6,
+      range,
+    )!,
     /选项/,
   );
   assert.match(

@@ -128,7 +128,7 @@ def test_unplaced_audio_publication_retries_with_one_hidden_source_and_preserves
         assert (node(previous_id).visible, node(output_id).visible) == expected
 
 
-def test_a_blockout_published_from_a_video_item_stays_a_video_with_its_source(project):
+def test_a_structure_reference_published_from_a_video_item_stays_a_video_with_its_source(project):
     store, pid, session = project
     assets = CreationToolAssets(store)
 
@@ -140,11 +140,11 @@ def test_a_blockout_published_from_a_video_item_stays_a_video_with_its_source(pr
     assert send(store, pid, 'canvas.show', session=session, item=dict(id=uuid4(), projectId=pid, kind='video',
                 binding=dict(role='material', objectRef=asset_ref(source)))).status == 'applied'
     item = store.snapshot(pid).canvasItems[0]
-    result = assets.import_file(pid, uuid4(), 'blockout.mp4', mp4(1, size='96x54'), session, provenance=AssetProvenance(source='upload'))
+    result = assets.import_file(pid, uuid4(), 'structure-reference.mp4', mp4(1, size='96x54'), session, provenance=AssetProvenance(source='upload'))
     output = assets.assets.get(pid, result['id'])
-    payload = dict(itemId=item.id, source=asset_ref(source), outputs=[dict(itemId=uuid4(), asset=asset_ref(output), title='Blockout')],
+    payload = dict(itemId=item.id, source=asset_ref(source), outputs=[dict(itemId=uuid4(), asset=asset_ref(output), title='Structure reference')],
                    document=dict(id=uuid4(), projectId=pid, kind='media_edit', data=dict(
-                       tool='video-blockout', sources=[asset_ref(source)], sourceItems=[item.id], parameters={'resolution': '480P'})))
+                       tool='video-structure-reference', sources=[asset_ref(source)], sourceItems=[item.id], parameters={'resolution': '480P'})))
     receipt = send(store, pid, 'canvas.publishMedia', session=session, versions=[ver('canvas_item', item), ver('asset', output)], **payload)
     assert receipt.status == 'applied', receipt
     saved = next(asset for asset in store.snapshot(pid).assets if asset.id == output.id)

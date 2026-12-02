@@ -978,7 +978,7 @@ def test_depth_capture_rejects_long_clips_and_unknown_resolutions_before_calling
     assert log == []
 
 
-def configure_blockout(store):
+def configure_structure_reference(store):
     configs = configure(store, SAM3)
     configs.save(*VDA, '', connection_type='self_hosted', protocol='vllm_omni_depth')
     return configs
@@ -992,7 +992,7 @@ def uploaded_frames(request, tmp_path, name):
     return int(probe(path, 'stream=nb_read_frames', '-count_frames')['nb_read_frames'])
 
 
-def blockout_server(prompts, depths, tmp_path, *, empty=False, extra_tracked_frames=0):
+def structure_reference_server(prompts, depths, tmp_path, *, empty=False, extra_tracked_frames=0):
     depth = depth_server(depths, tmp_path)
 
     def track(request):
@@ -1006,15 +1006,15 @@ def blockout_server(prompts, depths, tmp_path, *, empty=False, extra_tracked_fra
 
 
 def output_frames(store, project_id, task, tmp_path):
-    path = tmp_path / f"blockout-{task['id']}.mp4"
+    path = tmp_path / f"reference-{task['id']}.mp4"
     path.write_bytes(CreationToolAssets(store).read_bytes(project_id, task['outputs'][0]['id']))
     frames = [Image.open(item).convert('RGB') for item in processing.frames_of(path, tmp_path / f"frames-{task['id']}")]
     return frames, probe(path, 'stream=r_frame_rate,codec_name:format=duration')
 
 
-def blockout(store, configs, server, project_id, session, source, **parameters):
+def structure_reference(store, configs, server, project_id, session, source, **parameters):
     return run(store, configs, httpx.MockTransport(server), project_id, session,
-               {'tool': 'video-blockout', 'sourceAssetIds': [source], 'parameters': parameters})
+               {'tool': 'video-structure-reference', 'sourceAssetIds': [source], 'parameters': parameters})
 
 
 @pytest.mark.parametrize(('instance', 'expected'), [({'id': 4}, ((4,),) * 24), ({}, ()), ({'id': '4'}, ())],
@@ -1033,25 +1033,27 @@ def test_tracking_reports_identities_only_when_every_instance_has_an_integer_one
     assert tracks.identities == expected and len(tracks.frames) == 24
 
 
-def test_video_blockout_needs_both_a_tracking_and_a_depth_model(project):
+def test_structure_reference_needs_both_a_tracking_and_a_depth_model(project):
     store, _, _ = project
     tools = {item['id']: item for item in ToolTasks(store.local, configure(store, SAM3), None, projects=store).catalog()['tools']}
-    assert not tools['video-blockout']['available'] and tools['video-blockout']['reason'] == '需要接入具备「深度动作捕捉」能力的模型。'
-    tools = {item['id']: item for item in ToolTasks(store.local, configure_blockout(store), None, projects=store).catalog()['tools']}
-    assert tools['video-blockout']['available']
-    assert [item['capability'] for item in tools['video-blockout']['requires']] == ['video.matting', 'video.motion_capture']
+    assert not tools['video-structure-reference']['available']
+    assert tools['video-structure-reference']['reason'] == '需要接入具备「深度动作捕捉」能力的模型。'
+    tools = {item['id']: item for item in ToolTasks(store.local, configure_structure_reference(store), None, projects=store).catalog()['tools']}
+    assert tools['video-structure-reference']['available']
+    assert [item['capability'] for item in tools['video-structure-reference']['requires']] == ['video.matting', 'video.motion_capture']
 
 
-def test_video_blockout_keeps_every_frame_and_colours_the_tracked_subject(project, tmp_path):
+def test_structure_reference_keeps_every_frame_and_colours_the_tracked_subject(project, tmp_path):
     store, project_id, session = project
     source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1))
     prompts, depths = [], []
-    task = blockout(store, configure_blockout(store), blockout_server(prompts, depths, tmp_path), project_id, session, source, resolution='480P')
+    server = structure_reference_server(prompts, depths, tmp_path)
+    task = structure_reference(store, configure_structure_reference(store), server, project_id, session, source, resolution='480P')
     assert task['status'] == 'succeeded', task['error']
     assert prompts == ['person'] and [(item['width'], item['height'], item['frames']) for item in depths] == [(64, 36, 24)]
     assert task['modelConfigIds'].keys() == {'video.matting', 'video.motion_capture'}
     output = task['outputs'][0]
-    assert output['type'] == 'video/mp4' and (output['width'], output['height']) == (64, 36) and output['title'] == '视频脱模 480P'
+    assert output['type'] == 'video/mp4' and (output['width'], output['height']) == (64, 36) and output['title'] == '结构参考 480P'
     frames, stream = output_frames(store, project_id, task, tmp_path)
     assert len(frames) == 24 and (stream['codec_name'], stream['r_frame_rate']) == ('h264', '24/1')
     for frame in (frames[0], frames[-1]):
@@ -1061,7 +1063,7 @@ def test_video_blockout_keeps_every_frame_and_colours_the_tracked_subject(projec
         assert abs(red - green) < 12 and abs(green - blue) < 12 and 90 < green < 200
 
 
-def test_video_blockout_puts_a_variable_frame_rate_source_on_a_constant_timeline(project, tmp_path):
+def test_structure_reference_puts_a_variable_frame_rate_source_on_a_constant_timeline(project, tmp_path):
     store, project_id, session = project
     path = tmp_path / 'variable.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x36:rate=10:duration=2',
@@ -1071,37 +1073,38 @@ def test_video_blockout_puts_a_variable_frame_rate_source_on_a_constant_timeline
     assert [float(frame['best_effort_timestamp_time']) for frame in shown] == pytest.approx([0, 0.1, 0.2, 0.9, 1.4, 1.9], abs=0.0001)
     source = upload(store, project_id, session, 'variable.mp4', path.read_bytes())
     depths = []
-    task = blockout(store, configure_blockout(store), blockout_server([], depths, tmp_path), project_id, session, source)
+    server = structure_reference_server([], depths, tmp_path)
+    task = structure_reference(store, configure_structure_reference(store), server, project_id, session, source)
     assert task['status'] == 'succeeded', task['error']
     frames, stream = output_frames(store, project_id, task, tmp_path)
     assert len(frames) == depths[0]['frames'] == 20 and stream['r_frame_rate'] == '10/1'
     assert float(stream['duration']) == pytest.approx(2.0, abs=0.01)
 
 
-def test_video_blockout_without_a_subject_keeps_the_scene_unless_one_was_named(project, tmp_path):
+def test_structure_reference_without_a_subject_keeps_the_scene_unless_one_was_named(project, tmp_path):
     store, project_id, session = project
     source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1))
-    configs = configure_blockout(store)
+    configs = configure_structure_reference(store)
     prompts, depths = [], []
-    server = blockout_server(prompts, depths, tmp_path, empty=True)
+    server = structure_reference_server(prompts, depths, tmp_path, empty=True)
     for parameters in ({}, {'prompt': ' ，, '}):
-        task = blockout(store, configs, server, project_id, session, source, **parameters)
+        task = structure_reference(store, configs, server, project_id, session, source, **parameters)
         assert task['status'] == 'succeeded', task['error']
         frames, _ = output_frames(store, project_id, task, tmp_path)
         red, green, blue = frames[0].getpixel((12, 18))
         assert len(frames) == 24 and abs(red - green) < 12 and abs(green - blue) < 12
-    task = blockout(store, configs, server, project_id, session, source, prompt='猫咪')
+    task = structure_reference(store, configs, server, project_id, session, source, prompt='猫咪')
     assert task['status'] == 'failed' and task['errorDetails'] == {'code': 'tool_no_video_match', 'params': {'label': '猫咪'}}
     assert prompts == ['person', 'person', 'cat'] and len(depths) == 2
 
 
 @pytest.mark.parametrize(('clip', 'parameters', 'code', 'text'), [
-    ((31, '24'), {}, 'tool_blockout_duration', '不超过 30 秒'),
-    ((25, '90'), {}, 'tool_blockout_frames', '最多处理 2048 帧'),
+    ((31, '24'), {}, 'tool_structure_reference_duration', '不超过 30 秒'),
+    ((25, '90'), {}, 'tool_structure_reference_frames', '最多处理 2048 帧'),
     ((1, '24'), {'resolution': '1080P'}, 'invalid_input', '不在可选范围内'),
-    ((31, '24'), {'prompt': '三花猫'}, 'tool_blockout_duration', '不超过 30 秒'),
+    ((31, '24'), {'prompt': '三花猫'}, 'tool_structure_reference_duration', '不超过 30 秒'),
 ], ids=['too-long', 'too-many-frames', 'unknown-resolution', 'too-long-with-a-subject-to-translate'])
-def test_video_blockout_rejects_unusable_input_before_calling_any_model(project, tmp_path, clip, parameters, code, text):
+def test_structure_reference_rejects_unusable_input_before_calling_any_model(project, tmp_path, clip, parameters, code, text):
     store, project_id, session = project
     seconds, rate = clip
     data = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=gray:size=64x36:rate={rate}', '-t', str(seconds),
@@ -1114,22 +1117,23 @@ def test_video_blockout_rejects_unusable_input_before_calling_any_model(project,
         requests.append(request.url.path)
         return httpx.Response(500)
 
-    configs = configure_blockout(store)
+    configs = configure_structure_reference(store)
     configs.save(*CHAT, '', connection_type='self_hosted', protocol='openai')
-    task = blockout(store, configs, server, project_id, session, source, **parameters)
+    task = structure_reference(store, configs, server, project_id, session, source, **parameters)
     assert task['status'] == 'failed' and text in task['error'] and task['errorDetails']['code'] == code
     assert requests == [] and task['outputs'] == []
 
 
 @pytest.mark.parametrize(('extra', 'status'), [(1, 'succeeded'), (-1, 'succeeded'), (2, 'failed')])
-def test_video_blockout_tolerates_one_frame_of_difference_and_refuses_more(project, tmp_path, extra, status):
+def test_structure_reference_tolerates_one_frame_of_difference_and_refuses_more(project, tmp_path, extra, status):
     store, project_id, session = project
     source = upload(store, project_id, session, 'clip.mp4', mp4(1))
     depths = []
-    task = blockout(store, configure_blockout(store), blockout_server([], depths, tmp_path, extra_tracked_frames=extra), project_id, session, source)
+    server = structure_reference_server([], depths, tmp_path, extra_tracked_frames=extra)
+    task = structure_reference(store, configure_structure_reference(store), server, project_id, session, source)
     assert task['status'] == status, task['error']
     if status == 'failed':
-        assert task['errorDetails']['code'] == 'tool_blockout_misaligned' and task['outputs'] == []
+        assert task['errorDetails']['code'] == 'tool_structure_reference_misaligned' and task['outputs'] == []
     else:
         assert len(output_frames(store, project_id, task, tmp_path)[0]) == depths[0]['frames'] == 24
 
