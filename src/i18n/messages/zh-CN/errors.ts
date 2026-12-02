@@ -1,5 +1,7 @@
 /** Shared validation and storage errors. */
 export const errors = {
+  "errors.generationFailure.higgsfieldAccount": "原请求的 Higgsfield API Key ID 已变化，请恢复原连接后再恢复任务。",
+  "errors.rules.referenceDuration": "参考视频和音频每段须为 {minimum}–{maximum} 秒，同类素材总时长不能超过 {maximum} 秒。",
   "errors.rules.imageQualityUnsupported": "当前模型不支持所选图片质量，请选择自动或切换模型。",
   "errors.generationFailure.policy": "供应商因内容政策拒绝了提示词或参考图片，请调整输入后再生成。",
   "errors.archive.identityConflict":
@@ -113,6 +115,11 @@ export const errors = {
   "errors.rules.controlDuration": "控制视频需要 {low}–{high} 秒",
   "errors.rules.continuationSource":
     "接续需要连接一段由当前 H3 服务生成的视频作为上一段。",
+  "errors.rules.keyframeUnsupported": "当前模型不支持指定帧，请清除图片上的时间或更换模型。",
+  "errors.rules.keyframeCount": "最多指定 {limit} 个关键帧。",
+  "errors.rules.keyframeTime": "关键帧的时间必须早于视频结束（{seconds} 秒）。",
+  "errors.rules.keyframeDuplicate": "两个关键帧不能落在同一帧上，请把时间至少错开 1/24 秒。",
+  "errors.rules.keyframeReference": "指定帧生成还需要至少一张不指定时间的参考图片或一段参考视频。",
   "errors.rules.referenceLimit": "参考{kind}超过当前模型上限（{limit} 个）。",
   "errors.rules.serviceInputLimit": "最多支持 {limit} 个{kind}，当前为 {current} 个。",
   "errors.rules.referenceFileSize": "参考文件超过当前模型的大小限制",
@@ -361,6 +368,7 @@ export const errors = {
   "errors.videoAction.audioTrack": "音轨",
   "errors.videoAction.cropTitle": "画面裁剪",
   "errors.videoAction.trimTitle": "时长修剪",
+  "errors.videoAction.mp4TrimFailed": "无法将所选片段编码为 MP4。请检查源视频，或选择 WebM。",
   "errors.text.noAgent": "请先在设置中配置并选择 Agent 模型",
   "errors.text.promptRequired": "请输入生成要求",
   "errors.text.maxTokens": "最大输出长度应为 1–32768",
