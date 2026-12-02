@@ -102,7 +102,8 @@ jobs:
       - name: Check generated contracts
         if: always() && steps.install.outcome == 'success'
         run: python scripts/generate_contracts.py --check
-      - name: Install ripgrep on diagnostic PR
+      - id: diagnostic-ripgrep
+        name: Install ripgrep on diagnostic PR
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success'
         timeout-minutes: 3
         run: |
@@ -128,6 +129,42 @@ jobs:
           OPENDIRECTOR_REAL_CLI: '1'
           OPENDIRECTOR_CI_TRACE_DIR: ${{ github.workspace }}/test-results/opencode-diagnostics
         run: python -m pytest tests/test_native_runtime.py tests/test_agent_visual_gate.py -k real_opencode -m cpu -q -ra --durations=50 --junitxml=test-results/bundled-opencode.xml --ci-profile=test-results/bundled-opencode.json
+      - name: Compare Bun child wait paths on diagnostic PR
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          OPENDIRECTOR_REAL_CLI: '1'
+          BUN_GARBAGE_COLLECTOR_LEVEL: '0'
+        run: |
+          evidence="$RUNNER_TEMP/opencode-waiter-evidence"
+          mkdir -p "$evidence"
+          printf 'trial\texit_code\telapsed_seconds\n' > "$evidence/results.tsv"
+          for trial in 01-default 02-waiter 03-waiter 04-default; do
+            unset BUN_FEATURE_FLAG_FORCE_WAITER_THREAD
+            if [[ "$trial" == *-waiter ]]; then
+              export BUN_FEATURE_FLAG_FORCE_WAITER_THREAD=1
+            fi
+            export OPENDIRECTOR_CI_TRACE_DIR="$evidence/$trial"
+            started=$SECONDS
+            result=0
+            timeout --kill-after=5s 85s python -m pytest -q --tb=short \
+              --basetemp "$RUNNER_TEMP/opencode-waiter-$trial" \
+              'tests/test_native_runtime.py::test_real_opencode_native_skill_and_gateway_write[False-default]' || result=$?
+            printf '%s\t%s\t%s\n' "$trial" "$result" "$((SECONDS - started))" | tee -a "$evidence/results.tsv"
+            if [[ "$result" == 124 || "$result" == 137 ]]; then
+              exit "$result"
+            fi
+          done
+      - name: Upload Bun child wait comparison
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: opencode-waiter-comparison-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opencode-waiter-evidence/
+          retention-days: 14
+          if-no-files-found: warn
       - name: Compare Node and Bun child processes on diagnostic PR
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success' }}
         timeout-minutes: 3
