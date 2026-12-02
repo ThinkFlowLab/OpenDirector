@@ -97,7 +97,7 @@ def _log_event(line):
 
 def _boundary_event(line, identities):
     fields = line.split()
-    if len(fields) not in (3, 4, 5, 8):
+    if len(fields) not in (3, 4, 5, 9):
         return None
     timestamp, event, key, *details = fields
     if event not in BOUNDARY_EVENTS or not re.fullmatch(r"[0-9]{1,22}", key):
@@ -124,9 +124,15 @@ def _boundary_event(line, identities):
         result["status"] = details.pop()
     if phase == "watchdog":
         count_fields = PIPE_COUNTS if source == "bash" else ()
-        if len(details) != 1 + len(count_fields) or details[0] not in PROCESS_STATES:
+        expected = 2 + len(count_fields) if source == "bash" else 1
+        if len(details) != expected or details[0] not in PROCESS_STATES:
             return None
         result["state"] = details.pop(0)
+        if source == "bash":
+            parent = details.pop(0)
+            if parent not in {"opencode", "other", "unknown"}:
+                return None
+            result["parentRole"] = parent
         for field in count_fields:
             count = details.pop(0)
             if count == "-":

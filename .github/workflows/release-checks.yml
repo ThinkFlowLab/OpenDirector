@@ -128,6 +128,21 @@ jobs:
           OPENDIRECTOR_REAL_CLI: '1'
           OPENDIRECTOR_CI_TRACE_DIR: ${{ github.workspace }}/test-results/opencode-diagnostics
         run: python -m pytest tests/test_native_runtime.py tests/test_agent_visual_gate.py -k real_opencode -m cpu -q -ra --durations=50 --junitxml=test-results/bundled-opencode.xml --ci-profile=test-results/bundled-opencode.json
+      - name: Compare Node and Bun child processes on diagnostic PR
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success' }}
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          evidence=test-results/opencode-diagnostics
+          mkdir -p "$evidence"
+          probe=scripts/ci/opencode_child_process_probe.mjs
+          status=0
+          timeout --kill-after=5s 45s node "$probe" > "$evidence/child-process-node.jsonl" || status=$?
+          bun_root="$RUNNER_TEMP/opencode-bun-control"
+          timeout --kill-after=5s 45s npm install --prefix "$bun_root" --ignore-scripts --no-package-lock --no-audit --no-fund @oven/bun-linux-x64@1.4.4
+          bun="$bun_root/node_modules/@oven/bun-linux-x64/bin/bun"
+          timeout --kill-after=5s 45s "$bun" "$probe" > "$evidence/child-process-bun.jsonl" || status=$?
+          exit "$status"
       - id: harness-install
         name: Install native Harness test tools
         if: always() && steps.install.outcome == 'success'

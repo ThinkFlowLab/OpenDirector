@@ -81,6 +81,8 @@ def test_watchdog_probe_distinguishes_exited_bash_from_open_pipe(tmp_path):
     try:
         try:
             with subprocess.Popen(["bash", "-c", "exit 0"], env=env, stdout=write_fd, stderr=write_fd) as bash:
+                os.waitid(os.P_PID, bash.pid, os.WEXITED | os.WNOWAIT)
+                watchdog_probe(tmp_path, (os.getpid(),))
                 assert bash.wait(timeout=5) == 0
             watchdog_probe(tmp_path, (os.getpid(),))
         finally:
@@ -91,18 +93,20 @@ def test_watchdog_probe_distinguishes_exited_bash_from_open_pipe(tmp_path):
     destination = tmp_path / "reports"
     save_failure_trace(tmp_path, destination, "probe", "watchdog")
     events = json.loads((destination / "probe.json").read_text())["events"]
-    start, exit_, first_cli, held, second_cli, closed = events
+    start, exit_, zombie_cli, zombie, first_cli, held, second_cli, closed = events
     assert start["event"] == "bash.start" and exit_["event"] == "bash.exit"
-    assert first_cli["event"] == second_cli["event"] == "opencode.watchdog"
+    assert zombie_cli["event"] == first_cli["event"] == second_cli["event"] == "opencode.watchdog"
     assert first_cli["state"] == second_cli["state"] == "R"
-    assert held["event"] == closed["event"] == "bash.watchdog"
-    assert held["span"] == closed["span"] == start["span"]
+    assert zombie["event"] == held["event"] == closed["event"] == "bash.watchdog"
+    assert zombie["span"] == held["span"] == closed["span"] == start["span"]
+    assert zombie["state"] == "Z" and zombie["parentRole"] == "opencode"
     assert held["state"] == closed["state"] == "gone"
+    assert held["parentRole"] == closed["parentRole"] == "unknown"
     assert held["stdoutWriters"] == held["stderrWriters"] == 1
     assert closed["stdoutWriters"] == closed["stderrWriters"] == 0
     assert closed["stdoutReaders"] == closed["stderrReaders"] == 1
     assert set(held) == {
-        "event", "source", "span", "state", "tMs",
+        "event", "source", "span", "state", "parentRole", "tMs",
         "stdoutReaders", "stdoutWriters", "stderrReaders", "stderrWriters",
     }
 

@@ -52,13 +52,14 @@ exit "$rc"
     }
 
 
-def _process_state(path):
+def _process_status(path):
     try:
-        return (path / "stat").read_text().rsplit(") ", 1)[1].split()[0]
+        state, parent, *_ = (path / "stat").read_text().rsplit(") ", 1)[1].split()
+        return state, parent
     except FileNotFoundError:
-        return "gone"
-    except (OSError, IndexError):
-        return "unknown"
+        return "gone", None
+    except (OSError, IndexError, ValueError):
+        return "unknown", None
 
 
 def _pipe_holders(proc, pipes):
@@ -111,14 +112,20 @@ def watchdog_probe(root, cli_pids):
                 bash_pids[pid][descriptor] = f"pipe:[{inode}]"
     pipes = {pipe for descriptors in bash_pids.values() for pipe in descriptors.values()}
     holders = _pipe_holders(proc, pipes) if pipes else {}
+    cli_identities = {str(pid) for pid in cli_pids}
     with boundaries.open("a", encoding="utf-8") as output:
         for pid in cli_pids:
-            output.write(f"{time.time()} opencode.watchdog {pid} {_process_state(proc / str(pid))}\n")
+            state, _ = _process_status(proc / str(pid))
+            output.write(f"{time.time()} opencode.watchdog {pid} {state}\n")
         for pid, descriptors in bash_pids.items():
+            state, parent = _process_status(proc / pid)
+            parent_role = "unknown"
+            if parent is not None:
+                parent_role = "opencode" if parent in cli_identities else "other"
             counts = [count for descriptor in ("1", "2") for count in
                       holders.get(descriptors.get(descriptor), ("-", "-"))]
             readers_out, writers_out, readers_err, writers_err = counts
-            output.write(f"{time.time()} bash.watchdog {pid} {_process_state(proc / pid)} "
+            output.write(f"{time.time()} bash.watchdog {pid} {state} {parent_role} "
                          f"{readers_out} {writers_out} {readers_err} {writers_err}\n")
 
 
