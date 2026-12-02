@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 import httpx
 import pytest
+from opencode_ci_trace import save_failure_trace
 from process_helpers import assert_process_exited, python_cli
 
 from opendirector.application.creation_assets import CreationAssets
@@ -364,9 +365,28 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
     assert native.executable('default') is not None, 'Bundled OpenCode is not installed'
     timeout = 105 if 'windows_unicode_pipeline' in request.node.name else 60
     if os.environ.get('OPENDIRECTOR_REAL_CLI_WORKER') != '1':
-        result = subprocess.run([sys.executable, '-m', 'pytest', request.node.nodeid, '-s', '-q'],
-            env={**os.environ, 'OPENDIRECTOR_REAL_CLI_WORKER': '1'},
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=timeout + 30)
+        trace_dir = os.environ.get('OPENDIRECTOR_CI_TRACE_DIR')
+        worker = tmp_path / 'worker'
+        command = [sys.executable, '-m', 'pytest', request.node.nodeid, '-s', '-q']
+        if trace_dir:
+            command.extend(['--basetemp', str(worker)])
+
+        def collect(outcome):
+            if trace_dir:
+                try:
+                    save_failure_trace(worker, Path(trace_dir), request.node.name, outcome)
+                except OSError:
+                    print('Could not save OpenCode CI trace', file=sys.stderr, flush=True)
+
+        try:
+            result = subprocess.run(command,
+                env={**os.environ, 'OPENDIRECTOR_REAL_CLI_WORKER': '1'},
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=timeout + 30)
+        except subprocess.TimeoutExpired:
+            collect('parent-timeout')
+            raise
+        if result.returncode:
+            collect('watchdog' if 'Real OpenCode integration timed out;' in result.stdout else 'worker-failed')
         assert result.returncode == 0, result.stdout
         return False
 

@@ -1,0 +1,117 @@
+"""Allowlisted timing evidence for failed bundled OpenCode test workers."""
+
+from collections import deque
+from datetime import datetime
+import json
+from math import isfinite
+import os
+from pathlib import Path
+import re
+
+
+MODEL_EVENTS = {
+    "model.request", "model.response", "model.completed", "model.error", "model.cancelled",
+}
+NATIVE_EVENTS = {"step_start", "step_finish", "tool_use", "text", "error", "diagnostic"}
+TOOLS = {"skill", "read", "bash", "glob", "grep"}
+TOOL_STATES = {"pending", "running", "completed", "error"}
+LOG_EVENTS = {"downloading ripgrep", "loop", "process", "stream", "initialized", "event connected"}
+LOG_LINE = re.compile(r'^timestamp=(\S+) level=\w+ .*?\bmessage=(?:"([^"]+)"|(\S+))')
+LIMIT = 256
+
+
+def _number(value):
+    return type(value) in (int, float) and abs(value) < 1e15 and isfinite(value)
+
+
+def _json_event(line, source, turn):
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    if source == "model":
+        event, at = record.get("event"), record.get("timestamp")
+        if not isinstance(event, str) or event not in MODEL_EVENTS or not _number(at):
+            return None
+        result = {"source": source, "turn": turn, "event": event, "at": at}
+        for field in ("elapsedMs", "forwardedBytes"):
+            if _number(record.get(field)):
+                result[field] = record[field]
+        return result
+
+    native = record.get("native")
+    if not isinstance(native, dict):
+        return None
+    event, at = native.get("type"), native.get("timestamp")
+    if not isinstance(event, str) or event not in NATIVE_EVENTS or not _number(at):
+        return None
+    result = {"source": source, "turn": turn, "event": event, "at": at / 1000}
+    if event == "tool_use":
+        part = native.get("part")
+        if not isinstance(part, dict):
+            return result
+        tool = part.get("tool")
+        result["tool"] = tool if isinstance(tool, str) and tool in TOOLS else "other"
+        state = part.get("state")
+        if not isinstance(state, dict):
+            return result
+        status = state.get("status")
+        if isinstance(status, str) and status in TOOL_STATES:
+            result["status"] = status
+        duration = state.get("time")
+        if not isinstance(duration, dict):
+            return result
+        if _number(duration.get("start")) and _number(duration.get("end")):
+            result["elapsedMs"] = duration["end"] - duration["start"]
+    return result
+
+
+def _log_event(line):
+    match = LOG_LINE.match(line)
+    if not match:
+        return None
+    at, quoted, token = match.groups()
+    event = quoted or token
+    if event not in LOG_EVENTS:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(at)
+    except ValueError:
+        return None
+    if timestamp.tzinfo is not None:
+        return {"source": "opencode", "event": event, "at": timestamp.timestamp()}
+    return None
+
+
+def save_failure_trace(worker: Path, destination: Path, case: str, outcome: str):
+    events = deque(maxlen=LIMIT)
+    turns = {}
+    for folder, directories, files in os.walk(worker):
+        directories.sort()
+        for name in sorted(files):
+            path = Path(folder) / name
+            is_trace = name.endswith((".model.jsonl", ".opencode.jsonl"))
+            if not is_trace and name != "opencode.log":
+                continue
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 4_000_000:
+                continue
+            if is_trace:
+                key, source, _ = name.rsplit(".", 2)
+                turn = turns.setdefault((folder, key), len(turns) + 1)
+            with path.open(encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    event = _json_event(line, source, turn) if is_trace else _log_event(line)
+                    if event:
+                        events.append(event)
+    ordered = sorted(events, key=lambda row: row["at"])
+    start = ordered[0]["at"] if ordered else 0
+    for row in ordered:
+        row["tMs"] = round((row.pop("at") - start) * 1000)
+    destination.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^a-zA-Z0-9_-]", "_", case)
+    (destination / f"{name}.json").write_text(
+        json.dumps({"case": case, "outcome": outcome, "events": ordered}, indent=2) + "\n",
+        encoding="utf-8",
+    )

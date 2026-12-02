@@ -107,6 +107,7 @@ jobs:
         timeout-minutes: 5
         env:
           OPENDIRECTOR_REAL_CLI: '1'
+          OPENDIRECTOR_CI_TRACE_DIR: ${{ github.workspace }}/test-results/opencode-diagnostics
         run: python -m pytest tests/test_native_runtime.py tests/test_agent_visual_gate.py -k real_opencode -m cpu -q -ra --durations=50 --junitxml=test-results/bundled-opencode.xml --ci-profile=test-results/bundled-opencode.json
       - id: harness-install
         name: Install native Harness test tools
