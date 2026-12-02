@@ -129,40 +129,40 @@ jobs:
           OPENDIRECTOR_REAL_CLI: '1'
           OPENDIRECTOR_CI_TRACE_DIR: ${{ github.workspace }}/test-results/opencode-diagnostics
         run: python -m pytest tests/test_native_runtime.py tests/test_agent_visual_gate.py -k real_opencode -m cpu -q -ra --durations=50 --junitxml=test-results/bundled-opencode.xml --ci-profile=test-results/bundled-opencode.json
-      - name: Compare Bun child wait paths on diagnostic PR
+      - name: Compare OpenCode snapshots on diagnostic PR
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
         timeout-minutes: 6
         continue-on-error: true
         env:
           OPENDIRECTOR_REAL_CLI: '1'
-          BUN_GARBAGE_COLLECTOR_LEVEL: '0'
         run: |
-          evidence="$RUNNER_TEMP/opencode-waiter-evidence"
+          evidence="$RUNNER_TEMP/opencode-snapshot-evidence"
           mkdir -p "$evidence"
-          printf 'trial\texit_code\telapsed_seconds\n' > "$evidence/results.tsv"
-          for trial in 01-default 02-waiter 03-waiter 04-default; do
-            unset BUN_FEATURE_FLAG_FORCE_WAITER_THREAD
-            if [[ "$trial" == *-waiter ]]; then
-              export BUN_FEATURE_FLAG_FORCE_WAITER_THREAD=1
-            fi
+          printf 'trial\texit_code\telapsed_seconds\tgit_starts\twrite_tree_starts\n' > "$evidence/results.tsv"
+          for trial in 01-on 02-off 03-off 04-on; do
+            export OPENDIRECTOR_CI_SNAPSHOT="${trial#*-}"
             export OPENDIRECTOR_CI_TRACE_DIR="$evidence/$trial"
+            basetemp="$RUNNER_TEMP/opencode-snapshot-$trial"
             started=$SECONDS
             result=0
             timeout --kill-after=5s 85s python -m pytest -q --tb=short \
-              --basetemp "$RUNNER_TEMP/opencode-waiter-$trial" \
-              'tests/test_native_runtime.py::test_real_opencode_native_skill_and_gateway_write[False-default]' || result=$?
-            printf '%s\t%s\t%s\n' "$trial" "$result" "$((SECONDS - started))" | tee -a "$evidence/results.tsv"
+              --basetemp "$basetemp" \
+              'tests/test_agent_visual_gate.py::test_real_opencode_native_visual_input[text-only-model]' || result=$?
+            elapsed=$((SECONDS - started))
+            counts="$(find "$basetemp" -name process-boundaries.log -type f -exec cat {} + |
+              awk '$2 == "git.start" { git++; if ($4 == "write-tree") snapshots++ } END { printf "%d\t%d", git, snapshots }')"
+            printf '%s\t%s\t%s\t%s\n' "$trial" "$result" "$elapsed" "$counts" | tee -a "$evidence/results.tsv"
             if [[ "$result" == 124 || "$result" == 137 ]]; then
               exit "$result"
             fi
           done
-      - name: Upload Bun child wait comparison
+      - name: Upload OpenCode snapshot comparison
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: opencode-waiter-comparison-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/opencode-waiter-evidence/
+          name: opencode-snapshot-comparison-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opencode-snapshot-evidence/
           retention-days: 14
           if-no-files-found: warn
       - name: Compare Node and Bun child processes on diagnostic PR

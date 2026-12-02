@@ -404,7 +404,13 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
     async def tracked_spawn(*args, **kwargs):
         probe_cli = probe_enabled and args[0] == native.executable('default') and args[1] == 'run'
         if probe_cli:
-            kwargs['env'] = process_environment(tmp_path, kwargs['env'])
+            env = process_environment(tmp_path, kwargs['env'])
+            snapshot = os.environ.get('OPENDIRECTOR_CI_SNAPSHOT')
+            if snapshot in {'on', 'off'}:
+                config = json.loads(env['OPENCODE_CONFIG_CONTENT'])
+                config['snapshot'] = snapshot == 'on'
+                env['OPENCODE_CONFIG_CONTENT'] = json.dumps(config)
+            kwargs['env'] = env
         process = await spawn(*args, **kwargs)
         processes.append((process, kwargs.get('start_new_session', False)))
         if probe_cli:
