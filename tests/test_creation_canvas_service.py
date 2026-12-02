@@ -58,6 +58,24 @@ def text_material(project, title='Source', text='v1'):
     return store.snapshot(project_id).canvasItems[-1], asset
 
 
+def image_material(project, title):
+    store, project_id, session = project
+    image = BytesIO()
+    Image.new('RGB', (16, 16), 'blue').save(image, 'PNG')
+    handle = uuid4()
+    name = f'{title}.png'
+    writer = CreationAssets(store).uploads.begin(project_id, handle, session, name, expected_kind='image')
+    writer.write(image.getvalue())
+    writer.finish()
+    assert send(store, project_id, 'asset.import', session=session, uploadHandle=handle,
+        name=name, expectedKind='image').status == 'applied'
+    asset = store.snapshot(project_id).assets[-1]
+    assert send(store, project_id, 'canvas.show', session=session, item=dict(id=uuid4(),
+        projectId=project_id, kind='image', title=title,
+        binding=dict(role='material', objectRef=asset_ref(asset)))).status == 'applied'
+    return store.snapshot(project_id).canvasItems[-1], asset
+
+
 def test_hidden_follow_source_reopens_with_stable_identity_and_duplicate_reference_is_noop(project):
     store, pid, session = project
     source, asset = text_material(project)
@@ -393,51 +411,73 @@ def test_create_generation_connects_existing_reference(project):
 
 
 @pytest.mark.parametrize('batched', [False, True], ids=['direct', 'batch'])
-@pytest.mark.parametrize('source_problem', [None, 'missing', 'locked', 'blank'],
-                         ids=['valid', 'missing', 'locked', 'blank'])
-def test_create_generation_with_two_prompt_references(project, batched, source_problem):
+@pytest.mark.parametrize(('orders', 'saved_orders', 'problem'), [
+    pytest.param((0, 1), (0, 1), None, id='explicit'),
+    pytest.param((None, None), (0, 1), None, id='omitted'),
+    pytest.param((0, None), (0, 1), None, id='mixed-zero'),
+    pytest.param((None, 7), (0, 7), None, id='mixed-custom'),
+    pytest.param((None, 0), None, 'order_conflict', id='order-conflict'),
+    pytest.param((None, None), None, 'missing', id='missing'),
+    pytest.param((None, None), None, 'locked', id='locked'),
+    pytest.param((None, None), None, 'blank', id='blank'),
+    pytest.param((None, None), None, 'incompatible', id='incompatible'),
+])
+def test_create_generation_with_two_prompt_references(project, batched, orders, saved_orders, problem):
     store, pid, session = project
-    first, first_asset = text_material(project, title='First')
-    second, second_asset = text_material(project, title='Second', text='   ' if source_problem == 'blank' else 'v2')
-    second_id = uuid4() if source_problem == 'missing' else second.id
-    if source_problem == 'locked':
+    first, first_asset = image_material(project, title='First')
+    second, second_asset = text_material(project, title='Second', text='   ' if problem == 'blank' else 'v2')
+    second_id = uuid4() if problem == 'missing' else second.id
+    if problem == 'locked':
         locked = send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', second)],
             itemId=second.id, locked=True)
         assert locked.status == 'applied', locked.issues
 
     spec_id, item_id = uuid4(), uuid4()
     reference_ids = [uuid4(), uuid4()]
+    kind = 'audio' if problem == 'incompatible' else 'image'
+    references = [
+        dict(id=ref_id, projectId=pid, targetSpecId=spec_id, binding='follow_current', source=dict(id=source_id))
+        for ref_id, source_id in zip(reference_ids, [first.id, second_id])
+    ]
+    for reference, order in zip(references, orders):
+        if order is not None:
+            reference['order'] = order
     payload = dict(
-        spec=dict(id=spec_id, projectId=pid, kind='image', purpose='generation', promptContent=[
+        spec=dict(id=spec_id, projectId=pid, kind=kind, purpose='generation', promptContent=[
             dict(type='reference', referenceId=reference_ids[0]),
             dict(type='text', text=' and '),
             dict(type='reference', referenceId=reference_ids[1]),
         ]),
-        item=dict(id=item_id, projectId=pid, kind='image',
+        item=dict(id=item_id, projectId=pid, kind=kind,
             binding=dict(role='generation', objectRef=dict(id=spec_id))),
-        references=[dict(id=ref_id, projectId=pid, targetSpecId=spec_id, order=order,
-            binding='follow_current', source=dict(id=source_id))
-            for order, (ref_id, source_id) in enumerate(zip(reference_ids, [first.id, second_id]))],
+        references=references,
     )
-    before = store.snapshot(pid)
+    command_args = dict(type='canvas.createGeneration', payload=payload)
     if batched:
-        receipt = send(store, pid, 'creation.batch', session=session, operations=[
+        command_args = dict(type='creation.batch', payload=dict(operations=[
             dict(type='canvas.show', payload=dict(item=dict(id=uuid4(), projectId=pid, kind='group'))),
-            dict(type='canvas.createGeneration', payload=payload),
-        ])
-    else:
-        receipt = send(store, pid, 'canvas.createGeneration', session=session, **payload)
+            command_args,
+        ]))
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, **command_args))
+    received = parse_command(command.model_dump(mode='json'))
+    before = store.snapshot(pid)
+    receipt = store.execute(received, session=session)
 
-    snapshot = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+    reloaded = CreationProjects(LocalProjects(store.local.repository))
+    snapshot = reloaded.snapshot(pid)
     assert not snapshot.jobs and not receipt.jobIds
-    if source_problem is not None:
+    if problem is not None:
         expected_issue = {
+            'order_conflict': ('invalid_input', None),
             'missing': ('missing_object', second_id),
             'locked': ('role_restricted', second_id),
             'blank': ('reference_invalid', second_asset.id),
-        }[source_problem]
+            'incompatible': ('reference_invalid', reference_ids[1]),
+        }[problem]
         assert receipt.status == 'rejected'
         assert [(issue.code, issue.objectId) for issue in receipt.issues] == [expected_issue]
+        if problem == 'order_conflict':
+            assert 'Reference order is duplicated for its target' in receipt.issues[0].message
         assert snapshot == before
         return
 
@@ -447,9 +487,11 @@ def test_create_generation_with_two_prompt_references(project, batched, source_p
     spec = next(spec for spec in snapshot.generationSpecs if spec.id == spec_id)
     assert spec.prompt == '@First and @Second'
     assert [part.referenceId for part in spec.promptContent if part.type == 'reference'] == reference_ids
+    assert {ref.id: ref.order for ref in snapshot.references if ref.targetSpecId == spec_id} == dict(zip(reference_ids, saved_orders))
     assert [(ref.referenceId, ref.asset.assetId) for ref in resolved_inputs(snapshot, spec_id)] == [
         (reference_ids[0], first_asset.id), (reference_ids[1], second_asset.id),
     ]
+    assert reloaded.execute(command, session=session) == receipt
 
 
 def test_canvas_item_status_is_scoped_and_read_only(project):
@@ -483,19 +525,8 @@ def test_canvas_item_wait_returns_on_change_and_timeout(project, monkeypatch):
 @pytest.mark.parametrize('binding', ['follow_current', 'pinned'])
 def test_canvas_reference_sources_create_a_connected_video_node(project, binding):
     store, pid, session = project
-    assets = CreationAssets(store)
-    image = BytesIO()
-    Image.new('RGB', (16, 16), 'blue').save(image, 'PNG')
-    handle = uuid4()
-    writer = assets.uploads.begin(pid, handle, session, 'reference.png', expected_kind='image')
-    writer.write(image.getvalue())
-    writer.finish()
-    assert send(store, pid, 'asset.import', session=session, uploadHandle=handle,
-        name='reference.png', expectedKind='image').status == 'applied'
-    asset = store.snapshot(pid).assets[-1]
-    source_id = uuid4()
-    assert send(store, pid, 'canvas.show', session=session, item=dict(id=source_id,
-        projectId=pid, kind='image', binding=dict(role='material', objectRef=asset_ref(asset)))).status == 'applied'
+    source_item, asset = image_material(project, title='reference')
+    source_id = source_item.id
     canvas = CreationCanvas(store)
     before = store.snapshot(pid)
     sources = canvas.item_status(pid, source_id)['referenceSources']

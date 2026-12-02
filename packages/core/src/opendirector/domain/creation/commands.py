@@ -2,7 +2,7 @@
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
+from pydantic import ConfigDict, Field, TypeAdapter, create_model, field_validator, model_validator
 
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, ObjectVersion, Point, Positive, Revision, digest, unique
@@ -114,6 +114,14 @@ class CanvasCreateGeneration(CanvasPlacement):
     spec: GenerationSpec = Field(description='New configuration with purpose=generation.')
     item: CanvasItem = Field(description='Visible item bound to spec.id with role=generation.')
     references: tuple[Reference, ...] = Field(default=(), description='Input references. Every canvas-derived reference must retain its source node: source.id for follow_current, sourceVersion for pinned. Never replace a canvas reference with an asset-only binding.')
+
+    @field_validator('references')
+    @classmethod
+    def fill_reference_orders(cls, references: tuple[Reference, ...]) -> tuple[Reference, ...]:
+        return tuple(
+            reference if 'order' in reference.model_fields_set else reference.model_copy(update={'order': position})
+            for position, reference in enumerate(references)
+        )
 
     @model_validator(mode='after')
     def bindings(self):
