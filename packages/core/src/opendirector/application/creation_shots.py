@@ -129,7 +129,7 @@ class CreationShots:
 
             def publish(before):
                 with_frames = before.model_copy(update={'assets': (*before.assets, *images)})
-                return CreationCanvas(self.projects).apply(with_frames, command)
+                return CreationCanvas(self.projects).apply(with_frames, command, detected_shot_document_id=document_id)
 
             receipt = self.projects.commit(command, publish, session=session, files=tuple(writes))
             if receipt.status == 'applied':

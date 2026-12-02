@@ -106,6 +106,32 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         denied = client.post(route, json={}, headers={'X-OpenDirector-Session': str(uuid4())})
         assert denied.status_code == 409 and not calls
         detect_only = model_failure == 'detect-only'
+        if detect_only:
+            image_handle = str(uuid4())
+            client.put(path + '/uploads/' + image_handle, content=jpg.getvalue(), headers={
+                'Content-Type': 'application/octet-stream', 'X-Asset-Name': 'other.jpg',
+            }).raise_for_status()
+            other_image = command('asset.import', dict(uploadHandle=image_handle, name='other.jpg',
+                                                       expectedKind='image'))['changed'][0]['id']
+
+            def reference(asset_id):
+                saved_asset = client.get(f'{path}/assets/{asset_id}').raise_for_status().json()
+                return dict(assetId=asset_id, revision=saved_asset['revision'],
+                            fingerprint=saved_asset['fingerprint'], kind=saved_asset['kind'])
+
+            synthetic = dict(id=str(uuid4()), projectId=str(project_id), kind='shot_breakdown', data=dict(
+                source=reference(asset), timeBase='1/24', originPts=0, durationPts=24, shots=[
+                    dict(id='shot-0001', measured=dict(startPts=0, endPts=24, representativePts=12,
+                                                      representative=reference(other_image)),
+                         edit=dict(startPts=0, endPts=24)),
+                ]))
+            operation = dict(type='editor.create', payload=dict(document=synthetic))
+            for kind, payload in (('editor.create', operation['payload']),
+                                  ('creation.batch', dict(operations=[operation]))):
+                rejected = command(kind, payload)
+                assert rejected['status'] == 'rejected'
+                assert rejected['issues'][0]['code'] == 'role_restricted'
+            assert client.get(route).json() is None
         created = client.post(route, json={} if detect_only else selected_model)
         assert created.status_code == 200, created.text
         stop_header = 'X-OpenDirector-Shot-Stop'

@@ -304,10 +304,14 @@ class CreationCanvas:
     def execute(self, command, *, session=None, source='ui'):
         return self.projects.commit(command, lambda before: self.apply(before, command), session=session, source=source)
 
-    def apply(self, before, command, *, generated_suggestions=None):
+    def apply(self, before, command, *, generated_suggestions=None, detected_shot_document_id=None):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
+            if operation.type == 'editor.create':
+                document = operation.payload.document
+                if document.kind == 'shot_breakdown' and document.id != detected_shot_document_id:
+                    raise ContractError('role_restricted', '请先通过参考视频分镜工具分析视频。', document.id)
             if operation.type != 'canvas.applyEdit':
                 self._mutate(data, operation.type, operation.payload, generated_suggestions=generated_suggestions)
         # Publish against the final document in this atomic batch.
