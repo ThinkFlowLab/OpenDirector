@@ -30,13 +30,16 @@ import { nodeKindKeys } from "./workspaceChrome.tsx";
 import type { FlowNode } from "./workspaceChrome.tsx";
 
 
-export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
+export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean) {
   const {
     actionNode,
     activeAction,
     arrivingNodes,
     assistantLayout,
     assistantOpen,
+    canvasRegion,
+    canvasVisible,
+    workspaceMode,
     begin,
     bypassSnapping,
     cancelResultImport,
@@ -571,6 +574,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
     !activeAction &&
     single &&
     (!["image", "video", "audio", "file"].includes(single.type) ||
+      (single.type === "video" && rt.activePipeline) ||
       (single.data.src && single.data.assetState !== "missing")),
   );
   const mediaBounds = single
@@ -600,7 +604,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
         }
       : mediaBounds;
   const selectionPresentation = useSelectionPresentation({
-    root,
+    root: canvasRegion,
     toolbar: toolbarElement,
     composer: composerElement,
     // Generators are screen-space UI, like the toolbar and sidebar. Only their
@@ -613,6 +617,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
     panel,
     focusRequest: presentationFocus,
     blocked:
+      !canvasVisible ||
       composerExpanded ||
       interacting ||
       references.connecting ||
@@ -620,9 +625,11 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
       pointerGesture.current.moved ||
       !selectionControls,
     controlsKey: `${assistantOpen}:${assistantLayout.width}:${hasComposer}:${hasToolbar}:${composerExpanded}:${activeAction?.token ?? ""}:${activeAction?.tool === "outpaint" ? JSON.stringify(presentationBounds) : ""}`,
+    preserveViewportKey: `${workspaceMode}:${canvasVisible}:${assistantOpen}:${assistantLayout.floating}:${assistantLayout.preferredWidth}:${assistantLayout.side}`,
+    workspaceSize: assistantLayout.surface,
   });
   revealCreatedNodes.current = (nodes, allNodes) => {
-    if (switchPending.current || viewportMoving.current || interacting || pointerGesture.current.active ||
+    if (!canvasVisible || switchPending.current || viewportMoving.current || interacting || pointerGesture.current.active ||
         references.connecting || spacePressed || selectedRef.current.length > 1 ||
         editing || preview || activeAction || textEditingId || composerExpanded) return;
     const focused = document.activeElement;
@@ -631,9 +638,9 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
     const bounds = boundsOfNodes(nodes, allNodes);
     if (bounds) selectionPresentation.reveal(bounds);
   };
-  useCanvasWheelBoundary(root, selectionPresentation.userNavigation);
+  useCanvasWheelBoundary(canvasRegion, selectionPresentation.userNavigation, canvasVisible);
   const managedRunIds = useMemo(
-    () => new Set(doc.nodes.filter((node) => node.autoLayout === "run").map((node) => node.id)),
+    () => new Set(doc.nodes.filter((node) => node.autoLayout).map((node) => node.id)),
     [doc.nodes],
   );
   const flowNodes: FlowNode[] = useMemo(
@@ -643,13 +650,13 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
         measured: measurements[n.id],
         selected: selected.includes(n.id),
         draggable:
-          !lockedIds.has(n.id) &&
+          !readOnly && !lockedIds.has(n.id) &&
           !n.autoLayout &&
           !(n.parentId && managedRunIds.has(n.parentId)) &&
           !spacePressed &&
           activeAction?.nodeId !== n.id,
         connectable:
-          !lockedIds.has(n.id) &&
+          !readOnly && !lockedIds.has(n.id) &&
           !spacePressed &&
           activeAction?.nodeId !== n.id,
         style: {
@@ -671,6 +678,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
       })),
     [
       doc.nodes,
+      readOnly,
       selected,
       spacePressed,
       measurements,
@@ -783,7 +791,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
 
   const onWorkspaceKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const el = event.target as HTMLElement;
-    if (el.closest("dialog[open]")) return;
+    if (!canvasVisible || el.closest("dialog[open]")) return;
     bypassSnapping.current = event.metaKey || event.ctrlKey;
     if (bypassSnapping.current) clearGuides();
     if (!ready || switchPending.current || event.nativeEvent.isComposing) return;
@@ -815,7 +823,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
     // These components own their keyboard shortcuts and cancellation lifecycle.
     if (
       el.closest(
-        ".od-desktop-navigation,.cw-composer-dock,.cw-composer-popover,.cw-text-window-backdrop,.cw-node-toolbar-anchor,.cw-domain-dialog,.cw-selection-menu,.cw-action-media-host,.cw-project-selector,.cw-project-dialog,.cw-settings-dialog,.cw-assistant-panel,.cw-context-menu,.cw-node-title-input,.cw-subject-description",
+        ".od-desktop-navigation,.cw-composer-dock,.cw-composer-popover,.cw-text-window-backdrop,.cw-node-toolbar-anchor,.cw-domain-dialog,.cw-preview,.cw-selection-menu,.cw-action-media-host,.cw-project-selector,.cw-project-dialog,.cw-settings-dialog,.cw-assistant-panel,.cw-context-menu,.cw-node-title-input,.cw-subject-description",
       )
     )
       return;
@@ -902,7 +910,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
     if (action.type === "edit-text" || action.type === "nudge")
       event.stopPropagation();
     if (action.type === "edit-text") {
-      if (single?.type === "text") setTextEditingId(single.id);
+      if (single?.type === "text" && (!single.data.backendAssetId || single.data.assetState === "ready")) setTextEditingId(single.id);
     } else if (action.type === "history") replayHistory(action.forward);
     else if (action.type === "select-all")
       setSelected(canvasSelectAllIds(doc.nodes));
@@ -957,7 +965,8 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
   );
 
   const actions = {
-    resizeSubjectDescription,
+    readOnly,
+    resizeSubjectDescription: readOnly ? undefined : resizeSubjectDescription,
     removeReference: (id: string) => {
       if (id.startsWith("tool-")) return;
       root.current?.focus({ preventScroll: true });
@@ -980,7 +989,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
       source: "file" | "canvas" | "assets" | "import",
       slot?: SubjectMediaSlot,
     ) => {
-      if (lockedIds.has(id)) return;
+      if (readOnly || lockedIds.has(id)) return;
       if (source === "file") {
         openFilePicker(id, slot ?? "main");
         return;
@@ -1066,6 +1075,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
       setRename(null);
     },
     rename: (id: string) => {
+      if (readOnly) return;
       const n = doc.nodes.find((n) => n.id === id);
       if (lockedIds.has(id)) notify(t("canvas.workspace.toast.unlockFirst"));
       else if (n) setRename({ id, value: n.data.title });
@@ -1074,6 +1084,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
     versionsOpen: (id: string) => versionHistory?.itemId === id,
     showVersions: (id: string, anchor: DOMRect) => {
       const preparation = (async () => {
+        if (readOnly) return;
         // Let focused text fields commit their blur before flushing the canvas.
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => resolve()),
@@ -1094,12 +1105,13 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
       void preparation.catch(() => {});
       setVersionHistory({ projectId: doc.id, itemId: id, anchor, preparation });
     },
-    upload: (id: string) => openFilePicker(id),
+    upload: (id: string) => { if (!readOnly) openFilePicker(id); },
     preview: (id: string) => {
       const node = doc.nodes.find((node) => node.id === id);
       if (node) setPreview(node);
     },
     newConnected: (id: string, direction: "source" | "target") => {
+      if (readOnly) return;
       const n = doc.nodes.find((n) => n.id === id);
       if (
         !n ||
@@ -1121,6 +1133,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
       });
     },
     contextMenu: (id: string, event: React.MouseEvent) => {
+      if (readOnly) return;
       event.preventDefault();
       event.stopPropagation();
       if (
@@ -1149,6 +1162,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
     isLocked: (id: string) => lockedIds.has(id),
     getNode: (id: string) => doc.nodes.find((node) => node.id === id),
     generationActivity: (id: string) => generationByNode.get(id),
+    pipelineStep: (id: string) => rt.pipelineStepByNode?.get(id),
     isArriving: (id: string) => arrivingNodes.has(id),
     cycleStack: (id: string, delta: number) => {
       const node = doc.nodes.find((node) => node.id === id),
@@ -1222,7 +1236,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime) {
       end();
     },
     textSelections: textSelections.current,
-    isTextEditing: (id: string) => textEditingId === id && !rt.textWindowId,
+    isTextEditing: (id: string) => !readOnly && textEditingId === id && !rt.textWindowId,
     finishTextEdit: () => {
       // Autosave is suspended while the transaction is open, so the finished
       // edit is written here instead of on a timer.

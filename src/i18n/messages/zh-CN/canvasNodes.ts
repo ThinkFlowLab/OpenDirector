@@ -67,6 +67,19 @@ export const canvasNodes = {
   "canvasNodes.video.mute": "静音",
   "canvasNodes.video.exitFullscreen": "退出全屏",
   "canvasNodes.video.fullscreen": "全屏",
+  "canvasNodes.video.compat.unsupportedAudio":
+    "检测到 {codecs} 音轨，浏览器播放可能无声",
+  "canvasNodes.video.compat.mkvUnverifiedAudio":
+    "MKV 视频音轨在浏览器中可能无声",
+  "canvasNodes.video.compat.playbackError":
+    "浏览器无法直接播放当前视频格式",
+  "canvasNodes.video.compat.convertAction": "一键转换",
+  "canvasNodes.video.compat.retryAction": "重试",
+  "canvasNodes.video.compat.converting": "正在转换为兼容版本…",
+  "canvasNodes.video.compat.lockedHint": "节点已锁定，解锁后可转换",
+  "canvasNodes.video.compat.dismiss": "关闭兼容提示",
+  "canvasNodes.video.compat.notAdopted":
+    "已生成兼容视频，但节点已变更或锁定，未自动替换",
 
   "canvasNodes.reference.aria": "引用素材：{name}",
   "canvasNodes.reference.remove": "移除参考：{name}",
@@ -124,6 +137,9 @@ export const canvasNodes = {
   "canvasNodes.version.emptyText": "（空文本）",
   "canvasNodes.version.missingFile": "此版本的素材文件缺失或已改变，无法应用。",
   "canvasNodes.version.reopen": "{message} 请关闭后重新打开历史版本。",
+  "canvasNodes.version.blockingJobs": "请先停止此节点未结束或待确认的任务。已生成的结果会保留。",
+  "canvasNodes.version.stopJobs": "停止阻塞任务",
+  "canvasNodes.version.stoppingJobs": "正在停止任务…",
   "canvasNodes.version.aria": "节点历史版本",
   "canvasNodes.version.title": "{title} · 历史版本",
   "canvasNodes.version.nodeFallback": "节点",
@@ -148,6 +164,7 @@ export const canvasNodes = {
   "canvasNodes.assets.subject": "主体",
   "canvasNodes.assets.timeline": "时间线",
   "canvasNodes.assets.changed": "资产列表已变化，请重新读取。",
+  "canvasNodes.assets.outdated": "资产列表可能已过期。",
   "canvasNodes.assets.versionChanged": "资产的当前版本已变化，请从更新后的列表选择。",
   "canvasNodes.assets.nodeChanged": "节点已变化，请从更新后的列表选择。",
   "canvasNodes.assets.role.visibleCanvasItem": "画布中显示的节点",

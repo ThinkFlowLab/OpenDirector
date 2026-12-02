@@ -67,6 +67,19 @@ export const canvasNodes = {
   "canvasNodes.video.mute": "Mute",
   "canvasNodes.video.exitFullscreen": "Exit full screen",
   "canvasNodes.video.fullscreen": "Full screen",
+  "canvasNodes.video.compat.unsupportedAudio":
+    "{codecs} audio detected; browser playback may be silent",
+  "canvasNodes.video.compat.mkvUnverifiedAudio":
+    "MKV audio may be silent in browser playback",
+  "canvasNodes.video.compat.playbackError":
+    "This video format cannot play directly in the browser",
+  "canvasNodes.video.compat.convertAction": "Convert",
+  "canvasNodes.video.compat.retryAction": "Retry",
+  "canvasNodes.video.compat.converting": "Converting to compatible version…",
+  "canvasNodes.video.compat.lockedHint": "Unlock node to convert",
+  "canvasNodes.video.compat.dismiss": "Dismiss compatibility tip",
+  "canvasNodes.video.compat.notAdopted":
+    "Compatible video saved, but the node changed or was locked so it was not replaced",
 
   "canvasNodes.reference.aria": "Referenced media: {name}",
   "canvasNodes.reference.remove": "Remove reference: {name}",
@@ -130,6 +143,10 @@ export const canvasNodes = {
     "This version's media file is missing or has changed and cannot be applied.",
   "canvasNodes.version.reopen":
     "{message} Close this dialog and open version history again.",
+  "canvasNodes.version.blockingJobs":
+    "Stop this node’s unfinished jobs or jobs awaiting review first. Existing results will be kept.",
+  "canvasNodes.version.stopJobs": "Stop blocking jobs",
+  "canvasNodes.version.stoppingJobs": "Stopping jobs…",
   "canvasNodes.version.aria": "Node version history",
   "canvasNodes.version.title": "{title} · Version history",
   "canvasNodes.version.nodeFallback": "Node",
@@ -154,6 +171,7 @@ export const canvasNodes = {
   "canvasNodes.assets.subject": "Subjects",
   "canvasNodes.assets.timeline": "Timelines",
   "canvasNodes.assets.changed": "The asset list changed. Read it again.",
+  "canvasNodes.assets.outdated": "The asset list may be out of date.",
   "canvasNodes.assets.versionChanged":
     "This asset's current version changed. Choose from the updated list.",
   "canvasNodes.assets.nodeChanged":
