@@ -114,8 +114,9 @@ class DepthRequest:
 
 @dataclass(frozen=True)
 class CameraRequest:
-    """Depth and a camera for frames of a clip, estimated jointly."""
+    """Depth and a camera for frames of a clip of `frames` decoded frames, estimated jointly."""
     video: bytes
+    frames: int
 
 
 @dataclass(frozen=True)

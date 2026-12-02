@@ -12,6 +12,7 @@ from PIL import Image
 
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.application.tool_tasks import ToolTasks
+from opendirector.application.tool_video_recipes import BLOCKOUT_MAX_PEOPLE_FRAMES
 from opendirector.domain.capabilities import BodyRequest, CameraRequest, Tracks
 from opendirector.domain.generation import GenerationError
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -246,13 +247,14 @@ def test_blockout_refuses_long_clips_before_any_model_call(project, seconds, rat
     assert log == [] and task['modelCalls'] == []
 
 
-def test_blockout_refuses_cameras_for_frames_the_tracker_did_not_see(project):
+def test_blockout_fails_on_a_camera_answer_for_frames_the_clip_does_not_have(project):
     store, project_id, session = project
     source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
     log = []
     task = run(store, configure_blockout(store), httpx.MockTransport(services(log, overrun=True)), project_id, session,
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
-    assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_blockout_misaligned'
+    assert task['status'] == 'failed' and task['errorDetails']['code'] != 'tool_blockout_misaligned'
+    assert [call['capability'] for call in task['modelCalls']] == ['video.matting', 'video.camera']
     assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth']
 
 
@@ -263,7 +265,7 @@ def test_blockout_refuses_tracks_that_do_not_cover_every_frame_of_the_clip(proje
     task = run(store, configure_blockout(store), httpx.MockTransport(services(log, tracked=FRAMES - 1)), project_id, session,
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
     assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_blockout_misaligned'
-    assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth']
+    assert [path for path, _ in log] == ['/v1/videos/segmentations']
 
 
 def test_blockout_refuses_more_person_frames_than_it_holds_before_the_camera_call(project, monkeypatch):
@@ -277,11 +279,17 @@ def test_blockout_refuses_more_person_frames_than_it_holds_before_the_camera_cal
     assert [path for path, _ in log] == ['/v1/videos/segmentations']
 
 
+def maps_archive(depth=(2, HEIGHT, WIDTH), conf=(2, HEIGHT, WIDTH)):
+    archive = io.BytesIO()
+    np.savez(archive, depth=np.ones(depth, dtype=np.float16), conf=np.ones(conf, dtype=np.float16))
+    return archive.getvalue()
+
+
 def camera_answer(**changes):
     intrinsics = [[[100.0, 0, 48], [0, 100.0, 32], [0, 0, 1]]] * 2
     extrinsics = [[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]] * 2
     value = {'model': DA3[2], 'width': WIDTH, 'height': HEIGHT, 'num_frames': 2, 'frame_indices': [0, 2], 'inverse': False,
-             'metric': False, 'depth': base64.b64encode(b'maps').decode(),
+             'metric': False, 'depth': base64.b64encode(maps_archive()).decode(),
              'cameras': {'convention': 'opencv_world_to_camera', 'intrinsics': intrinsics, 'extrinsics': extrinsics}}
     for key, item in changes.items():
         if key in {'convention', 'intrinsics', 'extrinsics'}:
@@ -291,15 +299,15 @@ def camera_answer(**changes):
     return value
 
 
-def call_camera(answer):
+def call_camera(answer, frames=3):
     config = {'kind': 'video', 'url': DA3[1], 'modelId': DA3[2], 'protocol': 'vllm_omni_depth', 'connectionType': 'self_hosted'}
     adapter = VllmOmniCamera(httpx.MockTransport(lambda request: httpx.Response(200, json=answer)))
-    return asyncio.run(adapter.camera(config, CameraRequest(video=b'clip')))
+    return asyncio.run(adapter.camera(config, CameraRequest(video=b'clip', frames=frames)))
 
 
 def test_camera_adapter_reads_cameras_and_maps():
     track = call_camera(camera_answer())
-    assert track.frame_indices == (0, 2) and track.maps == b'maps' and track.model == DA3[2]
+    assert track.frame_indices == (0, 2) and track.maps == maps_archive() and track.model == DA3[2]
     assert track.intrinsics[1][0][0] == 100.0 and track.extrinsics[0][2] == (0.0, 0.0, 1.0, 0.0)
 
 
@@ -311,10 +319,19 @@ def test_camera_adapter_reads_cameras_and_maps():
     {'frame_indices': [2, 0]},
     {'num_frames': 3},
     {'cameras': None},
+    {'frame_indices': [0, 3]},
+    {'depth': base64.b64encode(maps_archive(conf=(2, HEIGHT, WIDTH - 2))).decode()},
+    {'depth': base64.b64encode(maps_archive(depth=(3, HEIGHT, WIDTH))).decode()},
+    {'depth': base64.b64encode(b'not an archive').decode()},
 ])
 def test_camera_adapter_rejects_answers_that_are_not_opencv_cameras_for_each_map(changes):
     with pytest.raises(GenerationError):
         call_camera(camera_answer(**changes))
+
+
+def test_camera_adapter_refuses_more_frames_than_the_clip_has():
+    with pytest.raises(GenerationError):
+        call_camera(camera_answer(), frames=2)
 
 
 def body_tracks(frames, people):
@@ -367,8 +384,9 @@ def test_body_adapter_refuses_an_answer_missing_a_body():
 
 
 def crowd_services(log, frames, *, people=4, vertices=18439):
-    """Doubles for a 32x24 clip with people standing side by side on every frame, answered with full-size meshes."""
-    width, height, focal = 32, 24, 40.0
+    """Doubles for a clip 8 pixels wide per person and 24 high with people standing side by side on every frame,
+    answered with full-size meshes."""
+    width, height, focal = 8 * people, 24, 40.0
     masks = []
     for person in range(people):
         mask = np.zeros((height, width), dtype=bool)
@@ -392,7 +410,7 @@ def crowd_services(log, frames, *, people=4, vertices=18439):
             return httpx.Response(200, json={
                 'model': DA3[2], 'width': width, 'height': height, 'num_frames': len(indices), 'frame_indices': indices,
                 'metric': False, 'inverse': False, 'depth': base64.b64encode(archive.getvalue()).decode(),
-                'cameras': {'convention': 'opencv_world_to_camera', 'intrinsics': [[[focal, 0, 16], [0, focal, 12], [0, 0, 1]]] * len(indices),
+                'cameras': {'convention': 'opencv_world_to_camera', 'intrinsics': [[[focal, 0, width / 2], [0, focal, 12], [0, 0, 1]]] * len(indices),
                             'extrinsics': [[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]] * len(indices)}})
         listed = json.loads(fields['frames'])
         corners, faces = box_mesh()
@@ -403,7 +421,7 @@ def crowd_services(log, frames, *, people=4, vertices=18439):
             bodies = []
             for item in frame['instances']:
                 rows.append((frame['frame_index'], item['id']))
-                bodies.append({'id': item['id'], 'box': item['box'], 'camera_translation': [((item['id'] * 8 + 4) - 16) / focal * 3.0, 0.45, 3.0],
+                bodies.append({'id': item['id'], 'box': item['box'], 'camera_translation': [((item['id'] * 8 + 4) - width / 2) / focal * 3.0, 0.45, 3.0],
                                'keypoints_3d': [[0.0, -0.45, 0.0]] * 70, 'global_rotation': [0.0] * 3, 'body_pose': [0.0] * 133,
                                'hand_pose': [0.0] * 108, 'shape': [0.0] * 45, 'scale': [0.0] * 28})
             answer.append({'frame_index': frame['frame_index'], 'bodies': bodies})
@@ -415,32 +433,35 @@ def crowd_services(log, frames, *, people=4, vertices=18439):
     return handle
 
 
-def crowd_clip(frames):
-    return subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=32x24:rate=24', '-frames:v', str(frames),
+def crowd_clip(frames, *, people=4, rate=24):
+    return subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc=size={8 * people}x24:rate={rate}', '-frames:v', str(frames),
                            '-pix_fmt', 'yuv420p', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', 'pipe:1'],
                           capture_output=True, check=True).stdout
 
 
-def test_blockout_memory_does_not_grow_with_the_number_of_bodies(project):
-    """Bodies arrive and are drawn in parts of at most 256, so five times the frames and bodies of a short clip
-    (2,400 bodies of 18,439 vertices: 265 MB of float16 vertices and as much again in archives if held together)
-    leave the traced peak, which includes these doubles' own copies of one answer, within allocator noise."""
+def test_blockout_memory_is_bounded_by_the_person_frame_cap(project):
+    """Bodies arrive and are drawn in parts of at most 256 people, so one part of meshes is held at a time; what
+    stays for the whole task (each body's layout entry and the tracker's mask runs) grows with person-frames, which
+    the tool caps at 8,192. A clip at that cap (8 people on 1,020 frames, 18,439 vertices per mesh) is compared with
+    a short one (4 people on 120 frames). The traced peak includes these doubles' own encoded answers, of which
+    httpx keeps two or three of about 37 MB each until garbage collection, so it is above what the tool holds."""
     store, project_id, session = project
     configs = configure_blockout(store)
-    peaks = {}
-    for frames in (120, 600):
-        source = upload(store, project_id, session, f'crowd-{frames}.mp4', crowd_clip(frames))
+    peaks, cases = {}, {'short': (4, 120, 24, 2 + 2), 'cap': (8, 1020, 34, 4 + 32)}
+    for name, (people, frames, rate, requests) in cases.items():
+        source = upload(store, project_id, session, f'crowd-{name}.mp4', crowd_clip(frames, people=people, rate=rate))
         log = []
         tracemalloc.start()
         try:
-            task = run(store, configs, httpx.MockTransport(crowd_services(log, frames)), project_id, session,
+            task = run(store, configs, httpx.MockTransport(crowd_services(log, frames, people=people)), project_id, session,
                        {'tool': 'video-blockout', 'sourceAssetIds': [source]})
-            peaks[frames] = tracemalloc.get_traced_memory()[1]
+            peaks[name] = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
         assert task['status'] == 'succeeded', task['error']
         record = json.loads(output_bytes(store, project_id, task, 1))
-        assert [len(track['frames']) for track in record['people']['tracks']] == [frames] * 4
-        assert log.count('/v1/videos/bodies') == {120: 2 + 2, 600: 2 + 10}[frames]
-    assert peaks[600] < peaks[120] + 64 * 1024 * 1024
-    assert peaks[600] < 320 * 1024 * 1024
+        assert [len(track['frames']) for track in record['people']['tracks']] == [frames] * people
+        assert log.count('/v1/videos/bodies') == requests
+    assert 8 * 1020 <= BLOCKOUT_MAX_PEOPLE_FRAMES
+    assert peaks['cap'] < 320 * 1024 * 1024
+    assert (peaks['cap'] - peaks['short']) / (8 * 1020 - 4 * 120) < 16 * 1024

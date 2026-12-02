@@ -253,7 +253,7 @@ BLOCKOUT_MAX_PEOPLE_FRAMES = 8192
 
 BLOCKOUT_BODIES_PER_REQUEST = 256
 
-BLOCKOUT_MISALIGNED = '跟踪、相机估计与视频的帧数不一致，无法逐帧对齐。请将视频重新导出为恒定帧率的 H.264 MP4 后再处理。'
+BLOCKOUT_MISALIGNED = '跟踪结果与视频的帧数不一致，无法逐帧对齐。请将视频重新导出为恒定帧率的 H.264 MP4 后再处理。'
 
 async def video_blockout(ctx: ToolContext):
     source = _source_video(ctx)
@@ -273,10 +273,10 @@ async def video_blockout(ctx: ToolContext):
         if sum(len(people) for people in tracks.frames) > BLOCKOUT_MAX_PEOPLE_FRAMES:
             raise ProjectError(f'视频脱模单次最多处理 {BLOCKOUT_MAX_PEOPLE_FRAMES} 个人物帧（每帧每人计一次），请缩短视频或换用人物更少的镜头。',
                                422, code='tool_blockout_people')
-        await ctx.progress('正在估计相机和场景')
-        camera = await ctx.camera(clip)
-        if (tracks.width, tracks.height) != (width, height) or len(tracks.frames) != frames or camera.frame_indices[-1] >= frames:
+        if (tracks.width, tracks.height) != (width, height) or len(tracks.frames) != frames:
             raise ProjectError(BLOCKOUT_MISALIGNED, 502, code='tool_blockout_misaligned')
+        await ctx.progress('正在估计相机和场景')
+        camera = await ctx.camera(clip, frames)
         render = await blocking(blockout.BlockoutRender, tracks, camera, work.path / 'frames', fps=info['fps'])
         intrinsics = render.intrinsics
         await ctx.progress('正在重建三维人体')

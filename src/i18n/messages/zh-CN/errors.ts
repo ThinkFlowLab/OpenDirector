@@ -270,7 +270,7 @@ export const errors = {
   "errors.tools.error.blockoutPeople":
     "视频脱模单次最多处理 8192 个人物帧（每帧每人计一次），请缩短视频或换用人物更少的镜头。",
   "errors.tools.error.blockoutMisaligned":
-    "跟踪、相机估计与视频的帧数不一致，无法逐帧对齐。请将视频重新导出为恒定帧率的 H.264 MP4 后再处理。",
+    "跟踪结果与视频的帧数不一致，无法逐帧对齐。请将视频重新导出为恒定帧率的 H.264 MP4 后再处理。",
   "errors.tools.error.failed": "工具执行出错，请检查素材和参数后重试。",
   "errors.tools.error.resultProcessing":
     "生成结果处理失败，请检查服务协议；不会自动重新提交。",

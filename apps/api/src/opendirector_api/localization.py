@@ -85,7 +85,7 @@ ENGLISH_BY_CODE = {
     'tool_blockout_duration': 'Video blockout needs a clip no longer than 30 seconds. Trim the video first.',
     'tool_blockout_frames': 'Video blockout processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
     'tool_blockout_people': 'Video blockout handles at most 8,192 person-frames (each person on each frame counts once) at a time. Trim the video or use a shot with fewer people.',
-    'tool_blockout_misaligned': 'Tracking, camera estimation and the video have different frame counts, so they cannot be aligned. Re-export the video as a constant-frame-rate H.264 MP4 and process that.',
+    'tool_blockout_misaligned': 'Tracking and the video have different frame counts, so they cannot be aligned. Re-export the video as a constant-frame-rate H.264 MP4 and process that.',
     'voice_upload_type': 'Upload the voice recording using multipart/form-data.',
     'voice_upload_form': 'Check the recording, form fields and text lengths, then try the upload again.',
     'voice_model_unsupported': 'This checkpoint does not accept uploaded voices. Choose a Base model for voice cloning or a compatible built-in voice.',

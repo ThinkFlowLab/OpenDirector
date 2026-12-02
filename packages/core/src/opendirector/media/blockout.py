@@ -447,8 +447,6 @@ class BlockoutRender:
         with np.load(io.BytesIO(capture.maps), allow_pickle=False) as values:
             self.depth, self.confidence = values['depth'], values['conf']
         estimated = len(capture.frame_indices)
-        if self.depth.shape != (estimated, capture.height, capture.width) or self.confidence.shape != self.depth.shape:
-            raise ProjectError('相机估计结果与深度图不一致，请重试。', 502, code='tool_blockout_misaligned')
         self.map_cameras, self.cameras = frame_cameras(capture, self.width, self.height, self.count)
         self.keyframes = keyframes_of(estimated)
         self.slots = {frame: slot for slot, frame in enumerate(capture.frame_indices)}
@@ -546,7 +544,7 @@ class BlockoutRender:
                     'depthCorrection': round(correction, 4), 'worldRoot': _rounded(world),
                     'globalRotation': _rounded(body['global_rotation']), 'bodyPose': _rounded(body['body_pose']),
                     'handPose': _rounded(body['hand_pose']), 'shape': _rounded(body['shape']),
-                    'skeletonScale': _rounded(body['scale']), 'keypoints3d': _rounded(body['keypoints_3d'])})))
+                    'skeletonScale': _rounded(body['scale']), 'keypoints3d': _rounded(body['keypoints_3d'])}).encode()))
 
     def layout(self) -> bytes:
         """The layout file: cameras, scale, scene facts and every drawn body's entry, as compact JSON."""
@@ -554,10 +552,8 @@ class BlockoutRender:
         camera_frames = [{'frame': frame, 'estimated': frame in self.slots, 'intrinsics': _rounded(camera.intrinsics, 3),
                           'extrinsics': _rounded(np.concatenate([camera.rotation, camera.translation[:, None] * unit], 1), 5)}
                          for frame, camera in enumerate(self.cameras)]
-        tracks_out = [{'id': identity, 'color': '#%02x%02x%02x' % tuple(round(value * 255) for value in self.colors[identity]),
-                       'frames': f'\0frames{identity}\0'} for identity in self.identities if self.entries[identity]]
         spread = np.percentile(np.asarray(self.ratios) * meters, [10, 50, 90]).round(4).tolist() if meters else None
-        text = _compact({
+        head = _compact({
             'format': LAYOUT_FORMAT, 'version': 1, 'frames': self.count, 'fps': self.fps, 'width': self.width, 'height': self.height,
             'camera': {'model': self.capture.model, 'axes': 'opencv', 'extrinsics': 'world_to_camera', 'world': 'first_frame_camera',
                        'unit': 'meter' if meters else 'depth_model_unit', 'metersPerDepthUnit': round(meters, 6) if meters else None,
@@ -566,9 +562,13 @@ class BlockoutRender:
                       'triangles': int(len(self.scene.faces)), 'gridPixels': SCENE_STEP, 'minimumConfidence': MIN_CONFIDENCE},
             'alignment': {'samples': len(self.ratios), 'correctionPercentiles': {'p10': spread[0], 'p50': spread[1], 'p90': spread[2]}
                           if spread else None},
-            'people': {'model': self.model, 'keypointNames': self.keypoint_names, 'tracks': tracks_out}})
-        for identity in self.identities:
-            if self.entries[identity]:
-                rows = ','.join(entry for _, entry in sorted(self.entries[identity], key=lambda item: item[0]))
-                text = text.replace(_compact(f'\0frames{identity}\0'), f'[{rows}]', 1)
-        return text.encode()
+            'people': {'model': self.model, 'keypointNames': self.keypoint_names, 'tracks': []}})
+        pieces = [head[:-len('[]}}')].encode(), b'[']
+        for number, identity in enumerate(identity for identity in self.identities if self.entries[identity]):
+            color = '#%02x%02x%02x' % tuple(round(value * 255) for value in self.colors[identity])
+            pieces.extend([b',' if number else b'', _compact({'id': identity, 'color': color})[:-1].encode(), b',"frames":['])
+            for index, (_, entry) in enumerate(sorted(self.entries[identity], key=lambda item: item[0])):
+                pieces.extend([b',' if index else b'', entry])
+            pieces.append(b']}')
+        pieces.append(b']}}')
+        return b''.join(pieces)

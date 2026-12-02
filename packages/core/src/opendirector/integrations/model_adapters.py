@@ -11,10 +11,12 @@ import io
 import json
 import math
 import re
+import zipfile
 from io import BytesIO
 from urllib.parse import quote, urlsplit
 
 import httpx
+import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 from opendirector.domain.assets import MAX_ASSET_BYTES
@@ -1005,6 +1007,21 @@ class VllmOmniDepth(ModelAdapter):
             return media.disparity(work.write('meters.mp4', data), work.path / 'inverse.mp4', near=near, far=far)
 
 
+def npz_shapes(data: bytes) -> dict[str, tuple[int, ...]]:
+    """The shape of every array in an NPZ archive, read from the member headers without loading the arrays."""
+    shapes = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in archive.namelist():
+                with archive.open(name) as member:
+                    version = np.lib.format.read_magic(member)
+                    reader = np.lib.format.read_array_header_1_0 if version == (1, 0) else np.lib.format.read_array_header_2_0
+                    shapes[name.removesuffix('.npy')] = tuple(reader(member)[0])
+    except zipfile.BadZipFile:
+        raise ValueError('not an NPZ archive') from None
+    return shapes
+
+
 def is_camera_model(config) -> bool:
     """Depth Anything 3 checkpoints estimate a camera for every depth map; other depth models do not."""
     name = config['modelId'].rstrip('/').rsplit('/', 1)[-1].lower()
@@ -1038,12 +1055,16 @@ class VllmOmniCamera(ModelAdapter):
             extrinsics = tuple(tuple(tuple(float(number) for number in row) for row in matrix) for matrix in cameras['extrinsics'])
             shapes = {len(indices), len(intrinsics), len(extrinsics), int(value['num_frames'])}
             if (value['inverse'] is not False or cameras.get('convention') != 'opencv_world_to_camera' or len(shapes) != 1
-                    or not indices or list(indices) != sorted(set(indices)) or indices[0] < 0
+                    or not indices or list(indices) != sorted(set(indices)) or indices[0] < 0 or indices[-1] >= request.frames
                     or any(len(matrix) != 3 or any(len(row) != 3 for row in matrix) for matrix in intrinsics)
                     or any(len(matrix) != 3 or any(len(row) != 4 for row in matrix) for matrix in extrinsics)):
                 raise ValueError('camera response')
-            return CameraTrack(str(value['model']), int(value['width']), int(value['height']), indices, intrinsics, extrinsics,
-                               base64.b64decode(value['depth'], validate=True))
+            maps = base64.b64decode(value['depth'], validate=True)
+            expected = (len(indices), int(value['height']), int(value['width']))
+            arrays = npz_shapes(maps)
+            if arrays.get('depth') != expected or arrays.get('conf') != expected:
+                raise ValueError('camera maps')
+            return CameraTrack(str(value['model']), expected[2], expected[1], indices, intrinsics, extrinsics, maps)
         return await _call('submit', work)
 
 
