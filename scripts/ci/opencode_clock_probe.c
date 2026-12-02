@@ -38,7 +38,13 @@ static void record(const char *event, const char *detail) {
     char line[160];
     int length = snprintf(line, sizeof(line), "%lld.%09ld %s %ld %s\n",
                           (long long)wall.tv_sec, wall.tv_nsec, event, (long)getpid(), detail);
-    if (length > 0 && (size_t)length < sizeof(line)) (void)write(fd, line, (size_t)length);
+    if (length > 0 && (size_t)length < sizeof(line)) {
+        ssize_t written = write(fd, line, (size_t)length);
+        if (written != length) {
+            close(fd);
+            return;
+        }
+    }
     close(fd);
 }
 

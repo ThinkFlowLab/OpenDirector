@@ -145,12 +145,19 @@ jobs:
           if [ -d test-results/opencode-diagnostics ]; then
             cp -R test-results/opencode-diagnostics "$evidence/integrated"
           fi
-          python -m pytest tests/test_opencode_clock_probe.py --noconftest -q
+          printf 'trial\texit_code\telapsed_seconds\tgit_starts\twrite_tree_starts\tclockSource\taheadCount\tmaxAheadMs\n' > "$evidence/results.tsv"
+          printf 'stage\texit_code\n' > "$evidence/preflight.tsv"
+          status=0
+          OPENDIRECTOR_CI_CLOCK_PREFLIGHT_REPORT="$evidence/preflight.json" \
+            python -m pytest tests/test_opencode_clock_probe.py --noconftest -q || status=$?
+          printf 'clock_tests\t%s\n' "$status" >> "$evidence/preflight.tsv"
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
           export OPENDIRECTOR_CI_CLOCK_SHIM="$RUNNER_TEMP/opencode-clock-probe.so"
           gcc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC \
-            scripts/ci/opencode_clock_probe.c -ldl -o "$OPENDIRECTOR_CI_CLOCK_SHIM"
+            scripts/ci/opencode_clock_probe.c -ldl -o "$OPENDIRECTOR_CI_CLOCK_SHIM" || status=$?
+          printf 'clock_compile\t%s\n' "$status" >> "$evidence/preflight.tsv"
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
           export BUN_JSC_useJIT=1
-          printf 'trial\texit_code\telapsed_seconds\tgit_starts\twrite_tree_starts\tclockSource\taheadCount\tmaxAheadMs\n' > "$evidence/results.tsv"
           for trial in 01-libc 02-syscall 03-syscall 04-libc; do
             export OD_CI_CLOCK_MODE="${trial#*-}"
             export OPENDIRECTOR_CI_TRACE_DIR="$evidence/$trial"

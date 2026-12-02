@@ -14,8 +14,14 @@ from opencode_ci_trace import save_failure_trace
 @pytest.mark.merge
 @pytest.mark.skipif(sys.platform != "linux" or not shutil.which("gcc"), reason="Linux clock interposition")
 def test_clock_probe_routes_known_future_read_and_exports_only_counters(tmp_path):
+    def progress(stage, **facts):
+        report = os.environ.get("OPENDIRECTOR_CI_CLOCK_PREFLIGHT_REPORT")
+        if report:
+            Path(report).write_text(json.dumps({"stage": stage, **facts}) + "\n", encoding="utf-8")
+
     source = Path(__file__).resolve().parents[1] / "scripts/ci/opencode_clock_probe.c"
     shim = tmp_path / "clock.so"
+    progress("compile_shim")
     subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-shared", "-fPIC",
                     str(source), "-ldl", "-o", str(shim)], check=True)
     fake = tmp_path / "fake.c"
@@ -30,6 +36,7 @@ int clock_gettime(clockid_t id, struct timespec *value) {
 }
 """)
     fake_shim = tmp_path / "fake.so"
+    progress("compile_fake")
     subprocess.run(["gcc", "-shared", "-fPIC", str(fake), "-o", str(fake_shim)], check=True)
     driver = tmp_path / "driver.c"
     driver.write_text("""#define _GNU_SOURCE
@@ -47,27 +54,37 @@ int main(void) {
 }
 """)
     binary = tmp_path / "driver"
+    progress("compile_driver")
     subprocess.run(["gcc", str(driver), "-o", str(binary)], check=True)
+    cases = []
     for mode in ("libc", "syscall"):
         root = tmp_path / mode
         root.mkdir()
+        progress(mode + "_driver")
         result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=5,
             env={**os.environ, "LD_PRELOAD": f"{shim}:{fake_shim}", "OD_CI_CLOCK_MODE": mode,
                  "OD_CI_CLOCK_TARGET": str(binary.resolve()),
                  "OD_CI_BOUNDARIES": str(root / "process-boundaries.log")})
         ahead = int(result.stdout)
+        progress(mode + "_value", aheadMs=ahead)
         assert ahead >= 1900 if mode == "libc" else abs(ahead) < 100
         save_failure_trace(root, root / "reports", "clock", "probe")
         events = json.loads((root / "reports/clock.json").read_text())["events"]
+        progress(mode + "_events", events=events)
         assert [event["event"] for event in events] == ["opencode.clockAhead", "opencode.clock"]
         assert events[0]["aheadMs"] >= 1900
         assert events[1]["clockSource"] == mode
         assert str(tmp_path) not in json.dumps(events)
+        cases.append({"mode": mode, "aheadMs": ahead, "events": events})
     bypass = tmp_path / "bypass.log"
+    progress("bypass")
     result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=5,
         env={**os.environ, "LD_PRELOAD": f"{shim}:{fake_shim}", "OD_CI_CLOCK_MODE": "syscall",
              "OD_CI_CLOCK_TARGET": str(tmp_path / "other"), "OD_CI_BOUNDARIES": str(bypass)})
-    assert int(result.stdout) >= 1900 and not bypass.exists()
+    bypass_ahead = int(result.stdout)
+    progress("bypass_value", aheadMs=bypass_ahead)
+    assert bypass_ahead >= 1900 and not bypass.exists()
+    progress("passed", cases=cases, bypassAheadMs=bypass_ahead)
 
 
 @pytest.mark.cpu
