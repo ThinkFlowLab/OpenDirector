@@ -63,7 +63,7 @@ class CommitPublication:
         record = next((item for item in records if item.command.commandId == command.commandId), None)
         if record is None:
             return None
-        if record.receipt.inputFingerprint != command_fingerprint(command):
+        if not record.matches_command(command):
             raise ProjectError('该 commandId 已用于不同输入，请使用新的命令标识。', 409, code='command_conflict')
         return record.receipt.model_copy(deep=True)
 

@@ -1,8 +1,9 @@
 """Shared HTTP/Agent command and query schemas. No operation is executed here."""
+from hashlib import sha256
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, TypeAdapter, create_model, field_validator, model_validator
+from pydantic import ConfigDict, Field, TypeAdapter, create_model, field_serializer, model_validator
 
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, ObjectVersion, Point, Positive, Revision, digest, unique
@@ -115,13 +116,23 @@ class CanvasCreateGeneration(CanvasPlacement):
     item: CanvasItem = Field(description='Visible item bound to spec.id with role=generation.')
     references: tuple[Reference, ...] = Field(default=(), description='Input references. Every canvas-derived reference must retain its source node: source.id for follow_current, sourceVersion for pinned. Never replace a canvas reference with an asset-only binding.')
 
-    @field_validator('references')
-    @classmethod
-    def fill_reference_orders(cls, references: tuple[Reference, ...]) -> tuple[Reference, ...]:
+    def ordered_references(self) -> tuple[Reference, ...]:
         return tuple(
             reference if 'order' in reference.model_fields_set else reference.model_copy(update={'order': position})
-            for position, reference in enumerate(references)
+            for position, reference in enumerate(self.references)
         )
+
+    @field_serializer('references', mode='wrap', when_used='json')
+    def serialize_reference_orders(self, references, serialize, info):
+        order_rule = (info.context or {}).get('reference_order')
+        if order_rule == 'position':
+            return serialize(self.ordered_references())
+        values = serialize(references)
+        if order_rule != 'legacy':
+            for reference, value in zip(references, values):
+                if 'order' not in reference.model_fields_set:
+                    value.pop('order', None)
+        return values
 
     @model_validator(mode='after')
     def bindings(self):
@@ -507,8 +518,13 @@ def parse_command(value) -> Command:
     return COMMAND_ADAPTER.validate_python(value)
 
 
-def command_fingerprint(command: Command) -> str:
-    return digest(command)
+def command_fingerprint(command: Command, *, legacy: bool = False) -> str:
+    operations = command.payload.operations if command.type == 'creation.batch' else (command,)
+    if not legacy and any(operation.type == 'canvas.createGeneration' and len(operation.payload.references) > 1
+                          for operation in operations):
+        fingerprint = digest(command, context={'reference_order': 'position'})
+        return sha256(f'reference-order-by-position:{fingerprint}'.encode()).hexdigest()
+    return digest(command, context={'reference_order': 'legacy'})
 
 
 from opendirector.domain.timeline_errors import TimelineIssueCode

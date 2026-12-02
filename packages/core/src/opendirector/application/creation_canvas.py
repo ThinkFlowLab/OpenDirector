@@ -580,7 +580,7 @@ class CreationCanvas:
             self._mutate(data, 'generationSpec.create', SpecWrite(spec=payload.spec))
             self._mutate(data, 'canvas.show', CanvasShow(item=payload.item, positionSpace=payload.positionSpace))
             added_references = []
-            for reference in payload.references:
+            for reference in payload.ordered_references():
                 if self._write_reference(data, 'reference.add', reference) is not None:
                     added_references.append(reference)
             if added_references:

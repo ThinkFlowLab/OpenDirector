@@ -1,5 +1,6 @@
 """Real committed commands: no alternate graph and no visible execution nodes."""
 from io import BytesIO
+import json
 from uuid import uuid4
 
 from PIL import Image
@@ -7,7 +8,9 @@ import pytest
 
 from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_canvas import CreationCanvas, asset_ref, resolved_inputs
+from opendirector.domain.creation.base import digest
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 
@@ -492,6 +495,53 @@ def test_create_generation_with_two_prompt_references(project, batched, orders, 
         (reference_ids[0], first_asset.id), (reference_ids[1], second_asset.id),
     ]
     assert reloaded.execute(command, session=session) == receipt
+
+
+@pytest.mark.parametrize('batched', [False, True], ids=['direct', 'batch'])
+@pytest.mark.parametrize('legacy', [False, True], ids=['current', 'legacy'])
+def test_create_generation_replay_uses_the_recorded_order_rule(project, batched, legacy):
+    store, pid, session = project
+    source, _ = image_material(project, 'Image')
+    text, _ = text_material(project)
+    spec_id = uuid4()
+    references = [
+        dict(id=uuid4(), projectId=pid, targetSpecId=spec_id, order=order,
+            binding='follow_current', source=dict(id=item.id))
+        for order, item in [(7, source), (0, text)]
+    ]
+    operation = dict(type='canvas.createGeneration', payload=dict(
+        spec=dict(id=spec_id, projectId=pid, kind='image', purpose='generation', prompt='Use these sources'),
+        item=dict(id=uuid4(), projectId=pid, kind='image',
+            binding=dict(role='generation', objectRef=dict(id=spec_id))),
+        references=references,
+    ))
+    arguments = dict(commandId=uuid4(), projectId=pid, **(
+        dict(type='creation.batch', payload=dict(operations=[operation])) if batched else operation
+    ))
+    command = parse_command(arguments)
+    receipt = store.execute(command, session=session)
+    assert receipt.status == 'applied', receipt.issues
+    before = store.snapshot(pid)
+    assert [ref.order for ref in before.references] == [7, 0]
+    if legacy:
+        path = store.root / 'Unified' / 'commits' / f'{command.commandId}.json'
+        record = json.loads(path.read_text(encoding='utf-8'))
+        record['receipt']['inputFingerprint'] = digest(command)
+        path.write_text(json.dumps(record), encoding='utf-8')
+        receipt = receipt.model_copy(update={'inputFingerprint': digest(command)})
+
+    store = CreationProjects(LocalProjects(store.local.repository))
+    del references[1]['order']
+    omitted = parse_command(arguments)
+    retry = parse_command(omitted.model_dump(mode='json'))
+    if legacy:
+        assert store.execute(retry) == receipt
+        references[1]['order'] = 1
+        retry = parse_command(arguments)
+    with pytest.raises(ProjectError) as conflict:
+        store.execute(retry)
+    assert conflict.value.code == 'command_conflict'
+    assert store.snapshot(pid) == before
 
 
 def test_canvas_item_status_is_scoped_and_read_only(project):

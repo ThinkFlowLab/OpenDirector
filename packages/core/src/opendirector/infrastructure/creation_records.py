@@ -37,6 +37,13 @@ class CommitRecord(Contract):
     receipt: CommandReceipt = Field(description='Immutable command execution receipt.')
     event: ProjectEvent | None = Field(description='Project change event, if emitted.')
 
+    def matches_command(self, command: Command) -> bool:
+        fingerprint = self.receipt.inputFingerprint
+        if fingerprint == command_fingerprint(command):
+            return True
+        return (fingerprint == command_fingerprint(command, legacy=True)
+                and fingerprint == command_fingerprint(self.command, legacy=True))
+
     def history_entry(self):
         """Detached user-history metadata. A source created off-canvas has no display edit to undo."""
         if self.event is None:
@@ -58,7 +65,7 @@ class CommitRecord(Contract):
         if (self.command.projectId != self.snapshot.project.id
                 or self.receipt.projectId != self.command.projectId
                 or self.receipt.commandId != self.command.commandId
-                or self.receipt.inputFingerprint != command_fingerprint(self.command)
+                or not self.matches_command(self.command)
                 or self.receipt.eventCursor != self.snapshot.eventCursor):
             raise ValueError('Commit identity is inconsistent')
         applied = self.receipt.status in {'applied', 'accepted'}
