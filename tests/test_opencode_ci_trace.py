@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from opencode_ci_probe import process_environment, record_gateway_event
+from opencode_ci_probe import process_environment, record_gateway_event, watchdog_probe
 from opencode_ci_trace import LIMIT, save_failure_trace
 
 
@@ -69,6 +69,42 @@ def test_process_probes_preserve_command_exit_and_do_not_record_arguments(tmp_pa
     assert events[1]["exitCode"] == 7
     assert events[2]["operation"] == events[3]["operation"] == "rev-parse"
     assert events[4]["span"] == events[5]["span"] and events[5]["status"] == "success"
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash") or not shutil.which("git"),
+                    reason="Linux Bash and Git probe")
+def test_watchdog_probe_distinguishes_exited_bash_from_open_pipe(tmp_path):
+    env = process_environment(tmp_path, dict(os.environ))
+    read_fd, write_fd = os.pipe()
+    try:
+        try:
+            with subprocess.Popen(["bash", "-c", "exit 0"], env=env, stdout=write_fd, stderr=write_fd) as bash:
+                assert bash.wait(timeout=5) == 0
+            watchdog_probe(tmp_path, (os.getpid(),))
+        finally:
+            os.close(write_fd)
+        watchdog_probe(tmp_path, (os.getpid(),))
+    finally:
+        os.close(read_fd)
+    destination = tmp_path / "reports"
+    save_failure_trace(tmp_path, destination, "probe", "watchdog")
+    events = json.loads((destination / "probe.json").read_text())["events"]
+    start, exit_, first_cli, held, second_cli, closed = events
+    assert start["event"] == "bash.start" and exit_["event"] == "bash.exit"
+    assert first_cli["event"] == second_cli["event"] == "opencode.watchdog"
+    assert first_cli["state"] == second_cli["state"] == "R"
+    assert held["event"] == closed["event"] == "bash.watchdog"
+    assert held["span"] == closed["span"] == start["span"]
+    assert held["state"] == closed["state"] == "gone"
+    assert held["stdoutWriters"] == held["stderrWriters"] == 1
+    assert closed["stdoutWriters"] == closed["stderrWriters"] == 0
+    assert closed["stdoutReaders"] == closed["stderrReaders"] == 1
+    assert set(held) == {
+        "event", "source", "span", "state", "tMs",
+        "stdoutReaders", "stdoutWriters", "stderrReaders", "stderrWriters",
+    }
 
 
 @pytest.mark.cpu

@@ -17,7 +17,12 @@ TOOLS = {"skill", "read", "bash", "glob", "grep"}
 TOOL_STATES = {"pending", "running", "completed", "error"}
 LOG_EVENTS = {"downloading ripgrep", "loop", "process", "stream", "initialized", "event connected", "tracking"}
 LOG_LINE = re.compile(r'^timestamp=(\S+) level=\w+ .*?\bmessage=(?:"([^"]+)"|(\S+))')
-BOUNDARY_EVENTS = {"bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return"}
+BOUNDARY_EVENTS = {
+    "bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return",
+    "bash.watchdog", "opencode.watchdog",
+}
+PROCESS_STATES = {"R", "S", "D", "Z", "T", "t", "X", "I", "gone", "unknown"}
+PIPE_COUNTS = ("stdoutReaders", "stdoutWriters", "stderrReaders", "stderrWriters")
 GIT_OPERATIONS = {
     "add", "write-tree", "diff", "diff-files", "diff-index", "check-ignore",
     "rev-parse", "ls-files", "status", "config", "hash-object", "cat-file", "other",
@@ -92,7 +97,7 @@ def _log_event(line):
 
 def _boundary_event(line, identities):
     fields = line.split()
-    if len(fields) not in (3, 4, 5):
+    if len(fields) not in (3, 4, 5, 8):
         return None
     timestamp, event, key, *details = fields
     if event not in BOUNDARY_EVENTS or not re.fullmatch(r"[0-9]{1,22}", key):
@@ -117,6 +122,18 @@ def _boundary_event(line, identities):
         if len(details) != 1 or details[0] not in {"success", "error"}:
             return None
         result["status"] = details.pop()
+    if phase == "watchdog":
+        count_fields = PIPE_COUNTS if source == "bash" else ()
+        if len(details) != 1 + len(count_fields) or details[0] not in PROCESS_STATES:
+            return None
+        result["state"] = details.pop(0)
+        for field in count_fields:
+            count = details.pop(0)
+            if count == "-":
+                continue
+            if not re.fullmatch(r"[0-9]{1,7}", count):
+                return None
+            result[field] = int(count)
     if details:
         return None
     result["span"] = identities.setdefault((source, key), len(identities) + 1)

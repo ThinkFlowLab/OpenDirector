@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 import httpx
 import pytest
-from opencode_ci_probe import gateway_probe, process_environment
+from opencode_ci_probe import gateway_probe, process_environment, watchdog_probe
 from opencode_ci_trace import save_failure_trace
 from process_helpers import assert_process_exited, python_cli
 
@@ -399,12 +399,16 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
     if probe_enabled:
         monkeypatch.setattr(ToolGateway, 'call', gateway_probe(tmp_path, ToolGateway.call))
     processes = []
+    cli_pids = []
     spawn = asyncio.create_subprocess_exec
     async def tracked_spawn(*args, **kwargs):
-        if probe_enabled and args[0] == native.executable('default') and args[1] == 'run':
+        probe_cli = probe_enabled and args[0] == native.executable('default') and args[1] == 'run'
+        if probe_cli:
             kwargs['env'] = process_environment(tmp_path, kwargs['env'])
         process = await spawn(*args, **kwargs)
         processes.append((process, kwargs.get('start_new_session', False)))
+        if probe_cli:
+            cli_pids.append(process.pid)
         if os.environ.get('OPENDIRECTOR_TEST_CLI_STALL') and 'run' in args:
             Path(os.environ['OPENDIRECTOR_TEST_CLI_STALL']).write_text(str(process.pid))
             await asyncio.Event().wait()
@@ -413,6 +417,11 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
     def timed_out():
         print('Real OpenCode integration timed out; thread stacks:', file=sys.stderr, flush=True)
         faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+        if cli_pids:
+            try:
+                watchdog_probe(tmp_path, tuple(cli_pids))
+            except OSError:
+                print('Could not sample OpenCode process state', file=sys.stderr, flush=True)
         for process, group in reversed(processes):
             if process.returncode is None:
                 try:

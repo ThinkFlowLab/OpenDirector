@@ -15,6 +15,17 @@ def process_environment(root: Path, env: dict[str, str]):
     startup = probe / "bash-env"
     startup.write_text("""unset BASH_ENV
 printf '%s bash.start %s\n' "$EPOCHREALTIME" "$BASHPID" >> "$OD_CI_BOUNDARIES"
+for od_fd in 1 2; do
+    if [[ -p /proc/$BASHPID/fd/$od_fd ]]; then
+        while read -r od_key od_value; do
+            if [[ $od_key == ino: ]]; then
+                printf '%s %s %s\\n' "$BASHPID" "$od_fd" "$od_value" >> "$OD_CI_BASH_PIPES"
+                break
+            fi
+        done < "/proc/$BASHPID/fdinfo/$od_fd"
+    fi
+done
+unset od_fd od_key od_value
 trap 'rc=$?; printf "%s bash.exit %s %s\\n" "$EPOCHREALTIME" "$BASHPID" "$rc" >> "$OD_CI_BOUNDARIES"' EXIT
 """, encoding="utf-8")
     git_probe = probe / "git"
@@ -36,8 +47,79 @@ exit "$rc"
     return {
         **env, "BASH_ENV": str(startup), "OD_CI_REAL_GIT": git,
         "OD_CI_BOUNDARIES": str(root / "process-boundaries.log"),
+        "OD_CI_BASH_PIPES": str(root / "bash-pipes.log"),
         "PATH": str(probe) + os.pathsep + env.get("PATH", os.defpath),
     }
+
+
+def _process_state(path):
+    try:
+        return (path / "stat").read_text().rsplit(") ", 1)[1].split()[0]
+    except FileNotFoundError:
+        return "gone"
+    except (OSError, IndexError):
+        return "unknown"
+
+
+def _pipe_holders(proc, pipes):
+    holders = {pipe: [0, 0] for pipe in pipes}
+    uid = os.getuid()
+    for path in proc.iterdir():
+        if not path.name.isdecimal():
+            continue
+        try:
+            if path.stat().st_uid != uid:
+                continue
+            for descriptor in (path / "fd").iterdir():
+                try:
+                    pipe = os.readlink(descriptor)
+                    if pipe not in holders:
+                        continue
+                    flags = next(line.split()[1] for line in
+                                 (path / "fdinfo" / descriptor.name).read_text().splitlines()
+                                 if line.startswith("flags:"))
+                    access = int(flags, 8) & os.O_ACCMODE
+                except (OSError, StopIteration, ValueError, IndexError):
+                    continue
+                if access in (os.O_RDONLY, os.O_RDWR):
+                    holders[pipe][0] += 1
+                if access in (os.O_WRONLY, os.O_RDWR):
+                    holders[pipe][1] += 1
+        except OSError:
+            continue
+    return holders
+
+
+def watchdog_probe(root, cli_pids):
+    proc = Path("/proc")
+    boundaries = root / "process-boundaries.log"
+    bash_pids = {}
+    if boundaries.is_file():
+        for line in boundaries.read_text().splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[1] == "bash.start" and fields[2].isdecimal():
+                bash_pids[fields[2]] = {}
+    bash_pids = dict(list(bash_pids.items())[-4:])
+    pipe_log = root / "bash-pipes.log"
+    if pipe_log.is_file():
+        for line in pipe_log.read_text().splitlines():
+            fields = line.split()
+            if len(fields) != 3:
+                continue
+            pid, descriptor, inode = fields
+            if pid in bash_pids and descriptor in {"1", "2"} and inode.isdecimal():
+                bash_pids[pid][descriptor] = f"pipe:[{inode}]"
+    pipes = {pipe for descriptors in bash_pids.values() for pipe in descriptors.values()}
+    holders = _pipe_holders(proc, pipes) if pipes else {}
+    with boundaries.open("a", encoding="utf-8") as output:
+        for pid in cli_pids:
+            output.write(f"{time.time()} opencode.watchdog {pid} {_process_state(proc / str(pid))}\n")
+        for pid, descriptors in bash_pids.items():
+            counts = [count for descriptor in ("1", "2") for count in
+                      holders.get(descriptors.get(descriptor), ("-", "-"))]
+            readers_out, writers_out, readers_err, writers_err = counts
+            output.write(f"{time.time()} bash.watchdog {pid} {_process_state(proc / pid)} "
+                         f"{readers_out} {writers_out} {readers_err} {writers_err}\n")
 
 
 def gateway_probe(root, original):
