@@ -392,6 +392,66 @@ def test_create_generation_connects_existing_reference(project):
     assert not snapshot.jobs
 
 
+@pytest.mark.parametrize('batched', [False, True], ids=['direct', 'batch'])
+@pytest.mark.parametrize('source_problem', [None, 'missing', 'locked', 'blank'],
+                         ids=['valid', 'missing', 'locked', 'blank'])
+def test_create_generation_with_two_prompt_references(project, batched, source_problem):
+    store, pid, session = project
+    first, first_asset = text_material(project, title='First')
+    second, second_asset = text_material(project, title='Second', text='   ' if source_problem == 'blank' else 'v2')
+    second_id = uuid4() if source_problem == 'missing' else second.id
+    if source_problem == 'locked':
+        locked = send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', second)],
+            itemId=second.id, locked=True)
+        assert locked.status == 'applied', locked.issues
+
+    spec_id, item_id = uuid4(), uuid4()
+    reference_ids = [uuid4(), uuid4()]
+    payload = dict(
+        spec=dict(id=spec_id, projectId=pid, kind='image', purpose='generation', promptContent=[
+            dict(type='reference', referenceId=reference_ids[0]),
+            dict(type='text', text=' and '),
+            dict(type='reference', referenceId=reference_ids[1]),
+        ]),
+        item=dict(id=item_id, projectId=pid, kind='image',
+            binding=dict(role='generation', objectRef=dict(id=spec_id))),
+        references=[dict(id=ref_id, projectId=pid, targetSpecId=spec_id, order=order,
+            binding='follow_current', source=dict(id=source_id))
+            for order, (ref_id, source_id) in enumerate(zip(reference_ids, [first.id, second_id]))],
+    )
+    before = store.snapshot(pid)
+    if batched:
+        receipt = send(store, pid, 'creation.batch', session=session, operations=[
+            dict(type='canvas.show', payload=dict(item=dict(id=uuid4(), projectId=pid, kind='group'))),
+            dict(type='canvas.createGeneration', payload=payload),
+        ])
+    else:
+        receipt = send(store, pid, 'canvas.createGeneration', session=session, **payload)
+
+    snapshot = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+    assert not snapshot.jobs and not receipt.jobIds
+    if source_problem is not None:
+        expected_issue = {
+            'missing': ('missing_object', second_id),
+            'locked': ('role_restricted', second_id),
+            'blank': ('reference_invalid', second_asset.id),
+        }[source_problem]
+        assert receipt.status == 'rejected'
+        assert [(issue.code, issue.objectId) for issue in receipt.issues] == [expected_issue]
+        assert snapshot == before
+        return
+
+    assert receipt.status == 'applied', receipt.issues
+    item = next(item for item in snapshot.canvasItems if item.id == item_id)
+    assert item.visible and item.binding.objectRef.id == spec_id
+    spec = next(spec for spec in snapshot.generationSpecs if spec.id == spec_id)
+    assert spec.prompt == '@First and @Second'
+    assert [part.referenceId for part in spec.promptContent if part.type == 'reference'] == reference_ids
+    assert [(ref.referenceId, ref.asset.assetId) for ref in resolved_inputs(snapshot, spec_id)] == [
+        (reference_ids[0], first_asset.id), (reference_ids[1], second_asset.id),
+    ]
+
+
 def test_canvas_item_status_is_scoped_and_read_only(project):
     store, pid, session = project
     item, _ = text_material(project)
