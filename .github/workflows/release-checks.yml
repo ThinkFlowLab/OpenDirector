@@ -102,6 +102,12 @@ jobs:
       - name: Check generated contracts
         if: always() && steps.install.outcome == 'success'
         run: python scripts/generate_contracts.py --check
+      - name: Install ripgrep on diagnostic PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success'
+        timeout-minutes: 3
+        run: |
+          sudo apt-get install --yes ripgrep
+          rg --version
       - name: Standalone OpenCode control on diagnostic PR
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success'
         timeout-minutes: 6
