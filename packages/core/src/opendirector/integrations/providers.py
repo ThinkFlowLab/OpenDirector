@@ -19,6 +19,7 @@ from opendirector.integrations.generation_errors import checked, protocol_failur
 from opendirector.integrations.minimax_video import MinimaxVideoGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
+from opendirector.integrations.opendev_magi import OpenDevMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
@@ -38,6 +39,7 @@ class GenerationProviders(VolcengineGeneration):
         self.bigmodel_video = BigModelVideoGeneration(store, transport, poll_interval, retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
         self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
+        self.opendev_magi = OpenDevMagiGeneration(store, transport, 5, (5, 5))
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval)
         self.vllm_omni_image = VllmOmniImageGeneration(store, transport, poll_interval)
         self.minimax_image = MinimaxH3Images(transport, poll_interval)
@@ -48,6 +50,8 @@ class GenerationProviders(VolcengineGeneration):
         self.zhipu_speech = ZhipuSpeech(transport, poll_interval)
 
     def _profile_adapter(self, config):
+        if config and config.get('protocol') == 'opendev_magi':
+            return self.opendev_magi
         if config and config.get('protocol') == 'higgsfield_open':
             return self.higgsfield_open
         if config and config.get('protocol') == 'bigmodel_video':
@@ -135,6 +139,8 @@ class GenerationProviders(VolcengineGeneration):
     async def generate(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
+        if config.get('protocol') == 'opendev_magi':
+            return await self.opendev_magi.generate(config, task, submitted, result_ready=result_ready)
         if input_rules(config)['profile'] == 'bigmodel-glm-image':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
             width, height = map(int, task['parameters']['size'].split('x'))
@@ -306,6 +312,8 @@ class GenerationProviders(VolcengineGeneration):
             data, meta['name'], melody_only=params['score_mode'] == 'melody'))
 
     async def cancel(self, config, external_id, *, recovery_cache=None):
+        if config.get('protocol') == 'opendev_magi':
+            return await self.opendev_magi.cancel(config, external_id)
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.cancel(config, external_id, recovery_cache=recovery_cache)
         adapter = self._profile_adapter(config)

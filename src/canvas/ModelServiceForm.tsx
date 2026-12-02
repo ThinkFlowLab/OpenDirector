@@ -43,6 +43,7 @@ const PROTOCOLS: Record<
     ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
     ["kling_video", "models.protocolOption.klingVideo"],
     ["higgsfield_open", "models.protocolOption.higgsfieldOpen"],
+    ["opendev_magi", "models.protocolOption.opendevMagi"],
     ["bigmodel_video", "models.protocolOption.bigmodelVideo"],
     ["volcengine", "models.protocolOption.volcengine"],
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
@@ -165,7 +166,7 @@ export function ModelServiceForm({
     setValue((current) => ({
       ...current,
       ...patch,
-      ...(["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open"].includes(patch.protocol ?? "")
+      ...(["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open", "opendev_magi"].includes(patch.protocol ?? "")
         ? ({
             connectionType: "api",
             authMode: "bearer",

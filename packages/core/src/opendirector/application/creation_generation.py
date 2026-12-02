@@ -177,6 +177,9 @@ class CreationGeneration(GenerationRuntime):
             'video': {'duration': 5, 'ratio': 'adaptive', 'generate_audio': True},
             'audio': {'speaker': 'zh_female_vv_uranus_bigtts', 'audio_params': {'format': 'mp3', 'sample_rate': 24000}}}[spec.kind]
         intent = spec.parameters.model_dump(exclude_none=True)
+        if spec.kind == 'video' and config['protocol'] == 'opendev_magi':
+            from opendirector.domain.opendev_magi import parameters as opendev_magi_parameters
+            return opendev_magi_parameters(config, intent)
         if spec.kind == 'video' and config['protocol'] == 'higgsfield_open':
             from opendirector.domain.higgsfield import parameters as magi2_parameters
             return magi2_parameters(config, intent, node['videoMode'],

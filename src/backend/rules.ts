@@ -81,6 +81,7 @@ export interface ModelConfig {
     | "openai"
     | "volcengine"
     | "higgsfield_open"
+    | "opendev_magi"
     | "minimax_video_v2"
     | "kling_video"
     | "bigmodel_video"
@@ -420,7 +421,8 @@ export function backendVideoMode(
   return effectiveVideoMode({
     mode: settings.videoMode,
     allowedModes: config?.inputRules.videoModes ?? [],
-    hasNonTextMedia: references.some((item) => item.node.data.kind !== "text"),
+    hasNonTextMedia: (config?.protocol === "opendev_magi" && Boolean(settings.referenceMediaUrls?.length)) ||
+      references.some((item) => item.node.data.kind !== "text"),
     configured: config != null,
   });
 }
@@ -561,6 +563,8 @@ export function serviceVideoSettings(
   modelChanged = false,
 ): GenerationSettings {
   const next = { ...settings };
+  if (config.protocol === "opendev_magi") next.videoMode = "reference";
+  else if (modelChanged) next.referenceMediaUrls = undefined;
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
@@ -621,6 +625,9 @@ export function backendBlocker(
   if (!isGenerationModel(config))
     return tNow("errors.rules.segmentationModel");
   const references = backendReferences(settings, [...incoming, ...pinned], config);
+  if (config.protocol === "opendev_magi" && [...incoming, ...pinned].some(
+    (node) => ["image", "video", "audio"].includes(node.data.kind),
+  )) return tNow("generation.magiLinks.localReference");
   const imageCount = references.filter((ref) => ref.node.data.kind === "image").length;
   const profile = settings.mode === "audio" ? (isMusicModel(config) ? "lyrics_to_music" : "text_to_speech")
     : settings.mode === "image" ? (imageCount > 1 ? "images_to_image" : imageCount === 1 ? "image_to_image" : "text_to_image")

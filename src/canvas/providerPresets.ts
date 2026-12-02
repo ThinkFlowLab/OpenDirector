@@ -16,6 +16,7 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax 官方语音": "MiniMax Official Speech",
   "MOSS 开放平台": "MOSS Open Platform",
   "火山方舟 / Agent Plan": "Volcano Ark / Agent Plan",
+  "OpenDev 视频": "OpenDev video",
   "vLLM-Omni 图片接口": "vLLM-Omni image API",
   "vLLM-Omni 语音合成接口": "vLLM-Omni speech synthesis API",
   "vLLM-Omni 音乐生成接口": "vLLM-Omni music generation API",
@@ -36,6 +37,7 @@ const EN_OPTION_LABELS: Record<string, string> = {
 };
 
 const EN_GROUPS: Record<string, string> = {
+  "OpenDev 视频": "OpenDev video",
   "vLLM-Omni 兼容": "vLLM-Omni compatible",
   "自定义 API": "Custom API",
 };
@@ -287,6 +289,30 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       audio: ["seed-tts-2.0"],
     },
   },
+  {
+    id: "opendev-magi-2",
+    name: "OpenDev 视频",
+    group: "OpenDev 视频",
+    optionLabel: "MAGI-2",
+    kinds: ["video"],
+    url: "https://api.openai-next.com",
+    protocol: "opendev_magi",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["magi-2"] },
+  },
+  {
+    id: "opendev-seedance",
+    name: "OpenDev 视频",
+    group: "OpenDev 视频",
+    optionLabel: "Seedance",
+    kinds: ["video"],
+    url: "https://api.openai-next.com/seedance/api/v3",
+    protocol: "volcengine",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["doubao-seedance-2-0-260128"] },
+  },
   ...(
     [
       ["vllm-omni-image", "vLLM-Omni 图片接口", "openai", ["image"]],
@@ -322,13 +348,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 ];
 
 export function providerPresetFor(model: ModelConfig): string {
-  const explicit = PROVIDER_PRESETS.find(
+  const url = model.url.replace(/\/+$/, "");
+  const apiPresets = PROVIDER_PRESETS.filter(
     (preset) =>
       preset.connectionType === "api" &&
       preset.protocol !== "openai" &&
       preset.protocol === model.protocol &&
       preset.kinds.includes(model.kind),
   );
+  const explicit = apiPresets.find((preset) => preset.url === url) ?? apiPresets[0];
   if (explicit) return explicit.id;
   const deployed = PROVIDER_PRESETS.find(
     (preset) =>
@@ -338,7 +366,6 @@ export function providerPresetFor(model: ModelConfig): string {
   );
   if (deployed && model.connectionType === "self_hosted") return deployed.id;
   if (model.connectionType === "self_hosted") return "custom";
-  const url = model.url.replace(/\/+$/, "");
   return (
     PROVIDER_PRESETS.find(
       (preset) =>
@@ -365,7 +392,7 @@ export function providerOptions(
         ? optionLabel(preset.optionLabel)
         : preset.optionLabel,
       group: groupLabel(
-        preset.group === "vLLM-Omni" ? "vLLM-Omni 兼容" : "自定义 API",
+        preset.group === "vLLM-Omni" ? "vLLM-Omni 兼容" : (preset.group ?? "自定义 API"),
       ),
     }),
   );
