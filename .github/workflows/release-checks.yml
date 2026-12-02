@@ -131,7 +131,7 @@ jobs:
           OPENDIRECTOR_REAL_CLI: '1'
           OPENDIRECTOR_CI_TRACE_DIR: ${{ github.workspace }}/test-results/opencode-diagnostics
         run: python -m pytest tests/test_native_runtime.py tests/test_agent_visual_gate.py -k real_opencode -m cpu -q -ra --durations=50 --junitxml=test-results/bundled-opencode.xml --ci-profile=test-results/bundled-opencode.json
-      - name: Compare OpenCode JIT on diagnostic PR
+      - name: Compare OpenCode monotonic clocks on diagnostic PR
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
         timeout-minutes: 6
         continue-on-error: true
@@ -140,29 +140,21 @@ jobs:
           OPENDIRECTOR_CI_SNAPSHOT: 'on'
           OPENCODE_DISABLE_MODELS_FETCH: '1'
         run: |
-          evidence="$RUNNER_TEMP/opencode-jit-evidence"
+          evidence="$RUNNER_TEMP/opencode-clock-evidence"
           mkdir -p "$evidence"
           if [ -d test-results/opencode-diagnostics ]; then
             cp -R test-results/opencode-diagnostics "$evidence/integrated"
           fi
-          binary="$(python -c 'from opendirector.agent.native import executable; print(executable("default") or "")')"
-          printf 'trial\texit_code\telapsed_seconds\tgit_starts\twrite_tree_starts\tuseJIT\n' > "$evidence/results.tsv"
-          for trial in 01-on 02-off 03-off 04-on; do
-            expected=true
-            export BUN_JSC_useJIT=1
-            if [[ "$trial" == *-off ]]; then
-              expected=false
-              export BUN_JSC_useJIT=0
-            fi
-            options="$RUNNER_TEMP/opencode-jit-options-$trial"
-            BUN_JSC_dumpOptions=2 "$binary" debug paths > /dev/null 2> "$options"
-            resolved="$(awk -F= '/^[[:space:]]*useJIT=/ { split($2, value, " "); print value[1]; exit }' "$options")"
-            if [[ "$resolved" != "$expected" ]]; then
-              echo '::error::OpenCode JIT option verification failed'
-              exit 1
-            fi
+          python -m pytest tests/test_opencode_clock_probe.py --noconftest -q
+          export OPENDIRECTOR_CI_CLOCK_SHIM="$RUNNER_TEMP/opencode-clock-probe.so"
+          gcc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC \
+            scripts/ci/opencode_clock_probe.c -ldl -o "$OPENDIRECTOR_CI_CLOCK_SHIM"
+          export BUN_JSC_useJIT=1
+          printf 'trial\texit_code\telapsed_seconds\tgit_starts\twrite_tree_starts\tclockSource\taheadCount\tmaxAheadMs\n' > "$evidence/results.tsv"
+          for trial in 01-libc 02-syscall 03-syscall 04-libc; do
+            export OD_CI_CLOCK_MODE="${trial#*-}"
             export OPENDIRECTOR_CI_TRACE_DIR="$evidence/$trial"
-            basetemp="$RUNNER_TEMP/opencode-jit-$trial"
+            basetemp="$RUNNER_TEMP/opencode-clock-$trial"
             started=$SECONDS
             result=0
             timeout --kill-after=5s 85s python -m pytest -q --tb=short \
@@ -171,18 +163,26 @@ jobs:
             elapsed=$((SECONDS - started))
             counts="$(find "$basetemp" -name process-boundaries.log -type f -exec cat {} + |
               awk '$2 == "git.start" { git++; if ($4 == "write-tree") snapshots++ } END { printf "%d\t%d", git, snapshots }')"
-            printf '%s\t%s\t%s\t%s\t%s\n' "$trial" "$result" "$elapsed" "$counts" "$resolved" | tee -a "$evidence/results.tsv"
+            resolved="$(find "$basetemp" -name process-boundaries.log -type f -exec cat {} + |
+              awk '$2 == "opencode.clock" { print $4 }' | sort -u)"
+            ahead="$(find "$basetemp" -name process-boundaries.log -type f -exec cat {} + |
+              awk '$2 == "opencode.clockAhead" { n++; if ($4 > max) max=$4 } END { printf "%d\t%d", n, max }')"
+            if [[ "$resolved" != "$OD_CI_CLOCK_MODE" ]]; then
+              echo '::error::OpenCode clock route verification failed'
+              if [[ "$result" == 0 ]]; then result=1; fi
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$trial" "$result" "$elapsed" "$counts" "$resolved" "$ahead" | tee -a "$evidence/results.tsv"
             if [[ "$result" == 124 || "$result" == 137 ]]; then
               exit "$result"
             fi
           done
-      - name: Upload OpenCode JIT comparison
+      - name: Upload OpenCode clock comparison
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: opencode-jit-comparison-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/opencode-jit-evidence/
+          name: opencode-clock-comparison-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opencode-clock-evidence/
           retention-days: 14
           if-no-files-found: warn
       - name: Compare Node and Bun child processes on diagnostic PR

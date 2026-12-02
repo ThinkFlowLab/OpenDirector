@@ -80,8 +80,10 @@ printf '%s git.exit %s %s %s\n' "$(date +%s.%N)" "$$" "$operation" "$rc" >> "$OD
 exit "$rc"
 """, encoding="utf-8")
     git_probe.chmod(0o700)
+    clock_shim = env.get("OPENDIRECTOR_CI_CLOCK_SHIM")
+    clock_env = {"LD_PRELOAD": clock_shim + (":" + env["LD_PRELOAD"] if env.get("LD_PRELOAD") else "")} if clock_shim else {}
     return {
-        **env, "BASH_ENV": str(startup), "OD_CI_REAL_GIT": git,
+        **env, **clock_env, "BASH_ENV": str(startup), "OD_CI_REAL_GIT": git,
         "OD_CI_BOUNDARIES": str(root / "process-boundaries.log"),
         "OD_CI_BASH_PIPES": str(root / "bash-pipes.log"),
         "PATH": str(probe) + os.pathsep + env.get("PATH", os.defpath),

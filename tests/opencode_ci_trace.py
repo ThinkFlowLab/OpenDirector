@@ -21,6 +21,7 @@ BOUNDARY_EVENTS = {
     "bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return",
     "bash.watchdog", "opencode.watchdog", "git.watchdog", "opencode.cpu",
     "opencode.stack", "opencode.frame",
+    "opencode.clock", "opencode.clockAhead",
 }
 PROCESS_STATES = {"R", "S", "D", "Z", "T", "t", "X", "I", "gone", "unknown"}
 PIPE_COUNTS = ("stdoutReaders", "stdoutWriters", "stderrReaders", "stderrWriters")
@@ -119,6 +120,18 @@ def _boundary_event(line, identities):
         return None
     source, phase = event.split(".")
     result = {"source": source, "event": event, "at": at}
+    if event == "opencode.clock":
+        if len(details) != 1 or details[0] not in {"libc", "syscall"}:
+            return None
+        result["clockSource"] = details[0]
+        result["span"] = identities.setdefault((source, key), len(identities) + 1)
+        return result
+    if event == "opencode.clockAhead":
+        if len(details) != 1 or not re.fullmatch(r"[0-9]{1,12}", details[0]):
+            return None
+        result["aheadMs"] = int(details[0])
+        result["span"] = identities.setdefault((source, key), len(identities) + 1)
+        return result
     if event == "opencode.stack":
         if len(details) != 1 or details[0] not in {"ok", "empty", "error", "timeout", "missing"}:
             return None

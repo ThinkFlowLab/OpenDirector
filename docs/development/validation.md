@@ -193,6 +193,10 @@ Before cleanup, `opencode.cpu` records main-thread and whole-process CPU tick de
 
 Only when the diagnostic PR explicitly enables `OPENDIRECTOR_CI_NATIVE_STACK=1`, the watchdog samples the last CLI's main native thread with GDB before cleanup. Auto-loading and symbol downloads are disabled; an independent three-second hard timeout bounds GDB, with a five-second caller timeout. Normal sampling detaches. Reports retain at most 20 frame depths and restricted runtime symbols, mapping other symbols to unknown; raw GDB output, addresses, arguments, paths and memory are not saved. Attaching briefly pauses the process. Native frames are not a JavaScript stack, and missing symbols do not establish that corresponding code was absent.
 
+单调时钟诊断仅通过测试夹具为 CLI 设置 `OPENDIRECTOR_CI_CLOCK_SHIM`。两种模式都比较 libc 与随后直接系统调用的 `CLOCK_MONOTONIC` 读数；`libc` 返回原值，`syscall` 返回系统调用的值。首次实际调用记录路径选择，最多记录 8 次 libc 比系统调用领先至少 10 毫秒的偏差。该包装会增加时钟调用开销；没有偏差记录不能排除漏采或其他运行时原因。已知未来读数的注入只发生在独立 C 驱动测试中，不用于 OpenCode 集成对照。
+
+Monotonic clock diagnosis sets `OPENDIRECTOR_CI_CLOCK_SHIM` on the CLI through the test fixture only. Both modes compare libc's `CLOCK_MONOTONIC` reading with a subsequent direct syscall; `libc` returns the original value and `syscall` returns the kernel value. The first actual call records the route; at most eight libc readings at least 10 ms ahead are recorded. Wrapping adds clock-call overhead. No recorded discrepancy does not exclude missed anomalies or other runtime causes. A known future reading is injected only in the standalone C driver test, never in the OpenCode integration comparison.
+
 ```sh
 python -m pytest tests -q -ra --durations=50 --junitxml=test-results/python.xml --ci-profile=test-results/python.json
 ```

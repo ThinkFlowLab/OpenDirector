@@ -405,6 +405,8 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
         probe_cli = probe_enabled and args[0] == native.executable('default') and args[1] == 'run'
         if probe_cli:
             env = process_environment(tmp_path, kwargs['env'])
+            if env.get('OPENDIRECTOR_CI_CLOCK_SHIM'):
+                env['OD_CI_CLOCK_TARGET'] = str(Path(args[0]).resolve())
             snapshot = os.environ.get('OPENDIRECTOR_CI_SNAPSHOT')
             if snapshot in {'on', 'off'}:
                 config = json.loads(env['OPENCODE_CONFIG_CONTENT'])
