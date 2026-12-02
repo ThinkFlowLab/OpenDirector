@@ -405,7 +405,17 @@ try {
       await audio.click();
       assert.equal(await audio.getAttribute("aria-pressed"), "true");
       await categories.getByRole("button", { name: zh ? "概览" : "Overview", exact: true }).click();
-      const language = settings.locator("#model-setup-language");
+      // One interface switch only: the model setup panel no longer renders its
+      // own language select. The settings control lives on the General tab.
+      assert.equal(
+        await settings.locator("#model-setup-language").count(),
+        0,
+        "the model setup panel keeps no second language switch",
+      );
+      await settings
+        .getByRole("button", { name: zh ? "通用" : "General", exact: true })
+        .click();
+      const language = settings.locator("#settings-language");
       assert.equal(await language.inputValue(), locale);
       if (width === 1440) await language.selectOption(zh ? "en-US" : "zh-CN");
       await page.keyboard.press("Escape");
