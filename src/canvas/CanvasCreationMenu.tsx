@@ -43,12 +43,14 @@ type CreationActions = {
   onCreate: (kind: CanvasNodeKind) => void;
   onAssets: () => void;
   onUpload: () => void;
+  onImportUrl?: () => void;
 };
 
 export function CreationMenuContent({
   onCreate,
   onAssets,
   onUpload,
+  onImportUrl,
   allowedKinds,
 }: CreationActions & {
   allowedKinds?: readonly CanvasNodeKind[];
@@ -101,6 +103,12 @@ export function CreationMenuContent({
             <CanvasIcon name="rail-upload" size={18} />
             <span>{t("canvas.menu.localUpload")}</span>
           </button>
+          {onImportUrl && (
+            <button role="menuitem" onClick={onImportUrl}>
+              <CanvasIcon name="link" size={18} />
+              <span>{t("canvas.menu.importFromLink")}</span>
+            </button>
+          )}
         </>
       )}
     </>
@@ -216,6 +224,9 @@ export function CanvasCreationMenu({
     onCreate: (kind: CanvasNodeKind) => run(() => actions.onCreate(kind)),
     onAssets: () => run(actions.onAssets),
     onUpload: () => run(actions.onUpload),
+    onImportUrl: actions.onImportUrl
+      ? () => run(actions.onImportUrl!)
+      : undefined,
   };
   const shortcuts = navigator.platform.includes("Mac")
     ? ["⌘V", "⌘⇧Z", "⌘Z"]
