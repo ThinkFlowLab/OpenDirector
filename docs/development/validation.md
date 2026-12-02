@@ -177,9 +177,9 @@ Python CI 为全量套件和独立 bundled OpenCode 回归分别保存 JUnit XML
 
 Python CI saves separate JUnit XML, `--durations=50` logs and opt-in `--ci-profile` JSON/Markdown for the main suite and bundled OpenCode regression. Download `python-test-evidence-<attempt>` from the run; retention is 14 days. JSON records SHA, OS, Python/pytest versions, selection, per-test setup/call/teardown timings, outcomes, explicit layers and transitional defaults. It excludes stdout, failure text and local variables.
 
-内置 OpenCode 回归的子进程失败时，同一产物的 `opencode-diagnostics/` 会保存筛选后的模型请求、工具状态和 OpenCode 内部事件，时间以首次保留事件为起点。报告不包含原始日志、模型或工具内容、凭据或文件路径。
+内置 OpenCode 回归的子进程失败时，同一产物的 `opencode-diagnostics/` 会保存筛选后的模型、工具和 OpenCode 内部事件，以及 Linux 上 Bash、Git 与业务网关调用的起止时间。时间以首次保留事件为起点，`droppedEvents` 标记因数量上限省略的事件数。报告不包含原始日志、模型或工具内容、凭据或文件路径。
 
-If a bundled OpenCode regression worker fails, look in `opencode-diagnostics/` in the same artifact for allowlisted model, tool and OpenCode events timed relative to the first retained event. Reports exclude raw logs, model or tool content, credentials and file paths.
+If a bundled OpenCode regression worker fails, look in `opencode-diagnostics/` in the same artifact for allowlisted model, tool and OpenCode events, plus Bash, Git and business gateway boundaries on Linux. Time is relative to the first retained event. `droppedEvents` counts events omitted by the cap. Reports exclude raw logs, model or tool content, credentials and file paths.
 
 ```sh
 python -m pytest tests -q -ra --durations=50 --junitxml=test-results/python.xml --ci-profile=test-results/python.json

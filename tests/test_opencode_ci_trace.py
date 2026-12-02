@@ -1,8 +1,13 @@
 import json
+import os
+import shutil
+import subprocess
+import sys
 
 import pytest
 
-from opencode_ci_trace import save_failure_trace
+from opencode_ci_probe import process_environment, record_gateway_event
+from opencode_ci_trace import LIMIT, save_failure_trace
 
 
 @pytest.mark.cpu
@@ -37,3 +42,47 @@ def test_failed_opencode_export_keeps_timeline_and_drops_raw_content(tmp_path):
          "status": "completed", "elapsedMs": 5, "tMs": 10},
         {"source": "opencode", "event": "loop", "tMs": 15},
     ]
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash") or not shutil.which("git"),
+                    reason="Linux Bash and Git probe")
+def test_process_probes_preserve_command_exit_and_do_not_record_arguments(tmp_path):
+    canary = "private-test-value"
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    env = process_environment(tmp_path, dict(os.environ))
+    assert subprocess.run(["bash", "-c", "exit 7", canary], env=env).returncode == 7
+    assert subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], env=env, cwd=repo,
+                          capture_output=True, check=True).stdout.strip() == b"true"
+    record_gateway_event(tmp_path, "gateway.start", 98765)
+    record_gateway_event(tmp_path, "gateway.return", 98765, "success")
+    destination = tmp_path / "reports"
+    save_failure_trace(tmp_path, destination, "probe", "watchdog")
+    raw = (destination / "probe.json").read_text()
+    assert canary not in raw and "98765" not in raw
+    events = json.loads(raw)["events"]
+    assert [event["event"] for event in events] == [
+        "bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return",
+    ]
+    assert events[1]["exitCode"] == 7
+    assert events[2]["operation"] == events[3]["operation"] == "rev-parse"
+    assert events[4]["span"] == events[5]["span"] and events[5]["status"] == "success"
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+def test_trace_cap_keeps_latest_events_across_files(tmp_path):
+    (tmp_path / "a.model.jsonl").write_text(
+        json.dumps({"event": "model.completed", "timestamp": LIMIT + 1}) + "\n", encoding="utf-8",
+    )
+    (tmp_path / "z.model.jsonl").write_text("".join(
+        json.dumps({"event": "model.request", "timestamp": timestamp}) + "\n"
+        for timestamp in range(LIMIT)
+    ), encoding="utf-8")
+    save_failure_trace(tmp_path, tmp_path / "reports", "capped", "watchdog")
+    report = json.loads((tmp_path / "reports/capped.json").read_text())
+    assert report["droppedEvents"] == 1
+    assert report["events"][-1]["event"] == "model.completed"
+    assert report["events"][-1]["tMs"] == LIMIT * 1000

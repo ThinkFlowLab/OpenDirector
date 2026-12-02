@@ -1,7 +1,7 @@
 """Allowlisted timing evidence for failed bundled OpenCode test workers."""
 
-from collections import deque
 from datetime import datetime
+from heapq import heappush, heapreplace
 import json
 from math import isfinite
 import os
@@ -15,8 +15,13 @@ MODEL_EVENTS = {
 NATIVE_EVENTS = {"step_start", "step_finish", "tool_use", "text", "error", "diagnostic"}
 TOOLS = {"skill", "read", "bash", "glob", "grep"}
 TOOL_STATES = {"pending", "running", "completed", "error"}
-LOG_EVENTS = {"downloading ripgrep", "loop", "process", "stream", "initialized", "event connected"}
+LOG_EVENTS = {"downloading ripgrep", "loop", "process", "stream", "initialized", "event connected", "tracking"}
 LOG_LINE = re.compile(r'^timestamp=(\S+) level=\w+ .*?\bmessage=(?:"([^"]+)"|(\S+))')
+BOUNDARY_EVENTS = {"bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return"}
+GIT_OPERATIONS = {
+    "add", "write-tree", "diff", "diff-files", "diff-index", "check-ignore",
+    "rev-parse", "ls-files", "status", "config", "hash-object", "cat-file", "other",
+}
 LIMIT = 256
 
 
@@ -85,15 +90,50 @@ def _log_event(line):
     return None
 
 
+def _boundary_event(line, identities):
+    fields = line.split()
+    if len(fields) not in (3, 4, 5):
+        return None
+    timestamp, event, key, *details = fields
+    if event not in BOUNDARY_EVENTS or not re.fullmatch(r"[0-9]{1,22}", key):
+        return None
+    try:
+        at = float(timestamp)
+    except ValueError:
+        return None
+    if not _number(at):
+        return None
+    source, phase = event.split(".")
+    result = {"source": source, "event": event, "at": at}
+    if source == "git":
+        if not details or details[0] not in GIT_OPERATIONS:
+            return None
+        result["operation"] = details.pop(0)
+    if phase == "exit":
+        if len(details) != 1 or not re.fullmatch(r"[0-9]{1,3}", details[0]):
+            return None
+        result["exitCode"] = int(details.pop())
+    if event == "gateway.return":
+        if len(details) != 1 or details[0] not in {"success", "error"}:
+            return None
+        result["status"] = details.pop()
+    if details:
+        return None
+    result["span"] = identities.setdefault((source, key), len(identities) + 1)
+    return result
+
+
 def save_failure_trace(worker: Path, destination: Path, case: str, outcome: str):
-    events = deque(maxlen=LIMIT)
+    events = []
     turns = {}
+    identities = {}
+    total = 0
     for folder, directories, files in os.walk(worker):
         directories.sort()
         for name in sorted(files):
             path = Path(folder) / name
             is_trace = name.endswith((".model.jsonl", ".opencode.jsonl"))
-            if not is_trace and name != "opencode.log":
+            if not is_trace and name not in {"opencode.log", "process-boundaries.log"}:
                 continue
             if path.is_symlink() or not path.is_file() or path.stat().st_size > 4_000_000:
                 continue
@@ -102,16 +142,27 @@ def save_failure_trace(worker: Path, destination: Path, case: str, outcome: str)
                 turn = turns.setdefault((folder, key), len(turns) + 1)
             with path.open(encoding="utf-8", errors="replace") as stream:
                 for line in stream:
-                    event = _json_event(line, source, turn) if is_trace else _log_event(line)
+                    if is_trace:
+                        event = _json_event(line, source, turn)
+                    elif name == "process-boundaries.log":
+                        event = _boundary_event(line, identities)
+                    else:
+                        event = _log_event(line)
                     if event:
-                        events.append(event)
-    ordered = sorted(events, key=lambda row: row["at"])
+                        total += 1
+                        entry = (event["at"], total, event)
+                        if len(events) < LIMIT:
+                            heappush(events, entry)
+                        elif entry > events[0]:
+                            heapreplace(events, entry)
+    ordered = [row for _, _, row in sorted(events)]
     start = ordered[0]["at"] if ordered else 0
     for row in ordered:
         row["tMs"] = round((row.pop("at") - start) * 1000)
     destination.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^a-zA-Z0-9_-]", "_", case)
     (destination / f"{name}.json").write_text(
-        json.dumps({"case": case, "outcome": outcome, "events": ordered}, indent=2) + "\n",
+        json.dumps({"case": case, "outcome": outcome, "droppedEvents": total - len(ordered),
+                    "events": ordered}, indent=2) + "\n",
         encoding="utf-8",
     )

@@ -15,11 +15,13 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 import httpx
 import pytest
+from opencode_ci_probe import gateway_probe, process_environment
 from opencode_ci_trace import save_failure_trace
 from process_helpers import assert_process_exited, python_cli
 
 from opendirector.application.creation_assets import CreationAssets
 from opendirector.agent import native
+from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.skills import skills
 from opendirector.agent.runtime import AgentRuntimes
 from opendirector.agent.context import RunContext
@@ -393,9 +395,14 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
     for name in ('XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME'):
         monkeypatch.setenv(name, str(tmp_path / name.lower()))
     from opendirector.agent.process import _signal_tree
+    probe_enabled = sys.platform == 'linux' and os.environ.get('OPENDIRECTOR_CI_TRACE_DIR')
+    if probe_enabled:
+        monkeypatch.setattr(ToolGateway, 'call', gateway_probe(tmp_path, ToolGateway.call))
     processes = []
     spawn = asyncio.create_subprocess_exec
     async def tracked_spawn(*args, **kwargs):
+        if probe_enabled and args[0] == native.executable('default') and args[1] == 'run':
+            kwargs['env'] = process_environment(tmp_path, kwargs['env'])
         process = await spawn(*args, **kwargs)
         processes.append((process, kwargs.get('start_new_session', False)))
         if os.environ.get('OPENDIRECTOR_TEST_CLI_STALL') and 'run' in args:
