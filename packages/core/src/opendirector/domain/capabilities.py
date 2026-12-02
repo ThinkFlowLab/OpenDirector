@@ -13,6 +13,7 @@ from opendirector.domain.projects import ProjectError
 Capability = Literal[
     'text.chat', 'image.generate', 'image.edit', 'image.cutout', 'video.generate', 'video.first_frame', 'video.edit',
     'audio.speech', 'audio.music', 'audio.score', 'image.segment', 'video.matting', 'video.motion_capture',
+    'video.camera', 'video.body_capture',
     # Declared so operations can name what they lack; no current adapter offers it.
     'audio.separate',
 ]
@@ -32,6 +33,8 @@ LABELS: dict[str, str] = {
     'video.matting': '视频抠像',
     'audio.separate': '音轨分离',
     'video.motion_capture': '深度动作捕捉',
+    'video.camera': '相机与场景估计',
+    'video.body_capture': '三维人体重建',
 }
 
 
@@ -90,17 +93,69 @@ class TrackRequest:
 
 @dataclass(frozen=True)
 class Tracks:
-    """Per decoded frame, the COCO uncompressed RLE counts of each visible instance (column-major)."""
+    """Per decoded frame, the COCO uncompressed RLE counts of each visible instance (column-major).
+
+    When the tracker reports them, identities and boxes ([x0, y0, x1, y1] in pixels) follow the same
+    per-frame order; an identity names the same object on every frame.
+    """
     width: int
     height: int
     fps: float
     frames: tuple[tuple[tuple[int, ...], ...], ...]
+    identities: tuple[tuple[int, ...], ...] = ()
+    boxes: tuple[tuple[tuple[float, float, float, float], ...], ...] = ()
 
 
 @dataclass(frozen=True)
 class DepthRequest:
     """Per-frame depth of a whole clip, rendered as a grayscale video at the clip's size and rate."""
     video: bytes
+
+
+@dataclass(frozen=True)
+class CameraRequest:
+    """Depth and a camera for frames of a clip, estimated jointly."""
+    video: bytes
+
+
+@dataclass(frozen=True)
+class CameraTrack:
+    """Estimated frames of a clip: their depth maps and one pinhole camera each.
+
+    maps is an NPZ archive with float16 `depth` and `conf` arrays of shape [frames, height, width].
+    intrinsics are 3x3 in pixels of those maps; extrinsics are 3x4 world-to-camera matrices in OpenCV
+    axes (x right, y down, z forward) whose world is the first estimated frame's camera. Depth and
+    translations share one unit of arbitrary scale.
+    """
+    model: str
+    width: int
+    height: int
+    frame_indices: tuple[int, ...]
+    intrinsics: tuple[tuple[tuple[float, ...], ...], ...]
+    extrinsics: tuple[tuple[tuple[float, ...], ...], ...]
+    maps: bytes
+
+
+@dataclass(frozen=True)
+class BodyRequest:
+    """3D bodies for the tracked people of a clip, seen through one 3x3 camera matrix per frame (clip pixels)."""
+    video: bytes
+    tracks: Tracks
+    intrinsics: tuple[tuple[tuple[float, ...], ...], ...]
+
+
+@dataclass(frozen=True)
+class BodyCapture:
+    """One metric body per tracked person and frame, and their meshes.
+
+    Each body is the service's record (camera translation, root-relative keypoints, rig parameters)
+    with its `frame_index` and track `id`. Every archive of meshes holds float16 root-relative
+    `vertices`, shared `faces`, and the `frame_index` and `id` of each mesh.
+    """
+    model: str
+    keypoint_names: tuple[str, ...]
+    bodies: tuple[dict, ...]
+    meshes: tuple[bytes, ...]
 
 
 @dataclass(frozen=True)

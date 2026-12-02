@@ -1,0 +1,250 @@
+import base64
+import io
+import json
+import subprocess
+
+import httpx
+import numpy as np
+import pytest
+from PIL import Image
+
+from opendirector.application.creation_tool_assets import CreationToolAssets
+from opendirector.application.tool_tasks import ToolTasks
+from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.integrations.model_adapters import capabilities_of
+from test_tool_tasks import H3, SAM3, VDA, configure, project, run, sound_mp4, upload  # noqa: F401
+
+pytestmark = pytest.mark.cpu
+
+DA3 = ('video', 'http://gpu:8260/v1', 'depth-anything/DA3-LARGE-1.1')
+BODIES = ('video', 'http://gpu:8270/v1', 'jetjodh/sam-3d-body-dinov3')
+WIDTH, HEIGHT, FRAMES = 96, 64, 24
+FOCAL = 100.0
+PERSON_COLUMNS, PERSON_ROWS = (37, 60), (2, 62)
+
+
+def configure_blockout(store, *, camera=DA3, bodies=True):
+    configs = configure(store, SAM3)
+    configs.save(*camera, '', connection_type='self_hosted', protocol='vllm_omni_depth')
+    if bodies:
+        configs.save(*BODIES, '', connection_type='self_hosted', protocol='vllm_omni_bodies')
+    return configs
+
+
+def fields_of(request):
+    body = request.read()
+    boundary = request.headers['content-type'].split('boundary=', 1)[1].encode()
+    fields = {}
+    for part in body.split(b'--' + boundary)[1:-1]:
+        head, _, value = part.partition(b'\r\n\r\n')
+        fields[head.split(b'name="', 1)[1].split(b'"', 1)[0].decode()] = value[:-2]
+    return fields
+
+
+def rle(mask):
+    flat = mask.T.ravel()
+    edges = np.concatenate([[0], np.flatnonzero(np.diff(flat.astype(np.int8))) + 1, [flat.size]])
+    counts = np.diff(edges).tolist()
+    return counts if not flat[0] else [0, *counts]
+
+
+def person_mask():
+    mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+    mask[PERSON_ROWS[0]:PERSON_ROWS[1], PERSON_COLUMNS[0]:PERSON_COLUMNS[1]] = True
+    mask[HEIGHT - 1, WIDTH - 1] = True
+    return mask
+
+
+def box_mesh():
+    corners = np.array([[x, y, z] for x in (-0.3, 0.3) for y in (-1.8, 0.0) for z in (-0.2, 0.2)], dtype=np.float16)
+    faces = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                      [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]], dtype=np.int32)
+    return corners, faces
+
+
+def services(log, *, people=True, stride=2, overrun=False):
+    """SAM 3, Depth Anything 3 and SAM 3D Body doubles for a 96x64, 24-frame clip.
+
+    One person (id 7) stands 3 m in front of the camera as a 0.6 x 1.8 x 0.4 m box; the depth model
+    sees a wall at 4 units and the person's front at 1.4 units, so a body meter is 0.5 depth units.
+    """
+    def handle(request):
+        fields = fields_of(request)
+        log.append((request.url.path, {key: value.decode() for key, value in fields.items() if key != 'video'}))
+        if request.url.path == '/v1/videos/segmentations':
+            instance = {'id': 7, 'score': 0.9, 'box': [PERSON_COLUMNS[0], PERSON_ROWS[0], WIDTH - 1, HEIGHT - 1],
+                        'mask': {'size': [HEIGHT, WIDTH], 'counts': rle(person_mask())}}
+            frames = [{'frame_index': index, 'instances': [instance] if people else []} for index in range(FRAMES)]
+            return httpx.Response(200, json={'width': WIDTH, 'height': HEIGHT, 'num_frames': FRAMES, 'fps': 24.0, 'objects': [],
+                                             'frames': frames})
+        if request.url.path == '/v1/videos/depth':
+            indices = list(range(0, FRAMES + (stride if overrun else 0), stride))
+            depth = np.full((len(indices), HEIGHT, WIDTH), 4.0, dtype=np.float16)
+            depth[:, PERSON_ROWS[0]:PERSON_ROWS[1], PERSON_COLUMNS[0]:PERSON_COLUMNS[1]] = 1.4
+            archive = io.BytesIO()
+            np.savez(archive, depth=depth, conf=np.full_like(depth, 3.0))
+            intrinsics = [[[FOCAL, 0, WIDTH / 2], [0, FOCAL * 0.9, HEIGHT / 2], [0, 0, 1]]] * len(indices)
+            extrinsics = [[[1, 0, 0, -0.01 * index], [0, 1, 0, 0], [0, 0, 1, 0]] for index in range(len(indices))]
+            return httpx.Response(200, json={
+                'model': DA3[2], 'width': WIDTH, 'height': HEIGHT, 'num_frames': len(indices), 'fps': 12.0,
+                'frame_indices': indices, 'metric': False, 'inverse': False, 'depth_min': 1.4, 'depth_max': 4.0, 'video': '',
+                'depth': base64.b64encode(archive.getvalue()).decode(),
+                'cameras': {'convention': 'opencv_world_to_camera', 'intrinsics': intrinsics, 'extrinsics': extrinsics}})
+        assert request.url.path == '/v1/videos/bodies'
+        listed = json.loads(fields['frames'])
+        corners, faces = box_mesh()
+        bodies = [{'frame_index': frame['frame_index'], 'bodies': [
+            {'id': item['id'], 'box': item['box'], 'focal_length': FOCAL, 'camera_translation': [0.0, 0.9, 3.0],
+             'keypoints_3d': [[0.0, -0.9, 0.0]] * 70, 'keypoints_2d': [[48.0, 32.0]] * 70, 'global_rotation': [0.0, 0.1, 0.0],
+             'body_pose': [0.0] * 133, 'hand_pose': [0.0] * 108, 'shape': [0.0] * 45, 'scale': [0.0] * 28}
+            for item in frame['instances']]} for frame in listed]
+        rows = [(frame['frame_index'], body['id']) for frame in bodies for body in frame['bodies']]
+        archive = io.BytesIO()
+        np.savez(archive, vertices=np.stack([corners] * len(rows)), faces=faces,
+                 frame_index=np.array([row[0] for row in rows], dtype=np.int32), id=np.array([row[1] for row in rows], dtype=np.int32))
+        return httpx.Response(200, json={'model': BODIES[2], 'width': WIDTH, 'height': HEIGHT, 'num_frames': FRAMES, 'fps': 24.0,
+                                         'keypoint_names': [f'k{index}' for index in range(70)], 'frames': bodies,
+                                         'vertices': base64.b64encode(archive.getvalue()).decode()})
+    return handle
+
+
+def output_bytes(store, project_id, task, index):
+    return CreationToolAssets(store).read_bytes(project_id, task['outputs'][index]['id'])
+
+
+def frame_of(data, tmp_path, index):
+    path = tmp_path / 'blockout.mp4'
+    path.write_bytes(data)
+    frame = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf', f'select=eq(n\\,{index})', '-frames:v', '1',
+                            '-f', 'image2', '-c:v', 'png', 'pipe:1'], capture_output=True, check=True).stdout
+    return Image.open(io.BytesIO(frame)).convert('RGB')
+
+
+def video_facts(data, tmp_path):
+    path = tmp_path / 'facts.mp4'
+    path.write_bytes(data)
+    stream = json.loads(subprocess.run(['ffprobe', '-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries',
+                                        'stream=width,height,r_frame_rate,nb_read_frames', '-of', 'json', str(path)],
+                                       capture_output=True, check=True).stdout)['streams'][0]
+    audio = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0',
+                            str(path)], capture_output=True, check=True).stdout.strip()
+    return stream['width'], stream['height'], stream['r_frame_rate'], int(stream['nb_read_frames']), bool(audio)
+
+
+def test_blockout_needs_tracking_a_camera_model_and_a_body_model(project):
+    store, _, _ = project
+
+    def tool(configs):
+        return {item['id']: item for item in ToolTasks(store.local, configs, None, projects=store).catalog()['tools']}['video-blockout']
+    assert not tool(configure(store, SAM3))['available']
+    vda = tool(configure_blockout(store, camera=VDA))
+    assert not vda['available'] and '相机与场景估计' in vda['reason']
+    ready = tool(configure_blockout(store))
+    assert ready['available'] and [item['capability'] for item in ready['requires']] == ['video.matting', 'video.camera', 'video.body_capture']
+    assert ready['models']['video.camera'][0]['label'] == 'DA3-LARGE-1.1'
+
+
+def test_depth_anything_3_offers_cameras_and_sam_3d_body_offers_bodies_only():
+    def config(kind, url, model, protocol):
+        return {'kind': kind, 'url': url, 'modelId': model, 'protocol': protocol, 'connectionType': 'self_hosted'}
+    assert capabilities_of(config(*DA3, 'vllm_omni_depth')) == {'video.camera'}
+    assert capabilities_of(config(*VDA, 'vllm_omni_depth')) == {'video.motion_capture'}
+    assert capabilities_of(config(*BODIES, 'vllm_omni_bodies')) == {'video.body_capture'}
+
+
+def test_body_models_are_saved_as_tool_services_and_never_generate(project):
+    store, _, _ = project
+    configs = ModelConfigs(store.local.repository)
+    saved = configs.save(*BODIES, '', connection_type='self_hosted', protocol='vllm_omni_bodies')
+    assert saved['inputRules']['profile'] == 'vllm-omni-bodies' and saved['inputRules']['allowedKinds'] == []
+    catalog = ToolTasks(store.local, configs, None, projects=store).catalog()
+    assert 'video.generate' not in catalog['capabilities'] and catalog['capabilities']['video.body_capture'][0]['id'] == saved['id']
+    with pytest.raises(Exception):
+        configs.save('image', BODIES[1], BODIES[2], '', connection_type='self_hosted', protocol='vllm_omni_bodies')
+
+
+def test_blockout_renders_the_person_over_the_scene_on_the_source_timeline_and_saves_the_layout(project, tmp_path):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    log = []
+    task = run(store, configure_blockout(store), httpx.MockTransport(services(log)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    assert set(task['modelConfigIds']) == {'video.matting', 'video.camera', 'video.body_capture'}
+    assert [call['capability'] for call in task['modelCalls']] == ['video.matting', 'video.camera', 'video.body_capture']
+    paths = [path for path, _ in log]
+    assert paths == ['/v1/videos/segmentations', '/v1/videos/depth', '/v1/videos/bodies']
+    assert log[0][1]['prompt'] == 'person'
+    assert log[1][1] == {'model': DA3[2], 'max_res': '504', 'return_depth': 'true', 'colormap': 'grayscale'}
+    sent = json.loads(log[2][1]['frames'])
+    assert len(sent) == FRAMES and sent[0]['instances'][0]['id'] == 7
+    assert sent[0]['instances'][0]['box'] == [PERSON_COLUMNS[0], PERSON_ROWS[0], PERSON_COLUMNS[1] - 1, PERSON_ROWS[1] - 1]
+    matrices = json.loads(log[2][1]['intrinsics'])
+    assert set(matrices) == {str(index) for index in range(FRAMES)} and matrices['5'] == [[FOCAL, 0, 48], [0, FOCAL, 32], [0, 0, 1]]
+    assert log[2][1]['return_vertices'] == 'true' and log[2][1]['use_masks'] == 'true'
+
+    video, layout = task['outputs']
+    assert (video['kind'], video['type'], video['title']) == ('video', 'video/mp4', '视频脱模')
+    assert layout['kind'] == 'file' and layout['name'] == '视频脱模布局.json'
+    data = output_bytes(store, project_id, task, 0)
+    assert video_facts(data, tmp_path) == (WIDTH, HEIGHT, '24/1', FRAMES, False)
+    for index in (0, 5, 23):
+        image = frame_of(data, tmp_path, index)
+        red, green, blue = image.getpixel((48, 40))
+        assert red > 150 and green < 90 and blue < 90
+        left = image.getpixel((12, 32))
+        assert max(left) - min(left) < 16 and min(left) > 90
+
+    record = json.loads(output_bytes(store, project_id, task, 1))
+    assert record['format'] == 'opendirector.video-blockout.layout' and record['frames'] == FRAMES and record['fps'] == 24.0
+    camera = record['camera']
+    assert camera['model'] == DA3[2] and camera['unit'] == 'meter' and camera['estimatedFrames'] == list(range(0, FRAMES, 2))
+    assert camera['metersPerDepthUnit'] == pytest.approx(2.0, rel=0.02)
+    assert [item['estimated'] for item in camera['frames'][:3]] == [True, False, True]
+    assert camera['frames'][1]['extrinsics'][0][3] == pytest.approx(-0.005 * camera['metersPerDepthUnit'], rel=0.01)
+    people = record['people']
+    assert people['model'] == BODIES[2] and len(people['keypointNames']) == 70
+    (person,) = people['tracks']
+    assert person['id'] == 7 and person['color'] == '#db2b1f' and len(person['frames']) == FRAMES
+    first = person['frames'][0]
+    assert first['depthCorrection'] == pytest.approx(1.0, abs=0.02) and first['cameraTranslation'] == [0.0, 0.9, 3.0]
+    assert first['worldRoot'] == pytest.approx([0.0, 0.9, 3.0], abs=0.06)
+    assert len(first['bodyPose']) == 133 and len(first['keypoints3d']) == 70 and len(first['skeletonScale']) == 28
+
+
+def test_blockout_without_people_renders_the_scene_and_skips_body_reconstruction(project, tmp_path):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    log = []
+    task = run(store, configure_blockout(store), httpx.MockTransport(services(log, people=False)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth']
+    record = json.loads(output_bytes(store, project_id, task, 1))
+    assert record['camera']['unit'] == 'depth_model_unit' and record['people']['tracks'] == []
+    pixel = frame_of(output_bytes(store, project_id, task, 0), tmp_path, 3).getpixel((48, 40))
+    assert max(pixel) - min(pixel) < 16
+
+
+@pytest.mark.parametrize(('seconds', 'rate', 'code'), [(31, 24, 'tool_blockout_duration'), (30, 72, 'tool_blockout_frames')])
+def test_blockout_refuses_long_clips_before_any_model_call(project, seconds, rate, code):
+    store, project_id, session = project
+    clip = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc=size=32x24:rate={rate}', '-t', str(seconds),
+                           '-pix_fmt', 'yuv420p', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', 'pipe:1'],
+                          capture_output=True, check=True).stdout
+    source = upload(store, project_id, session, 'long.mp4', clip)
+    log = []
+    task = run(store, configure_blockout(store), httpx.MockTransport(services(log)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'failed' and task['errorDetails']['code'] == code
+    assert log == [] and task['modelCalls'] == []
+
+
+def test_blockout_refuses_cameras_for_frames_the_tracker_did_not_see(project):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    log = []
+    task = run(store, configure_blockout(store), httpx.MockTransport(services(log, overrun=True)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_blockout_misaligned'
+    assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth']

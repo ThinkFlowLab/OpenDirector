@@ -160,6 +160,10 @@ const EN: Record<string, string> = {
   "选择黑色、绿色或透明背景，或输出黑底白色的对象遮罩；输出格式由服务提供。":
     "Choose a black, green, or transparent background, or output a white-on-black object mask; output formats depend on the service.",
   "遮罩": "Mask",
+  "视频脱模": "Video Blockout",
+  "按原片的机位、场景结构和人物动作重建三维白模：场景为灰色模型，每个人物为一个固定颜色的人体模型，逐帧按原机位渲染。输出与原片帧数、帧率和尺寸一致的无声视频，并保存相机、尺度和人体参数布局；素材最长 30 秒，需要接入视频跟踪、Depth Anything 3 和 SAM 3D Body 模型。":
+    "Rebuilds the source's camera, scene structure and people's motion as a 3D blockout: the scene as gray geometry and each person as a body model in one fixed color, rendered frame by frame from the source camera. Outputs a silent video with the source's frame count, frame rate and size, plus a layout file with the cameras, scale and body parameters; up to 30 seconds; requires video tracking, Depth Anything 3 and SAM 3D Body models.",
+  "视频脱模布局": "Video Blockout Layout",
   "遮罩合成": "Mask Composite",
   "保留内容视频在遮罩视频白色区域内的画面，其余变黑；可拉伸遮罩内的明暗范围。本地处理，不调用模型。":
     "Keeps the content video inside the white area of the mask video and blacks out the rest; can stretch brightness inside the mask. Local processing, no model.",

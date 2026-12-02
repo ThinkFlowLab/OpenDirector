@@ -36,6 +36,7 @@ export type CanvasToolId =
   | "video-crop"
   | "video-translation"
   | "video-mask-composite"
+  | "video-blockout"
   | "extract-audio"
   | "audio-separation"
   | "video-trim"
@@ -449,6 +450,13 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     "深度动作捕捉",
     "输出 480P / 720P 灰度深度视频（近处亮、远处暗），素材最长 30 秒；需要接入 vLLM-Omni 深度接口。",
     [choice("resolution", "清晰度", ["480P", "720P"])],
+    { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
+  ),
+  tool(
+    "video-blockout",
+    "视频脱模",
+    "按原片的机位、场景结构和人物动作重建三维白模：场景为灰色模型，每个人物为一个固定颜色的人体模型，逐帧按原机位渲染。输出与原片帧数、帧率和尺寸一致的无声视频，并保存相机、尺度和人体参数布局；素材最长 30 秒，需要接入视频跟踪、Depth Anything 3 和 SAM 3D Body 模型。",
+    [],
     { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
   ),
   tool(

@@ -351,6 +351,16 @@ test("video edit uses actual 4–30 second source metadata and rejects invented 
       confirmed,
     ).some((error) => error.includes("可用选项")),
   );
+  const blockout = CANVAS_TOOLS.find((tool) => tool.id === "video-blockout")!;
+  assert.deepEqual(initialToolParameters(blockout), {});
+  assert.deepEqual(
+    validateToolTask(
+      createCanvasToolTask("video-blockout", [video.nodeId], {}),
+      [video],
+      confirmed,
+    ),
+    [],
+  );
   const noExtra = CANVAS_TOOLS.find(
     (tool) => tool.id === "video-subtitle-erasure",
   )!;

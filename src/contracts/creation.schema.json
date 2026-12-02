@@ -9634,6 +9634,7 @@
               "video-translation",
               "video-mask-composite",
               "video-compress",
+              "video-blockout",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -10119,7 +10120,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"
@@ -10305,7 +10307,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"
@@ -10468,7 +10471,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"
@@ -10599,7 +10603,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"
@@ -29821,6 +29826,7 @@
               "video-translation",
               "video-mask-composite",
               "video-compress",
+              "video-blockout",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -30323,7 +30329,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"
@@ -30499,7 +30506,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"
@@ -30667,7 +30675,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"
@@ -30802,7 +30811,8 @@
               "vllm_omni_segmentation",
               "vllm_omni_music",
               "vllm_omni_depth",
-              "vllm_omni_score"
+              "vllm_omni_score",
+              "vllm_omni_bodies"
             ],
             "title": "Protocol",
             "type": "string"

@@ -278,6 +278,8 @@ export const tools = {
     "The box covers the lower subtitle band by default; drag it to the actual subtitle position. Sound is unchanged.",
   "tools.videoEditor.upscale.resolution": "Output resolution",
   "tools.videoEditor.depth.resolution": "Output resolution",
+  "tools.videoEditor.blockout.hint":
+    "Rebuilds the scene and people from the source camera: the scene as gray geometry and each person as a body model in one fixed color. Outputs a silent video aligned frame by frame with the source, and saves a layout file with the cameras and body parameters on the canvas. Use it as a reference video so generation follows the source's motion, pacing and camera.",
   "tools.videoEditor.interpolation.fps": "Target frame rate",
   "tools.videoEditor.matting.mask": "Mask (white object on black)",
   "tools.videoEditor.composite.mask": "Mask video",

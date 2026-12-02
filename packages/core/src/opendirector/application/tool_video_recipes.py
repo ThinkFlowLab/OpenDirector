@@ -6,6 +6,7 @@ from PIL import Image, ImageChops, ImageFilter
 from opendirector.application.tool_context import Output, Source, ToolContext, ToolInputError
 from opendirector.domain.capabilities import EditMask, Tracks
 from opendirector.domain.projects import ProjectError
+from opendirector.media import blockout
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking
 
@@ -241,6 +242,43 @@ async def depth_capture(ctx: ToolContext):
         await ctx.progress('正在估计每一帧的深度')
         data = await ctx.depth(clip.read_bytes())
     return [Output('video', data, 'mp4', f'深度动作捕捉 {resolution}')]
+
+BLOCKOUT_SHORT_EDGE = 720
+
+BLOCKOUT_CRF = 20
+
+BLOCKOUT_MAX_MEGABITS = 8
+
+async def video_blockout(ctx: ToolContext):
+    source = _source_video(ctx)
+    with media.Workspace() as work:
+        raw = work.write('source', source.data)
+        info = await blocking(media.video_info, raw)
+        if not 0 < info['duration'] <= DEPTH_MAX_SECONDS + 0.05:
+            raise ProjectError(f'视频脱模需要不超过 {DEPTH_MAX_SECONDS} 秒的素材，请先裁剪视频。', 422, code='tool_blockout_duration')
+        if info['duration'] * info['fps'] > DEPTH_MAX_FRAMES:
+            raise ProjectError(f'视频脱模单次最多处理 {DEPTH_MAX_FRAMES} 帧，请先裁剪视频或降低帧率。', 422, code='tool_blockout_frames')
+        await ctx.progress('正在整理视频')
+        width, height = _depth_size(info['width'], info['height'], BLOCKOUT_SHORT_EDGE)
+        clip = (await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height,
+                               fps=info['fps'])).read_bytes()
+        await ctx.progress('正在跟踪人物')
+        tracks = await blocking(blockout.people_tracks, await ctx.track(clip, ('person',)))
+        await ctx.progress('正在估计相机和场景')
+        camera = await ctx.camera(clip)
+        if (tracks.width, tracks.height) != (width, height) or not tracks.frames or camera.frame_indices[-1] >= len(tracks.frames):
+            raise ProjectError('跟踪结果与相机估计的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
+        bodies = None
+        if any(tracks.frames):
+            await ctx.progress('正在重建三维人体')
+            _, cameras = blockout.frame_cameras(camera, width, height, len(tracks.frames))
+            bodies = await ctx.bodies(clip, tracks, tuple(item.intrinsics.tolist() for item in cameras))
+        await ctx.progress('正在渲染白模')
+        layout = await blocking(blockout.render_blockout, tracks, camera, bodies, work.path / 'frames', fps=info['fps'])
+        size = (info['width'] - info['width'] % 2, info['height'] - info['height'] % 2)
+        data = await blocking(media.encode_frames, str(work.path / 'frames' / '%05d.png'), info['fps'], work.path / 'blockout.mp4',
+                              crf=BLOCKOUT_CRF, max_megabits=BLOCKOUT_MAX_MEGABITS, size=size)
+    return [Output('video', data, 'mp4', '视频脱模'), Output('file', blockout.layout_json(layout), 'json', '视频脱模布局')]
 
 async def video_edit(ctx: ToolContext):
     source = _source_video(ctx)

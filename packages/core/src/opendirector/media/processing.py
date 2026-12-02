@@ -253,6 +253,14 @@ def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
     return out
 
 
+def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, fps: float) -> Path:
+    """The silent picture at width x height and a constant fps, one output frame per frame slot from the start."""
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source),
+          '-vf', f'scale={width}:{height},setsar=1,fps={fps:.6f},format=yuv420p', '-an',
+          _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
+    return out
+
+
 def frames_of(source: Path, folder: Path, *, gray=False) -> list[Path]:
     """Every decoded frame of source as a PNG, in order (grayscale when gray)."""
     folder.mkdir()
@@ -261,10 +269,13 @@ def frames_of(source: Path, folder: Path, *, gray=False) -> list[Path]:
     return sorted(folder.glob('*.png'))
 
 
-def encode_frames(pattern: str, fps: float, out: Path) -> bytes:
-    """A silent H.264 clip from an image-sequence pattern."""
-    _run(['ffmpeg', '-v', 'error', '-y', '-framerate', f'{fps:.6f}', '-i', pattern, '-vf', 'format=yuv420p',
-          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-movflags', '+faststart', str(out)])
+def encode_frames(pattern: str, fps: float, out: Path, *, crf: int = 12, max_megabits: int | None = None,
+                  size: tuple[int, int] | None = None) -> bytes:
+    """A silent H.264 clip from an image-sequence pattern, optionally scaled to size and capped in bitrate."""
+    ceiling = ['-maxrate', f'{max_megabits}M', '-bufsize', f'{2 * max_megabits}M'] if max_megabits else []
+    scale = f'scale={size[0]}:{size[1]}:flags=lanczos,setsar=1,' if size else ''
+    _run(['ffmpeg', '-v', 'error', '-y', '-framerate', f'{fps:.6f}', '-i', pattern, '-vf', f'{scale}format=yuv420p',
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), *ceiling, '-movflags', '+faststart', str(out)])
     return out.read_bytes()
 
 

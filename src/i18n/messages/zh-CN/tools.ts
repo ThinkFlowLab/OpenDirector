@@ -260,6 +260,8 @@ export const tools = {
     "选框默认覆盖底部字幕带，可拖动到字幕实际位置；声音保持不变。",
   "tools.videoEditor.upscale.resolution": "输出清晰度",
   "tools.videoEditor.depth.resolution": "输出清晰度",
+  "tools.videoEditor.blockout.hint":
+    "按原片机位重建场景和人物：场景为灰色模型，每个人物为一个固定颜色的人体模型。输出与原片逐帧对齐的无声视频，并在画布上另存一个相机和人体参数布局文件。可作为参考视频，让生成沿用原片的动作、节奏和机位。",
   "tools.videoEditor.interpolation.fps": "目标帧率",
   "tools.videoEditor.matting.mask": "遮罩（黑底白色对象）",
   "tools.videoEditor.composite.mask": "遮罩视频",

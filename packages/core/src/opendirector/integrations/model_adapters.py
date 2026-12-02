@@ -19,9 +19,9 @@ from PIL import Image, UnidentifiedImageError
 
 from opendirector.domain.assets import MAX_ASSET_BYTES
 from opendirector.domain.capability_messages import constraint_rejection
-from opendirector.domain.capabilities import (ChatRequest, CutoutRequest, DepthRequest, EditMask, ImageRequest, MediaResult, MusicRequest,
-                                          ScoreRequest, Segment, SegmentRequest, SpeechRequest, TrackRequest, Tracks, VideoEditRequest,
-                                          VideoRequest)
+from opendirector.domain.capabilities import (BodyCapture, BodyRequest, CameraRequest, CameraTrack, ChatRequest, CutoutRequest,
+                                          DepthRequest, EditMask, ImageRequest, MediaResult, MusicRequest, ScoreRequest, Segment,
+                                          SegmentRequest, SpeechRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest)
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.image_inputs import image_input_policy, validate_image_request
 from opendirector.domain.bigmodel_image import validate_bigmodel_image
@@ -159,6 +159,12 @@ class ModelAdapter:
 
     async def depth(self, config, request: DepthRequest) -> MediaResult:
         raise ProjectError('所选模型不支持深度动作捕捉。', 409)
+
+    async def camera(self, config, request: CameraRequest) -> CameraTrack:
+        raise ProjectError('所选模型不支持相机与场景估计。', 409)
+
+    async def bodies(self, config, request: BodyRequest) -> BodyCapture:
+        raise ProjectError('所选模型不支持三维人体重建。', 409)
 
 
 class BigModelImages(ModelAdapter):
@@ -952,7 +958,15 @@ class VllmOmniSegmentation(ModelAdapter):
                                                      limit=512 * 1024 * 1024))
             frames = tuple(tuple(tuple(int(count) for count in item['mask']['counts']) for item in frame['instances'])
                            for frame in value['frames'])
-            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames)
+            identities = tuple(tuple(item.get('id') for item in frame['instances']) for frame in value['frames'])
+            if any(isinstance(identity, bool) or not isinstance(identity, int) for frame in identities for identity in frame):
+                identities = ()
+            boxes = tuple(tuple(tuple(float(number) for number in item['box']) for item in frame['instances'])
+                          for frame in value['frames']) if all('box' in item for frame in value['frames']
+                                                                for item in frame['instances']) else ()
+            if any(len(box) != 4 for frame in boxes for box in frame):
+                boxes = ()
+            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames, identities, boxes)
         return await _call('submit', work)
 
 
@@ -991,6 +1005,102 @@ class VllmOmniDepth(ModelAdapter):
             return media.disparity(work.write('meters.mp4', data), work.path / 'inverse.mp4', near=near, far=far)
 
 
+def is_camera_model(config) -> bool:
+    """Depth Anything 3 checkpoints estimate a camera for every depth map; other depth models do not."""
+    name = config['modelId'].rstrip('/').rsplit('/', 1)[-1].lower()
+    return name.startswith('da3') or 'depth-anything-3' in name
+
+
+class VllmOmniCamera(ModelAdapter):
+    """vLLM-Omni Depth Anything 3: /videos/depth estimates depth and a camera per sampled frame, jointly.
+
+    Up to 128 frames are estimated per clip; the service picks the stride for longer clips. The
+    network works at 504 pixels on the longer side, so the maps are requested at that size.
+    """
+
+    capabilities = frozenset({'video.camera'})
+    MAP_EDGE = 504
+    RESPONSE_BYTES = 384 * 1024 * 1024
+
+    async def camera(self, config, request: CameraRequest) -> CameraTrack:
+        form = {'model': config['modelId'], 'max_res': str(self.MAP_EDGE), 'return_depth': 'true', 'colormap': 'grayscale'}
+
+        async def work():
+            async with _client(self, config, timeout=1800) as client:
+                async with client.stream('POST', endpoint(config['url'], '/videos/depth'), headers=auth_headers(config),
+                                         data=form, files=[('video', ('clip.mp4', request.video, 'video/mp4'))],
+                                         extensions={'model_parameters': {'fields': form, 'file_count': 1}}) as response:
+                    value = json.loads(await bounded(response, stage='submit', secrets=(config.get('apiKey', ''),),
+                                                     limit=self.RESPONSE_BYTES))
+            cameras = value['cameras']
+            indices = tuple(int(item) for item in value['frame_indices'])
+            intrinsics = tuple(tuple(tuple(float(number) for number in row) for row in matrix) for matrix in cameras['intrinsics'])
+            extrinsics = tuple(tuple(tuple(float(number) for number in row) for row in matrix) for matrix in cameras['extrinsics'])
+            shapes = {len(indices), len(intrinsics), len(extrinsics), int(value['num_frames'])}
+            if (value['inverse'] is not False or cameras.get('convention') != 'opencv_world_to_camera' or len(shapes) != 1
+                    or not indices or list(indices) != sorted(set(indices)) or indices[0] < 0
+                    or any(len(matrix) != 3 or any(len(row) != 3 for row in matrix) for matrix in intrinsics)
+                    or any(len(matrix) != 3 or any(len(row) != 4 for row in matrix) for matrix in extrinsics)):
+                raise ValueError('camera response')
+            return CameraTrack(str(value['model']), int(value['width']), int(value['height']), indices, intrinsics, extrinsics,
+                               base64.b64decode(value['depth'], validate=True))
+        return await _call('submit', work)
+
+
+class VllmOmniBodies(ModelAdapter):
+    """vLLM-Omni SAM 3D Body: /videos/bodies reconstructs one metric body per given person box and frame.
+
+    Boxes, masks and track identities come from the tracker; requests are split so that each carries
+    at most MAX_BODIES people with their meshes.
+    """
+
+    capabilities = frozenset({'video.body_capture'})
+    MAX_BODIES = 512
+    RESPONSE_BYTES = 192 * 1024 * 1024
+
+    async def bodies(self, config, request: BodyRequest) -> BodyCapture:
+        tracks = request.tracks
+        frames = []
+        for index, counts in enumerate(tracks.frames):
+            if counts:
+                frames.append({'frame_index': index, 'instances': [
+                    {'id': int(tracks.identities[index][slot]), 'box': [round(value, 2) for value in tracks.boxes[index][slot]],
+                     'mask': {'size': [tracks.height, tracks.width], 'counts': list(counts[slot])}}
+                    for slot in range(len(counts))]})
+        chunks, current = [], []
+        for frame in frames:
+            if current and sum(len(item['instances']) for item in current) + len(frame['instances']) > self.MAX_BODIES:
+                chunks.append(current)
+                current = []
+            current.append(frame)
+        if current:
+            chunks.append(current)
+        model, names, bodies, meshes = config['modelId'], (), [], []
+        for chunk in chunks:
+            listed = json.dumps(chunk)
+            matrices = json.dumps({str(frame['frame_index']): request.intrinsics[frame['frame_index']] for frame in chunk})
+            form = {'model': config['modelId'], 'use_masks': 'true', 'return_vertices': 'true'}
+
+            async def work():
+                async with _client(self, config, timeout=1800) as client:
+                    async with client.stream('POST', endpoint(config['url'], '/videos/bodies'), headers=auth_headers(config), data=form,
+                                             files=[('video', ('clip.mp4', request.video, 'video/mp4')),
+                                                    ('frames', ('frames.json', listed.encode(), 'application/json')),
+                                                    ('intrinsics', ('intrinsics.json', matrices.encode(), 'application/json'))],
+                                             extensions={'model_parameters': {'fields': form, 'file_count': 3}}) as response:
+                        value = json.loads(await bounded(response, stage='submit', secrets=(config.get('apiKey', ''),),
+                                                         limit=self.RESPONSE_BYTES))
+                found = [dict(body, frame_index=int(frame['frame_index'])) for frame in value['frames'] for body in frame['bodies']]
+                if len(found) != sum(len(frame['instances']) for frame in chunk) or not value['vertices']:
+                    raise ValueError('bodies response')
+                names = tuple(str(name) for name in value['keypoint_names'])
+                return str(value['model']), names, found, base64.b64decode(value['vertices'], validate=True)
+            model, names, found, archive = await _call('submit', work)
+            bodies.extend(found)
+            meshes.append(archive)
+        return BodyCapture(model, names, tuple(bodies), tuple(meshes))
+
+
 def adapter_for(config, transport=None, poll_interval=3, *, image_policy=None, legacy_image_policy=False) -> ModelAdapter | None:
     """The adapter serving a configuration, chosen from its explicit profile and protocol."""
     kind, protocol = config['kind'], config.get('protocol')
@@ -1006,7 +1116,9 @@ def adapter_for(config, transport=None, poll_interval=3, *, image_policy=None, l
     if profile == 'vllm-omni-segmentation':
         return VllmOmniSegmentation(transport, poll_interval)
     if profile == 'vllm-omni-depth':
-        return VllmOmniDepth(transport, poll_interval)
+        return (VllmOmniCamera if is_camera_model(config) else VllmOmniDepth)(transport, poll_interval)
+    if profile == 'vllm-omni-bodies':
+        return VllmOmniBodies(transport, poll_interval)
     if profile == 'vllm-omni-score':
         return VllmOmniScore(transport, poll_interval)
     if kind == 'agent':
