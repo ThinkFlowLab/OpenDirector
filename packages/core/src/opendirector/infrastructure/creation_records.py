@@ -41,8 +41,9 @@ class CommitRecord(Contract):
         fingerprint = self.receipt.inputFingerprint
         if fingerprint == command_fingerprint(command):
             return True
-        return (fingerprint == command_fingerprint(command, legacy=True)
-                and fingerprint == command_fingerprint(self.command, legacy=True))
+        if fingerprint == command_fingerprint(command, order_rule='legacy'):
+            return fingerprint == command_fingerprint(self.command, order_rule='legacy')
+        return fingerprint == command_fingerprint(command, order_rule='position')
 
     def history_entry(self):
         """Detached user-history metadata. A source created off-canvas has no display edit to undo."""

@@ -518,13 +518,19 @@ def parse_command(value) -> Command:
     return COMMAND_ADAPTER.validate_python(value)
 
 
-def command_fingerprint(command: Command, *, legacy: bool = False) -> str:
-    operations = command.payload.operations if command.type == 'creation.batch' else (command,)
-    if not legacy and any(operation.type == 'canvas.createGeneration' and len(operation.payload.references) > 1
-                          for operation in operations):
-        fingerprint = digest(command, context={'reference_order': 'position'})
+def command_fingerprint(command: Command, *, order_rule: Literal['legacy', 'position'] | None = None) -> str:
+    if order_rule is None:
+        operations = command.payload.operations if command.type == 'creation.batch' else (command,)
+        ambiguous_legacy_order = any(
+            operation.type == 'canvas.createGeneration'
+            and any(reference.order == 0 for reference in operation.payload.references[1:])
+            for operation in operations
+        )
+        order_rule = 'position' if ambiguous_legacy_order else 'legacy'
+    fingerprint = digest(command, context={'reference_order': order_rule})
+    if order_rule == 'position':
         return sha256(f'reference-order-by-position:{fingerprint}'.encode()).hexdigest()
-    return digest(command, context={'reference_order': 'legacy'})
+    return fingerprint
 
 
 from opendirector.domain.timeline_errors import TimelineIssueCode

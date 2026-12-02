@@ -494,7 +494,13 @@ def test_create_generation_with_two_prompt_references(project, batched, orders, 
     assert [(ref.referenceId, ref.asset.assetId) for ref in resolved_inputs(snapshot, spec_id)] == [
         (reference_ids[0], first_asset.id), (reference_ids[1], second_asset.id),
     ]
+    if orders in ((0, 1), (None, 7)):
+        assert receipt.inputFingerprint == digest(received, context={'reference_order': 'legacy'})
     assert reloaded.execute(command, session=session) == receipt
+    if orders[1] is None:
+        references[1]['order'] = saved_orders[1]
+        explicit_retry = parse_command(dict(commandId=command.commandId, projectId=pid, **command_args))
+        assert reloaded.execute(explicit_retry, session=session) == receipt
 
 
 @pytest.mark.parametrize('batched', [False, True], ids=['direct', 'batch'])
