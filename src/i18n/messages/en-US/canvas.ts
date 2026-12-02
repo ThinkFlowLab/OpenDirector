@@ -28,6 +28,7 @@ export const canvas = {
   "canvas.linkImport.importing": "Importing…",
   "canvas.linkImport.submit": "Import",
   "canvas.linkImport.done": "Imported “{title}”.",
+  "canvas.linkImport.cancelledRegistered": "Placement cancelled: “{title}” was registered before you cancelled. It is in the asset library and was not added to the canvas.",
   "canvas.menu.paste": "Paste",
   "canvas.menu.redo": "Redo",
   "canvas.menu.undo": "Undo",

@@ -28,6 +28,7 @@ export const canvas = {
   "canvas.linkImport.importing": "正在导入…",
   "canvas.linkImport.submit": "导入",
   "canvas.linkImport.done": "已导入「{title}」。",
+  "canvas.linkImport.cancelledRegistered": "已取消放置：「{title}」在取消前已登记为素材，可在资产库中找到，未添加到画布。",
   "canvas.menu.paste": "粘贴",
   "canvas.menu.redo": "重做",
   "canvas.menu.undo": "撤销",
