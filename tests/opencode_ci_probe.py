@@ -3,7 +3,43 @@
 import os
 from pathlib import Path
 import shutil
+import re
+import subprocess
 import time
+
+from opencode_ci_trace import native_symbol
+
+
+def native_stack_probe(root, cli_pids):
+    if os.environ.get("OPENDIRECTOR_CI_NATIVE_STACK") != "1":
+        return
+    for pid in cli_pids[-1:]:
+        status, frames = "missing", []
+        if shutil.which("gdb") and shutil.which("sudo") and shutil.which("timeout"):
+            command = ["sudo", "-n", "timeout", "--signal=KILL", "3s", "gdb", "--batch", "--nx", "--quiet",
+                       "-iex", "set auto-load off", "-iex", "set debuginfod enabled off",
+                       "-ex", "set print thread-events off", "-ex", "set print frame-arguments none",
+                       "-ex", "set print entry-values no", "-p", str(pid),
+                       "-ex", "python import gdb; next(t for t in gdb.selected_inferior().threads() "
+                       f"if t.ptid[1] == {int(pid)}).switch()",
+                       "-ex", "bt 20", "-ex", "detach"]
+            try:
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5,
+                                        env={**os.environ, "DEBUGINFOD_URLS": "", "LC_ALL": "C"})
+                for line in result.stdout.splitlines():
+                    match = re.match(r"^#(\d+)\s+(?:0x[0-9a-fA-F]+\s+in\s+)?([^\s(]+)", line)
+                    if match and int(match[1]) < 20:
+                        frames.append((int(match[1]), native_symbol(match[2])))
+                status = "timeout" if result.returncode in {124, 137} else (
+                    "error" if result.returncode else "ok" if frames else "empty")
+            except subprocess.TimeoutExpired:
+                status = "timeout"
+            except OSError:
+                status = "error"
+        with (root / "process-boundaries.log").open("a", encoding="utf-8") as output:
+            output.write(f"{time.time()} opencode.stack {pid} {status}\n")
+            for depth, symbol in frames[:20]:
+                output.write(f"{time.time()} opencode.frame {pid} {depth} {symbol}\n")
 
 
 def process_environment(root: Path, env: dict[str, str]):

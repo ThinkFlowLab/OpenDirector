@@ -189,6 +189,10 @@ The Linux watchdog also samples the last eight Git wrapper process states and pa
 
 Before cleanup, `opencode.cpu` records main-thread and whole-process CPU tick deltas over an approximately 200 ms window, together with actual sample duration and ticks per second. Process start times must match across samples; unreadable, exited or changed identities are omitted. CPU activity alone does not establish a JavaScript busy loop. Sampling delays timeout cleanup by approximately 200 ms.
 
+仅在诊断 PR 显式开启 `OPENDIRECTOR_CI_NATIVE_STACK=1` 时，watchdog 在清理前通过 GDB 采样最后一个 CLI 的主线程原生栈。调试器禁止自动加载和符号下载，由独立的 3 秒硬超时限制，调用方另有 5 秒超时；正常采样后解除附加。报告仅保留最多 20 帧的深度及受限运行时符号，其他符号标记为 unknown；不保存原始 GDB 输出、地址、参数、路径或内存。附加会短暂停止进程，原生栈不等于 JavaScript 调用栈，缺失符号不能证明对应代码未执行。
+
+Only when the diagnostic PR explicitly enables `OPENDIRECTOR_CI_NATIVE_STACK=1`, the watchdog samples the last CLI's main native thread with GDB before cleanup. Auto-loading and symbol downloads are disabled; an independent three-second hard timeout bounds GDB, with a five-second caller timeout. Normal sampling detaches. Reports retain at most 20 frame depths and restricted runtime symbols, mapping other symbols to unknown; raw GDB output, addresses, arguments, paths and memory are not saved. Attaching briefly pauses the process. Native frames are not a JavaScript stack, and missing symbols do not establish that corresponding code was absent.
+
 ```sh
 python -m pytest tests -q -ra --durations=50 --junitxml=test-results/python.xml --ci-profile=test-results/python.json
 ```

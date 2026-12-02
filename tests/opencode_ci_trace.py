@@ -20,6 +20,7 @@ LOG_LINE = re.compile(r'^timestamp=(\S+) level=\w+ .*?\bmessage=(?:"([^"]+)"|(\S
 BOUNDARY_EVENTS = {
     "bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return",
     "bash.watchdog", "opencode.watchdog", "git.watchdog", "opencode.cpu",
+    "opencode.stack", "opencode.frame",
 }
 PROCESS_STATES = {"R", "S", "D", "Z", "T", "t", "X", "I", "gone", "unknown"}
 PIPE_COUNTS = ("stdoutReaders", "stdoutWriters", "stderrReaders", "stderrWriters")
@@ -28,6 +29,14 @@ GIT_OPERATIONS = {
     "rev-parse", "ls-files", "status", "config", "hash-object", "cat-file", "other",
 }
 LIMIT = 256
+
+
+def native_symbol(value):
+    if (re.fullmatch(r"[A-Za-z0-9_:.$~<>]{1,160}", value)
+            and value.startswith(("JSC::", "WTF::", "Bun::", "bun::", "uv_", "mi_",
+                                  "__pthread", "epoll_", "pthread_"))):
+        return value
+    return "unknown"
 
 
 def _number(value):
@@ -110,6 +119,18 @@ def _boundary_event(line, identities):
         return None
     source, phase = event.split(".")
     result = {"source": source, "event": event, "at": at}
+    if event == "opencode.stack":
+        if len(details) != 1 or details[0] not in {"ok", "empty", "error", "timeout", "missing"}:
+            return None
+        result["status"] = details[0]
+        result["span"] = identities.setdefault((source, key), len(identities) + 1)
+        return result
+    if event == "opencode.frame":
+        if len(details) != 2 or not details[0].isdigit() or int(details[0]) >= 20:
+            return None
+        result.update(depth=int(details[0]), symbol=native_symbol(details[1]))
+        result["span"] = identities.setdefault((source, key), len(identities) + 1)
+        return result
     if event == "opencode.cpu":
         if len(details) != 4 or any(not re.fullmatch(r"[0-9]{1,9}", value) for value in details):
             return None

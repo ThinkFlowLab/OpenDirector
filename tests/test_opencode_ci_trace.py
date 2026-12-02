@@ -232,3 +232,77 @@ def test_cpu_probe_observes_live_main_thread_work(tmp_path, monkeypatch):
     event, = json.loads((tmp_path / "reports/cpu.json").read_text())["events"]
     assert event["mainTicks"] > 0 and event["totalTicks"] > 0
     assert event["sampleMs"] >= 100 and event["ticksPerSecond"] == os.sysconf("SC_CLK_TCK")
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+@pytest.mark.parametrize("returncode,expected", [(0, "ok"), (1, "error"), (137, "timeout")])
+def test_native_stack_probe_bounds_and_sanitizes_debugger_output(tmp_path, monkeypatch, returncode, expected):
+    from types import SimpleNamespace
+    import opencode_ci_probe as probe
+
+    monkeypatch.setenv("OPENDIRECTOR_CI_NATIVE_STACK", "1")
+    monkeypatch.setattr(probe.shutil, "which", lambda name: name)
+
+    def run(command, **kwargs):
+        assert command[:6] == ["sudo", "-n", "timeout", "--signal=KILL", "3s", "gdb"]
+        assert kwargs["timeout"] == 5
+        assert command[-4:] == ["-ex", "bt 20", "-ex", "detach"]
+        assert "set auto-load off" in command
+        return SimpleNamespace(returncode=returncode, stdout=(
+            "#0 0x123abc in JSC::Heap::collect () at /private/canary:42\n"
+            "#1 private_canary (credential=private_canary)\n#2 ?? ()\n"
+            "#99 JSC::ShouldNotExport ()\n"), stderr="private_canary")
+
+    monkeypatch.setattr(probe.subprocess, "run", run)
+    probe.native_stack_probe(tmp_path, (123456,))
+    save_failure_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
+    raw = (tmp_path / "reports/stack.json").read_text()
+    assert all(value not in raw for value in ("private", "123abc", "123456", "ShouldNotExport"))
+    events = json.loads(raw)["events"]
+    assert events[0]["status"] == expected
+    assert [event["symbol"] for event in events[1:]] == ["JSC::Heap::collect", "unknown", "unknown"]
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+def test_native_stack_probe_is_opt_in_and_handles_missing_tools_and_timeout(tmp_path, monkeypatch):
+    import opencode_ci_probe as probe
+
+    monkeypatch.delenv("OPENDIRECTOR_CI_NATIVE_STACK", raising=False)
+    probe.native_stack_probe(tmp_path, (123,))
+    assert not (tmp_path / "process-boundaries.log").exists()
+    monkeypatch.setenv("OPENDIRECTOR_CI_NATIVE_STACK", "1")
+    monkeypatch.setattr(probe.shutil, "which", lambda name: None)
+    probe.native_stack_probe(tmp_path, (123,))
+    monkeypatch.setattr(probe.shutil, "which", lambda name: name)
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired("gdb", 5, output="private_canary")
+
+    monkeypatch.setattr(probe.subprocess, "run", timeout)
+    probe.native_stack_probe(tmp_path, (123,))
+    save_failure_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
+    raw = (tmp_path / "reports/stack.json").read_text()
+    assert "private_canary" not in raw
+    assert [event["status"] for event in json.loads(raw)["events"]] == ["missing", "timeout"]
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+@pytest.mark.skipif(sys.platform != "linux" or not all(shutil.which(name) for name in ("gdb", "sudo", "timeout")),
+                    reason="Linux GDB attach tools")
+def test_native_stack_probe_detaches_from_live_process(tmp_path, monkeypatch):
+    from opencode_ci_probe import native_stack_probe
+
+    monkeypatch.setenv("OPENDIRECTOR_CI_NATIVE_STACK", "1")
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"]) as child:
+        try:
+            native_stack_probe(tmp_path, (child.pid,))
+            assert child.poll() is None
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
+    save_failure_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
+    events = json.loads((tmp_path / "reports/stack.json").read_text())["events"]
+    assert events[0]["status"] == "ok" and len(events) <= 21

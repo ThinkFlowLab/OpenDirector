@@ -103,12 +103,14 @@ jobs:
         if: always() && steps.install.outcome == 'success'
         run: python scripts/generate_contracts.py --check
       - id: diagnostic-ripgrep
-        name: Install ripgrep on diagnostic PR
+        name: Install diagnostic runtime tools
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success'
         timeout-minutes: 3
         run: |
-          sudo apt-get install --yes ripgrep
+          sudo apt-get install --yes ripgrep gdb
           rg --version
+          gdb --version | head -1
+          echo 'OPENDIRECTOR_CI_NATIVE_STACK=1' >> "$GITHUB_ENV"
       - name: Standalone OpenCode control on diagnostic PR
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success'
         timeout-minutes: 6
