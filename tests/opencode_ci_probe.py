@@ -65,6 +65,8 @@ def _process_status(path):
 def _cpu_ticks(path):
     try:
         fields = path.read_text().rsplit(") ", 1)[1].split()
+        if fields[0] in {"Z", "X", "x"}:
+            return None
         return int(fields[19]), int(fields[11]) + int(fields[12])
     except (OSError, IndexError, ValueError):
         return None

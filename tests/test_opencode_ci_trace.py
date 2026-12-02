@@ -206,6 +206,9 @@ def test_cpu_ticks_reads_stat_fields_with_spaces_and_parentheses_in_name(tmp_pat
     fields[11], fields[12], fields[19] = "12", "3", "987"
     stat.write_text("42 (private ) process) " + " ".join(fields))
     assert _cpu_ticks(stat) == (987, 15)
+    fields[0] = "Z"
+    stat.write_text("42 (exited) " + " ".join(fields))
+    assert _cpu_ticks(stat) is None
     stat.write_text("truncated")
     assert _cpu_ticks(stat) is None
     assert _cpu_ticks(tmp_path / "missing") is None
