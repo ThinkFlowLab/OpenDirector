@@ -249,6 +249,12 @@ BLOCKOUT_CRF = 20
 
 BLOCKOUT_MAX_MEGABITS = 8
 
+BLOCKOUT_MAX_PEOPLE_FRAMES = 8192
+
+BLOCKOUT_BODIES_PER_REQUEST = 256
+
+BLOCKOUT_MISALIGNED = '跟踪、相机估计与视频的帧数不一致，无法逐帧对齐。请将视频重新导出为恒定帧率的 H.264 MP4 后再处理。'
+
 async def video_blockout(ctx: ToolContext):
     source = _source_video(ctx)
     with media.Workspace() as work:
@@ -264,23 +270,31 @@ async def video_blockout(ctx: ToolContext):
         clip, frames = path.read_bytes(), await blocking(media.frame_count, path)
         await ctx.progress('正在跟踪人物')
         tracks = await blocking(blockout.people_tracks, await ctx.track(clip, ('person',)))
-        if (tracks.width, tracks.height) != (width, height) or len(tracks.frames) != frames:
-            raise ProjectError('跟踪、相机估计与视频的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
+        if sum(len(people) for people in tracks.frames) > BLOCKOUT_MAX_PEOPLE_FRAMES:
+            raise ProjectError(f'视频脱模单次最多处理 {BLOCKOUT_MAX_PEOPLE_FRAMES} 个人物帧（每帧每人计一次），请缩短视频或换用人物更少的镜头。',
+                               422, code='tool_blockout_people')
         await ctx.progress('正在估计相机和场景')
         camera = await ctx.camera(clip)
-        if camera.frame_indices[-1] >= frames:
-            raise ProjectError('跟踪、相机估计与视频的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
-        bodies = None
-        if any(tracks.frames):
-            await ctx.progress('正在重建三维人体')
-            _, cameras = blockout.frame_cameras(camera, width, height, len(tracks.frames))
-            bodies = await ctx.bodies(clip, tracks, tuple(item.intrinsics.tolist() for item in cameras))
+        if (tracks.width, tracks.height) != (width, height) or len(tracks.frames) != frames or camera.frame_indices[-1] >= frames:
+            raise ProjectError(BLOCKOUT_MISALIGNED, 502, code='tool_blockout_misaligned')
+        render = await blocking(blockout.BlockoutRender, tracks, camera, work.path / 'frames', fps=info['fps'])
+        intrinsics = render.intrinsics
+        await ctx.progress('正在重建三维人体')
+        for part in blockout.body_chunks(tracks, camera.frame_indices, BLOCKOUT_BODIES_PER_REQUEST):
+            if any(tracks.frames[frame] for frame in part):
+                await blocking(render.measure, await ctx.bodies(clip, blockout.only_frames(tracks, part), intrinsics))
+        await blocking(render.settle)
         await ctx.progress('正在渲染白模')
-        layout = await blocking(blockout.render_blockout, tracks, camera, bodies, work.path / 'frames', fps=info['fps'])
+        for part in blockout.body_chunks(tracks, range(frames), BLOCKOUT_BODIES_PER_REQUEST):
+            bodies = (await ctx.bodies(clip, blockout.only_frames(tracks, part), intrinsics)
+                      if any(tracks.frames[frame] for frame in part) else None)
+            await blocking(render.draw, bodies, part)
+            del bodies
+        layout = await blocking(render.layout)
         size = (info['width'] - info['width'] % 2, info['height'] - info['height'] % 2)
         data = await blocking(media.encode_frames, str(work.path / 'frames' / '%05d.png'), info['fps'], work.path / 'blockout.mp4',
                               crf=BLOCKOUT_CRF, max_megabits=BLOCKOUT_MAX_MEGABITS, size=size)
-    return [Output('video', data, 'mp4', '视频脱模'), Output('file', blockout.layout_json(layout), 'json', '视频脱模布局')]
+    return [Output('video', data, 'mp4', '视频脱模'), Output('file', layout, 'json', '视频脱模布局')]
 
 async def video_edit(ctx: ToolContext):
     source = _source_video(ctx)

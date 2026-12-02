@@ -7,6 +7,7 @@ by a ratio measured against the depth of the person's own pixels.
 """
 import io
 import json
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -353,17 +354,40 @@ def component_box(counts, width: int, height: int) -> tuple[float, float, float,
 
 
 def people_tracks(tracks: Tracks) -> Tracks:
-    """Tracks with an identity for every instance (its slot when the tracker gives none) and boxes
-    around each mask's largest part, so stray mask pixels do not stretch the person's crop."""
+    """Tracks with an identity for every instance (its slot when the tracker gives none), boxes around each
+    mask's largest part, so stray mask pixels do not stretch the person's crop, and runs stored as 4-byte integers."""
     identities = tracks.identities or tuple(tuple(range(len(frame))) for frame in tracks.frames)
     frames, kept_identities, boxes = [], [], []
     for counts, names in zip(tracks.frames, identities):
-        kept = [(item, name, component_box(item, tracks.width, tracks.height)) for item, name in zip(counts, names)]
+        kept = [(array('i', item), name, component_box(item, tracks.width, tracks.height)) for item, name in zip(counts, names)]
         kept = [entry for entry in kept if entry[2] is not None]
         frames.append(tuple(entry[0] for entry in kept))
         kept_identities.append(tuple(entry[1] for entry in kept))
         boxes.append(tuple(entry[2] for entry in kept))
     return replace(tracks, frames=tuple(frames), identities=tuple(kept_identities), boxes=tuple(boxes))
+
+
+def body_chunks(tracks: Tracks, frames, limit: int) -> list[list[int]]:
+    """Consecutive runs of the given frames holding at most limit people each (a frame with more stands alone)."""
+    chunks, current, size = [], [], 0
+    for frame in frames:
+        people = len(tracks.frames[frame])
+        if current and size + people > limit:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(frame)
+        size += people
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def only_frames(tracks: Tracks, frames) -> Tracks:
+    """Tracks keeping the people of the given frames only; every other frame is empty."""
+    keep = set(frames)
+    return replace(tracks, frames=tuple(item if index in keep else () for index, item in enumerate(tracks.frames)),
+                   identities=tuple(item if index in keep else () for index, item in enumerate(tracks.identities)),
+                   boxes=tuple(item if index in keep else () for index, item in enumerate(tracks.boxes)))
 
 
 def frame_cameras(capture: CameraTrack, width: int, height: int, count: int):
@@ -380,117 +404,171 @@ def frame_cameras(capture: CameraTrack, width: int, height: int, count: int):
     return maps, frames
 
 
-def _meshes(capture: BodyCapture | None):
-    vertices, faces = {}, None
-    for archive in (capture.meshes if capture else ()):
-        with np.load(io.BytesIO(archive), allow_pickle=False) as values:
-            faces, points = values['faces'].astype(np.int64), values['vertices']
-            for row, (frame, identity) in enumerate(zip(values['frame_index'], values['id'])):
-                vertices[(int(frame), int(identity))] = points[row]
-    return vertices, faces
+class _Bodies:
+    """One body answer: records and float16 root-relative vertices per (frame, track id)."""
+
+    def __init__(self, capture: BodyCapture | None):
+        self.records = {(int(body['frame_index']), int(body['id'])): body for body in (capture.bodies if capture else ())}
+        self.faces, self.vertices = None, {}
+        for archive in (capture.meshes if capture else ()):
+            with np.load(io.BytesIO(archive), allow_pickle=False) as values:
+                self.faces, points = values['faces'].astype(np.int64), values['vertices']
+                for row, (frame, identity) in enumerate(zip(values['frame_index'], values['id'])):
+                    if (int(frame), int(identity)) in self.records:
+                        self.vertices[(int(frame), int(identity))] = points[row]
+
+    def __contains__(self, key):
+        return key in self.vertices
+
+    def placed(self, key) -> np.ndarray:
+        """Camera-space vertices of one body in float64."""
+        return self.vertices[key].astype(np.float64) + np.asarray(self.records[key]['camera_translation'], dtype=np.float64)
 
 
 def _rounded(values, digits=4):
     return np.round(np.asarray(values, dtype=np.float64), digits).tolist()
 
 
-def render_blockout(tracks: Tracks, capture: CameraTrack, bodies: BodyCapture | None, folder: Path, *, fps: float) -> dict:
-    """Write one PNG per tracked frame of the 3D blockout into folder and return its layout record."""
-    width, height, count = tracks.width, tracks.height, len(tracks.frames)
-    with np.load(io.BytesIO(capture.maps), allow_pickle=False) as values:
-        depth, confidence = values['depth'], values['conf']
-    estimated = len(capture.frame_indices)
-    if depth.shape != (estimated, capture.height, capture.width) or confidence.shape != depth.shape:
-        raise ProjectError('相机估计结果与深度图不一致，请重试。', 502, code='tool_blockout_misaligned')
-    if capture.frame_indices[-1] >= count:
-        raise ProjectError('跟踪、相机估计与视频的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
-    map_cameras, cameras = frame_cameras(capture, width, height, count)
-    keyframes = keyframes_of(estimated)
+def _compact(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
-    vertices, faces = _meshes(bodies)
-    records = {(int(body['frame_index']), int(body['id'])): body for body in (bodies.bodies if bodies else ())}
-    keys = {key for key in records if key in vertices}
 
-    def placed(key):
-        return vertices[key].astype(np.float64) + np.asarray(records[key]['camera_translation'], dtype=np.float64)
+class BlockoutRender:
+    """Renders a blockout from body answers that arrive in parts, holding one part at a time.
 
-    samples, covered = {}, []
-    for slot, frame in enumerate(capture.frame_indices):
-        masks = {identity: decode_mask(counts, width, height) for identity, counts in zip(tracks.identities[frame], tracks.frames[frame])}
-        people = np.any(list(masks.values()), axis=0) if masks else np.zeros((height, width), dtype=bool)
-        cut = resize_mask(people, capture.width, capture.height)
-        for identity, mask in masks.items():
-            cut |= held_objects(depth[slot], mask)
-            if (frame, identity) not in keys:
+    `measure` takes the bodies of estimated frames (scale and scene cut-outs), `settle` builds the scene,
+    `draw` renders frames with their bodies and keeps each body's layout entry as compact JSON, and
+    `layout` returns the layout file.
+    """
+
+    def __init__(self, tracks: Tracks, capture: CameraTrack, folder: Path, *, fps: float):
+        self.tracks, self.capture, self.folder, self.fps = tracks, capture, folder, fps
+        self.width, self.height, self.count = tracks.width, tracks.height, len(tracks.frames)
+        with np.load(io.BytesIO(capture.maps), allow_pickle=False) as values:
+            self.depth, self.confidence = values['depth'], values['conf']
+        estimated = len(capture.frame_indices)
+        if self.depth.shape != (estimated, capture.height, capture.width) or self.confidence.shape != self.depth.shape:
+            raise ProjectError('相机估计结果与深度图不一致，请重试。', 502, code='tool_blockout_misaligned')
+        self.map_cameras, self.cameras = frame_cameras(capture, self.width, self.height, self.count)
+        self.keyframes = keyframes_of(estimated)
+        self.slots = {frame: slot for slot, frame in enumerate(capture.frame_indices)}
+        self.samples, self.covered = {}, []
+        for frame in capture.frame_indices:
+            masks = self._masks(frame)
+            people = np.any(list(masks.values()), axis=0) if masks else np.zeros((self.height, self.width), dtype=bool)
+            cut = resize_mask(people, capture.width, capture.height)
+            for mask in masks.values():
+                cut |= held_objects(self.depth[self.slots[frame]], mask)
+            self.covered.append(cut)
+        first = {}
+        for frame, names in enumerate(tracks.identities):
+            for identity in names:
+                first.setdefault(identity, frame)
+        self.identities = sorted(first, key=lambda name: (first[name], name))
+        self.colors = {identity: PEOPLE[index % len(PEOPLE)] for index, identity in enumerate(self.identities)}
+        self.entries = {identity: [] for identity in self.identities}
+        self.model, self.keypoint_names = None, []
+        self.scene = self.series = self.overall = None
+        folder.mkdir()
+
+    @property
+    def intrinsics(self):
+        """One 3x3 camera matrix per frame, in pixels of the tracked clip."""
+        return tuple(camera.intrinsics.tolist() for camera in self.cameras)
+
+    def _masks(self, frame):
+        return {identity: decode_mask(counts, self.width, self.height)
+                for identity, counts in zip(self.tracks.identities[frame], self.tracks.frames[frame])}
+
+    def _note(self, capture: BodyCapture | None):
+        if capture is not None and self.model is None:
+            self.model, self.keypoint_names = capture.model, list(capture.keypoint_names)
+
+    def measure(self, capture: BodyCapture | None) -> None:
+        """Depth ratios and body silhouettes of the bodies on estimated frames."""
+        self._note(capture)
+        bodies = _Bodies(capture)
+        for frame in sorted({frame for frame, _ in bodies.vertices}):
+            slot = self.slots.get(frame)
+            if slot is None:
                 continue
-            raster = rasterize(placed((frame, identity)), faces, map_cameras[slot].intrinsics, capture.width, capture.height)
-            cut |= raster.triangle >= 0
-            found = depth_ratio(depth[slot], mask, raster.depth)
-            if found:
-                samples.setdefault(identity, []).append((frame, found[0]))
-        covered.append(cut)
-    scene = scene_proxy(depth, covered, map_cameras, keyframes, confidence)
-    ratios = [ratio for values in samples.values() for _, ratio in values]
-    overall = float(np.median(ratios)) if ratios else None
-    identities = sorted({identity for _, identity in keys}, key=lambda name: (min(f for f, i in keys if i == name), name))
-    series = {}
-    for identity in identities:
-        measured = samples.get(identity, [])
-        series[identity] = (smooth_series([f for f, _ in measured], [r for _, r in measured], count) if measured
-                            else np.full(count, overall if overall else 1.0))
-    colors = {identity: PEOPLE[index % len(PEOPLE)] for index, identity in enumerate(identities)}
-    folder.mkdir()
+            masks = self._masks(frame)
+            for identity, mask in masks.items():
+                if (frame, identity) not in bodies:
+                    continue
+                raster = rasterize(bodies.placed((frame, identity)), bodies.faces, self.map_cameras[slot].intrinsics,
+                                   self.capture.width, self.capture.height)
+                self.covered[slot] |= raster.triangle >= 0
+                found = depth_ratio(self.depth[slot], mask, raster.depth)
+                if found:
+                    self.samples.setdefault(identity, []).append((frame, found[0]))
 
-    def draw(frame):
-        shown = [(placed((frame, identity)) * series[identity][frame], colors[identity])
-                 for identity in tracks.identities[frame] if (frame, identity) in keys]
-        nearest = min(keyframes, key=lambda slot: abs(capture.frame_indices[slot] - frame))
-        image = render_frame(scene, shown, faces if faces is not None else np.zeros((0, 3), dtype=np.int64),
-                             cameras[frame], width, height, keyframe=nearest)
-        Image.fromarray(image).save(folder / f'{frame:05d}.png', compress_level=1)
+    def settle(self) -> None:
+        """The scene proxy and every person's per-frame depth correction, once all estimated frames are measured."""
+        self.scene = scene_proxy(self.depth, self.covered, self.map_cameras, self.keyframes, self.confidence)
+        ratios = [ratio for values in self.samples.values() for _, ratio in values]
+        self.ratios = ratios
+        self.overall = float(np.median(ratios)) if ratios else None
+        self.series = {}
+        for identity in self.identities:
+            measured = sorted(self.samples.get(identity, []))
+            self.series[identity] = (smooth_series([f for f, _ in measured], [r for _, r in measured], self.count) if measured
+                                     else np.full(self.count, self.overall if self.overall else 1.0))
+        self.meters = 1 / self.overall if self.overall else None
 
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        list(pool.map(draw, range(count)))
+    def draw(self, capture: BodyCapture | None, frames) -> None:
+        """Render the given frames with the bodies of capture, and keep those bodies' layout entries."""
+        self._note(capture)
+        bodies = _Bodies(capture)
+        faces = bodies.faces if bodies.faces is not None else np.zeros((0, 3), dtype=np.int64)
 
-    meters = 1 / overall if overall else None
-    unit = meters or 1.0
-    camera_frames = [{'frame': frame, 'estimated': frame in capture.frame_indices,
-                      'intrinsics': _rounded(camera.intrinsics, 3),
-                      'extrinsics': _rounded(np.concatenate([camera.rotation, camera.translation[:, None] * unit], 1), 5)}
-                     for frame, camera in enumerate(cameras)]
-    tracks_out = []
-    for identity in identities:
-        entries = []
-        for frame in range(count):
-            body = records.get((frame, identity))
-            if body is None or (frame, identity) not in keys:
-                continue
-            correction = float(series[identity][frame] * meters) if meters else 1.0
-            root = np.asarray(body['camera_translation'], dtype=np.float64) * correction
-            camera = cameras[frame]
-            world = camera.rotation.T @ (root - camera.translation * unit)
-            entries.append({'frame': frame, 'box': _rounded(body['box'], 1),
-                            'cameraTranslation': _rounded(body['camera_translation']), 'depthCorrection': round(correction, 4),
-                            'worldRoot': _rounded(world), 'globalRotation': _rounded(body['global_rotation']),
-                            'bodyPose': _rounded(body['body_pose']), 'handPose': _rounded(body['hand_pose']),
-                            'shape': _rounded(body['shape']), 'skeletonScale': _rounded(body['scale']),
-                            'keypoints3d': _rounded(body['keypoints_3d'])})
-        tracks_out.append({'id': identity, 'color': '#%02x%02x%02x' % tuple(round(value * 255) for value in colors[identity]),
-                           'frames': entries})
-    spread = (np.percentile(np.asarray(ratios) * meters, [10, 50, 90]).round(4).tolist() if meters else None)
-    return {
-        'format': LAYOUT_FORMAT, 'version': 1, 'frames': count, 'fps': fps, 'width': width, 'height': height,
-        'camera': {'model': capture.model, 'axes': 'opencv', 'extrinsics': 'world_to_camera', 'world': 'first_frame_camera',
-                   'unit': 'meter' if meters else 'depth_model_unit', 'metersPerDepthUnit': round(meters, 6) if meters else None,
-                   'estimatedFrames': list(capture.frame_indices), 'frames': camera_frames},
-        'scene': {'keyframes': [capture.frame_indices[slot] for slot in keyframes], 'triangles': int(len(scene.faces)),
-                  'gridPixels': SCENE_STEP, 'minimumConfidence': MIN_CONFIDENCE},
-        'alignment': {'samples': len(ratios), 'correctionPercentiles': {'p10': spread[0], 'p50': spread[1], 'p90': spread[2]}
-                      if spread else None},
-        'people': {'model': bodies.model if bodies else None, 'keypointNames': list(bodies.keypoint_names) if bodies else [],
-                   'tracks': tracks_out},
-    }
+        def draw_frame(frame):
+            shown = [(bodies.placed((frame, identity)) * self.series[identity][frame], self.colors[identity])
+                     for identity in self.tracks.identities[frame] if (frame, identity) in bodies]
+            nearest = min(self.keyframes, key=lambda slot: abs(self.capture.frame_indices[slot] - frame))
+            image = render_frame(self.scene, shown, faces, self.cameras[frame], self.width, self.height, keyframe=nearest)
+            Image.fromarray(image).save(self.folder / f'{frame:05d}.png', compress_level=1)
 
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            list(pool.map(draw_frame, frames))
+        unit = self.meters or 1.0
+        for frame in frames:
+            for identity in self.tracks.identities[frame]:
+                body = bodies.records.get((frame, identity))
+                if body is None or (frame, identity) not in bodies:
+                    continue
+                correction = float(self.series[identity][frame] * self.meters) if self.meters else 1.0
+                root = np.asarray(body['camera_translation'], dtype=np.float64) * correction
+                camera = self.cameras[frame]
+                world = camera.rotation.T @ (root - camera.translation * unit)
+                self.entries[identity].append((frame, _compact({
+                    'frame': frame, 'box': _rounded(body['box'], 1), 'cameraTranslation': _rounded(body['camera_translation']),
+                    'depthCorrection': round(correction, 4), 'worldRoot': _rounded(world),
+                    'globalRotation': _rounded(body['global_rotation']), 'bodyPose': _rounded(body['body_pose']),
+                    'handPose': _rounded(body['hand_pose']), 'shape': _rounded(body['shape']),
+                    'skeletonScale': _rounded(body['scale']), 'keypoints3d': _rounded(body['keypoints_3d'])})))
 
-def layout_json(layout: dict) -> bytes:
-    return json.dumps(layout, ensure_ascii=False, separators=(',', ':')).encode()
+    def layout(self) -> bytes:
+        """The layout file: cameras, scale, scene facts and every drawn body's entry, as compact JSON."""
+        meters, unit = self.meters, self.meters or 1.0
+        camera_frames = [{'frame': frame, 'estimated': frame in self.slots, 'intrinsics': _rounded(camera.intrinsics, 3),
+                          'extrinsics': _rounded(np.concatenate([camera.rotation, camera.translation[:, None] * unit], 1), 5)}
+                         for frame, camera in enumerate(self.cameras)]
+        tracks_out = [{'id': identity, 'color': '#%02x%02x%02x' % tuple(round(value * 255) for value in self.colors[identity]),
+                       'frames': f'\0frames{identity}\0'} for identity in self.identities if self.entries[identity]]
+        spread = np.percentile(np.asarray(self.ratios) * meters, [10, 50, 90]).round(4).tolist() if meters else None
+        text = _compact({
+            'format': LAYOUT_FORMAT, 'version': 1, 'frames': self.count, 'fps': self.fps, 'width': self.width, 'height': self.height,
+            'camera': {'model': self.capture.model, 'axes': 'opencv', 'extrinsics': 'world_to_camera', 'world': 'first_frame_camera',
+                       'unit': 'meter' if meters else 'depth_model_unit', 'metersPerDepthUnit': round(meters, 6) if meters else None,
+                       'estimatedFrames': list(self.capture.frame_indices), 'frames': camera_frames},
+            'scene': {'keyframes': [self.capture.frame_indices[slot] for slot in self.keyframes],
+                      'triangles': int(len(self.scene.faces)), 'gridPixels': SCENE_STEP, 'minimumConfidence': MIN_CONFIDENCE},
+            'alignment': {'samples': len(self.ratios), 'correctionPercentiles': {'p10': spread[0], 'p50': spread[1], 'p90': spread[2]}
+                          if spread else None},
+            'people': {'model': self.model, 'keypointNames': self.keypoint_names, 'tracks': tracks_out}})
+        for identity in self.identities:
+            if self.entries[identity]:
+                rows = ','.join(entry for _, entry in sorted(self.entries[identity], key=lambda item: item[0]))
+                text = text.replace(_compact(f'\0frames{identity}\0'), f'[{rows}]', 1)
+        return text.encode()

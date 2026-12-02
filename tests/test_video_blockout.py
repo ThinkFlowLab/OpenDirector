@@ -1,4 +1,5 @@
 import asyncio
+import tracemalloc
 import base64
 import io
 import json
@@ -174,17 +175,19 @@ def test_blockout_renders_the_person_over_the_scene_on_the_source_timeline_and_s
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
     assert task['status'] == 'succeeded', task['error']
     assert set(task['modelConfigIds']) == {'video.matting', 'video.camera', 'video.body_capture'}
-    assert [call['capability'] for call in task['modelCalls']] == ['video.matting', 'video.camera', 'video.body_capture']
+    assert [call['capability'] for call in task['modelCalls']] == ['video.matting', 'video.camera', 'video.body_capture',
+                                                                   'video.body_capture']
     paths = [path for path, _ in log]
-    assert paths == ['/v1/videos/segmentations', '/v1/videos/depth', '/v1/videos/bodies']
+    assert paths == ['/v1/videos/segmentations', '/v1/videos/depth', '/v1/videos/bodies', '/v1/videos/bodies']
+    assert [frame['frame_index'] for frame in json.loads(log[2][1]['frames'])] == list(range(0, FRAMES, 2))
     assert log[0][1]['prompt'] == 'person'
     assert log[1][1] == {'model': DA3[2], 'max_res': '504', 'return_depth': 'true', 'colormap': 'grayscale'}
-    sent = json.loads(log[2][1]['frames'])
+    sent = json.loads(log[3][1]['frames'])
     assert len(sent) == FRAMES and sent[0]['instances'][0]['id'] == 7
     assert sent[0]['instances'][0]['box'] == [PERSON_COLUMNS[0], PERSON_ROWS[0], PERSON_COLUMNS[1] - 1, PERSON_ROWS[1] - 1]
-    matrices = json.loads(log[2][1]['intrinsics'])
+    matrices = json.loads(log[3][1]['intrinsics'])
     assert set(matrices) == {str(index) for index in range(FRAMES)} and matrices['5'] == [[FOCAL, 0, 48], [0, FOCAL, 32], [0, 0, 1]]
-    assert log[2][1]['return_vertices'] == 'true' and log[2][1]['use_masks'] == 'true'
+    assert log[3][1]['return_vertices'] == 'true' and log[3][1]['use_masks'] == 'true'
 
     video, layout = task['outputs']
     assert (video['kind'], video['type'], video['title']) == ('video', 'video/mp4', '视频脱模')
@@ -260,6 +263,17 @@ def test_blockout_refuses_tracks_that_do_not_cover_every_frame_of_the_clip(proje
     task = run(store, configure_blockout(store), httpx.MockTransport(services(log, tracked=FRAMES - 1)), project_id, session,
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
     assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_blockout_misaligned'
+    assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth']
+
+
+def test_blockout_refuses_more_person_frames_than_it_holds_before_the_camera_call(project, monkeypatch):
+    store, project_id, session = project
+    monkeypatch.setattr('opendirector.application.tool_video_recipes.BLOCKOUT_MAX_PEOPLE_FRAMES', FRAMES - 1)
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    log = []
+    task = run(store, configure_blockout(store), httpx.MockTransport(services(log)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_blockout_people'
     assert [path for path, _ in log] == ['/v1/videos/segmentations']
 
 
@@ -350,3 +364,83 @@ def test_body_adapter_splits_requests_at_512_bodies_and_sends_each_frame_its_int
 def test_body_adapter_refuses_an_answer_missing_a_body():
     with pytest.raises(GenerationError):
         call_bodies(body_tracks({0, 1}, 3), bodies_server([], drop=1))
+
+
+def crowd_services(log, frames, *, people=4, vertices=18439):
+    """Doubles for a 32x24 clip with people standing side by side on every frame, answered with full-size meshes."""
+    width, height, focal = 32, 24, 40.0
+    masks = []
+    for person in range(people):
+        mask = np.zeros((height, width), dtype=bool)
+        mask[2:22, person * 8 + 1:person * 8 + 7] = True
+        masks.append(mask)
+
+    def handle(request):
+        fields = fields_of(request)
+        log.append(request.url.path)
+        if request.url.path == '/v1/videos/segmentations':
+            instances = [{'id': person, 'score': 0.9, 'box': [person * 8 + 1, 2, person * 8 + 6, 21],
+                          'mask': {'size': [height, width], 'counts': rle(mask)}} for person, mask in enumerate(masks)]
+            return httpx.Response(200, json={'width': width, 'height': height, 'num_frames': frames, 'fps': 24.0, 'objects': [],
+                                             'frames': [{'frame_index': index, 'instances': instances} for index in range(frames)]})
+        if request.url.path == '/v1/videos/depth':
+            indices = list(range(0, frames, -(-frames // 128)))
+            depth = np.full((len(indices), height, width), 4.0, dtype=np.float16)
+            depth[:, np.any(masks, axis=0)] = 1.4
+            archive = io.BytesIO()
+            np.savez(archive, depth=depth, conf=np.full_like(depth, 3.0))
+            return httpx.Response(200, json={
+                'model': DA3[2], 'width': width, 'height': height, 'num_frames': len(indices), 'frame_indices': indices,
+                'metric': False, 'inverse': False, 'depth': base64.b64encode(archive.getvalue()).decode(),
+                'cameras': {'convention': 'opencv_world_to_camera', 'intrinsics': [[[focal, 0, 16], [0, focal, 12], [0, 0, 1]]] * len(indices),
+                            'extrinsics': [[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]] * len(indices)}})
+        listed = json.loads(fields['frames'])
+        corners, faces = box_mesh()
+        mesh = np.zeros((vertices, 3), dtype=np.float16)
+        mesh[:8] = corners * np.float16(0.5)
+        rows, answer = [], []
+        for frame in listed:
+            bodies = []
+            for item in frame['instances']:
+                rows.append((frame['frame_index'], item['id']))
+                bodies.append({'id': item['id'], 'box': item['box'], 'camera_translation': [((item['id'] * 8 + 4) - 16) / focal * 3.0, 0.45, 3.0],
+                               'keypoints_3d': [[0.0, -0.45, 0.0]] * 70, 'global_rotation': [0.0] * 3, 'body_pose': [0.0] * 133,
+                               'hand_pose': [0.0] * 108, 'shape': [0.0] * 45, 'scale': [0.0] * 28})
+            answer.append({'frame_index': frame['frame_index'], 'bodies': bodies})
+        archive = io.BytesIO()
+        np.savez(archive, vertices=np.broadcast_to(mesh, (len(rows), vertices, 3)), faces=faces,
+                 frame_index=np.array([row[0] for row in rows], dtype=np.int32), id=np.array([row[1] for row in rows], dtype=np.int32))
+        return httpx.Response(200, json={'model': BODIES[2], 'keypoint_names': [f'k{index}' for index in range(70)], 'frames': answer,
+                                         'vertices': base64.b64encode(archive.getvalue()).decode()})
+    return handle
+
+
+def crowd_clip(frames):
+    return subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=32x24:rate=24', '-frames:v', str(frames),
+                           '-pix_fmt', 'yuv420p', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', 'pipe:1'],
+                          capture_output=True, check=True).stdout
+
+
+def test_blockout_memory_does_not_grow_with_the_number_of_bodies(project):
+    """Bodies arrive and are drawn in parts of at most 256, so five times the frames and bodies of a short clip
+    (2,400 bodies of 18,439 vertices: 265 MB of float16 vertices and as much again in archives if held together)
+    leave the traced peak, which includes these doubles' own copies of one answer, within allocator noise."""
+    store, project_id, session = project
+    configs = configure_blockout(store)
+    peaks = {}
+    for frames in (120, 600):
+        source = upload(store, project_id, session, f'crowd-{frames}.mp4', crowd_clip(frames))
+        log = []
+        tracemalloc.start()
+        try:
+            task = run(store, configs, httpx.MockTransport(crowd_services(log, frames)), project_id, session,
+                       {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+            peaks[frames] = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert task['status'] == 'succeeded', task['error']
+        record = json.loads(output_bytes(store, project_id, task, 1))
+        assert [len(track['frames']) for track in record['people']['tracks']] == [frames] * 4
+        assert log.count('/v1/videos/bodies') == {120: 2 + 2, 600: 2 + 10}[frames]
+    assert peaks[600] < peaks[120] + 64 * 1024 * 1024
+    assert peaks[600] < 320 * 1024 * 1024

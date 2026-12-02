@@ -21,6 +21,7 @@ const CODE: Record<string, MessageKey> = {
   tool_blockout_duration: "errors.tools.error.blockoutDuration",
   tool_blockout_frames: "errors.tools.error.blockoutFrames",
   tool_blockout_misaligned: "errors.tools.error.blockoutMisaligned",
+  tool_blockout_people: "errors.tools.error.blockoutPeople",
 };
 
 const PHASE: Record<string, MessageKey> = {
