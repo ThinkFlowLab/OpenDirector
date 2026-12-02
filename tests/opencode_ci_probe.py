@@ -95,12 +95,16 @@ def watchdog_probe(root, cli_pids):
     proc = Path("/proc")
     boundaries = root / "process-boundaries.log"
     bash_pids = {}
+    git_pids = {}
     if boundaries.is_file():
         for line in boundaries.read_text().splitlines():
             fields = line.split()
             if len(fields) == 3 and fields[1] == "bash.start" and fields[2].isdecimal():
                 bash_pids[fields[2]] = {}
+            if len(fields) == 4 and fields[1] == "git.start" and fields[2].isdecimal():
+                git_pids[fields[2]] = fields[3]
     bash_pids = dict(list(bash_pids.items())[-4:])
+    git_pids = dict(list(git_pids.items())[-8:])
     pipe_log = root / "bash-pipes.log"
     if pipe_log.is_file():
         for line in pipe_log.read_text().splitlines():
@@ -117,6 +121,11 @@ def watchdog_probe(root, cli_pids):
         for pid in cli_pids:
             state, _ = _process_status(proc / str(pid))
             output.write(f"{time.time()} opencode.watchdog {pid} {state}\n")
+        for pid, operation in git_pids.items():
+            state, parent = _process_status(proc / pid)
+            parent_role = "unknown" if parent is None else (
+                "opencode" if parent in cli_identities else "other")
+            output.write(f"{time.time()} git.watchdog {pid} {operation} {state} {parent_role}\n")
         for pid, descriptors in bash_pids.items():
             state, parent = _process_status(proc / pid)
             parent_role = "unknown"

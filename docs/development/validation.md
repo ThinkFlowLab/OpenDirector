@@ -181,6 +181,10 @@ Python CI saves separate JUnit XML, `--durations=50` logs and opt-in `--ci-profi
 
 If a bundled OpenCode regression worker fails, look in `opencode-diagnostics/` in the same artifact for allowlisted model, tool and OpenCode events, plus Bash, Git and business gateway boundaries on Linux. Time is relative to the first retained event. `droppedEvents` counts events omitted by the cap. Reports exclude raw logs, model or tool content, credentials and file paths.
 
+Linux watchdog 还采样最近 8 个 Git 包装进程的状态和父进程归属，通过 `span` 关联起止事件。`git.exit` 只表示包装脚本到达退出前的记录点；`git.watchdog` 的 `Z` 表示采样时已退出但尚未回收，`gone` 表示原 PID 已不存在。PID 可能复用，因此其他存活状态不能单独证明原进程仍在运行。
+
+The Linux watchdog also samples the last eight Git wrapper process states and parent roles, linked to start/exit events by `span`. `git.exit` only marks the wrapper's pre-exit logging point; watchdog state `Z` means exited but unreaped at sampling time, while `gone` means the PID no longer exists. PIDs can be reused, so other live states alone do not prove that the original process remains alive.
+
 ```sh
 python -m pytest tests -q -ra --durations=50 --junitxml=test-results/python.xml --ci-profile=test-results/python.json
 ```

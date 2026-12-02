@@ -19,7 +19,7 @@ LOG_EVENTS = {"downloading ripgrep", "loop", "process", "stream", "initialized",
 LOG_LINE = re.compile(r'^timestamp=(\S+) level=\w+ .*?\bmessage=(?:"([^"]+)"|(\S+))')
 BOUNDARY_EVENTS = {
     "bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return",
-    "bash.watchdog", "opencode.watchdog",
+    "bash.watchdog", "opencode.watchdog", "git.watchdog",
 }
 PROCESS_STATES = {"R", "S", "D", "Z", "T", "t", "X", "I", "gone", "unknown"}
 PIPE_COUNTS = ("stdoutReaders", "stdoutWriters", "stderrReaders", "stderrWriters")
@@ -97,7 +97,7 @@ def _log_event(line):
 
 def _boundary_event(line, identities):
     fields = line.split()
-    if len(fields) not in (3, 4, 5, 9):
+    if len(fields) not in (3, 4, 5, 6, 9):
         return None
     timestamp, event, key, *details = fields
     if event not in BOUNDARY_EVENTS or not re.fullmatch(r"[0-9]{1,22}", key):
@@ -124,11 +124,11 @@ def _boundary_event(line, identities):
         result["status"] = details.pop()
     if phase == "watchdog":
         count_fields = PIPE_COUNTS if source == "bash" else ()
-        expected = 2 + len(count_fields) if source == "bash" else 1
+        expected = 2 + len(count_fields) if source in {"bash", "git"} else 1
         if len(details) != expected or details[0] not in PROCESS_STATES:
             return None
         result["state"] = details.pop(0)
-        if source == "bash":
+        if source in {"bash", "git"}:
             parent = details.pop(0)
             if parent not in {"opencode", "other", "unknown"}:
                 return None

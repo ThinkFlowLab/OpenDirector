@@ -126,3 +126,49 @@ def test_trace_cap_keeps_latest_events_across_files(tmp_path):
     assert report["droppedEvents"] == 1
     assert report["events"][-1]["event"] == "model.completed"
     assert report["events"][-1]["tMs"] == LIMIT * 1000
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+def test_git_watchdog_exports_recent_process_relationships_without_raw_ids(tmp_path, monkeypatch):
+    import opencode_ci_probe
+
+    (tmp_path / "process-boundaries.log").write_text("".join(
+        f"{pid} git.start {pid} diff\n{pid}.1 git.exit {pid} diff 0\n"
+        for pid in range(100, 110)
+    ), encoding="utf-8")
+    statuses = {"200": ("R", "1"), "109": ("Z", "200"), "108": ("S", "300")}
+    monkeypatch.setattr(opencode_ci_probe, "_process_status",
+                        lambda path: statuses.get(path.name, ("gone", None)))
+    watchdog_probe(tmp_path, (200,))
+    save_failure_trace(tmp_path, tmp_path / "reports", "git", "watchdog")
+    events = json.loads((tmp_path / "reports/git.json").read_text())["events"]
+    samples = [event for event in events if event["event"] == "git.watchdog"]
+    assert len(samples) == 8
+    assert [event["state"] for event in samples] == ["gone"] * 6 + ["S", "Z"]
+    assert [event["parentRole"] for event in samples] == ["unknown"] * 6 + ["other", "opencode"]
+    assert all(event["operation"] == "diff" for event in samples)
+    starts = [event for event in events if event["event"] == "git.start"]
+    assert [event["span"] for event in samples] == [event["span"] for event in starts[-8:]]
+    assert all(set(event) == {"event", "source", "operation", "span", "state", "parentRole", "tMs"}
+               for event in samples)
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("git"), reason="Linux Git probe")
+def test_git_watchdog_observes_wrapper_exit_before_parent_reaps_it(tmp_path):
+    env = process_environment(tmp_path, dict(os.environ))
+    with subprocess.Popen(["git", "--version"], env=env, stdout=subprocess.DEVNULL) as child:
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        watchdog_probe(tmp_path, (os.getpid(),))
+        assert child.wait(timeout=5) == 0
+        watchdog_probe(tmp_path, (os.getpid(),))
+    save_failure_trace(tmp_path, tmp_path / "reports", "git", "watchdog")
+    events = json.loads((tmp_path / "reports/git.json").read_text())["events"]
+    samples = [event for event in events if event["event"] == "git.watchdog"]
+    assert [event["state"] for event in samples] == ["Z", "gone"]
+    assert [event["parentRole"] for event in samples] == ["opencode", "unknown"]
+    exit_event, = [event for event in events if event["event"] == "git.exit"]
+    assert exit_event["exitCode"] == 0
+    assert samples[0]["span"] == samples[1]["span"] == exit_event["span"]
