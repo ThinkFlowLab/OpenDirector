@@ -83,7 +83,7 @@ export function ShotBreakdownEditor({
   const [videoTime, setVideoTime] = useState(0);
   const [playbackOrigin, setPlaybackOrigin] = useState<number | null>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const requestedFrame = useRef<number | null>(null);
+  const representativePtsBeforePlaybackReady = useRef<number | null>(null);
   const mounted = useRef(true);
 
   const attachVideo = useCallback((element: HTMLVideoElement | null) => {
@@ -277,11 +277,10 @@ export function ShotBreakdownEditor({
     element.pause();
   }, [timeScale, playbackOrigin]);
 
-  // A click can arrive before the first decoded frame establishes the video's time origin.
   useEffect(() => {
-    if (canSeek && requestedFrame.current !== null) {
-      seek(requestedFrame.current);
-      requestedFrame.current = null;
+    if (canSeek && representativePtsBeforePlaybackReady.current !== null) {
+      seek(representativePtsBeforePlaybackReady.current);
+      representativePtsBeforePlaybackReady.current = null;
     }
   }, [canSeek, seek]);
 
@@ -524,7 +523,7 @@ export function ShotBreakdownEditor({
                       onClick={() => {
                         if (shot.id === selectedShot?.id) return;
                         if (canSeek) seek(shot.measured.representativePts);
-                        else requestedFrame.current = shot.measured.representativePts;
+                        else representativePtsBeforePlaybackReady.current = shot.measured.representativePts;
                         setSelectedShotId(shot.id);
                       }}
                     >

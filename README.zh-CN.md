@@ -30,7 +30,7 @@ OpenDirector 是一个在本地运行、通过浏览器使用的 AI 视频创作
   <a href="https://space.bilibili.com/3747582748658251">
     <img src="https://img.shields.io/badge/Bilibili-OpenDirector-00A1D6?logo=bilibili&amp;logoColor=white" alt="OpenDirector 官方 B 站账号" />
   </a>
-</p>
+</p> 
 
 ## 最新动态
 
