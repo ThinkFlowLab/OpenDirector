@@ -1314,16 +1314,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         />
       )}
       <CanvasToolRail
-        menuOpen={Boolean(menu?.trigger)}
+        readOnly={readOnly}
         libraryOpen={libraryOpen}
-        onToggleMenu={(trigger) => {
-          if (menu?.trigger === trigger) {
-            setMenu(null);
-            return;
-          }
-          const { right, top } = trigger.getBoundingClientRect();
-          setMenu({ mode: "create", trigger, x: right, y: top, world: center() });
-        }}
+        onCreate={(kind) => addNode(kind)}
         onAssets={() => setLibraryOpen(true)}
         onUpload={() => openFilePicker()}
       />
@@ -2147,7 +2140,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           x={menu.x}
           y={menu.y}
           mode={menu.mode ?? "context"}
-          anchor={menu.trigger}
           canPaste={Boolean(clipboard.current?.nodes.length)}
           canUndo={businessHistory.undo && !historyReplaying}
           canRedo={businessHistory.redo && !historyReplaying}
@@ -2678,6 +2670,15 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         </button>
       )}
 
+      {assistantLayout.dockPreview && (
+        <div className="cw-assistant-dock-preview" data-dock-preview={assistantLayout.dockPreview}
+          style={{
+            top: assistantLayout.surface.top + 14,
+            left: assistantLayout.dockPreview === "left" ? assistantLayout.surface.left + 14 : undefined,
+          }}>
+          <span>{t(assistantLayout.dockPreview === "left" ? "assistant.panel.releaseDockLeft" : "assistant.panel.releaseDockRight")}</span>
+        </div>
+      )}
       {ready && !welcomeOpen && (
         <AssistantPanel
           key={doc.id}

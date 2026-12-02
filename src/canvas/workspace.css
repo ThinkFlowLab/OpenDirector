@@ -932,11 +932,15 @@
 .cw-rail {
   position: absolute;
   z-index: 10;
-  top: 82px;
+  --rail-top: 82px;
+  top: var(--rail-top);
   left: 14px;
   display: flex;
   flex-direction: column;
   width: max-content;
+  max-height: calc(100% - var(--rail-top) - 72px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   gap: 2px;
   border: 1px solid var(--cw-border);
@@ -945,16 +949,15 @@
   box-shadow: 0 4px 18px #0002;
 }
 html[data-desktop-chrome] .cw-rail {
-  top: 16px;
+  --rail-top: 16px;
 }
 .cw-rail-button {
   display: flex;
-  flex-direction: column;
+  flex: none;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 54px;
-  padding: 5px 8px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 9px;
   background: transparent;
@@ -965,15 +968,6 @@ html[data-desktop-chrome] .cw-rail {
   background: var(--settings-active);
   color: var(--settings-text);
 }
-.cw-rail .cw-rail-add {
-  background: var(--cw-control-active);
-  color: var(--cw-control-highlight);
-}
-.cw-rail .cw-rail-add:hover,
-.cw-rail .cw-rail-add[aria-expanded="true"] {
-  background: var(--cw-control-accent);
-  color: var(--cw-control-on-accent);
-}
 .cw-rail-label {
   font-size: var(--cw-ui-font-size);
   line-height: 1.15;
@@ -981,6 +975,7 @@ html[data-desktop-chrome] .cw-rail {
   white-space: nowrap;
 }
 .cw-rail .cw-divider {
+  flex-shrink: 0;
   margin: 2px 6px;
   background: var(--cw-border);
 }
@@ -1837,12 +1832,13 @@ html[data-desktop-chrome] .cw-rail {
     width: 30px;
   }
   .cw-rail {
-    top: 72px;
+    --rail-top: 72px;
     left: 8px;
+    max-height: calc(100% - var(--rail-top) - 112px);
   }
   .cw-rail-button {
-    min-height: 46px;
-    gap: 3px;
+    min-height: 44px;
+    gap: 6px;
     padding: 4px 6px;
   }
   .cw-empty h1 {
