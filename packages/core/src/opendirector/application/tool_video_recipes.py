@@ -260,14 +260,16 @@ async def video_blockout(ctx: ToolContext):
             raise ProjectError(f'视频脱模单次最多处理 {DEPTH_MAX_FRAMES} 帧，请先裁剪视频或降低帧率。', 422, code='tool_blockout_frames')
         await ctx.progress('正在整理视频')
         width, height = _depth_size(info['width'], info['height'], BLOCKOUT_SHORT_EDGE)
-        clip = (await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height,
-                               fps=info['fps'])).read_bytes()
+        path = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
+        clip, frames = path.read_bytes(), await blocking(media.frame_count, path)
         await ctx.progress('正在跟踪人物')
         tracks = await blocking(blockout.people_tracks, await ctx.track(clip, ('person',)))
+        if (tracks.width, tracks.height) != (width, height) or len(tracks.frames) != frames:
+            raise ProjectError('跟踪、相机估计与视频的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
         await ctx.progress('正在估计相机和场景')
         camera = await ctx.camera(clip)
-        if (tracks.width, tracks.height) != (width, height) or not tracks.frames or camera.frame_indices[-1] >= len(tracks.frames):
-            raise ProjectError('跟踪结果与相机估计的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
+        if camera.frame_indices[-1] >= frames:
+            raise ProjectError('跟踪、相机估计与视频的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
         bodies = None
         if any(tracks.frames):
             await ctx.progress('正在重建三维人体')

@@ -84,7 +84,7 @@ ENGLISH_BY_CODE = {
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
     'tool_blockout_duration': 'Video blockout needs a clip no longer than 30 seconds. Trim the video first.',
     'tool_blockout_frames': 'Video blockout processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
-    'tool_blockout_misaligned': 'Tracking and camera estimation returned different frames, so they cannot be aligned. Try again.',
+    'tool_blockout_misaligned': 'Tracking, camera estimation and the video have different frame counts, so they cannot be aligned. Try again.',
     'voice_upload_type': 'Upload the voice recording using multipart/form-data.',
     'voice_upload_form': 'Check the recording, form fields and text lengths, then try the upload again.',
     'voice_model_unsupported': 'This checkpoint does not accept uploaded voices. Choose a Base model for voice cloning or a compatible built-in voice.',

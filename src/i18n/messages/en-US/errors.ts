@@ -347,7 +347,7 @@ export const errors = {
   "errors.tools.error.blockoutFrames":
     "Video blockout processes at most 2048 frames at a time. Trim the video or lower its frame rate first.",
   "errors.tools.error.blockoutMisaligned":
-    "Tracking and camera estimation returned different frames, so they cannot be aligned. Try again.",
+    "Tracking, camera estimation and the video have different frame counts, so they cannot be aligned. Try again.",
   "errors.tools.error.failed":
     "The tool failed. Check the media and parameters and try again.",
   "errors.tools.error.resultProcessing":

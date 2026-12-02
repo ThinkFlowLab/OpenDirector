@@ -268,7 +268,7 @@ export const errors = {
   "errors.tools.error.blockoutFrames":
     "视频脱模单次最多处理 2048 帧，请先裁剪视频或降低帧率。",
   "errors.tools.error.blockoutMisaligned":
-    "跟踪结果与相机估计的帧数不一致，无法逐帧对齐，请重试。",
+    "跟踪、相机估计与视频的帧数不一致，无法逐帧对齐，请重试。",
   "errors.tools.error.failed": "工具执行出错，请检查素材和参数后重试。",
   "errors.tools.error.resultProcessing":
     "生成结果处理失败，请检查服务协议；不会自动重新提交。",

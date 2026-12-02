@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import io
 import json
@@ -10,8 +11,10 @@ from PIL import Image
 
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.application.tool_tasks import ToolTasks
+from opendirector.domain.capabilities import BodyRequest, CameraRequest, Tracks
+from opendirector.domain.generation import GenerationError
 from opendirector.infrastructure.model_configs import ModelConfigs
-from opendirector.integrations.model_adapters import capabilities_of
+from opendirector.integrations.model_adapters import VllmOmniBodies, VllmOmniCamera, capabilities_of
 from test_tool_tasks import H3, SAM3, VDA, configure, project, run, sound_mp4, upload  # noqa: F401
 
 pytestmark = pytest.mark.cpu
@@ -62,7 +65,7 @@ def box_mesh():
     return corners, faces
 
 
-def services(log, *, people=True, stride=2, overrun=False):
+def services(log, *, people=True, stride=2, overrun=False, tracked=FRAMES):
     """SAM 3, Depth Anything 3 and SAM 3D Body doubles for a 96x64, 24-frame clip.
 
     One person (id 7) stands 3 m in front of the camera as a 0.6 x 1.8 x 0.4 m box; the depth model
@@ -74,8 +77,8 @@ def services(log, *, people=True, stride=2, overrun=False):
         if request.url.path == '/v1/videos/segmentations':
             instance = {'id': 7, 'score': 0.9, 'box': [PERSON_COLUMNS[0], PERSON_ROWS[0], WIDTH - 1, HEIGHT - 1],
                         'mask': {'size': [HEIGHT, WIDTH], 'counts': rle(person_mask())}}
-            frames = [{'frame_index': index, 'instances': [instance] if people else []} for index in range(FRAMES)]
-            return httpx.Response(200, json={'width': WIDTH, 'height': HEIGHT, 'num_frames': FRAMES, 'fps': 24.0, 'objects': [],
+            frames = [{'frame_index': index, 'instances': [instance] if people else []} for index in range(tracked)]
+            return httpx.Response(200, json={'width': WIDTH, 'height': HEIGHT, 'num_frames': tracked, 'fps': 24.0, 'objects': [],
                                              'frames': frames})
         if request.url.path == '/v1/videos/depth':
             indices = list(range(0, FRAMES + (stride if overrun else 0), stride))
@@ -248,3 +251,102 @@ def test_blockout_refuses_cameras_for_frames_the_tracker_did_not_see(project):
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
     assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_blockout_misaligned'
     assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth']
+
+
+def test_blockout_refuses_tracks_that_do_not_cover_every_frame_of_the_clip(project):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    log = []
+    task = run(store, configure_blockout(store), httpx.MockTransport(services(log, tracked=FRAMES - 1)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_blockout_misaligned'
+    assert [path for path, _ in log] == ['/v1/videos/segmentations']
+
+
+def camera_answer(**changes):
+    intrinsics = [[[100.0, 0, 48], [0, 100.0, 32], [0, 0, 1]]] * 2
+    extrinsics = [[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]] * 2
+    value = {'model': DA3[2], 'width': WIDTH, 'height': HEIGHT, 'num_frames': 2, 'frame_indices': [0, 2], 'inverse': False,
+             'metric': False, 'depth': base64.b64encode(b'maps').decode(),
+             'cameras': {'convention': 'opencv_world_to_camera', 'intrinsics': intrinsics, 'extrinsics': extrinsics}}
+    for key, item in changes.items():
+        if key in {'convention', 'intrinsics', 'extrinsics'}:
+            value['cameras'][key] = item
+        else:
+            value[key] = item
+    return value
+
+
+def call_camera(answer):
+    config = {'kind': 'video', 'url': DA3[1], 'modelId': DA3[2], 'protocol': 'vllm_omni_depth', 'connectionType': 'self_hosted'}
+    adapter = VllmOmniCamera(httpx.MockTransport(lambda request: httpx.Response(200, json=answer)))
+    return asyncio.run(adapter.camera(config, CameraRequest(video=b'clip')))
+
+
+def test_camera_adapter_reads_cameras_and_maps():
+    track = call_camera(camera_answer())
+    assert track.frame_indices == (0, 2) and track.maps == b'maps' and track.model == DA3[2]
+    assert track.intrinsics[1][0][0] == 100.0 and track.extrinsics[0][2] == (0.0, 0.0, 1.0, 0.0)
+
+
+@pytest.mark.parametrize('changes', [
+    {'inverse': True},
+    {'convention': 'opengl_camera_to_world'},
+    {'intrinsics': [[[100.0, 0], [0, 100.0], [0, 0]]] * 2},
+    {'extrinsics': [[[1, 0, 0], [0, 1, 0], [0, 0, 1]]] * 2},
+    {'frame_indices': [2, 0]},
+    {'num_frames': 3},
+    {'cameras': None},
+])
+def test_camera_adapter_rejects_answers_that_are_not_opencv_cameras_for_each_map(changes):
+    with pytest.raises(GenerationError):
+        call_camera(camera_answer(**changes))
+
+
+def body_tracks(frames, people):
+    counts = (0, 4)
+    return Tracks(2, 2, 24.0, tuple(tuple(counts for _ in range(people if index in frames else 0)) for index in range(max(frames) + 2)),
+                  tuple(tuple(range(people if index in frames else 0)) for index in range(max(frames) + 2)),
+                  tuple(tuple((0.0, 0.0, 1.0, 1.0) for _ in range(people if index in frames else 0)) for index in range(max(frames) + 2)))
+
+
+def bodies_server(log, *, drop=0):
+    def handle(request):
+        fields = fields_of(request)
+        listed = json.loads(fields['frames'])
+        log.append((listed, json.loads(fields['intrinsics'])))
+        frames = [{'frame_index': frame['frame_index'], 'bodies': [{'id': item['id'], 'camera_translation': [0, 0, 3]}
+                                                                   for item in frame['instances']]} for frame in listed]
+        if drop:
+            frames[-1]['bodies'] = frames[-1]['bodies'][:-drop]
+        rows = [(frame['frame_index'], body['id']) for frame in frames for body in frame['bodies']]
+        archive = io.BytesIO()
+        np.savez(archive, vertices=np.zeros((len(rows), 2, 3), dtype=np.float16), faces=np.zeros((1, 3), dtype=np.int32),
+                 frame_index=np.array([row[0] for row in rows], dtype=np.int32), id=np.array([row[1] for row in rows], dtype=np.int32))
+        return httpx.Response(200, json={'model': BODIES[2], 'keypoint_names': ['nose'], 'frames': frames,
+                                         'vertices': base64.b64encode(archive.getvalue()).decode()})
+    return handle
+
+
+def call_bodies(tracks, server):
+    config = {'kind': 'video', 'url': BODIES[1], 'modelId': BODIES[2], 'protocol': 'vllm_omni_bodies', 'connectionType': 'self_hosted'}
+    intrinsics = tuple(((float(index), 0.0, 1.0), (0.0, 1.0, 1.0), (0.0, 0.0, 1.0)) for index in range(len(tracks.frames)))
+    adapter = VllmOmniBodies(httpx.MockTransport(server))
+    return asyncio.run(adapter.bodies(config, BodyRequest(video=b'clip', tracks=tracks, intrinsics=intrinsics)))
+
+
+def test_body_adapter_splits_requests_at_512_bodies_and_sends_each_frame_its_intrinsics():
+    log = []
+    capture = call_bodies(body_tracks({0, 1, 2, 4, 5, 6}, 200), bodies_server(log))
+    assert [[frame['frame_index'] for frame in listed] for listed, _ in log] == [[0, 1], [2, 4], [5, 6]]
+    assert all(sum(len(frame['instances']) for frame in listed) <= 512 for listed, _ in log)
+    assert [sorted(matrices) for _, matrices in log] == [['0', '1'], ['2', '4'], ['5', '6']]
+    assert log[1][1]['4'][0][0] == 4.0
+    assert len(capture.bodies) == 1200 and len(capture.meshes) == 3
+    assert {(body['frame_index'], body['id']) for body in capture.bodies} == {(frame, person) for frame in (0, 1, 2, 4, 5, 6)
+                                                                             for person in range(200)}
+
+
+def test_body_adapter_refuses_an_answer_missing_a_body():
+    with pytest.raises(GenerationError):
+        call_bodies(body_tracks({0, 1}, 3), bodies_server([], drop=1))

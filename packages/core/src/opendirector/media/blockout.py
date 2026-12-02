@@ -403,34 +403,36 @@ def render_blockout(tracks: Tracks, capture: CameraTrack, bodies: BodyCapture | 
     if depth.shape != (estimated, capture.height, capture.width) or confidence.shape != depth.shape:
         raise ProjectError('相机估计结果与深度图不一致，请重试。', 502, code='tool_blockout_misaligned')
     if capture.frame_indices[-1] >= count:
-        raise ProjectError('跟踪结果与相机估计的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
+        raise ProjectError('跟踪、相机估计与视频的帧数不一致，无法逐帧对齐，请重试。', 502, code='tool_blockout_misaligned')
     map_cameras, cameras = frame_cameras(capture, width, height, count)
-    masks = [{identity: decode_mask(counts, width, height) for identity, counts in zip(names, frame)}
-             for names, frame in zip(tracks.identities, tracks.frames)]
-    people = [np.any(list(frame.values()), axis=0) if frame else np.zeros((height, width), dtype=bool) for frame in masks]
     keyframes = keyframes_of(estimated)
 
     vertices, faces = _meshes(bodies)
     records = {(int(body['frame_index']), int(body['id'])): body for body in (bodies.bodies if bodies else ())}
-    placed = {key: vertices[key].astype(np.float64) + np.asarray(body['camera_translation'], dtype=np.float64)
-              for key, body in records.items() if key in vertices}
+    keys = {key for key in records if key in vertices}
+
+    def placed(key):
+        return vertices[key].astype(np.float64) + np.asarray(records[key]['camera_translation'], dtype=np.float64)
+
     samples, covered = {}, []
     for slot, frame in enumerate(capture.frame_indices):
-        cut = resize_mask(people[frame], capture.width, capture.height)
-        for identity in masks[frame]:
-            cut |= held_objects(depth[slot], masks[frame][identity])
-            if (frame, identity) not in placed:
+        masks = {identity: decode_mask(counts, width, height) for identity, counts in zip(tracks.identities[frame], tracks.frames[frame])}
+        people = np.any(list(masks.values()), axis=0) if masks else np.zeros((height, width), dtype=bool)
+        cut = resize_mask(people, capture.width, capture.height)
+        for identity, mask in masks.items():
+            cut |= held_objects(depth[slot], mask)
+            if (frame, identity) not in keys:
                 continue
-            raster = rasterize(placed[(frame, identity)], faces, map_cameras[slot].intrinsics, capture.width, capture.height)
+            raster = rasterize(placed((frame, identity)), faces, map_cameras[slot].intrinsics, capture.width, capture.height)
             cut |= raster.triangle >= 0
-            found = depth_ratio(depth[slot], masks[frame][identity], raster.depth)
+            found = depth_ratio(depth[slot], mask, raster.depth)
             if found:
                 samples.setdefault(identity, []).append((frame, found[0]))
         covered.append(cut)
     scene = scene_proxy(depth, covered, map_cameras, keyframes, confidence)
     ratios = [ratio for values in samples.values() for _, ratio in values]
     overall = float(np.median(ratios)) if ratios else None
-    identities = sorted({identity for _, identity in placed}, key=lambda name: (min(f for f, i in placed if i == name), name))
+    identities = sorted({identity for _, identity in keys}, key=lambda name: (min(f for f, i in keys if i == name), name))
     series = {}
     for identity in identities:
         measured = samples.get(identity, [])
@@ -440,8 +442,8 @@ def render_blockout(tracks: Tracks, capture: CameraTrack, bodies: BodyCapture | 
     folder.mkdir()
 
     def draw(frame):
-        shown = [(placed[(frame, identity)] * series[identity][frame], colors[identity])
-                 for identity in masks[frame] if (frame, identity) in placed]
+        shown = [(placed((frame, identity)) * series[identity][frame], colors[identity])
+                 for identity in tracks.identities[frame] if (frame, identity) in keys]
         nearest = min(keyframes, key=lambda slot: abs(capture.frame_indices[slot] - frame))
         image = render_frame(scene, shown, faces if faces is not None else np.zeros((0, 3), dtype=np.int64),
                              cameras[frame], width, height, keyframe=nearest)
@@ -461,7 +463,7 @@ def render_blockout(tracks: Tracks, capture: CameraTrack, bodies: BodyCapture | 
         entries = []
         for frame in range(count):
             body = records.get((frame, identity))
-            if body is None or (frame, identity) not in placed:
+            if body is None or (frame, identity) not in keys:
                 continue
             correction = float(series[identity][frame] * meters) if meters else 1.0
             root = np.asarray(body['camera_translation'], dtype=np.float64) * correction
