@@ -58,6 +58,7 @@ GROUP_HELP = {
     "result": "Select a generated result for adoption.",
     "editor": "Create and save editable media documents.",
     "timeline": "Discover resources for editable timelines.",
+    "pipeline": "Plan, run, pause, resume, cancel and retry canvas Pipelines.",
     "group": "Save and publish segment run plans.",
     "history": "Undo or redo reversible project operations.",
     "creation": "Apply multiple project operations atomically.",
@@ -178,9 +179,17 @@ def timeline_import(ctx: typer.Context, file: Path, operation_id: Annotated[UUID
     if value['status'] != 'applied': raise typer.Exit(1)
 
 
+TAKE_OVER_HINT = {
+    "en": ("Or, with the user's agreement, run the command again with --take-over before the subcommand; that window "
+           "then switches to preview and can take editing back with \u201cEdit in this window\u201d."),
+    "zh": "或经用户同意后，在子命令前加 --take-over 重新执行；该窗口会转为预览，可用\u201c在此编辑\u201d收回编辑权。",
+}
+
+
 class Client:
-    def __init__(self, project, url, session, operation_id):
+    def __init__(self, project, url, session, operation_id, take_over=False):
         self.project = project
+        self.take_over = take_over
         self.command = "opendirector"
         self.session = str(session or uuid4())
         self.operation_id = operation_id
@@ -251,7 +260,16 @@ class Client:
 
     def open(self):
         if not self.live and not self.opened:
-            self.request("POST", self.path("/open"))
+            if self.take_over:
+                self.request("POST", self.path("/edit-session"), headers={"X-OpenDirector-Persistent": "false"})
+            else:
+                try:
+                    self.request("POST", self.path("/open"))
+                except ProjectError as error:
+                    if error.code != "project_open_elsewhere":
+                        raise
+                    language = "zh" if os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US").lower().startswith("zh") else "en"
+                    raise ProjectError(f"{error} {TAKE_OVER_HINT[language]}", 409, code=error.code) from None
             self.opened = True
 
     def execute(self, kind, payload, versions=(), preview=None, *, identity=None):
@@ -328,8 +346,10 @@ def options(ctx: typer.Context,
             project: Annotated[UUID | None, typer.Option(envvar="OPENDIRECTOR_PROJECT_ID", help="Target project UUID.")] = None,
             url: Annotated[str, typer.Option(envvar="OPENDIRECTOR_API_URL", help="Running OpenDirector server.")] = "http://127.0.0.1:18000",
             session: Annotated[UUID | None, typer.Option(envvar="OPENDIRECTOR_SESSION", help="Existing authorized edit session.")] = None,
-            operation_id: Annotated[UUID | None, typer.Option(help="Stable write identity for safe replay.")] = None):
-    client = Client(project, url, session, operation_id)
+            operation_id: Annotated[UUID | None, typer.Option(help="Stable write identity for safe replay.")] = None,
+            take_over: Annotated[bool, typer.Option("--take-over",
+                help="Take editing over from a window that holds the project instead of failing; that window switches to preview. Agents: ask the user first.")] = False):
+    client = Client(project, url, session, operation_id, take_over)
     ctx.obj = client
 
     def close():
@@ -561,7 +581,8 @@ def optimize_prompt(ctx: typer.Context,
 def add_material(ctx: typer.Context, asset: Annotated[UUID, typer.Option(help="Registered project asset ID.")],
                  x: Annotated[float, typer.Option(help="Canvas X coordinate. Choose using the current item positions and sizes.")],
                  y: Annotated[float, typer.Option(help="Canvas Y coordinate. Choose using the current item positions and sizes.")],
-                 item_id: Annotated[UUID | None, typer.Option(help="New canvas item UUID.")] = None):
+                 item_id: Annotated[UUID | None, typer.Option(help="New canvas item UUID.")] = None,
+                 title: Annotated[str | None, typer.Option(help="Node title shown on the canvas and in the timeline media library; defaults to the asset name.")] = None):
     client = ctx.obj
     client.command = ctx.command_path
     snapshot = client.snapshot()
@@ -572,9 +593,30 @@ def add_material(ctx: typer.Context, asset: Annotated[UUID, typer.Option(help="R
     reference["assetId"] = source["id"]
     emit(client.execute("canvas.show", {"item": {
         "id": str(item_id or client.operation_id or uuid4()), "projectId": snapshot["project"]["id"],
-        "kind": source["kind"], "position": {"x": x, "y": y},
+        "kind": source["kind"], "title": (source["name"] if title is None else title)[:255], "position": {"x": x, "y": y},
         "binding": {"role": "material", "objectRef": reference},
     }}))
+
+
+@group("canvas").command("convert-compatible",
+    help="Convert an incompatible video node (e.g. MKV with AC-3 audio) into a browser-compatible MP4 version while keeping the original in node history.")
+def convert_compatible(ctx: typer.Context,
+                       item: Annotated[UUID, typer.Option(help="Target video canvas item UUID.")],
+                       wait: Annotated[bool, typer.Option(help="Wait until conversion finishes.")] = True,
+                       timeout: Annotated[float, typer.Option(help="Maximum seconds to wait when --wait is enabled.")] = 600.0):
+    client = ctx.obj
+    client.command = ctx.command_path
+    task = client.request("POST", client.path(f"/items/{item}/video-compatibility"))
+    if wait:
+        deadline = time.monotonic() + timeout
+        while task.get("status") in {"queued", "running"}:
+            if time.monotonic() >= deadline:
+                raise ProjectError("Timed out waiting for compatible video conversion.", 504)
+            time.sleep(0.5)
+            task = client.request("GET", client.path(f"/video-compatibility/{task['id']}"))
+        if task.get("status") == "failed":
+            raise ProjectError(task.get("error") or "Video conversion failed.", 422)
+    emit(task)
 
 
 text_app = typer.Typer(no_args_is_help=True,
@@ -734,16 +776,28 @@ def video_create(ctx: typer.Context,
                  x: Annotated[float, typer.Option(help="Canvas X coordinate. Choose using the current item positions and sizes.")],
                  y: Annotated[float, typer.Option(help="Canvas Y coordinate. Choose using the current item positions and sizes.")],
                  first_frame: Annotated[UUID | None, typer.Option(help="Source image canvas item for first-frame mode.")] = None,
-                 reference_item: Annotated[list[UUID] | None, typer.Option(help="Source canvas items for reference mode. Repeat for multiple inputs.")] = None):
+                 reference_item: Annotated[list[UUID] | None, typer.Option(help="Source canvas items for reference mode. Repeat for multiple inputs.")] = None,
+                 keyframe: Annotated[list[str] | None, typer.Option(help="Pin an image canvas item at a moment of the output, as ITEM_UUID@SECONDS (e.g. 3f2a...@1.25). Repeat for several keyframes. Needs reference mode, at least one --reference-item, and a model whose inputRules.maxKeyframes is set.")] = None):
     client = ctx.obj
     client.command = ctx.command_path
     config = select_model([value for value in client.models() if value["kind"] == "video"], model)
-    if first_frame and reference_item:
-        raise ProjectError("Choose --first-frame or --reference-item for the selected video mode.")
+    if first_frame and (reference_item or keyframe):
+        raise ProjectError("Choose --first-frame, or --reference-item with optional --keyframe, for the selected video mode.")
+    pinned = []
+    for value in keyframe or []:
+        item, _, seconds = value.partition("@")
+        try:
+            pinned.append((UUID(item), round(float(seconds) * 1000)))
+        except (ValueError, OverflowError):
+            raise ProjectError(f"--keyframe expects ITEM_UUID@SECONDS, got {value!r}.") from None
+        if pinned[-1][1] < 0:
+            raise ProjectError("--keyframe time must not be negative.")
+    if pinned and not config["inputRules"].get("maxKeyframes"):
+        raise ProjectError("Selected model does not support keyframes (inputRules.maxKeyframes is not set).")
     allowed = config["inputRules"]["videoModes"]
     if first_frame:
         mode = "first_frame"
-    elif reference_item:
+    elif reference_item or pinned:
         mode = "reference"
     else:
         mode = allowed[0]
@@ -760,6 +814,13 @@ def video_create(ctx: typer.Context,
             raise ProjectError(f"Source canvas item {source_id} is not in this project.")
         references.append({"id": str(uuid5(operation, f"reference-{index}")), "projectId": project_id,
             "targetSpecId": spec_id, "role": "first_frame" if first_frame else "reference",
+            "order": index, "binding": "follow_current", "source": {"id": str(source_id)}})
+    for source_id, milliseconds in pinned:
+        if not any(item["id"] == str(source_id) and item["kind"] == "image" for item in snapshot["canvasItems"]):
+            raise ProjectError(f"Keyframe canvas item {source_id} is not an image in this project.")
+        index = len(references)
+        references.append({"id": str(uuid5(operation, f"reference-{index}")), "projectId": project_id,
+            "targetSpecId": spec_id, "role": "keyframe", "frameTimeMs": milliseconds,
             "order": index, "binding": "follow_current", "source": {"id": str(source_id)}})
     receipt = client.execute("canvas.createGeneration", {
         "spec": {"id": spec_id, "projectId": project_id, "kind": "video", "purpose": "generation",
