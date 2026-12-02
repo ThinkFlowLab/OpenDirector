@@ -86,10 +86,9 @@ export const canvasWorkspace = {
   "canvas.workspace.toolbar.help": "使用帮助",
   "canvas.workspace.toolbar.chat": "与 AI 对话",
 
-  "canvas.workspace.empty.title": "你的故事，由你执导",
-  "canvas.workspace.empty.hint": "双击画布创建节点，或拖入你的素材",
-  "canvas.workspace.empty.configureModels": "配置模型",
-  "canvas.workspace.empty.tagline": "参考连接 · 自由编排 · 本机自动保存",
+  "canvas.workspace.empty.title": "空白画布",
+  "canvas.workspace.empty.hint": "从左侧「添加节点」开始，或将素材拖到画布上。",
+  "canvas.workspace.empty.browseExamples": "浏览示例画布",
 
   "canvas.workspace.loading.opening": "正在打开画布…",
   "canvas.workspace.loading.switching": "正在切换画布…",
@@ -148,6 +147,17 @@ export const canvasWorkspace = {
   "canvas.workspace.menu.organizeRuns": "整理 Run",
   "canvas.workspace.menu.lockRun": "锁定 Run",
   "canvas.workspace.menu.runGroupChanged": "分组已发生变化，请选择一个未锁定的顶层分组后重试。",
+  "canvas.workspace.pipeline.started": "已启动流水线。",
+  "canvas.workspace.pipeline.startFailed": "无法启动流水线：{error}",
+  "canvas.workspace.pipeline.done": "流水线已完成，共生成 {count} 个节点。",
+  "canvas.workspace.pipeline.doneWithCache": "流水线已完成：新生成 {succeeded} 个节点，复用 {cached} 个未改动节点。",
+  "canvas.workspace.pipeline.incomplete": "流水线结束：完成 {succeeded}，失败 {failed}，跳过 {skipped}。",
+  "canvas.workspace.pipeline.pauseRequested": "已请求暂停流水线，当前节点完成后将停下。",
+  "canvas.workspace.pipeline.paused": "流水线已暂停。",
+  "canvas.workspace.pipeline.resumed": "已继续流水线。",
+  "canvas.workspace.pipeline.cancelled": "流水线已停止。",
+  "canvas.workspace.pipeline.retrying": "正在重试失败与跳过的节点。",
+  "canvas.workspace.pipeline.actionFailed": "流水线操作失败：{error}",
   "canvas.workspace.menu.stackSelection": "资源堆叠",
   "canvas.workspace.menu.ungroup": "取消编组",
   "canvas.workspace.menu.autoArrange": "自动排列",
@@ -425,6 +435,4 @@ export const canvasWorkspace = {
   "canvas.example.state.downloadingPercent": "正在下载… {percent}%",
   "canvas.example.progress.label": "下载进度",
   // The empty canvas imports the two hosted samples directly.
-  "canvas.workspace.empty.tryImage": "体验图片示例",
-  "canvas.workspace.empty.tryVideo": "体验视频示例",
 } as const;
