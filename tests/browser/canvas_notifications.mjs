@@ -1,5 +1,5 @@
 /** Isolated UI regression: missing models and independent notification lifetimes. */
-import { addCanvasNode } from "./canvas_creation.mjs";
+import { addCanvasNode, clickBlankCanvas } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -76,9 +76,8 @@ try {
   }
   // The toast mechanics below need a repeatable notification without side
   // effects: cutting with nothing selected reports that nothing can be cut.
-  const pane = page.locator(".react-flow__pane");
   const notifyOnce = async () => {
-    await pane.click({ position: { x: 1200, y: 160 } });
+    await clickBlankCanvas(page);
     await page.keyboard.press("ControlOrMeta+x");
   };
   await notifyOnce();

@@ -1,5 +1,6 @@
 /** New nodes light up the canvas dots once; opening a canvas and undo/redo do not. */
 import assert from "node:assert/strict";
+import { clickBlankCanvas } from "./canvas_creation.mjs";
 import { launchBrowser } from "./engine.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
@@ -44,7 +45,7 @@ try {
   }
   checks.push("opening a canvas does not ripple");
 
-  await page.locator(".react-flow__pane").click({ position: { x: 1000, y: 700 } });
+  await clickBlankCanvas(page);
   const before = await page.locator(".react-flow__node").count();
   await page.keyboard.press("t");
   await page.waitForFunction((count) => document.querySelectorAll(".react-flow__node").length > count, before);
@@ -53,7 +54,7 @@ try {
   await page.waitForFunction(() => !document.querySelector("[data-creation-ripple]"), undefined, { timeout: 4000 });
   checks.push("local creation ripples once and clears");
 
-  await page.locator(".react-flow__pane").click({ position: { x: 1200, y: 820 } });
+  await clickBlankCanvas(page);
   const mod = process.platform === "darwin" ? "Meta" : "Control";
   await page.keyboard.press(`${mod}+z`);
   await page.waitForFunction((count) => document.querySelectorAll(".react-flow__node").length === count, before);
