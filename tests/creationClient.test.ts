@@ -439,6 +439,58 @@ test("an accepted command whose snapshot refresh fails retains its original deli
   }
 });
 
+test("a confirmed generation rejection is not replayed after reload when refresh fails", async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    },
+  });
+  const previousFetch = globalThis.fetch;
+  const snapshot = empty();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const commandIds: string[] = [];
+  globalThis.fetch = async (url, options) => {
+    assert.ok(String(url).endsWith("/commands"));
+    const { commandId } = JSON.parse(options!.body as string);
+    commandIds.push(commandId);
+    // The server returns the same rejection when the original ID is replayed.
+    const rejected = commandId === commandIds[0];
+    return Response.json({
+      commandId,
+      projectId: snapshot.project.id,
+      status: rejected ? "rejected" : "accepted",
+      inputFingerprint: "a".repeat(64),
+      changed: [],
+      jobIds: rejected ? [] : [crypto.randomUUID()],
+      issues: rejected ? [{ code: "capability_unavailable", message: "First frame unsupported" }] : [],
+      eventCursor: 1,
+    });
+  };
+  client.refresh = async () => { throw new TypeError("connection lost after rejection"); };
+  const payload = { specId: crypto.randomUUID(), expectedSpecRevision: 1 };
+  try {
+    const first = await client.command("generation.submit", payload).catch((error) => error);
+    const reopened = new CreationClient(snapshot.project.id);
+    reopened.install(snapshot);
+    reopened.refresh = async () => snapshot;
+    assert.equal((await reopened.command("generation.submit", payload)).status, "accepted");
+    assert.notEqual(commandIds[0], commandIds[1]);
+    assert.ok(first instanceof CreationCommandError);
+    assert.equal(first.receipt.issues[0]?.code, "capability_unavailable");
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousStorage)
+      Object.defineProperty(globalThis, "sessionStorage", previousStorage);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});
+
 class CommandCapture extends CreationClient {
   override async textContent() {
     return "Actual source";
@@ -545,6 +597,7 @@ function presentationFixture() {
       size: "auto",
       aspectRatio: null,
       preset: "none",
+      faceEmphasis: false,
       responseFormat: "url",
       outputFormat: "png",
     },
@@ -853,6 +906,8 @@ test("reference replacement and hiding preserve the intended project relationshi
       hasAudio: null,
       sampleRate: null,
       channels: null,
+      videoCodec: null,
+      audioCodecs: null,
     },
     provenance: {
       source: "manual",
@@ -1332,6 +1387,38 @@ test("a viewport-only save skips business preparation and batching", async () =>
   assert.equal(projection.viewError, "");
 });
 
+test("a pending or rejected tab view remains available when projecting the canvas", async () => {
+  const original = globalThis.fetch;
+  const snapshot = empty();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const projection = new CreationProjection(client);
+  const viewport = { x: 42, y: 17, zoom: 1.5 };
+  let started!: () => void;
+  let respond!: (response: Response) => void;
+  const startedWrite = new Promise<void>((resolve) => { started = resolve; });
+  const reply = new Promise<Response>((resolve) => { respond = resolve; });
+  globalThis.fetch = async (url, options) => {
+    assert.match(String(url), /\/views\//);
+    if (options?.method === "PUT") {
+      started();
+      return reply;
+    }
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const write = projection.saveView({ ...createDocument(), id: client.id, viewport });
+    await startedWrite;
+    assert.deepEqual((await projection.read()).viewport, viewport);
+    respond(Response.json({ code: "session_expired", detail: "Canvas switched" }, { status: 409 }));
+    await write;
+    assert.match(projection.viewError, /Canvas switched/);
+    assert.deepEqual((await projection.read()).viewport, viewport);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("clean business flush skips preparation and preserves the basis of unseen changes", async () => {
   const snapshot = empty();
   const client = new CreationClient(snapshot.project.id);
@@ -1659,6 +1746,51 @@ test("opening a canvas keeps text with the snapshot and reads originals by asset
     assert.equal(await (await client.originalMedia(source)).text(), "original");
     assert.equal(paths.length, reads);
     assert.ok(!paths.includes(url));
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("a deferred text body leaves the canvas available and hydrates its original binding", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  let finish!: (value: Response) => void;
+  const response = new Promise<Response>((resolve) => { finish = resolve; });
+  const requests: string[] = [];
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    requests.push(path);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    if (path.includes("/canvas-texts")) return response;
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    const document = await projection.open();
+    assert.equal(document.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState, "loading");
+    const moved = {
+      ...document,
+      nodes: document.nodes.map((node) => node.data.backendAssetId === text.id
+        ? { ...node, position: { ...node.position, x: node.position.x + 20 } }
+        : node),
+    };
+    const queued = await projection.prepare(moved);
+    assert.ok(!requests.some((path) => path.endsWith("/commands")));
+    assert.ok(queued.operations.length > 0);
+    let hydrated!: () => void;
+    const ready = new Promise<void>((resolve) => { hydrated = resolve; });
+    client.listenMedia(hydrated);
+    finish(Response.json({ cursor: snapshot.eventCursor, texts: { [text.id]: "original body" } }));
+    await ready;
+    const loaded = projection.withMediaAvailability(document).nodes.find((node) => node.data.backendAssetId === text.id);
+    assert.equal(loaded?.data.text, "original body");
+    assert.equal(loaded?.data.assetState, "ready");
   } finally {
     client.close();
     globalThis.fetch = original;

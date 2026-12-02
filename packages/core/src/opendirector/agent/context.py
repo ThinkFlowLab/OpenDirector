@@ -2,14 +2,13 @@
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 from uuid import UUID
 
 from pydantic import JsonValue
 
+from opendirector.domain.agent_runtime import RuntimeId
 from opendirector.infrastructure.local_projects import write_json
 
-RuntimeId = Literal['default', 'opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek']
 AgentEvent = dict[str, JsonValue]
 
 
@@ -28,6 +27,8 @@ class RunContext:
     thinking: str = 'auto'
     runtime_model: str | None = None
     skills: list[dict[str, str]] = field(default_factory=list)
+    # Changed editor versions acknowledged by business tools during this turn.
+    edited_documents: dict[str, int] = field(default_factory=dict)
 
     def native_session_path(self) -> Path | None:
         if self.conversation_id is None:

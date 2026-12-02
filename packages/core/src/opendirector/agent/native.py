@@ -13,13 +13,13 @@ from urllib.request import getproxies
 from uuid import UUID
 
 from opendirector.agent.model_gateway import ModelGateway
-from opendirector.agent import cli_transport, deepseek, windows_powershell
+from opendirector.agent import antigravity, cli_transport, deepseek, pi, windows_powershell
 from opendirector.agent.cli_discovery import cli_executable
 from opendirector.agent.context import RunContext
 from opendirector.agent.citations import search_sources
 from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.process import terminate
-from opendirector.agent.tools import ROOT, SUGGESTED_REPLIES, SYSTEM
+from opendirector.agent.tools import ROOT, SUGGESTED_REPLIES, SYSTEM, runtime_instructions
 from opendirector.installation import BUNDLED
 from opendirector.agent.skill_snapshot import prepare_skills
 from opendirector.agent.directory_links import link_directory, unlink_directory
@@ -39,14 +39,19 @@ def executable(runtime: str) -> str | None:
                 return str(path)
         path = BUNDLED / 'bin' / ('opencode.exe' if os.name == 'nt' else 'opencode')
         return str(path) if path.is_file() else None
-    return cli_executable('dsh' if runtime == 'deepseek' else runtime)
+    return cli_executable({'deepseek': 'dsh', 'antigravity': 'agy'}.get(runtime, runtime))
 
 
-_CODEX_ISOLATION: dict[str, tuple[str, ...]] = {}
+_CODEX_ISOLATION: dict[tuple[str, ...], tuple[str, ...]] = {}
 
 
-def codex_environment() -> dict[str, str]:
-    env = dict(os.environ)
+def codex_environment(base: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ if base is None else base)
+    if sys.platform == 'win32':
+        # This is an independent CLI launch, not a registered Desktop Core child.
+        # Inheriting the registration selects a runner that cannot start this CLI's shell.
+        env.pop('CODEX_WINDOWS_REGISTERED_CORE', None)
+        env.pop('CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY', None)
     if sys.platform == 'win32' and not (env.get('HTTPS_PROXY') or env.get('ALL_PROXY')):
         # A Windows system proxy need not be exported to the CLI process.
         if proxy := getproxies().get('https'):
@@ -54,25 +59,26 @@ def codex_environment() -> dict[str, str]:
     return env
 
 
-def codex_isolation_flags(binary: str) -> tuple[str, ...]:
+def codex_isolation_flags(binary: str | tuple[str, ...]) -> tuple[str, ...]:
     """Optional codex flags this CLI accepts.
 
     Isolation flags vary across releases, and an unsupported flag prevents the
     CLI from starting. Keep rollouts on disk so later turns can resume them.
     """
-    cached = _CODEX_ISOLATION.get(binary)
+    launcher = (binary,) if isinstance(binary, str) else binary
+    cached = _CODEX_ISOLATION.get(launcher)
     if cached is not None:
         return cached
     wanted = ('--ignore-user-config', '--ignore-rules')
     try:
-        probe = subprocess.run([binary, 'exec', '--help'], capture_output=True,
+        probe = subprocess.run([*launcher, 'exec', '--help'], capture_output=True,
                                timeout=20, stdin=subprocess.DEVNULL)
         # Help text can contain bytes outside the console code page.
         help_text = (probe.stdout + probe.stderr).decode('utf-8', 'replace')
     except (OSError, subprocess.SubprocessError):
         help_text = ''
     flags = tuple(flag for flag in wanted if flag in help_text)
-    _CODEX_ISOLATION[binary] = flags
+    _CODEX_ISOLATION[launcher] = flags
     return flags
 
 
@@ -93,8 +99,8 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
     if bundled:
         runtime = 'opencode'
     env = cli_transport.environment(work, socket, bridge_env)
-    if runtime == 'codex' and (proxy := codex_environment().get('HTTPS_PROXY')):
-        env['HTTPS_PROXY'] = proxy
+    if runtime == 'codex':
+        env = codex_environment(env)
     if runtime == 'opencode':
         config = {'autoupdate': False, 'default_agent': 'opendirector',
             'agent': {'opendirector': {'mode': 'primary', 'prompt': SYSTEM}},
@@ -118,6 +124,12 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
         if model:
             args += ['--model', f'opendirector/{model}' if bundled else model]
         return args, env
+    if runtime == 'pi':
+        args = pi.command(binary, session_dir=work.parent.parent / 'pi-sessions' / 'native',
+                          system=runtime_instructions(runtime), model=model)
+        return args, env
+    if runtime == 'antigravity':
+        return antigravity.command(binary, work, model=model), env
     if runtime == 'codex':
         settings = ['features.shell_tool=true', 'features.apply_patch_freeform=false', 'web_search="disabled"',
             'sandbox_workspace_write.network_access=true',
@@ -132,7 +144,7 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
     else:
         plugin = work / 'plugin'
         (plugin / '.claude-plugin').mkdir(parents=True, exist_ok=True)
-        (plugin / '.claude-plugin/plugin.json').write_text(json.dumps({'name': 'opendirector', 'version': '0.1.5'}))
+        (plugin / '.claude-plugin/plugin.json').write_text(json.dumps({'name': 'opendirector', 'version': '0.1.6'}))
         skill_root = work / '.agents/skills'
         skill_root.mkdir(parents=True, exist_ok=True)
         unlink_directory(plugin / 'skills')
@@ -184,7 +196,8 @@ class NativeRuntime:
             # Unverifiable session directories cannot be resumed. Preserve the
             # old session and start with authoritative conversation context.
             session_id = None
-        if session_id and runtime == 'codex' and not codex_session_available(session_id):
+        if session_id and (runtime == 'codex' and not codex_session_available(session_id)
+                or runtime == 'antigravity' and not antigravity.conversation_available(session_id)):
             # Retain the validated workspace while rebuilding a missing native
             # conversation from the full authoritative history.
             session_id = None
@@ -193,7 +206,7 @@ class NativeRuntime:
         token = secrets.token_urlsafe(32)
         process = pump = stderr_task = None
         with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
-            reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'deepseek'}
+            reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'deepseek', 'pi', 'antigravity'}
             work = session_directory if reuse_workspace else (directory / 'agent-runs' / str(turn_id) / 'work').resolve()
             work.mkdir(parents=True, exist_ok=reuse_workspace)
             gateway.execution_directory = work
@@ -213,6 +226,9 @@ class NativeRuntime:
                 if runtime == 'opencode':
                     git = await asyncio.create_subprocess_exec(
                         'git', 'init', '--quiet', '--template=', cwd=work,
+                        # The desktop host is already reading its control pipe.
+                        # Git for Windows can block inspecting that inherited handle.
+                        stdin=asyncio.subprocess.DEVNULL,
                         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
                     )
                     _, error = await git.communicate()
@@ -245,9 +261,15 @@ class NativeRuntime:
                     args += ['-c', f'model_reasoning_effort={json.dumps(thinking)}']
                 elif thinking != 'auto' and runtime == 'claude':
                     args += ['--effort', thinking]
+                elif thinking != 'auto' and runtime == 'pi':
+                    args += ['--thinking', thinking]
                 if session_id and runtime != 'deepseek':
-                    if runtime == 'codex':
+                    if runtime == 'antigravity':
+                        args += ['--conversation', session_id]
+                    elif runtime == 'codex':
                         args += ['resume', session_id, '-']
+                    elif runtime == 'pi':
+                        args += ['--session-id', session_id]
                     else:
                         args += ['--session' if runtime == 'opencode' else '--resume', session_id]
                 execution_context = (f'Execution directory: {work}\nNative session directory: {native_work}\n'
@@ -267,6 +289,8 @@ class NativeRuntime:
                         prompt = f'/opendirector:{name}\n' + prompt
                     elif runtime == 'deepseek':
                         skill_instruction = f'Use the native skill tool to load {name} from {work / ".agents/skills"} before proceeding.'
+                    elif runtime in {'pi', 'antigravity'}:
+                        prompt = f'Read and follow {work / ".agents/skills" / name / "SKILL.md"} before proceeding.\n' + prompt
                     else:
                         prompt = f'Use the native skill tool to load {name} before proceeding.\n' + prompt
                 env['OPENDIRECTOR_PROJECT_ID'] = str(run.project_id)
@@ -284,7 +308,12 @@ class NativeRuntime:
                         stderr_tail.extend(chunk)
                         del stderr_tail[:-8192]
                 stderr_task = asyncio.create_task(drain_stderr())
-                if runtime != 'deepseek':
+                if runtime == 'antigravity':
+                    instructions = '' if session_id else runtime_instructions(runtime) + '\n' + antigravity.APPENDIX + '\n'
+                    process.stdin.write(antigravity.message(instructions + prompt))
+                    await process.stdin.drain()
+                    process.stdin.close()
+                elif runtime != 'deepseek':
                     process.stdin.write(prompt.encode() + b'\n')
                     await process.stdin.drain()
                     process.stdin.close()
@@ -320,6 +349,10 @@ class NativeRuntime:
                                     reported_session = raw.get('sessionID') or reported_session
                                 elif runtime == 'claude':
                                     reported_session = raw.get('session_id') or reported_session
+                                elif runtime == 'pi' and raw['type'] == 'session':
+                                    reported_session = raw.get('id') or reported_session
+                                elif runtime == 'antigravity' and raw.get('event') == 'init':
+                                    reported_session = raw.get('conversation_id') or reported_session
                                 if (previous_session and reported_session != previous_session
                                         or session_id and reported_session and reported_session != session_id):
                                     raise ProjectError('Harness 返回了不同的会话 ID。', 502)
@@ -341,12 +374,17 @@ class NativeRuntime:
                 run_dir = directory / 'agent-runs'
                 run_dir.mkdir(exist_ok=True)
                 native_calls = {}
+                pi_state = {}
+                antigravity_state = {}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
                     while (event := await queue.get()) is not None:
                         trace.write(json.dumps(event, ensure_ascii=False) + '\n')
                         trace.flush()
                         if 'native' in event:
-                            for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek' else text_events(runtime, event['native'])):
+                            for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek'
+                                    else pi.events(event['native'], pi_state) if runtime == 'pi'
+                                    else antigravity.events(event['native'], antigravity_state) if runtime == 'antigravity'
+                                    else text_events(runtime, event['native'])):
                                 yield item
                         else:
                             yield event
