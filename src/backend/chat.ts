@@ -10,7 +10,9 @@ export type AgentRuntime =
   | "codex"
   | "claude"
   | "jiuwenswarm"
-  | "deepseek";
+  | "deepseek"
+  | "pi"
+  | "antigravity";
 export interface RuntimeInfo {
   id: AgentRuntime;
   label: string;
@@ -63,6 +65,16 @@ export interface ChatSource {
   title: string;
 }
 export interface ChatMessage {
+  publishedTimelines?: {
+    projectId: string;
+    eventCursor?: number;
+    timelines: Array<{ editorId: string; itemId: string | null; revision: number; title: string }>;
+  };
+  publishedAssets?: {
+    projectId: string;
+    eventCursor: number;
+    assets: Array<{ id: string; name: string; fingerprint: string }>;
+  };
   sources?: ChatSource[];
   plan?: ChatPlanEntry[];
   runtime?: AgentRuntime;
@@ -78,9 +90,18 @@ export interface ChatMessage {
   runtimeModel?: string | null;
   thinking?: Thinking;
   source?: "preview" | "model";
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  durationMs?: number | null;
 }
 
 export type Thinking = "auto" | "low" | "medium" | "high";
+export interface AssistantModelSelection {
+  runtime: AgentRuntime;
+  modelId?: string;
+  runtimeModel?: string | null;
+  thinking: Thinking;
+}
 export type ModelSelections = Partial<
   Record<"agent" | "image" | "video" | "audio", string | null>
 >;
@@ -138,8 +159,14 @@ export type ChatEvent =
   | { type: "plan"; entries: ChatPlanEntry[] }
   | ({ type: "tool" } & ChatTool)
   | { type: "delta"; text: string }
+  | { type: "replace"; text: string }
   | { type: "sources"; sources: ChatSource[] }
   | { type: "end"; conversation: Conversation | null; error: string | null };
+
+export const streamedText = (
+  text: string,
+  event: Extract<ChatEvent, { type: "delta" | "replace" }>,
+) => (event.type === "replace" ? event.text : text + event.text);
 
 export interface ChatRequest {
   conversationId?: string;

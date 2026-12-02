@@ -1,4 +1,4 @@
-import type { AssetRef, TimelineTextOverlay } from "../contracts/generated.ts";
+import type { AssetRef, GroupCanvasItem, TimelineTextOverlay } from "../contracts/generated.ts";
 
 import type { VoiceSelection } from "../backend/voices.ts";
 import type { ImageParameters } from "../contracts/generated.ts";
@@ -64,6 +64,7 @@ export interface GenerationSettings {
   firstFrameNodeId?: string;
   lastFrameNodeId?: string;
   frameSlotsInitialized?: boolean;
+  pinnedFrames?: { nodeId: string; seconds: number }[];
   audioCreationType?: "audio" | "music";
   audioMode?: "unified" | "tts";
   voiceName?: string;
@@ -74,7 +75,12 @@ export interface GenerationSettings {
   scoreMode?: "melody" | "full";
   /** Music with a reference recording: cap the length at the recording's own (unset follows it). */
   durationFromReference?: boolean;
-  imagePreset?: "none" | "product-views";
+  /** Free creation (
+one), a catalog preset used as a prompt skill, or the
+   * legacy product-views generation preset. */
+  imagePreset?: string;
+  /** The preset's alternate framing; only meaningful for presets offering it. */
+  faceEmphasis?: boolean;
   imageQuality?: ImageParameters["quality"];
   /** A model configured in the local API; catalog models leave it unset. */
   modelConfigId?: string;
@@ -211,7 +217,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   src?: string;
   mimeType?: string;
   text?: string;
-  assetState?: "ready" | "missing";
+  assetState?: "ready" | "missing" | "loading";
   /** Imported/derived assets have editing controls, not an automatic generator.
    * Omitted in older documents; keep their existing generator behavior. */
   mediaRole?: "asset" | "generation";
@@ -256,6 +262,7 @@ export interface CanvasNode {
   locked?: boolean;
   /** Group background color (#rrggbb); absent means the default group style. */
   color?: string;
+  autoLayout?: NonNullable<GroupCanvasItem["autoLayout"]>;
   zIndex?: number;
   /** Child positions are relative to their parent's top-left corner. */
   parentId?: string;
@@ -1208,6 +1215,20 @@ export function mapSettingsNodeReferences(
     if (next === settings) next = { ...settings };
     if (after === undefined) delete next[key];
     else next[key] = after;
+  }
+  if (settings.pinnedFrames?.length) {
+    const pinned = settings.pinnedFrames.flatMap((frame) => {
+      const nodeId = resolve(frame.nodeId);
+      return nodeId === undefined ? [] : [{ ...frame, nodeId }];
+    });
+    const unchanged =
+      pinned.length === settings.pinnedFrames.length &&
+      pinned.every((frame, index) => frame.nodeId === settings.pinnedFrames![index]!.nodeId);
+    if (!unchanged) {
+      if (next === settings) next = { ...settings };
+      if (pinned.length) next.pinnedFrames = pinned;
+      else delete next.pinnedFrames;
+    }
   }
   return next;
 }

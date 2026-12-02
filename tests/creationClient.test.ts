@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { assetSource } from "../src/backend/assetSource.ts";
 import type {
   ProjectSnapshot,
   ObjectVersion,
@@ -13,6 +14,7 @@ import type {
 import {
   CreationClient,
   CreationCommandError,
+  MEDIA_PRIORITY,
   assetReference,
   type CreationOperation,
 } from "../src/backend/creationClient.ts";
@@ -437,6 +439,58 @@ test("an accepted command whose snapshot refresh fails retains its original deli
   }
 });
 
+test("a confirmed generation rejection is not replayed after reload when refresh fails", async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    },
+  });
+  const previousFetch = globalThis.fetch;
+  const snapshot = empty();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const commandIds: string[] = [];
+  globalThis.fetch = async (url, options) => {
+    assert.ok(String(url).endsWith("/commands"));
+    const { commandId } = JSON.parse(options!.body as string);
+    commandIds.push(commandId);
+    // The server returns the same rejection when the original ID is replayed.
+    const rejected = commandId === commandIds[0];
+    return Response.json({
+      commandId,
+      projectId: snapshot.project.id,
+      status: rejected ? "rejected" : "accepted",
+      inputFingerprint: "a".repeat(64),
+      changed: [],
+      jobIds: rejected ? [] : [crypto.randomUUID()],
+      issues: rejected ? [{ code: "capability_unavailable", message: "First frame unsupported" }] : [],
+      eventCursor: 1,
+    });
+  };
+  client.refresh = async () => { throw new TypeError("connection lost after rejection"); };
+  const payload = { specId: crypto.randomUUID(), expectedSpecRevision: 1 };
+  try {
+    const first = await client.command("generation.submit", payload).catch((error) => error);
+    const reopened = new CreationClient(snapshot.project.id);
+    reopened.install(snapshot);
+    reopened.refresh = async () => snapshot;
+    assert.equal((await reopened.command("generation.submit", payload)).status, "accepted");
+    assert.notEqual(commandIds[0], commandIds[1]);
+    assert.ok(first instanceof CreationCommandError);
+    assert.equal(first.receipt.issues[0]?.code, "capability_unavailable");
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousStorage)
+      Object.defineProperty(globalThis, "sessionStorage", previousStorage);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});
+
 class CommandCapture extends CreationClient {
   override async textContent() {
     return "Actual source";
@@ -543,6 +597,7 @@ function presentationFixture() {
       size: "auto",
       aspectRatio: null,
       preset: "none",
+      faceEmphasis: false,
       responseFormat: "url",
       outputFormat: "png",
     },
@@ -851,6 +906,8 @@ test("reference replacement and hiding preserve the intended project relationshi
       hasAudio: null,
       sampleRate: null,
       channels: null,
+      videoCodec: null,
+      audioCodecs: null,
     },
     provenance: {
       source: "manual",
@@ -1330,6 +1387,38 @@ test("a viewport-only save skips business preparation and batching", async () =>
   assert.equal(projection.viewError, "");
 });
 
+test("a pending or rejected tab view remains available when projecting the canvas", async () => {
+  const original = globalThis.fetch;
+  const snapshot = empty();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const projection = new CreationProjection(client);
+  const viewport = { x: 42, y: 17, zoom: 1.5 };
+  let started!: () => void;
+  let respond!: (response: Response) => void;
+  const startedWrite = new Promise<void>((resolve) => { started = resolve; });
+  const reply = new Promise<Response>((resolve) => { respond = resolve; });
+  globalThis.fetch = async (url, options) => {
+    assert.match(String(url), /\/views\//);
+    if (options?.method === "PUT") {
+      started();
+      return reply;
+    }
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const write = projection.saveView({ ...createDocument(), id: client.id, viewport });
+    await startedWrite;
+    assert.deepEqual((await projection.read()).viewport, viewport);
+    respond(Response.json({ code: "session_expired", detail: "Canvas switched" }, { status: 409 }));
+    await write;
+    assert.match(projection.viewError, /Canvas switched/);
+    assert.deepEqual((await projection.read()).viewport, viewport);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("clean business flush skips preparation and preserves the basis of unseen changes", async () => {
   const snapshot = empty();
   const client = new CreationClient(snapshot.project.id);
@@ -1550,7 +1639,161 @@ test("canvas video and audio import upload the original File and use Host media 
     const resource = await projection.importFile(file, signal);
     assert.equal(resource.assetId, asset.id);
     assert.equal(resource.durationSeconds, 2);
-    assert.equal(resource.src, "blob:registered-media");
+    assert.equal(resource.src, assetSource(client.id, asset.id));
+  }
+});
+
+function mediaFixture() {
+  const snapshot = JSON.parse(
+    readFileSync(
+      new URL("./fixtures/creation-project.json", import.meta.url),
+      "utf8",
+    ),
+  ) as ProjectSnapshot;
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  client.textContent = async () => "fixture text";
+  client.view = async () => ({
+    projectId: client.id,
+    clientId: "fixture",
+    viewport: { x: 0, y: 0, zoom: 1 },
+    selectedItemIds: [],
+    activeEditorId: null,
+    playheads: [],
+    generationCounts: {},
+  });
+  return { client, snapshot };
+}
+
+test("canvas structure is projected without waiting for any node media", async () => {
+  const { client, snapshot } = mediaFixture();
+  let mediaReads = 0;
+  client.mediaUrl = () => {
+    mediaReads += 1;
+    return new Promise<string>(() => {});
+  };
+  const document = await new CreationProjection(client).read();
+  assert.equal(mediaReads, 0);
+  assert.equal(
+    document.nodes.length + (document.hiddenNodes?.length ?? 0),
+    snapshot.canvasItems.length,
+  );
+  const image = document.nodes.find(
+    (node) => node.type === "image" && node.data.backendAssetId,
+  )!;
+  assert.equal(
+    image.data.src,
+    assetSource(client.id, image.data.backendAssetId!),
+  );
+  assert.equal(image.data.assetState, "ready");
+});
+
+test("a display URL for the current asset is not saved as new material", async () => {
+  const { client, snapshot } = mediaFixture();
+  const operations: CreationOperation[] = [];
+  client.batch = async (next) => {
+    operations.push(...next);
+    return undefined;
+  };
+  const projection = new CreationProjection(client);
+  const document = await projection.read();
+  projection.baseline = document;
+  projection.basis = snapshot;
+  const edited = structuredClone(document);
+  const image = edited.nodes.find(
+    (node) => node.type === "image" && node.data.backendAssetId,
+  )!;
+  client.rememberSource("blob:displayed", image.data.backendAssetId!);
+  image.data.src = "blob:displayed";
+  await projection.save(edited, { saveView: false });
+  assert.ok(!operations.some((op) => op.type === "canvas.materialize"));
+});
+
+test("opening a canvas keeps text with the snapshot and reads originals by asset", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const image = snapshot.assets.find((asset) => asset.kind === "image")!;
+  const paths: string[] = [];
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    paths.push(path);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({
+        snapshot,
+        edges: [],
+        texts: { [text.id]: "kept with structure" },
+      });
+    if (path.includes("/views/")) return new Response(null, { status: 204 });
+    if (path.includes("/subscribe"))
+      return new Response(new ReadableStream({ start() {} }));
+    if (path.endsWith(`/assets/${image.id}/content`))
+      return new Response("original", { status: 200 });
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(snapshot.project.id);
+  try {
+    await client.open();
+    assert.equal(await client.textContent(text.id), "kept with structure");
+    assert.ok(!paths.some((path) => path.includes(`/assets/${text.id}/`)));
+    const source = assetSource(client.id, image.id);
+    assert.equal(client.assetForSource(source)?.id, image.id);
+    assert.equal(client.assetForSource(assetSource("other", image.id)), undefined);
+    assert.equal(await (await client.originalMedia(source)).text(), "original");
+    // Displayed bytes are reused directly: the desktop CSP blocks fetching blob URLs.
+    const url = await client.mediaUrl(image.id);
+    const reads = paths.length;
+    assert.equal(await (await client.originalMedia(source)).text(), "original");
+    assert.equal(paths.length, reads);
+    assert.ok(!paths.includes(url));
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("a deferred text body leaves the canvas available and hydrates its original binding", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  let finish!: (value: Response) => void;
+  const response = new Promise<Response>((resolve) => { finish = resolve; });
+  const requests: string[] = [];
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    requests.push(path);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    if (path.includes("/canvas-texts")) return response;
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    const document = await projection.open();
+    assert.equal(document.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState, "loading");
+    const moved = {
+      ...document,
+      nodes: document.nodes.map((node) => node.data.backendAssetId === text.id
+        ? { ...node, position: { ...node.position, x: node.position.x + 20 } }
+        : node),
+    };
+    const queued = await projection.prepare(moved);
+    assert.ok(!requests.some((path) => path.endsWith("/commands")));
+    assert.ok(queued.operations.length > 0);
+    let hydrated!: () => void;
+    const ready = new Promise<void>((resolve) => { hydrated = resolve; });
+    client.listenMedia(hydrated);
+    finish(Response.json({ cursor: snapshot.eventCursor, texts: { [text.id]: "original body" } }));
+    await ready;
+    const loaded = projection.withMediaAvailability(document).nodes.find((node) => node.data.backendAssetId === text.id);
+    assert.equal(loaded?.data.text, "original body");
+    assert.equal(loaded?.data.assetState, "ready");
+  } finally {
+    client.close();
+    globalThis.fetch = original;
   }
 });
 
@@ -1596,5 +1839,71 @@ test("an upload rejected for a lapsed lease is renewed and resent with the same 
   } finally {
     globalThis.fetch = fetch;
     setLeaseRecovery(undefined);
+  }
+});
+
+test("display reads stop only after every on-screen consumer leaves", async () => {
+  const original = globalThis.fetch;
+  const { client, snapshot } = mediaFixture();
+  const image = snapshot.assets.find((asset) => asset.kind === "image")!;
+  const signals: AbortSignal[] = [];
+  globalThis.fetch = (async (_url, options) => {
+    signals.push(options!.signal!);
+    return new Promise<Response>((_, reject) => {
+      options!.signal!.addEventListener("abort", () =>
+        reject(options!.signal!.reason),
+      );
+    });
+  }) as typeof fetch;
+  try {
+    const first = new AbortController();
+    const second = new AbortController();
+    const visible = { priority: MEDIA_PRIORITY.visible };
+    const reads = [
+      client.mediaUrl(image.id, { ...visible, signal: first.signal }),
+      client.mediaUrl(image.id, { ...visible, signal: second.signal }),
+    ];
+    const settled = Promise.allSettled(reads);
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.equal(signals.length, 1);
+    first.abort();
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.equal(signals[0]!.aborted, false);
+    second.abort();
+    await settled;
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.equal(signals[0]!.aborted, true);
+    // Scrolling away says nothing about the file, so the node stays available.
+    assert.equal(client.mediaUnavailable(image.id), false);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
+test("a failed display read is reported and recovers on retry", async () => {
+  const original = globalThis.fetch;
+  const { client, snapshot } = mediaFixture();
+  const image = snapshot.assets.find((asset) => asset.kind === "image")!;
+  let healthy = false;
+  let notifications = 0;
+  client.listenMedia(() => (notifications += 1));
+  globalThis.fetch = (async () =>
+    healthy
+      ? new Response("bytes", { headers: { "content-type": "image/png" } })
+      : Response.json(
+          { code: "storage_unavailable", detail: "missing" },
+          { status: 409 },
+        )) as typeof fetch;
+  try {
+    await assert.rejects(client.mediaUrl(image.id));
+    assert.equal(client.mediaUnavailable(image.id), true);
+    healthy = true;
+    assert.match(await client.mediaUrl(image.id), /^blob:/);
+    assert.equal(client.mediaUnavailable(image.id), false);
+    assert.equal(notifications, 2);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
   }
 });

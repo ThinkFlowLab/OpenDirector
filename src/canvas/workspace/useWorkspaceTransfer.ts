@@ -14,7 +14,7 @@ import {
   backUpLibrarySubject,
   copyLibrarySubjects,
 } from "../../backend/subjectLibrary.ts";
-import { importWorkspaceDocument, workspaceProjection } from "../../backend/workspace";
+import { importWorkspaceDocument, prefetchWorkspaceProjects, workspaceProjection } from "../../backend/workspace";
 import { downloadFile, downloadFilename } from "../assets";
 import { referenceIssueText, referenceIssue } from "../connectionPolicy";
 
@@ -53,8 +53,9 @@ import { importedNodeIds, uploadPickerPlan, uploadTargetUnchanged } from "./entr
 import { assertUpload } from "../uploadPolicy.ts";
 import { prefetchLibrary } from "../library/libraryPrefetch";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
 
-export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
+export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   const {
     center,
     change,
@@ -70,6 +71,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
     importAbort,
     lockedIds,
     notify,
+    panel,
     pasteCount,
     pasting,
     persist,
@@ -97,10 +99,11 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
   } = rt;
 
   useEffect(() => {
-    // Warm the library and the project selector after this canvas settles, so
-    // both open from cache; switching projects warms the next one the same way.
-    if (ready) prefetchLibrary(doc.id);
-  }, [ready, doc.id]);
+    if (ready) prefetchWorkspaceProjects();
+  }, [ready]);
+  useEffect(() => {
+    if (ready && panel === "assets") prefetchLibrary(doc.id);
+  }, [ready, panel, doc.id]);
 
   /** Copies a picked resource onto the current canvas as independent nodes. */
   const importCanvasResource = async (resource: CanvasResource) => {
@@ -497,7 +500,11 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
       void pasteFromProject(fragment, media);
       return;
     }
-    insertFragment(fragment, 40 * (duplicate ? 1 : ++pasteCount.current));
+    insertFragment(
+      fragment,
+      40 * (duplicate ? 1 : ++pasteCount.current),
+      duplicate ? "duplicate" : "paste",
+    );
   };
   const pasteFromProject = async (
     fragment: CanvasFragment,
@@ -539,12 +546,13 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
       pasting.current = false;
     }
   };
-  const insertFragment = (fragment: CanvasFragment, distance: number) => {
+  const insertFragment = (
+    fragment: CanvasFragment,
+    distance: number,
+    mode: "paste" | "duplicate" = "paste",
+  ) => {
     const before = historyRef.current.present;
-    const result = pasteFragment(before, fragment, {
-      x: distance,
-      y: distance,
-    });
+    const result = pasteFragment(before, fragment, { x: distance, y: distance }, mode);
     change(() => result.document);
     // Keep each paste in its own durable undo step, even inside the autosave debounce.
     void persist(before, false);
@@ -567,7 +575,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
     try {
       if (node.data.src)
         downloadFile(
-          ["image/heic", "image/heif"].includes(node.data.mimeType ?? "")
+          ["image/heic", "image/heif"].includes(node.data.mimeType ?? "") || parseAssetSource(node.data.src)
             ? await creationClient(historyRef.current.present.id).originalMedia(node.data.src, node.data.mimeType)
             : node.data.src,
           downloadFilename(node.data.title, node.data.mimeType),
@@ -606,7 +614,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
         members.map(async (node) => {
           let blob: Blob;
           if (node.data.src) {
-            const source = ["image/heic", "image/heif"].includes(node.data.mimeType ?? "")
+            const source = ["image/heic", "image/heif"].includes(node.data.mimeType ?? "") || parseAssetSource(node.data.src)
               ? await creationClient(document.id).originalMedia(node.data.src, node.data.mimeType)
               : node.data.src;
             if (source instanceof Blob) blob = source;
@@ -909,7 +917,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime) {
   };
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || !ready || switchPending.current) return;
+      if (readOnly || !rt.canvasVisible || event.defaultPrevented || !ready || switchPending.current) return;
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       if (

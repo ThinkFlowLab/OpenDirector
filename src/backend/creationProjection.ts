@@ -15,6 +15,7 @@ import type {
   ProjectSnapshot,
   ReferenceInput,
   TimelineResource,
+  ViewState,
 } from "../contracts/generated.ts";
 import {
   AUDIO_CARD_SIZE,
@@ -35,7 +36,7 @@ import { mediaBlobDataUrl } from "../canvas/localMediaRuntime.ts";
 import { generationContentPatch } from "../canvas/generationReferenceContent.ts";
 import { assemblyResource, staleAssembly } from "../canvas/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import { canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
+import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
 import {
   assetReference,
   CreationClient,
@@ -46,8 +47,12 @@ import {
   visibleItems,
   type CreationOperation,
 } from "./creationClient.ts";
+import { assetSource } from "./assetSource.ts";
 import { sameJsonValue } from "./sameJsonValue.ts";
-import { classifyImportFile, readEditorResource } from "../canvas/editorMedia.ts";
+import {
+  classifyImportFile,
+  readEditorResource,
+} from "../canvas/editorMedia.ts";
 
 /** Every comparison here is over a document that carries its media inline, so
  * it reads the values instead of serializing both sides to compare strings. */
@@ -87,6 +92,17 @@ const extension: Record<string, string> = {
   "audio/wav": "wav",
 };
 
+export function projectAssetMetadata(asset: Asset, title = asset.name): CanvasResource {
+  return {
+    id: asset.id, assetId: asset.id, kind: asset.kind, title,
+    byteSize: asset.metadata.size,
+    mimeType: asset.metadata.mimeType,
+    width: asset.metadata.width ?? undefined,
+    height: asset.metadata.height ?? undefined,
+    durationSeconds: asset.metadata.durationSeconds ?? undefined,
+  };
+}
+
 export class CreationProjection {
   baseline!: CanvasDocument;
   basis!: ProjectSnapshot;
@@ -120,16 +136,8 @@ export class CreationProjection {
       (a) => a.id === ref.assetId,
     )!;
     return {
-      id: asset.id,
-      assetId: asset.id,
-      byteSize: asset.metadata.size,
-      kind: asset.kind as CanvasResource["kind"],
-      title: title ?? asset.name,
-      src: await this.client.mediaUrl(asset.id).catch(() => undefined),
-      mimeType: asset.metadata.mimeType,
-      width: asset.metadata.width ?? undefined,
-      height: asset.metadata.height ?? undefined,
-      durationSeconds: asset.metadata.durationSeconds ?? undefined,
+      ...projectAssetMetadata(asset, title),
+      src: assetSource(this.client.id, asset.id),
     };
   }
   async importResource(resource: {
@@ -244,9 +252,7 @@ export class CreationProjection {
       title: title ?? asset?.name ?? ref.assetId,
       asset: { ...ref },
       mimeType: asset?.metadata.mimeType ?? "application/octet-stream",
-      src: asset
-        ? await this.client.mediaUrl(asset.id).catch(() => undefined)
-        : undefined,
+      src: asset ? assetSource(this.client.id, asset.id) : undefined,
     };
   }
 
@@ -395,7 +401,8 @@ export class CreationProjection {
               ? {
                   name: doc.data.palette.name ?? undefined,
                   sourceImageUri: doc.data.palette.sourceImage
-                    ? await this.client.mediaUrl(
+                    ? assetSource(
+                        this.client.id,
                         doc.data.palette.sourceImage.assetId,
                       )
                     : undefined,
@@ -431,7 +438,8 @@ export class CreationProjection {
                         kind: "image" as const,
                         width: layer.content.width,
                         height: layer.content.height,
-                        src: await this.client.mediaUrl(
+                        src: assetSource(
+                          this.client.id,
                           layer.content.asset.assetId,
                         ),
                       }
@@ -443,7 +451,7 @@ export class CreationProjection {
       case "image_crop":
         return {
           imageCrop: {
-            src: await this.client.mediaUrl(doc.data.source.assetId),
+            src: assetSource(this.client.id, doc.data.source.assetId),
             options: doc.data.options,
             width: doc.data.width,
             height: doc.data.height,
@@ -565,6 +573,38 @@ export class CreationProjection {
     };
   }
 
+  /** Media availability is a read result, so it updates a view without an edit. */
+  withMediaAvailability(document: CanvasDocument): CanvasDocument {
+    const update = (nodes: CanvasNode[]) => {
+      let changed = false;
+      const next = nodes.map((node) => {
+        if (node.type === "text" && node.data.assetState === "loading" && node.data.backendAssetId) {
+          const body = this.client.projectedText(node.data.backendAssetId);
+          if (!body || body.state === "loading") return node;
+          changed = true;
+          return { ...node, data: { ...node.data, text: body.text, assetState: body.state } };
+        }
+        if (
+          !node.data.backendAssetId ||
+          !["image", "video", "audio"].includes(node.type)
+        )
+          return node;
+        const assetState = this.client.mediaUnavailable(node.data.backendAssetId)
+          ? ("missing" as const)
+          : ("ready" as const);
+        if (node.data.assetState === assetState) return node;
+        changed = true;
+        return { ...node, data: { ...node.data, assetState } };
+      });
+      return changed ? next : nodes;
+    };
+    const nodes = update(document.nodes);
+    const hiddenNodes = document.hiddenNodes && update(document.hiddenNodes);
+    return nodes === document.nodes && hiddenNodes === document.hiddenNodes
+      ? document
+      : { ...document, nodes, ...(hiddenNodes ? { hiddenNodes } : {}) };
+  }
+
   private rememberProjection(
     snapshot: ProjectSnapshot,
     document: CanvasDocument,
@@ -587,9 +627,14 @@ export class CreationProjection {
       id: snapshot.project.id,
       defaultNameIndex: snapshot.project.defaultNameIndex,
     };
-    const view = await this.client.view();
+    const savedView = await this.client.view();
+    const draft = this.pendingView;
+    const view = draft ? {
+      ...savedView, ...draft,
+      generationCounts: { ...savedView.generationCounts, ...draft.generationCounts },
+    } : savedView;
     document.viewport = view.viewport;
-    document.viewPersisted = this.client.hasPersistedView();
+    document.viewPersisted = Boolean(draft) || this.client.hasPersistedView();
     const visible = visibleItems(snapshot);
     // Canvas visibility changes the projection, never the accepted business inputs.
     const currentReferences = snapshot.references.filter((ref) => ref.active);
@@ -605,6 +650,7 @@ export class CreationProjection {
           height: item.height,
           locked: item.locked,
           ...(item.color ? { color: item.color } : {}),
+          ...(item.kind === "group" && item.autoLayout ? { autoLayout: item.autoLayout } : {}),
           zIndex: item.zIndex,
           parentId: item.parentId ?? undefined,
         };
@@ -615,10 +661,16 @@ export class CreationProjection {
         const asset = currentAsset(snapshot, item);
         if (asset) {
           try {
-            if (asset.kind === "text")
-              node.data.text = await this.client.textContent(asset.id);
-            else node.data.src = await this.client.mediaUrl(asset.id);
-            node.data.assetState = "ready";
+            const deferred = asset.kind === "text" ? this.client.projectedText(asset.id) : undefined;
+            if (deferred) {
+              node.data.text = deferred.text;
+              node.data.assetState = deferred.state;
+            } else {
+              if (asset.kind === "text")
+                node.data.text = await this.client.textContent(asset.id);
+              else node.data.src = assetSource(snapshot.project.id, asset.id);
+              node.data.assetState = this.client.mediaUnavailable(asset.id) ? "missing" : "ready";
+            }
           } catch {
             node.data.assetState = "missing";
           }
@@ -771,6 +823,7 @@ export class CreationProjection {
                         ? "auto"
                         : spec.parameters.size,
                     imagePreset: spec.parameters.preset,
+                    faceEmphasis: spec.parameters.faceEmphasis === true,
                     imageQuality: spec.parameters.quality ?? "auto",
                   }
                 : {}),
@@ -826,6 +879,15 @@ export class CreationProjection {
                     ? "lastFrameNodeId"
                     : "firstFrameNodeId"
                 ] = frame.source.id;
+            const pinned = currentReferences.flatMap((ref) =>
+              ref.targetSpecId === spec.id &&
+              ref.role === "keyframe" &&
+              ref.binding === "follow_current" &&
+              typeof ref.frameTimeMs === "number"
+                ? [{ nodeId: ref.source.id, seconds: ref.frameTimeMs / 1000 }]
+                : [],
+            );
+            if (pinned.length) node.data.settings.pinnedFrames = pinned;
           }
           const selected = snapshot.results.find(
             (r) => r.id === spec.currentResultId,
@@ -908,10 +970,20 @@ export class CreationProjection {
     }
     for (const item of snapshot.canvasItems) {
       const asset = currentAsset(snapshot, item);
-      const timelineSources = asset?.provenance.source === "rendered" && asset.provenance.editorDocumentId
-        ? snapshot.canvasItems.filter((source) => source.kind === "timeline" && source.binding.role === "editor" && source.binding.objectRef.id === asset.provenance.editorDocumentId)
-        : [];
-      const sourceId = asset?.provenance.sourceItemId ?? (timelineSources.length === 1 ? timelineSources[0].id : undefined);
+      const timelineSources =
+        asset?.provenance.source === "rendered" &&
+        asset.provenance.editorDocumentId
+          ? snapshot.canvasItems.filter(
+              (source) =>
+                source.kind === "timeline" &&
+                source.binding.role === "editor" &&
+                source.binding.objectRef.id ===
+                  asset.provenance.editorDocumentId,
+            )
+          : [];
+      const sourceId =
+        asset?.provenance.sourceItemId ??
+        (timelineSources.length === 1 ? timelineSources[0].id : undefined);
       if (sourceId && snapshot.canvasItems.some((i) => i.id === sourceId))
         document.edges.push({
           id: `publication:${item.id}:${asset!.id}`,
@@ -1001,6 +1073,9 @@ export class CreationProjection {
                 ? null
                 : node.data.settings.aspectRatio,
             preset: node.data.settings?.imagePreset ?? "none",
+            ...(node.data.settings?.faceEmphasis
+              ? { faceEmphasis: true }
+              : {}),
             ...(node.data.settings?.imageQuality &&
             node.data.settings.imageQuality !== "auto"
               ? { quality: node.data.settings.imageQuality }
@@ -1405,7 +1480,14 @@ export class CreationProjection {
             ? node.data.text !== undefined &&
               node.data.text !== old?.data.text &&
               (!!node.data.text || !!old?.data.text)
-            : !!node.data.src && node.data.src !== old?.data.src;
+            : !!node.data.src &&
+              node.data.src !== old?.data.src &&
+              // The same saved asset can arrive through another of its URLs.
+              !(
+                item &&
+                this.client.assetForSource(node.data.src)?.id ===
+                  currentAsset(basis, item)?.id
+              );
         if (materialChanged) {
           const previous =
             item && node.type === "text"
@@ -1618,6 +1700,7 @@ export class CreationProjection {
               zIndex: node.zIndex ?? 0,
               locked: node.locked ?? false,
               ...(node.color ? { color: node.color } : {}),
+              ...(node.type === "group" && node.autoLayout ? { autoLayout: node.autoLayout } : {}),
               parentId: node.parentId ?? null,
               binding,
             } as CanvasItem,
@@ -1818,11 +1901,15 @@ export class CreationProjection {
             ? items.get(ref.source.id)?.kind
             : ref.source.kind;
         const role = canvasReferenceRole(settings, sourceKind, ref);
-        if (role !== ref.role) {
+        const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
+        if (role !== ref.role || (frameTimeMs ?? null) !== (ref.frameTimeMs ?? null)) {
           expect("reference", ref);
+          const { frameTimeMs: _previous, ...rest } = ref;
           operations.push({
             type: "reference.update",
-            payload: { reference: { ...ref, role } },
+            payload: {
+              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
+            },
           });
         }
       }
@@ -1839,9 +1926,13 @@ export class CreationProjection {
                   ?.type ?? items.get(ref.source.id)?.kind)
               : ref.source.kind;
           const role = canvasReferenceRole(settings, sourceKind, ref);
+          const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
+          const { frameTimeMs: _previous, ...rest } = ref;
           operations[index] = {
             type: op.type,
-            payload: { reference: { ...ref, role } },
+            payload: {
+              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
+            },
           };
         }
       }
@@ -2129,7 +2220,7 @@ export class CreationProjection {
     }
     // Business acknowledgement cannot be undone by a view preference failure.
     this.basis = this.client.snapshot;
-    this.baseline = document;
+    this.baseline = this.withMediaAvailability(document);
     this.pendingSpecIds.clear();
     if (options.saveView === false) return operations.length > 0;
     await this.saveView(document);
@@ -2137,32 +2228,38 @@ export class CreationProjection {
   }
 
   /** View state is independent of the business commit; panning only needs this. */
-  async saveView(document: CanvasDocument) {
-    this.viewError = "";
-    try {
-      const view = await this.client.view();
-      const generationCounts = {
-        ...view.generationCounts,
-        ...Object.fromEntries(
-          document.nodes
-            .filter((node) => node.data.settings)
-            .map((node) => [node.id, node.data.settings!.count ?? 1]),
-        ),
-      };
-      // Autosave, switch flushes and open all end here. Rewriting an unchanged
-      // viewport delays the next document without persisting any new fact.
-      const unchangedCounts =
-        Object.keys(view.generationCounts).length ===
+  private viewWrites = Promise.resolve();
+  private pendingView?: Pick<ViewState, "viewport" | "generationCounts">;
+
+  saveView(document: CanvasDocument) {
+    const draft = {
+      viewport: document.viewport,
+      generationCounts: Object.fromEntries(
+        document.nodes
+          .filter((node) => node.data.settings)
+          .map((node) => [node.id, node.data.settings?.count ?? 1]),
+      ),
+    };
+    this.pendingView = draft;
+    const write = this.viewWrites.then(async () => {
+      if (this.pendingView !== draft) return;
+      this.viewError = "";
+      try {
+        const view = await this.client.view();
+        const generationCounts = { ...view.generationCounts, ...draft.generationCounts };
+        const unchangedCounts = Object.keys(view.generationCounts).length ===
           Object.keys(generationCounts).length &&
-        same(
-          Object.entries(view.generationCounts).sort(),
-          Object.entries(generationCounts).sort(),
-        );
-      if (same(view.viewport, document.viewport) && unchangedCounts) return;
-      await this.client.view({ viewport: document.viewport, generationCounts });
-    } catch (error) {
-      this.viewError = error instanceof Error ? error.message : String(error);
-    }
+          Object.entries(generationCounts).every(([id, count]) => view.generationCounts[id] === count);
+        if (!same(view.viewport, draft.viewport) || !unchangedCounts)
+          await this.client.view({ viewport: draft.viewport, generationCounts });
+        if (this.pendingView === draft) this.pendingView = undefined;
+      } catch (error) {
+        if (this.pendingView === draft)
+          this.viewError = error instanceof Error ? error.message : String(error);
+      }
+    });
+    this.viewWrites = write;
+    return write;
   }
 }
 

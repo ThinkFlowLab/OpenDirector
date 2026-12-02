@@ -164,6 +164,17 @@ def test_install_failure_leaves_no_partial_asset_and_can_retry_from_journal(stor
     assert len(projects.snapshot(project_id).assets) == 1
 
 
+def test_media_reads_use_the_committed_head_without_replaying_history(storage, monkeypatch):
+    projects, project_id, session = storage
+    info = upload(storage)
+    projects.execute(import_command(project_id, info), session=session)
+    monkeypatch.setattr(projects, '_history', lambda *args: pytest.fail('media read replayed history'))
+    stream, asset = CreationAssets(projects).open_media(project_id, upload_asset_id(project_id, info.id))
+    with stream:
+        assert stream.read() == png()
+    assert asset.fingerprint == info.fingerprint
+
+
 def test_pending_or_corrupt_files_cannot_be_exposed_as_a_committed_asset(storage):
     projects, project_id, session = storage
     info = upload(storage)
@@ -642,3 +653,27 @@ def test_imported_assets_record_the_archive_source_they_came_from():
     # A generated asset still needs real job evidence, not just a claim.
     with pytest.raises(ValueError, match='job and input identity'):
         AssetProvenance(source='generated', importedFrom='generated')
+
+
+def test_media_reads_replay_a_chain_once_and_keep_rejecting_a_damaged_ancestor(storage):
+    projects, project_id, _ = storage
+    asset, *_ = import_asset(storage)
+    replays = []
+    fresh = CreationProjects(LocalProjects(projects.local.repository))
+    fresh._schedule_warm = lambda *args: None
+    original_fresh = fresh._history
+    fresh._history = lambda *args: (replays.append(1), original_fresh(*args))[1]
+    reader = CreationAssets(fresh)
+    for _ in range(3):
+        stream, _asset = reader.open_media(project_id, asset.id)
+        stream.close()
+    assert len(replays) == 1
+    root = projects.root / 'Assets' / 'commits'
+    head = json.loads((projects.root / 'Assets' / 'project.json').read_text())['head']
+    ancestor = next(path for path in root.iterdir() if path.stem != head)
+    ancestor.write_bytes(ancestor.read_bytes().replace(b'Assets', b'Corrupt', 1))
+    cold = CreationProjects(LocalProjects(projects.local.repository))
+    cold._schedule_warm = lambda *args: None
+    with pytest.raises(ProjectError) as damaged:
+        CreationAssets(cold).open_media(project_id, asset.id)
+    assert damaged.value.code == 'storage_unavailable'
