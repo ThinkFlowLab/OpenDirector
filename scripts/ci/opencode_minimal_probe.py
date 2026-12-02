@@ -28,11 +28,15 @@ class MockModel(BaseHTTPRequestHandler):
         if self.path != "/v1/chat/completions":
             self.send_error(404)
             return
+        received_ms = time.time_ns() // 1_000_000
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         tools = {t["function"]["name"] for t in payload.get("tools", ())}
         messages = payload["messages"]
         results = sum(item["role"] == "tool" for item in messages)
-        self.server.events.append({"event": "request", "results": results, "bashEnabled": "bash" in tools})
+        self.server.events.append({
+            "event": "request", "tMs": received_ms - self.server.wall_started_ms,
+            "results": results, "bashEnabled": "bash" in tools,
+        })
         if results < self.server.tool_steps and "bash" in tools:
             command = f"printf 'probe-{results + 1}\\n'"
             if self.server.fixture_shape:
@@ -68,7 +72,10 @@ class MockModel(BaseHTTPRequestHandler):
         self.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n")
         self.wfile.flush()
         self.close_connection = True
-        self.server.events.append({"event": "response-complete", "results": results, "finish": reason})
+        self.server.events.append({
+            "event": "response-complete", "tMs": time.time_ns() // 1_000_000 - self.server.wall_started_ms,
+            "results": results, "finish": reason,
+        })
 
 
 def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fixture_shape, skill_first):
@@ -112,11 +119,16 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
         env.pop("BASH_ENV", None)
         if trace_bash:
             hook = root / "bash-env"
-            hook.write_text('unset BASH_ENV\nprintf "start\u005c\u005cn" >> "$PROBE_SHELL_EVENTS"\ntrap \'printf "exit:%s\\n" "$?" >> "$PROBE_SHELL_EVENTS"\' EXIT\n')
+            hook.write_text(
+                'unset BASH_ENV\n'
+                'printf "%s start\\n" "$EPOCHREALTIME" >> "$PROBE_SHELL_EVENTS"\n'
+                """trap 'printf "%s exit:%s\\n" "$EPOCHREALTIME" "$?" >> "$PROBE_SHELL_EVENTS"' EXIT\n"""
+            )
             env.update(BASH_ENV=str(hook), PROBE_SHELL_EVENTS=str(root / "shell-events"))
         command = [binary, "run", "--dir", str(work), "--pure", "--format", "json",
                    "--agent", "probe", "--model", "mock/probe-model"]
-        started = time.monotonic()
+        monotonic_started = time.monotonic()
+        server.wall_started_ms = time.time_ns() // 1_000_000
         try:
             with subprocess.Popen(command, env=env, cwd=work, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -128,6 +140,7 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
                     timed_out = True
                     os.killpg(process.pid, signal.SIGKILL)
                     stdout, _ = process.communicate(timeout=5)
+                process_done_ms = round((time.monotonic() - monotonic_started) * 1000)
         finally:
             server.shutdown()
             thread.join()
@@ -142,13 +155,26 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
                 continue
             part = raw.get("part", {})
             tool, status = part.get("tool"), part.get("state", {}).get("status")
-            events.append((kind, tool if tool in TOOL_NAMES else None, status if status in TOOL_STATUSES else None))
+            timestamp = raw.get("timestamp")
+            events.append({
+                "event": kind, "tMs": timestamp - server.wall_started_ms if type(timestamp) is int else None,
+                "tool": tool if tool in TOOL_NAMES else None, "status": status if status in TOOL_STATUSES else None,
+            })
         shell = root / "shell-events"
+        shell_events = []
+        for line in shell.read_text().splitlines() if shell.exists() else []:
+            timestamp, _, event = line.partition(" ")
+            if event == "start" or (event.startswith("exit:") and event[5:].isdigit()):
+                try:
+                    t_ms = int(float(timestamp) * 1000) - server.wall_started_ms
+                except (ValueError, OverflowError):
+                    t_ms = None
+                shell_events.append({"event": event, "tMs": t_ms})
         return {
             "case": label, "timeout": timed_out, "exitCode": process.returncode,
-            "elapsedSeconds": round(time.monotonic() - started, 2),
+            "elapsedSeconds": round(process_done_ms / 1000, 2), "processDoneMs": process_done_ms,
             "events": events, "model": server.events,
-            "shell": shell.read_text().splitlines() if shell.exists() else [],
+            "shell": shell_events,
         }
 
 
@@ -168,14 +194,14 @@ def main():
     def run(label, tools, git_worktree, trace_bash, skill_first):
         report = trial(binary, base, label, len(tools), args.timeout, git_worktree,
                        trace_bash, args.fixture_shape, skill_first)
-        completed = [name for kind, name, status in report["events"]
-                     if kind == "tool_use" and status == "completed"]
+        completed = [row["tool"] for row in report["events"]
+                     if row["event"] == "tool_use" and row["status"] == "completed"]
         requests = [row["results"] for row in report["model"] if row["event"] == "request"]
         report["passed"] = (
             not report["timeout"] and report["exitCode"] == 0 and completed == tools
             and requests == list(range(len(tools) + 1))
-            and any(kind == "text" for kind, _, _ in report["events"])
-            and report["shell"] == ["start", "exit:0"] * tools.count("bash")
+            and any(row["event"] == "text" for row in report["events"])
+            and [row["event"] for row in report["shell"]] == ["start", "exit:0"] * tools.count("bash")
         )
         reports.append(report)
         print(json.dumps(report), flush=True)
