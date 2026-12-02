@@ -106,10 +106,15 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success'
         timeout-minutes: 6
         continue-on-error: true
-        run: >-
-          python scripts/ci/opencode_minimal_probe.py --binary node_modules/opencode-ai/bin/opencode
-          --repeats 2 --timeout 60 --fixture-shape --skill-first
-          --report test-results/opencode-diagnostics/standalone-control.json
+        run: |
+          binary="$(python -c 'from opendirector.agent.native import executable; print(executable("default") or "")')"
+          if [ -z "$binary" ]; then
+            echo "::error::Bundled OpenCode is missing"
+            exit 1
+          fi
+          python scripts/ci/opencode_minimal_probe.py --binary "$binary" \
+            --repeats 2 --timeout 60 --fixture-shape --skill-first \
+            --report test-results/opencode-diagnostics/standalone-control.json
       - name: Bundled OpenCode model gateway regression
         if: always() && steps.install.outcome == 'success'
         timeout-minutes: 5
