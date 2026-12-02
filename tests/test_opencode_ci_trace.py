@@ -172,3 +172,60 @@ def test_git_watchdog_observes_wrapper_exit_before_parent_reaps_it(tmp_path):
     exit_event, = [event for event in events if event["event"] == "git.exit"]
     assert exit_event["exitCode"] == 0
     assert samples[0]["span"] == samples[1]["span"] == exit_event["span"]
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+def test_cpu_probe_exports_tick_deltas_and_omits_reused_processes(tmp_path, monkeypatch):
+    import opencode_ci_probe as probe
+
+    values = iter([(10, 100), (10, 50), (11, 30), None,
+                   (10, 125), (10, 70), (12, 40), None])
+    monkeypatch.setattr(probe, "_cpu_ticks", lambda path: next(values))
+    times = iter([10, 10.25])
+    monkeypatch.setattr(probe.time, "monotonic", lambda: next(times))
+    monkeypatch.setattr(probe.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(probe.os, "sysconf", lambda key: 100, raising=False)
+    probe.cpu_probe(tmp_path, (123456, 234567))
+    save_failure_trace(tmp_path, tmp_path / "reports", "cpu", "watchdog")
+    raw = (tmp_path / "reports/cpu.json").read_text()
+    assert "123456" not in raw and "234567" not in raw
+    assert json.loads(raw)["events"] == [{
+        "event": "opencode.cpu", "source": "opencode", "sampleMs": 250,
+        "mainTicks": 20, "totalTicks": 25, "ticksPerSecond": 100, "span": 1, "tMs": 0,
+    }]
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+def test_cpu_ticks_reads_stat_fields_with_spaces_and_parentheses_in_name(tmp_path):
+    from opencode_ci_probe import _cpu_ticks
+
+    stat = tmp_path / "stat"
+    fields = ["S"] + ["0"] * 19
+    fields[11], fields[12], fields[19] = "12", "3", "987"
+    stat.write_text("42 (private ) process) " + " ".join(fields))
+    assert _cpu_ticks(stat) == (987, 15)
+    stat.write_text("truncated")
+    assert _cpu_ticks(stat) is None
+    assert _cpu_ticks(tmp_path / "missing") is None
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux per-thread CPU accounting")
+def test_cpu_probe_observes_live_main_thread_work(tmp_path, monkeypatch):
+    import time
+    import opencode_ci_probe as probe
+
+    def work(seconds):
+        until = time.thread_time() + seconds
+        while time.thread_time() < until:
+            pass
+
+    monkeypatch.setattr(probe.time, "sleep", work)
+    probe.cpu_probe(tmp_path, (os.getpid(),))
+    save_failure_trace(tmp_path, tmp_path / "reports", "cpu", "watchdog")
+    event, = json.loads((tmp_path / "reports/cpu.json").read_text())["events"]
+    assert event["mainTicks"] > 0 and event["totalTicks"] > 0
+    assert event["sampleMs"] >= 100 and event["ticksPerSecond"] == os.sysconf("SC_CLK_TCK")

@@ -19,7 +19,7 @@ LOG_EVENTS = {"downloading ripgrep", "loop", "process", "stream", "initialized",
 LOG_LINE = re.compile(r'^timestamp=(\S+) level=\w+ .*?\bmessage=(?:"([^"]+)"|(\S+))')
 BOUNDARY_EVENTS = {
     "bash.start", "bash.exit", "git.start", "git.exit", "gateway.start", "gateway.return",
-    "bash.watchdog", "opencode.watchdog", "git.watchdog",
+    "bash.watchdog", "opencode.watchdog", "git.watchdog", "opencode.cpu",
 }
 PROCESS_STATES = {"R", "S", "D", "Z", "T", "t", "X", "I", "gone", "unknown"}
 PIPE_COUNTS = ("stdoutReaders", "stdoutWriters", "stderrReaders", "stderrWriters")
@@ -97,7 +97,7 @@ def _log_event(line):
 
 def _boundary_event(line, identities):
     fields = line.split()
-    if len(fields) not in (3, 4, 5, 6, 9):
+    if len(fields) not in (3, 4, 5, 6, 7, 9):
         return None
     timestamp, event, key, *details = fields
     if event not in BOUNDARY_EVENTS or not re.fullmatch(r"[0-9]{1,22}", key):
@@ -110,6 +110,14 @@ def _boundary_event(line, identities):
         return None
     source, phase = event.split(".")
     result = {"source": source, "event": event, "at": at}
+    if event == "opencode.cpu":
+        if len(details) != 4 or any(not re.fullmatch(r"[0-9]{1,9}", value) for value in details):
+            return None
+        result.update(zip(("sampleMs", "mainTicks", "totalTicks", "ticksPerSecond"), map(int, details)))
+        if result["sampleMs"] == 0 or result["ticksPerSecond"] == 0:
+            return None
+        result["span"] = identities.setdefault((source, key), len(identities) + 1)
+        return result
     if source == "git":
         if not details or details[0] not in GIT_OPERATIONS:
             return None

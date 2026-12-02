@@ -62,6 +62,34 @@ def _process_status(path):
         return "unknown", None
 
 
+def _cpu_ticks(path):
+    try:
+        fields = path.read_text().rsplit(") ", 1)[1].split()
+        return int(fields[19]), int(fields[11]) + int(fields[12])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def cpu_probe(root, cli_pids):
+    proc = Path("/proc")
+    paths = {pid: (proc / str(pid) / "stat", proc / str(pid) / "task" / str(pid) / "stat")
+             for pid in cli_pids}
+    before = {pid: tuple(_cpu_ticks(path) for path in pair) for pid, pair in paths.items()}
+    started = time.monotonic()
+    time.sleep(0.2)
+    after = {pid: tuple(_cpu_ticks(path) for path in pair) for pid, pair in paths.items()}
+    elapsed_ms = round((time.monotonic() - started) * 1000)
+    with (root / "process-boundaries.log").open("a", encoding="utf-8") as output:
+        for pid in paths:
+            old, new = before[pid], after[pid]
+            if any(a is None or b is None or a[0] != b[0] or b[1] < a[1]
+                   for a, b in zip(old, new)):
+                continue
+            total, main = (b[1] - a[1] for a, b in zip(old, new))
+            output.write(f"{time.time()} opencode.cpu {pid} {elapsed_ms} {main} {total} "
+                         f"{os.sysconf('SC_CLK_TCK')}\n")
+
+
 def _pipe_holders(proc, pipes):
     holders = {pipe: [0, 0] for pipe in pipes}
     uid = os.getuid()

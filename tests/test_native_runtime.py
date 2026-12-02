@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 import httpx
 import pytest
-from opencode_ci_probe import gateway_probe, process_environment, watchdog_probe
+from opencode_ci_probe import cpu_probe, gateway_probe, process_environment, watchdog_probe
 from opencode_ci_trace import save_failure_trace
 from process_helpers import assert_process_exited, python_cli
 
@@ -426,6 +426,7 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
         if cli_pids:
             try:
                 watchdog_probe(tmp_path, tuple(cli_pids))
+                cpu_probe(tmp_path, tuple(cli_pids))
             except OSError:
                 print('Could not sample OpenCode process state', file=sys.stderr, flush=True)
         for process, group in reversed(processes):

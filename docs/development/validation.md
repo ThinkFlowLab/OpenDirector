@@ -185,6 +185,10 @@ Linux watchdog 还采样最近 8 个 Git 包装进程的状态和父进程归属
 
 The Linux watchdog also samples the last eight Git wrapper process states and parent roles, linked to start/exit events by `span`. `git.exit` only marks the wrapper's pre-exit logging point; watchdog state `Z` means exited but unreaped at sampling time, while `gone` means the PID no longer exists. PIDs can be reused, so other live states alone do not prove that the original process remains alive.
 
+清理前的 `opencode.cpu` 在约 200 毫秒窗口内记录主线程及整个进程的 CPU tick 增量，同时保存实际窗口长度和每秒 tick 数。两端进程启动时间必须一致；不可读、已退出或身份变化的样本不导出。CPU 活跃并不能单独证明 JavaScript 忙循环；采样会使超时后的清理延迟约 200 毫秒。
+
+Before cleanup, `opencode.cpu` records main-thread and whole-process CPU tick deltas over an approximately 200 ms window, together with actual sample duration and ticks per second. Process start times must match across samples; unreadable, exited or changed identities are omitted. CPU activity alone does not establish a JavaScript busy loop. Sampling delays timeout cleanup by approximately 200 ms.
+
 ```sh
 python -m pytest tests -q -ra --durations=50 --junitxml=test-results/python.xml --ci-profile=test-results/python.json
 ```
