@@ -518,15 +518,22 @@ def parse_command(value) -> Command:
     return COMMAND_ADAPTER.validate_python(value)
 
 
+def has_ambiguous_reference_orders(command: Command) -> bool:
+    operations = command.payload.operations if command.type == 'creation.batch' else (command,)
+    return any(
+        operation.type == 'canvas.createGeneration'
+        and any(reference.order == 0 for reference in operation.payload.references[1:])
+        for operation in operations
+    )
+
+
+def materialize_reference_orders(command: Command) -> Command:
+    return parse_command(command.model_dump(mode='json', context={'reference_order': 'position'}))
+
+
 def command_fingerprint(command: Command, *, order_rule: Literal['legacy', 'position'] | None = None) -> str:
     if order_rule is None:
-        operations = command.payload.operations if command.type == 'creation.batch' else (command,)
-        ambiguous_legacy_order = any(
-            operation.type == 'canvas.createGeneration'
-            and any(reference.order == 0 for reference in operation.payload.references[1:])
-            for operation in operations
-        )
-        order_rule = 'position' if ambiguous_legacy_order else 'legacy'
+        order_rule = 'position' if has_ambiguous_reference_orders(command) else 'legacy'
     fingerprint = digest(command, context={'reference_order': order_rule})
     if order_rule == 'position':
         return sha256(f'reference-order-by-position:{fingerprint}'.encode()).hexdigest()

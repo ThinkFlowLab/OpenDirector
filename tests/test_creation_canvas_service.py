@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from PIL import Image
 import pytest
+from pydantic import ValidationError
 
 from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_canvas import CreationCanvas, asset_ref, resolved_inputs
@@ -12,6 +13,7 @@ from opendirector.domain.creation.base import digest
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.creation_records import CommitRecord
 from opendirector.infrastructure.local_projects import LocalProjects
 
 
@@ -548,6 +550,76 @@ def test_create_generation_replay_uses_the_recorded_order_rule(project, batched,
         store.execute(retry)
     assert conflict.value.code == 'command_conflict'
     assert store.snapshot(pid) == before
+
+
+@pytest.mark.parametrize('interrupted_at', [None, 'journaled', 'bundle_written'], ids=['saved', 'journal', 'bundle'])
+@pytest.mark.parametrize('explicit_zero', [False, True], ids=['omitted', 'explicit-zero'])
+@pytest.mark.parametrize('batched', [False, True], ids=['direct', 'batch'])
+def test_rejected_generation_preserves_old_reader_and_strict_replay(project, monkeypatch, batched,
+                                                                  explicit_zero, interrupted_at):
+    store, pid, session = project
+    first, _ = text_material(project)
+    spec_id, command_id = uuid4(), uuid4()
+    references = [
+        dict(id=uuid4(), projectId=pid, targetSpecId=spec_id, order=7,
+            binding='follow_current', source=dict(id=first.id)),
+        dict(id=uuid4(), projectId=pid, targetSpecId=spec_id,
+            binding='follow_current', source=dict(id=uuid4())),
+    ]
+    if explicit_zero:
+        references[1]['order'] = 0
+    operation = dict(type='canvas.createGeneration', payload=dict(
+        spec=dict(id=spec_id, projectId=pid, kind='image', purpose='generation', prompt='Use both sources'),
+        item=dict(id=uuid4(), projectId=pid, kind='image',
+            binding=dict(role='generation', objectRef=dict(id=spec_id))),
+        references=references,
+    ))
+    arguments = dict(commandId=command_id, projectId=pid, **(
+        dict(type='creation.batch', payload=dict(operations=[operation])) if batched else operation
+    ))
+    command = parse_command(arguments)
+    before = store.snapshot(pid)
+    if interrupted_at is None:
+        receipt = store.execute(command, session=session)
+    else:
+        def interrupt(stage):
+            if stage == interrupted_at:
+                raise OSError('interrupted publication')
+        monkeypatch.setattr(store, '_checkpoint', interrupt)
+        with pytest.raises(OSError, match='interrupted publication'):
+            store.execute(command, session=session)
+        journal = json.loads((store.intents / f'{pid}.json').read_text(encoding='utf-8'))
+        assert journal['schemaVersion'] == 2
+        assert 'schemaVersion' not in journal['record']
+        store = CreationProjects(LocalProjects(store.local.repository))
+        receipt = store.receipt(pid, command_id)
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'missing_object'
+    assert receipt.eventCursor == before.eventCursor and not receipt.jobIds
+    assert store.snapshot(pid) == before
+
+    file = store.root / 'Unified' / 'commits' / f'{command_id}.json'
+    record = json.loads(file.read_text(encoding='utf-8'))
+    assert 'schemaVersion' not in record
+    assert receipt.inputFingerprint == digest(parse_command(record['command']), context={'reference_order': 'legacy'})
+    stored = record['command']['payload']
+    if batched:
+        stored = stored['operations'][0]['payload']
+    assert [ref['order'] for ref in stored['references']] == [7, 0 if explicit_zero else 1]
+
+    reloaded = CreationProjects(LocalProjects(store.local.repository))
+    assert reloaded.execute(command) == receipt
+    if explicit_zero:
+        del references[1]['order']
+    else:
+        references[1]['order'] = 0
+    with pytest.raises(ProjectError) as conflict:
+        reloaded.execute(parse_command(arguments))
+    assert conflict.value.code == 'command_conflict'
+    assert reloaded.snapshot(pid) == before
+
+    del stored['references'][1]['order']
+    with pytest.raises(ValidationError, match='Commit identity is inconsistent'):
+        CommitRecord.model_validate(record)
 
 
 def test_canvas_item_status_is_scoped_and_read_only(project):
