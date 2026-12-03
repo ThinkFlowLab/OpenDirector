@@ -95,8 +95,8 @@ class TrackRequest:
 class Tracks:
     """Per decoded frame, the COCO uncompressed RLE counts of each visible instance (column-major).
 
-    When the tracker reports them, identities and boxes ([x0, y0, x1, y1] in pixels) follow the same
-    per-frame order; an identity names the same object on every frame.
+    When the tracker reports them, identities follow the same per-frame order and name the same object on
+    every frame; boxes ([x0, y0, x1, y1] in pixels, same order) are filled by the caller that needs them.
     """
     width: int
     height: int

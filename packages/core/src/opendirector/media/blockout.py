@@ -430,7 +430,7 @@ def _rounded(values, digits=4):
 
 
 def _compact(value) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
 
 
 def _members(pairs) -> bytes:

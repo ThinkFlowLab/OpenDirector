@@ -10,10 +10,15 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+from opendirector.agent.tools import AgentTools
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.application.tool_tasks import ToolTasks
 from opendirector.application.tool_video_recipes import BLOCKOUT_MAX_PEOPLE_FRAMES
 from opendirector.domain.capabilities import BodyRequest, CameraRequest, Tracks
+from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.model_adapters import VllmOmniBodies, VllmOmniCamera, capabilities_of
@@ -340,6 +345,16 @@ def test_camera_adapter_refuses_focal_lengths_that_are_not_finite_and_positive(m
         call_camera(camera_answer(intrinsics=[matrix] * 2))
 
 
+@pytest.mark.parametrize('changes', [
+    {'extrinsics': [[[1, 0, 0, float('nan')], [0, 1, 0, 0], [0, 0, 1, 0]]] * 2},
+    {'extrinsics': [[[1, 0, 0, 0], [0, float('inf'), 0, 0], [0, 0, 1, 0]]] * 2},
+    {'intrinsics': [[[100.0, 0, float('nan')], [0, 100.0, 32], [0, 0, 1]]] * 2},
+])
+def test_camera_adapter_refuses_any_value_that_is_not_finite(changes):
+    with pytest.raises(GenerationError):
+        call_camera(camera_answer(**changes))
+
+
 def test_camera_adapter_refuses_more_frames_than_the_clip_has():
     with pytest.raises(GenerationError):
         call_camera(camera_answer(), frames=2)
@@ -499,14 +514,7 @@ def crowd_clip(frames, *, people=4, rate=24):
 
 
 def test_blockout_memory_is_bounded_by_the_person_frame_cap(project):
-    """Bodies arrive and are drawn in parts of at most 256 people, so one part of meshes is held at a time; what
-    stays for the whole task (each body's layout entry and the tracker's mask runs) grows with person-frames, which
-    the tool caps at 8,192. A clip at that cap (8 people on 1,020 frames, 18,439 vertices per mesh) is compared with
-    a short one (4 people on 120 frames). The traced peak includes these doubles' own encoded answers, of which
-    httpx keeps two or three of about 37 MB each until garbage collection, so it is above what the tool holds.
-    The doubles' masks are 6 by 20 pixel bars of a dozen runs each; a real person's mask has hundreds (348 on
-    average on the 480x832 park clip), about 1.4 KB more per person-frame as 4-byte integers, roughly 11 MB at
-    the cap, which this test does not include."""
+    """At the 8,192 person-frame cap the traced peak stays under a fixed ceiling and grows little per person-frame."""
     store, project_id, session = project
     configs = configure_blockout(store)
     peaks, cases = {}, {'short': (4, 120, 24, 2 + 2), 'cap': (8, 1020, 34, 4 + 32)}
@@ -527,3 +535,42 @@ def test_blockout_memory_is_bounded_by_the_person_frame_cap(project):
     assert 8 * 1020 <= BLOCKOUT_MAX_PEOPLE_FRAMES
     assert peaks['cap'] < 320 * 1024 * 1024
     assert (peaks['cap'] - peaks['short']) / (8 * 1020 - 4 * 120) < 16 * 1024
+
+
+def test_blockout_runs_through_the_agent_tools_and_publishes_its_outputs(project, tmp_path):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    log = []
+
+    async def go():
+        service = ToolTasks(store.local, configure_blockout(store), CreationToolAssets(store),
+                            transport=httpx.MockTransport(services(log)), poll_interval=0, projects=store)
+        agent = AgentTools(store, SimpleNamespace(tool_tasks=service), service.configs)
+
+        async def call(name, arguments):
+            return await agent.execute(UUID(project_id), uuid4(), session, str(uuid4()), name, arguments, [], None)
+        try:
+            task_id = str(uuid4())
+            first = await call('video_blockout', dict(taskId=task_id, sourceAssetId=source))
+            assert first['tool'] == 'video-blockout' and first['status'] in {'queued', 'running'}
+            await asyncio.gather(*service.jobs.values())
+            done = await call('blockout_task', dict(taskId=task_id, action='get'))
+            assert done['status'] == 'succeeded', done['error']
+            assert [output['kind'] for output in done['outputs']] == ['video', 'file']
+            replay = await call('video_blockout', dict(taskId=task_id, sourceAssetId=source))
+            assert replay['outputs'] == done['outputs'] and len(service.list(project_id)) == 1
+            placed = await call('blockout_task', dict(taskId=task_id, action='publish'))
+            assert placed['placement'] == 'placed'
+            items = {str(item.id) for item in store.snapshot(project_id).canvasItems}
+            assert {output['canvasItemId'] for output in placed['outputs']} <= items
+            with pytest.raises(ProjectError):
+                await call('compression_task', dict(taskId=task_id, action='get'))
+            other = str(uuid4())
+            await call('video_compress', dict(taskId=other, sourceAssetId=source, preset='preview'))
+            await asyncio.gather(*service.jobs.values())
+            with pytest.raises(ProjectError):
+                await call('blockout_task', dict(taskId=other, action='publish'))
+        finally:
+            await service.close()
+    asyncio.run(go())
+    assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth', '/v1/videos/bodies', '/v1/videos/bodies']

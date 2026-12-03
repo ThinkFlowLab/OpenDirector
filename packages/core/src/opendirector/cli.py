@@ -498,23 +498,48 @@ def video_compress(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()]
     emit(value)
 
 
-@group("video").command("compression-task", help="Query a compression task, request cancellation or publish its successful output.")
-def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
-                     action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+def tool_task_command(ctx: typer.Context, name: str, tool: str, refusal: str, task_id: UUID, action: str):
+    """Query, cancel or publish one tool task through the live Agent tool or the tool-task HTTP endpoints."""
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
-        value = client.call('compression_task', dict(taskId=str(task_id), action=action))
+        value = client.call(name, dict(taskId=str(task_id), action=action))
     else:
         value = client.request('GET', client.path(f'/tool-tasks/{task_id}'))
-        if value['tool'] != 'video-compress':
-            raise ProjectError('Select a video compression task.', 422)
+        if value['tool'] != tool:
+            raise ProjectError(refusal, 422)
         if action != 'get':
             client.open()
             suffix = 'cancel' if action == 'cancel' else 'placement'
             value = client.request('POST', client.path(f'/tool-tasks/{task_id}/{suffix}'),
                 json={'state': 'placed', 'policy': 'explicit'} if action == 'publish' else {})
     emit(value)
+
+
+@group("video").command("compression-task", help="Query a compression task, request cancellation or publish its successful output.")
+def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                     action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'compression_task', 'video-compress', 'Select a video compression task.', task_id, action)
+
+
+@group("video").command("blockout", help="Rebuild one video as a 3D blockout in the background; keeps the original. Query the returned task ID.")
+def video_blockout(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                   operation_id: Annotated[UUID, typer.Option()]):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('video_blockout', dict(taskId=str(operation_id), sourceAssetId=str(asset_id)), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='video-blockout', sourceAssetIds=[str(asset_id)], parameters={}))
+    emit(value)
+
+
+@group("video").command("blockout-task", help="Query a video blockout task, request cancellation or publish its successful outputs.")
+def blockout_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                  action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'blockout_task', 'video-blockout', 'Select a video blockout task.', task_id, action)
 
 
 TAKE_OVER_HINT = {

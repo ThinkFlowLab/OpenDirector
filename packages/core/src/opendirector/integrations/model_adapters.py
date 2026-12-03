@@ -963,12 +963,7 @@ class VllmOmniSegmentation(ModelAdapter):
             identities = tuple(tuple(item.get('id') for item in frame['instances']) for frame in value['frames'])
             if any(isinstance(identity, bool) or not isinstance(identity, int) for frame in identities for identity in frame):
                 identities = ()
-            boxes = tuple(tuple(tuple(float(number) for number in item['box']) for item in frame['instances'])
-                          for frame in value['frames']) if all('box' in item for frame in value['frames']
-                                                                for item in frame['instances']) else ()
-            if any(len(box) != 4 for frame in boxes for box in frame):
-                boxes = ()
-            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames, identities, boxes)
+            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames, identities)
         return await _call('submit', work)
 
 
@@ -1092,7 +1087,8 @@ class VllmOmniCamera(ModelAdapter):
             if (value['inverse'] is not False or cameras.get('convention') != 'opencv_world_to_camera' or len(shapes) != 1
                     or not indices or list(indices) != sorted(set(indices)) or indices[0] < 0 or indices[-1] >= request.frames
                     or any(len(matrix) != 3 or any(len(row) != 3 for row in matrix) for matrix in intrinsics)
-                    or any(not (math.isfinite(matrix[axis][axis]) and matrix[axis][axis] > 0) for matrix in intrinsics for axis in (0, 1))
+                    or any(not math.isfinite(number) for matrix in (*intrinsics, *extrinsics) for row in matrix for number in row)
+                    or any(matrix[axis][axis] <= 0 for matrix in intrinsics for axis in (0, 1))
                     or any(len(matrix) != 3 or any(len(row) != 4 for row in matrix) for matrix in extrinsics)):
                 raise ValueError('camera response')
             maps = base64.b64decode(value['depth'], validate=True)

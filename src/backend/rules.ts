@@ -117,7 +117,6 @@ export function isDepthModel(model: Pick<ModelConfig, "kind" | "protocol">) {
   return model.protocol === "vllm_omni_depth";
 }
 
-/** SAM 3D Body configurations reconstruct people for video blockout only. */
 export function isBodyModel(model: Pick<ModelConfig, "kind" | "protocol">) {
   return model.protocol === "vllm_omni_bodies";
 }
