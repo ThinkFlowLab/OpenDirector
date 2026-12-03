@@ -349,7 +349,7 @@ export const errors = {
   "errors.tools.error.blockoutPeople":
     "Video blockout handles at most 8,192 person-frames (each person on each frame counts once) at a time. Trim the video or use a shot with fewer people.",
   "errors.tools.error.blockoutMisaligned":
-    "Tracking and the video have different frame counts, so they cannot be aligned. Re-export the video as a constant-frame-rate H.264 MP4 and process that.",
+    "Tracking and the video differ in frame count or picture size, so they cannot be aligned frame by frame. Re-export the video as a constant-frame-rate H.264 MP4 and process that.",
   "errors.tools.error.failed":
     "The tool failed. Check the media and parameters and try again.",
   "errors.tools.error.resultProcessing":

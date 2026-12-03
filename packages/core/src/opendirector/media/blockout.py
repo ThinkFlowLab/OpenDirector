@@ -29,6 +29,9 @@ LIGHT = np.array([-0.3, -0.45, -1.0]) / np.linalg.norm([-0.3, -0.45, -1.0])
 AMBIENT, DIFFUSE = 0.5, 0.5
 EDGE_DEPTH = 0.035
 EDGE_CREASE = 0.5
+WORKERS = 4
+LAYOUT_FORMAT = 'opendirector.video-blockout.layout'
+MIN_SHARED_PIXELS = 24
 
 
 @dataclass(frozen=True)
@@ -274,11 +277,6 @@ def _edges(depth, normals, hit):
     return factor
 
 
-WORKERS = 4
-LAYOUT_FORMAT = 'opendirector.video-blockout.layout'
-MIN_SHARED_PIXELS = 24
-
-
 def decode_mask(counts, width: int, height: int) -> np.ndarray:
     counts = np.asarray(counts, dtype=np.int64)
     if counts.sum() != width * height:
@@ -403,7 +401,7 @@ def _members(pairs) -> bytes:
 class BlockoutRender:
 
     def __init__(self, tracks: Tracks, capture: CameraTrack, folder: Path, *, fps: float):
-        self.tracks, self.capture, self.folder, self.fps = tracks, capture, folder, fps
+        self.tracks, self.capture, self.folder, self.fps = tracks, replace(capture, maps=b''), folder, fps
         self.width, self.height, self.count = tracks.width, tracks.height, len(tracks.frames)
         with np.load(io.BytesIO(capture.maps), allow_pickle=False) as values:
             self.depth, self.confidence = values['depth'], values['conf']

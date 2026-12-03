@@ -247,9 +247,9 @@ opendirector video compression-task TASK_ID --action publish
 
 ## Video blockout / 视频脱模
 
-**Video blockout** rebuilds a clip of up to 30 seconds in 3D and renders it from the source camera: a gray scene and one solid-colored body model per person, with the source's frame count, frame rate and size, plus a layout file with the cameras, the scale and each person's body parameters. It needs a video tracking model (SAM 3), Depth Anything 3 on the vLLM-Omni depth protocol and SAM 3D Body on the vLLM-Omni 3D body protocol. The task keeps the original; when it succeeds, publishing places the blockout video and the layout file on new canvas nodes linked to the source.
+**Video blockout** rebuilds a clip of up to 30 seconds in 3D and renders it from the source camera: a gray scene and one solid-colored body model per person, with the source's frame count, frame rate and size, plus a layout file with the cameras, the scale and each person's body parameters. It needs a video tracking model (SAM 3), Depth Anything 3 on the vLLM-Omni depth protocol and SAM 3D Body on the vLLM-Omni 3D body protocol. The task keeps the original; when it succeeds, publishing places the blockout video and the layout file on new canvas nodes at the default position. Unlike a run from the canvas toolbar, these nodes are not linked to the source node.
 
-**视频脱模**把不超过 30 秒的视频在三维中重建，并按原片机位渲染：灰色场景，每个人物一个固定颜色的人体模型，帧数、帧率和尺寸与原片一致，另附一个记录相机、比例和每个人物人体参数的布局文件。需要接入视频跟踪模型（SAM 3）、vLLM-Omni 深度接口上的 Depth Anything 3 和 vLLM-Omni 三维人体接口上的 SAM 3D Body。任务保留原片；成功后发布，会把白模视频和布局文件放到与来源相连的新画布节点上。
+**视频脱模**把不超过 30 秒的视频在三维中重建，并按原片机位渲染：灰色场景，每个人物一个固定颜色的人体模型，帧数、帧率和尺寸与原片一致，另附一个记录相机、比例和每个人物人体参数的布局文件。需要接入视频跟踪模型（SAM 3）、vLLM-Omni 深度接口上的 Depth Anything 3 和 vLLM-Omni 三维人体接口上的 SAM 3D Body。任务保留原片；成功后发布，会把白模视频和布局文件放到默认位置的新画布节点上。与从画布工具栏运行不同，这些节点不会与来源节点相连。
 
 From the CLI, supply the source asset ID and a stable operation ID, which is also the task ID. Query the task, request cancellation with `--action cancel`, or publish its successful outputs with `--action publish`. Agents use the `video_blockout` and `blockout_task` tools with the same fields.
 

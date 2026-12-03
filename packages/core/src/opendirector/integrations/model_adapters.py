@@ -1084,7 +1084,8 @@ class VllmOmniCamera(ModelAdapter):
             maps = base64.b64decode(value['depth'], validate=True)
             expected = (len(indices), int(value['height']), int(value['width']))
             arrays = npz_shapes(maps)
-            if arrays.get('depth') != expected or arrays.get('conf') != expected:
+            if (not 0 < min(expected[1:]) <= max(expected[1:]) <= self.MAP_EDGE
+                    or arrays.get('depth') != expected or arrays.get('conf') != expected):
                 raise ValueError('camera maps')
             return CameraTrack(str(value['model']), expected[2], expected[1], indices, intrinsics, extrinsics, maps)
         return await _call('submit', work)
@@ -1093,7 +1094,6 @@ class VllmOmniCamera(ModelAdapter):
 class VllmOmniBodies(ModelAdapter):
 
     capabilities = frozenset({'video.body_capture'})
-    MAX_BODIES = 512
     RESPONSE_BYTES = 192 * 1024 * 1024
 
     async def bodies(self, config, request: BodyRequest) -> BodyCapture:
@@ -1105,37 +1105,24 @@ class VllmOmniBodies(ModelAdapter):
                     {'id': int(tracks.identities[index][slot]), 'box': [round(value, 2) for value in tracks.boxes[index][slot]],
                      'mask': {'size': [tracks.height, tracks.width], 'counts': list(counts[slot])}}
                     for slot in range(len(counts))]})
-        chunks, current = [], []
-        for frame in frames:
-            if current and sum(len(item['instances']) for item in current) + len(frame['instances']) > self.MAX_BODIES:
-                chunks.append(current)
-                current = []
-            current.append(frame)
-        if current:
-            chunks.append(current)
-        model, names, bodies, meshes = config['modelId'], (), [], []
-        for chunk in chunks:
-            listed = json.dumps(chunk)
-            matrices = json.dumps({str(frame['frame_index']): request.intrinsics[frame['frame_index']] for frame in chunk})
-            form = {'model': config['modelId'], 'use_masks': 'true', 'return_vertices': 'true'}
+        listed = json.dumps(frames)
+        matrices = json.dumps({str(frame['frame_index']): request.intrinsics[frame['frame_index']] for frame in frames})
+        form = {'model': config['modelId'], 'use_masks': 'true', 'return_vertices': 'true'}
 
-            async def work():
-                async with _client(self, config, timeout=1800) as client:
-                    async with client.stream('POST', endpoint(config['url'], '/videos/bodies'), headers=auth_headers(config), data=form,
-                                             files=[('video', ('clip.mp4', request.video, 'video/mp4')),
-                                                    ('frames', ('frames.json', listed.encode(), 'application/json')),
-                                                    ('intrinsics', ('intrinsics.json', matrices.encode(), 'application/json'))],
-                                             extensions={'model_parameters': {'fields': form, 'file_count': 3}}) as response:
-                        value = json.loads(await bounded(response, stage='submit', secrets=(config.get('apiKey', ''),),
-                                                         limit=self.RESPONSE_BYTES))
-                requested = {(int(frame['frame_index']), int(item['id'])) for frame in chunk for item in frame['instances']}
-                found, archive = checked_bodies(value, requested)
-                names = tuple(str(name) for name in value['keypoint_names'])
-                return str(value['model']), names, found, archive
-            model, names, found, archive = await _call('submit', work)
-            bodies.extend(found)
-            meshes.append(archive)
-        return BodyCapture(model, names, tuple(bodies), tuple(meshes))
+        async def work():
+            async with _client(self, config, timeout=1800) as client:
+                async with client.stream('POST', endpoint(config['url'], '/videos/bodies'), headers=auth_headers(config), data=form,
+                                         files=[('video', ('clip.mp4', request.video, 'video/mp4')),
+                                                ('frames', ('frames.json', listed.encode(), 'application/json')),
+                                                ('intrinsics', ('intrinsics.json', matrices.encode(), 'application/json'))],
+                                         extensions={'model_parameters': {'fields': form, 'file_count': 3}}) as response:
+                    value = json.loads(await bounded(response, stage='submit', secrets=(config.get('apiKey', ''),),
+                                                     limit=self.RESPONSE_BYTES))
+            requested = {(int(frame['frame_index']), int(item['id'])) for frame in frames for item in frame['instances']}
+            found, archive = checked_bodies(value, requested)
+            return str(value['model']), tuple(str(name) for name in value['keypoint_names']), found, archive
+        model, names, found, archive = await _call('submit', work)
+        return BodyCapture(model, names, tuple(found), (archive,))
 
 
 def adapter_for(config, transport=None, poll_interval=3, *, image_policy=None, legacy_image_policy=False) -> ModelAdapter | None:

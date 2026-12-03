@@ -351,6 +351,20 @@ def test_camera_adapter_refuses_any_value_that_is_not_finite(changes):
         call_camera(camera_answer(**changes))
 
 
+@pytest.mark.parametrize('size', [(505, 211), (291, 505), (0, 211)])
+def test_camera_adapter_refuses_maps_outside_the_requested_edge(size):
+    width, height = size
+    answer = camera_answer(width=width, height=height,
+                           depth=base64.b64encode(maps_archive((2, height, width), (2, height, width))).decode())
+    with pytest.raises(GenerationError):
+        call_camera(answer)
+
+
+def test_camera_adapter_accepts_maps_at_the_requested_edge():
+    answer = camera_answer(width=504, height=211, depth=base64.b64encode(maps_archive((2, 211, 504), (2, 211, 504))).decode())
+    assert (call_camera(answer).width, call_camera(answer).height) == (504, 211)
+
+
 def test_camera_adapter_refuses_more_frames_than_the_clip_has():
     with pytest.raises(GenerationError):
         call_camera(camera_answer(), frames=2)
@@ -397,14 +411,13 @@ def call_bodies(tracks, server):
     return asyncio.run(adapter.bodies(config, BodyRequest(video=b'clip', tracks=tracks, intrinsics=intrinsics)))
 
 
-def test_body_adapter_splits_requests_at_512_bodies_and_sends_each_frame_its_intrinsics():
+def test_body_adapter_sends_the_frames_it_is_given_in_one_request_with_their_intrinsics():
     log = []
     capture = call_bodies(body_tracks({0, 1, 2, 4, 5, 6}, 200), bodies_server(log))
-    assert [[frame['frame_index'] for frame in listed] for listed, _ in log] == [[0, 1], [2, 4], [5, 6]]
-    assert all(sum(len(frame['instances']) for frame in listed) <= 512 for listed, _ in log)
-    assert [sorted(matrices) for _, matrices in log] == [['0', '1'], ['2', '4'], ['5', '6']]
-    assert log[1][1]['4'][0][0] == 4.0
-    assert len(capture.bodies) == 1200 and len(capture.meshes) == 3
+    assert [[frame['frame_index'] for frame in listed] for listed, _ in log] == [[0, 1, 2, 4, 5, 6]]
+    assert [sorted(matrices) for _, matrices in log] == [['0', '1', '2', '4', '5', '6']]
+    assert log[0][1]['4'][0][0] == 4.0
+    assert len(capture.bodies) == 1200 and len(capture.meshes) == 1
     assert {(body['frame_index'], body['id']) for body in capture.bodies} == {(frame, person) for frame in (0, 1, 2, 4, 5, 6)
                                                                              for person in range(200)}
 
@@ -568,3 +581,53 @@ def test_blockout_runs_through_the_agent_tools_and_publishes_its_outputs(project
             await service.close()
     asyncio.run(go())
     assert [path for path, _ in log] == ['/v1/videos/segmentations', '/v1/videos/depth', '/v1/videos/bodies', '/v1/videos/bodies']
+
+
+def test_blockout_cancels_through_the_agent_task_tool(project):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    log, answer = [], services([])
+
+    async def go():
+        held = asyncio.Event()
+
+        async def handle(request):
+            log.append(request.url.path)
+            if request.url.path == '/v1/videos/depth':
+                held.set()
+                await asyncio.sleep(60)
+            return answer(request)
+        service = ToolTasks(store.local, configure_blockout(store), CreationToolAssets(store),
+                            transport=httpx.MockTransport(handle), poll_interval=0, projects=store)
+        agent = AgentTools(store, SimpleNamespace(tool_tasks=service), service.configs)
+
+        async def call(name, arguments):
+            return await agent.execute(UUID(project_id), uuid4(), session, str(uuid4()), name, arguments, [], None)
+        try:
+            task_id = str(uuid4())
+            await call('video_blockout', dict(taskId=task_id, sourceAssetId=source))
+            await asyncio.wait_for(held.wait(), 30)
+            requested = await call('blockout_task', dict(taskId=task_id, action='cancel'))
+            assert requested['cancelRequested'] is True
+            await asyncio.wait_for(asyncio.gather(*service.controls.values(), return_exceptions=True), 30)
+            final = await call('blockout_task', dict(taskId=task_id, action='get'))
+            assert final['status'] == 'cancelled' and final['outputs'] == []
+        finally:
+            await service.close()
+    asyncio.run(go())
+    assert log == ['/v1/videos/segmentations', '/v1/videos/depth']
+
+
+def test_blockout_of_a_source_above_the_working_size_keeps_the_source_size_and_lays_out_at_the_working_size(
+        project, tmp_path, monkeypatch):
+    store, project_id, session = project
+    monkeypatch.setattr('opendirector.application.tool_video_recipes.BLOCKOUT_SHORT_EDGE', HEIGHT)
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH * 2}x{HEIGHT * 2}'))
+    log = []
+    task = run(store, configure_blockout(store), httpx.MockTransport(services(log)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    assert video_facts(output_bytes(store, project_id, task, 0), tmp_path) == (WIDTH * 2, HEIGHT * 2, '24/1', FRAMES, False)
+    record = json.loads(output_bytes(store, project_id, task, 1))
+    assert (record['width'], record['height']) == (WIDTH, HEIGHT)
+    assert json.loads(log[3][1]['frames'])[0]['instances'][0]['mask']['size'] == [HEIGHT, WIDTH]
