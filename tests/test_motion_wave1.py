@@ -1772,3 +1772,402 @@ def test_motion_director_search_language_and_honest_non_rollback_warning(tmp_pat
     assert "当前没有可回滚的历史验收版本" in deltas
     assert "已自动回滚到上一版" not in deltas
     assert "Runtime script error detected" not in deltas
+
+
+@pytest.mark.parametrize("transport", ["http", "agent-shell"])
+def test_cli_motion_render_publishes_linked_result_to_source_motion_node(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transport: str,
+) -> None:
+    try:
+        find_chrome_binary()
+        ffmpeg_bin = find_ffmpeg_binary()
+    except ProjectError:
+        pytest.skip("Chrome or FFmpeg unavailable")
+
+    from hashlib import sha256
+    import os
+    import shutil
+    import socket
+    import sys
+    from tempfile import TemporaryDirectory
+    import uvicorn
+    import opendirector
+    from opendirector.agent import cli_transport
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+
+    ffprobe_bin = shutil.which("ffprobe")
+    store = LocalProjects(tmp_path)
+    projects, _assets, pid, session = _create_project_and_session(store)
+    configs = ModelConfigs(store.repository)
+
+    render_starts = 0
+    orig_start_job = motion_web_render_manager.start_job
+
+    def _counted_start_job(*args, **kwargs):
+        nonlocal render_starts
+        render_starts += 1
+        return orig_start_job(*args, **kwargs)
+
+    monkeypatch.setattr(motion_web_render_manager, "start_job", _counted_start_job)
+
+    async def _invoke_cli(prefix: list[str], env: dict[str, str], cwd: Path, *args: str, expected_code: int = 0) -> dict:
+        proc = await asyncio.create_subprocess_exec(
+            *prefix,
+            "--project",
+            str(pid),
+            *args,
+            cwd=cwd,
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), 90)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        assert proc.returncode == expected_code, (proc.returncode, stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace"))
+        return json.loads(stdout.decode("utf-8"))
+
+    async def _exercise_e2e_flow(prefix: list[str], env: dict[str, str], cwd: Path) -> None:
+        logo_file = cwd / "brand-logo.png"
+        logo_file.write_bytes(_make_png_bytes((76, 125, 245), (160, 160)))
+        imp = await _invoke_cli(prefix, env, cwd, "asset", "import", "brand-logo.png", "--kind", "image")
+        logo_asset_id = imp["assetId"]
+        snap0 = await _invoke_cli(prefix, env, cwd, "project", "show")
+        logo_asset = next(a for a in snap0["assets"] if a["id"] == logo_asset_id)
+        logo_ref = {
+            "assetId": logo_asset["id"],
+            "revision": logo_asset["revision"],
+            "fingerprint": logo_asset["fingerprint"],
+            "kind": "image",
+        }
+
+        editor_id = str(uuid4())
+        motion_item_id = str(uuid4())
+        ed_doc = {
+            "id": editor_id,
+            "projectId": str(pid),
+            "kind": "motion",
+            "data": {
+                "width": 640,
+                "height": 360,
+                "fps": 10,
+                "duration": 1.0,
+                "inputs": [
+                    {
+                        "id": "slot-logo",
+                        "title": "brand-logo.png",
+                        "asset": logo_ref,
+                    }
+                ],
+                "web": {
+                    "version": 1,
+                    "baseWidth": 640,
+                    "baseHeight": 360,
+                    "theme": {"background": "#0B1120", "accentColor": "#4C7DF5", "textColor": "#FFFFFF"},
+                    "html": (
+                        '<div data-clip-id="card" data-track="motion" data-start="0" data-end="1.0" '
+                        'style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:16px">'
+                        '<img data-clip-id="logo" data-track="motion" data-media-slot="slot-logo" '
+                        'style="width:72px;height:72px;object-fit:contain" />'
+                        '<h1 data-clip-id="headline" data-track="text" data-editable="text" '
+                        'style="font-size:36px;color:#FFFFFF;margin:0">OpenDirector CLI</h1>'
+                        "</div>"
+                    ),
+                    "css": "",
+                    "script": "ctx.stage.style.opacity = String(0.6 + 0.4 * Math.min(1, ctx.t));",
+                },
+            },
+        }
+        created_ed = await _invoke_cli(prefix, env, cwd, "editor", "create", "--document", json.dumps(ed_doc))
+        assert created_ed["status"] == "applied"
+
+        shown_motion = await _invoke_cli(
+            prefix,
+            env,
+            cwd,
+            "canvas",
+            "show",
+            "--item",
+            json.dumps(
+                {
+                    "id": motion_item_id,
+                    "projectId": str(pid),
+                    "kind": "motion",
+                    "title": "Brand Intro",
+                    "position": {"x": 120.0, "y": 80.0},
+                    "width": 352.0,
+                    "height": 198.0,
+                    "binding": {
+                        "role": "editor",
+                        "objectRef": {"objectType": "editor_document", "id": editor_id, "kind": "motion"},
+                    },
+                }
+            ),
+        )
+        assert shown_motion["status"] == "applied"
+
+        publish_op = str(uuid4())
+        published = await _invoke_cli(
+            prefix,
+            env,
+            cwd,
+            "--operation-id",
+            publish_op,
+            "motion",
+            "render",
+            "--publish-item-id",
+            motion_item_id,
+            "--title",
+            "Brand Intro Linked.mp4",
+            "--output",
+            "linked-copy.mp4",
+        )
+        assert published["status"] == "applied"
+        assert render_starts == 1
+        assert published["sourceItemId"] == motion_item_id
+        assert published["sourceEditorId"] == editor_id
+        output_item_id = published["outputItemId"]
+        published_asset_id = published["assetId"]
+        exec_doc_id = published["executionDocumentId"]
+        assert output_item_id != motion_item_id
+        assert exec_doc_id != editor_id
+
+        geom = next(item for item in published["canvasItems"] if item["id"] == output_item_id)
+        assert geom["kind"] == "video"
+        assert geom["visible"] is True
+        assert geom["coordinateSpace"] == "canvas"
+        assert geom["position"] == {"x": 572.0, "y": 80.0}
+        assert geom["width"] == 352.0
+        assert geom["height"] == 198.0
+
+        local_mp4 = cwd / "linked-copy.mp4"
+        assert local_mp4.is_file() and local_mp4.stat().st_size > 256
+        if ffprobe_bin:
+            probe = subprocess.run(
+                [
+                    ffprobe_bin,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height",
+                    "-of",
+                    "json",
+                    str(local_mp4),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=15,
+            )
+            stream_info = json.loads(probe.stdout)["streams"][0]
+            assert (stream_info["width"], stream_info["height"]) == (640, 360)
+        assert ffmpeg_bin
+
+        persisted = CreationProjects(LocalProjects(tmp_path)).snapshot(pid)
+        out_item = next(item for item in persisted.canvasItems if str(item.id) == output_item_id)
+        assert out_item.kind == "video"
+        assert out_item.title == "Brand Intro Linked.mp4"
+        assert out_item.binding.role == "material"
+        assert str(out_item.binding.objectRef.assetId) == published_asset_id
+
+        out_asset = next(asset for asset in persisted.assets if str(asset.id) == published_asset_id)
+        assert out_asset.fingerprint == "sha256:" + sha256(local_mp4.read_bytes()).hexdigest()
+        assert out_asset.provenance.source == "rendered"
+        assert str(out_asset.provenance.sourceItemId) == motion_item_id
+        assert str(out_asset.provenance.editorDocumentId) == exec_doc_id
+        assert out_asset.provenance.editorRevision == 1
+        assert [str(ref.assetId) for ref in out_asset.provenance.sources] == [logo_asset_id]
+
+        exec_doc = next(doc for doc in persisted.editorDocuments if str(doc.id) == exec_doc_id)
+        orig_doc = next(doc for doc in persisted.editorDocuments if str(doc.id) == editor_id)
+        assert exec_doc.kind == "motion"
+        assert exec_doc.revision == 1
+        assert exec_doc.inputConnections == ()
+        assert exec_doc.data == orig_doc.data
+
+        replayed = await _invoke_cli(
+            prefix,
+            env,
+            cwd,
+            "--operation-id",
+            publish_op,
+            "motion",
+            "render",
+            "--publish-item-id",
+            motion_item_id,
+            "--title",
+            "Brand Intro Linked.mp4",
+            "--output",
+            "linked-copy.mp4",
+        )
+        assert replayed["commandId"] == published["commandId"]
+        if transport == "http":
+            assert replayed["replayed"] is True
+        assert replayed["outputItemId"] == output_item_id
+        assert replayed["assetId"] == published_asset_id
+        assert render_starts == 1
+        assert len(CreationProjects(LocalProjects(tmp_path)).snapshot(pid).assets) == 2
+
+        conflict = await _invoke_cli(
+            prefix,
+            env,
+            cwd,
+            "--operation-id",
+            publish_op,
+            "motion",
+            "render",
+            "--publish-item-id",
+            motion_item_id,
+            "--title",
+            "Different Title.mp4",
+            expected_code=1,
+        )
+        assert conflict["error"]
+        assert render_starts == 1
+
+        locked = await _invoke_cli(
+            prefix,
+            env,
+            cwd,
+            "canvas",
+            "update",
+            "--item-id",
+            motion_item_id,
+            "--locked",
+            "true",
+            "--expected-version",
+            f"canvas_item:{motion_item_id}:1",
+        )
+        assert locked["status"] == "applied"
+
+        blocked = await _invoke_cli(
+            prefix,
+            env,
+            cwd,
+            "--operation-id",
+            str(uuid4()),
+            "motion",
+            "render",
+            "--publish-item-id",
+            motion_item_id,
+            expected_code=1,
+        )
+        assert blocked["code"] == "role_restricted"
+        assert render_starts == 1
+        assert len(CreationProjects(LocalProjects(tmp_path)).snapshot(pid).assets) == 2
+        return publish_op, motion_item_id, output_item_id, published_asset_id
+
+    base_env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("OPENDIRECTOR_") or k in {"OPENDIRECTOR_CHROME_BIN", "OPENDIRECTOR_FFMPEG_BIN"}
+    }
+    base_env["PYTHONPATH"] = str(Path(opendirector.__file__).resolve().parents[1])
+
+    async def _run_http() -> None:
+        store.release(session)
+        work = tmp_path / "cli-http-work"
+        work.mkdir()
+        env = dict(base_env)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            host, port = listener.getsockname()
+            env["OPENDIRECTOR_API_URL"] = f"http://{host}:{port}"
+            app = create_app(store)
+            server = uvicorn.Server(uvicorn.Config(app, log_level="error", ws="none"))
+            serving = asyncio.create_task(server.serve(sockets=[listener]))
+            try:
+                async with asyncio.timeout(10):
+                    while not server.started:
+                        if serving.done():
+                            await serving
+                            pytest.fail("API exited before listening")
+                        await asyncio.sleep(0.02)
+                await _exercise_e2e_flow([sys.executable, "-m", "opendirector.cli"], env, work)
+            finally:
+                server.should_exit = True
+                await asyncio.wait_for(serving, 10)
+
+    async def _run_agent_shell() -> None:
+        with store.transaction() as db:
+            directory, _, _ = projects._load(db, pid)
+        turn = uuid4()
+        work = directory / "agent-runs" / str(turn) / "work"
+        work.mkdir(parents=True)
+        run = RunContext(
+            runtime="codex",
+            project_id=pid,
+            turn_id=turn,
+            session=session,
+            directory=directory,
+            config=None,
+            messages=[],
+            selected_skills=[],
+        )
+        gateway = ToolGateway(AgentTools(projects, None, configs), run)
+        gateway.execution_directory = work
+        queue: asyncio.Queue = asyncio.Queue()
+        saved_env = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(base_env)
+        try:
+            with TemporaryDirectory(prefix="od-motion-", dir=None if os.name == "nt" else "/tmp") as temporary:
+                async with cli_transport.turn_environment(work, gateway, queue, temporary) as env:
+                    env["OPENDIRECTOR_API_URL"] = "http://127.0.0.1:1"
+                    launcher = work / ".opendirector-bin" / ("opendirector.cmd" if os.name == "nt" else "opendirector")
+                    prefix = [os.environ["COMSPEC"], "/d", "/c", str(launcher)] if os.name == "nt" else [str(launcher)]
+                    publish_op, motion_item_id, output_item_id, published_asset_id = await _exercise_e2e_flow(prefix, env, work)
+            turn2 = uuid4()
+            work2 = directory / "agent-runs" / str(turn2) / "work"
+            work2.mkdir(parents=True)
+            run2 = RunContext(
+                runtime="codex",
+                project_id=pid,
+                turn_id=turn2,
+                session=session,
+                directory=directory,
+                config=None,
+                messages=[],
+                selected_skills=[],
+            )
+            gateway2 = ToolGateway(AgentTools(projects, None, configs), run2)
+            gateway2.execution_directory = work2
+            queue2: asyncio.Queue = asyncio.Queue()
+            with TemporaryDirectory(prefix="od-motion-t2-", dir=None if os.name == "nt" else "/tmp") as temporary2:
+                async with cli_transport.turn_environment(work2, gateway2, queue2, temporary2) as env2:
+                    env2["OPENDIRECTOR_API_URL"] = "http://127.0.0.1:1"
+                    launcher2 = work2 / ".opendirector-bin" / ("opendirector.cmd" if os.name == "nt" else "opendirector")
+                    prefix2 = [os.environ["COMSPEC"], "/d", "/c", str(launcher2)] if os.name == "nt" else [str(launcher2)]
+                    cross_turn_replay = await _invoke_cli(
+                        prefix2,
+                        env2,
+                        work2,
+                        "--operation-id",
+                        publish_op,
+                        "motion",
+                        "render",
+                        "--publish-item-id",
+                        motion_item_id,
+                        "--title",
+                        "Brand Intro Linked.mp4",
+                        "--output",
+                        "turn2-copy.mp4",
+                    )
+                    assert cross_turn_replay["replayed"] is True
+                    assert cross_turn_replay["outputItemId"] == output_item_id
+                    assert cross_turn_replay["assetId"] == published_asset_id
+                    assert (work2 / "turn2-copy.mp4").is_file()
+                    assert render_starts == 1
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_env)
+
+    asyncio.run(_run_http() if transport == "http" else _run_agent_shell())

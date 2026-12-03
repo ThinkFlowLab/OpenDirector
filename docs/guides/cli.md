@@ -243,16 +243,17 @@ opendirector video compression-task TASK_ID --action publish
 
 ## Web Motion documents and rendering / 动效编辑文档与渲染
 
-Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, `canvas attach-editor`, and `asset import` / `canvas add-material` for rendered MP4s. Use the `motion` command group to inspect skills, rendered frame diagnostics, and export MP4 files through the same server-side headless Chrome + FFmpeg pipeline used by Motion Studio:
+Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, and `canvas attach-editor`. Use the `motion` command group to inspect skills, run rendered frame diagnostics, export local MP4 files, or atomically publish the rendered MP4 as a video node linked to its source Motion node (`provenance.source: "rendered"` and `provenance.sourceItemId`) through the same server-side headless Chrome + FFmpeg pipeline used by Motion Studio:
 
-动效节点以 `kind: "motion"` 的编辑文档保存，可通过 `editor create`、`editor save`、`canvas show`、`canvas attach-editor` 管理，导出的 MP4 可通过 `asset import` 与 `canvas add-material` 导入画布，并通过 `motion` 子命令组查询技能、审看帧布局以及导出 MP4：
+动效节点以 `kind: "motion"` 的编辑文档保存，可通过 `editor create`、`editor save`、`canvas show`、`canvas attach-editor` 管理。通过 `motion` 子命令组可查询技能、审看帧布局、导出本地 MP4，或将渲染后的 MP4 作为关联到源动效节点的视频结果节点（`provenance.source: "rendered"` 与 `provenance.sourceItemId`）原子发布到画布，与 Motion Studio 界面流程保持一致：
 
 ```bash
 opendirector motion skills
 opendirector --project PROJECT_UUID motion inspect --editor-id EDITOR_UUID --mode overview
 opendirector --project PROJECT_UUID motion render --editor-id EDITOR_UUID --output ./motion-out.mp4
+opendirector --project PROJECT_UUID --operation-id OP_UUID motion render --publish-item-id MOTION_ITEM_UUID --title "Intro.mp4"
 ```
 
-`motion render` waits for `/api/creation/motion/render-jobs` and writes the MP4 with exclusive file creation (`xb`) so an interrupted download never overwrites an existing file. Local Chrome/Chromium/Edge and FFmpeg are required for frame inspection and MP4 export (`OPENDIRECTOR_CHROME_BIN` and `OPENDIRECTOR_FFMPEG_BIN` override binary discovery).
+`motion render` waits for `/api/creation/motion/render-jobs`; `--output` writes a local MP4 with exclusive file creation (`xb`), and `--publish-item-id` commits `canvas.publishMedia` with a frozen execution snapshot so the canvas projects the linked result edge from the source Motion node. Reuse the same `--operation-id` to safely replay a published render without re-rendering. Local Chrome/Chromium/Edge and FFmpeg are required (`OPENDIRECTOR_CHROME_BIN` and `OPENDIRECTOR_FFMPEG_BIN` override binary discovery).
 
-`motion render` 会等待 `/api/creation/motion/render-jobs` 完成并以独占方式写入 MP4，避免失败时覆盖已有文件。帧审看与 MP4 导出依赖本机 Chrome/Chromium/Edge 和 FFmpeg（可通过 `OPENDIRECTOR_CHROME_BIN` 与 `OPENDIRECTOR_FFMPEG_BIN` 指定路径）。
+`motion render` 会等待 `/api/creation/motion/render-jobs` 完成；`--output` 以独占方式（`xb`）写入本地 MP4，`--publish-item-id` 则提交包含冻结执行快照的 `canvas.publishMedia`，使画布自动投影源动效节点到结果视频节点的关联连线。重试时复用同一 `--operation-id` 可幂等回放已发布结果而无需重复渲染。帧审看与 MP4 导出依赖本机 Chrome/Chromium/Edge 和 FFmpeg（可通过 `OPENDIRECTOR_CHROME_BIN` 与 `OPENDIRECTOR_FFMPEG_BIN` 指定路径）。

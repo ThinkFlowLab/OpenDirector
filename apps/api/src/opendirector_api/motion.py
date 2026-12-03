@@ -15,6 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.creation_media_publication import (
+    prepare_motion_publication,
+    publish_rendered_motion_mp4,
+)
 from opendirector.application.motion_director_agent import stream_motion_director_chat
 from opendirector.application.motion_generation import MotionGeneration
 from opendirector.application.motion_skills import motion_skills_directory_hint, public_motion_skills
@@ -31,7 +35,7 @@ from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.ports.files import CHUNK_BYTES
 from opendirector.ports.gateway import gateway
-from opendirector_api.localization import localized_error, localized_error_for_language
+from opendirector_api.localization import localized_error, localized_error_for_language, localized_receipt
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +65,10 @@ _CHINESE_MOTION_ERROR_BY_CODE: dict[str, str] = {
     "not_found": "请求的对象不存在。",
     "session_expired": "工程已关闭或会话已过期，请重新打开后保存。",
     "command_conflict": "该标识已用于不同输入，请使用新的标识。",
+    "reference_invalid": "动效来源已变化。",
+    "revision_conflict": "动效输出与已保存的版本不一致。",
+    "role_restricted": "该节点当前不允许此操作。",
+    "storage_busy": "此动效发布正在进行，请等待结果。",
     "storage_unavailable": "项目存储服务不可用，请稍后重试。",
 }
 
@@ -225,6 +233,15 @@ class MotionStageUploadRequest(BaseModel):
     projectId: UUID
     handle: UUID
     name: str = Field(min_length=1, max_length=255)
+
+
+class MotionPublishRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    projectId: UUID
+    itemId: UUID
+    editorId: UUID | None = None
+    commandId: UUID
+    title: str | None = Field(default=None, max_length=255)
 
 
 class MotionInspectFramesRequest(BaseModel):
@@ -581,6 +598,80 @@ def motion_routes(
                 writer.abort()
 
         return await run_in_threadpool(_stage)
+
+    @router.post("/publish-prepare")
+    async def prepare_motion_render_publication(
+        body: MotionPublishRequest,
+        request: Request,
+        x_opendirector_session: UUID = Header(),
+    ):
+        assets_svc = _get_creation_assets()
+        if assets_svc is None:
+            raise ProjectError("项目存储服务不可用，请稍后重试。", status=503, code="storage_unavailable")
+        replayed, value = await run_in_threadpool(
+            lambda: prepare_motion_publication(
+                assets_svc.projects,
+                body.projectId,
+                command_id=body.commandId,
+                item_id=body.itemId,
+                editor_id=body.editorId,
+                title=body.title,
+                session=str(x_opendirector_session),
+                source="ui",
+            )
+        )
+        if replayed:
+            receipt, meta = value
+            return {
+                "replayed": True,
+                **localized_receipt(request, receipt).model_dump(mode="json"),
+                **meta,
+                "editorId": meta["sourceEditorId"],
+            }
+        owner, original = value
+        return {
+            "replayed": False,
+            "itemId": str(owner.id),
+            "editorId": str(original.id),
+            "width": int(original.data.width),
+            "height": int(original.data.height),
+            "fps": int(original.data.fps),
+            "duration": float(original.data.duration),
+        }
+
+    @router.post("/render-jobs/{job_id}/publish")
+    async def publish_motion_render_job(
+        job_id: str,
+        body: MotionPublishRequest,
+        request: Request,
+        x_opendirector_session: UUID = Header(),
+    ):
+        out_path = motion_web_render_manager.get_video_path(
+            job_id,
+            expected_project_id=str(body.projectId),
+        )
+        assets_svc = _get_creation_assets()
+        if assets_svc is None:
+            raise ProjectError("项目存储服务不可用，请稍后重试。", status=503, code="storage_unavailable")
+        receipt, meta = await run_in_threadpool(
+            lambda: publish_rendered_motion_mp4(
+                assets_svc.projects,
+                body.projectId,
+                item_id=body.itemId,
+                editor_id=body.editorId,
+                mp4_path=out_path,
+                command_id=body.commandId,
+                title=body.title,
+                session=str(x_opendirector_session),
+                source="ui",
+            )
+        )
+        return {
+            **localized_receipt(request, receipt).model_dump(mode="json"),
+            **meta,
+            "editorId": meta["sourceEditorId"],
+            "jobId": job_id,
+        }
 
     @router.delete("/render-jobs/{job_id}")
     async def cancel_motion_render_job(job_id: str):

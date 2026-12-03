@@ -2,6 +2,8 @@
 import asyncio
 from opendirector.application.model_availability import ModelAvailability
 import difflib
+import errno
+from hashlib import sha256
 import os
 import shutil
 from pathlib import Path
@@ -76,7 +78,7 @@ Use the configured runtime or approved project capabilities for visual inspectio
 Source assets are read-only. Never edit project storage directly; use the opendirector CLI.
 Use opendirector asset download with the saved asset ID and revision to inspect original bytes in the execution directory.
 Register execution files with opendirector asset import FILE --kind KIND before referring to them as project assets.
-For independently processed clips, register each execution file and add a material node. The video trim command publishes its own output asset and node.
+For independently processed clips, register each execution file and add a material node. The video trim command publishes its own output asset and node. For Motion canvas nodes, publish rendered MP4s with opendirector motion render --publish-item-id so the video node stays linked to its source Motion node.
 A timeline of source ranges is not a substitute for requested independent media assets.
 Successful generation results are already registered project assets. Inspect them using their existing asset identity and canvas item. Do not publish inspection copies or extracted inspection frames, or add another canvas item for the same delivery unless the user requests it. Publish newly created deliverables after editing or processing.
 A command receipt is execution evidence, not quality approval. Preserve user constraints.
@@ -329,10 +331,13 @@ def tools() -> list[dict]:
          {'editorId': {'type': 'string', 'format': 'uuid'},
           'mode': {'type': ['string', 'null'], 'enum': ['overview', 'range', 'seam', 'mobile', None]},
           'includeImage': {'type': 'boolean'}}, ['editorId']),
-        ('motion_render', 'Render a saved Motion document to a new MP4 file in the active execution directory.',
+        ('motion_render', 'Render a saved Motion document to a new MP4 file in the active execution directory, publish it as a linked video result on the canvas, or both.',
          {'editorId': {'type': 'string', 'format': 'uuid'},
+          'publishItemId': {'type': 'string', 'format': 'uuid'},
+          'title': {'type': 'string', 'maxLength': 255},
+          'operationId': {'type': 'string', 'format': 'uuid'},
           'path': {'type': 'string'},
-          'timeout': {'type': 'number', 'minimum': 5, 'maximum': 600}}, ['editorId', 'path']),
+          'timeout': {'type': 'number', 'minimum': 5, 'maximum': 600}}, []),
         ('voice_list', 'Read the selected model voice library and compatibility requirements. For large MOSS libraries use pageSize 150. '
          'Continue with nextCursor as after and the returned connectionId until nextCursor is null.',
          {'modelConfigId': {'type': 'string', 'format': 'uuid'},
@@ -402,33 +407,36 @@ class AgentTools:
             return await asyncio.to_thread(self.assets.download_execution_file, project_id, request,
                                            execution_directory=execution_directory)
         if name in {'motion_skills', 'motion_inspect', 'motion_render'}:
+            from opendirector.application.creation_media_publication import (
+                prepare_motion_publication,
+                publish_rendered_motion_mp4,
+            )
             from opendirector.application.motion_skills import motion_skills_directory_hint, public_motion_skills
             from opendirector.application.motion_web_render import inspect_web_motion_frames, motion_web_render_manager
             import time as _time
             if name == 'motion_skills':
                 return {'skills': public_motion_skills(), 'skillsDir': motion_skills_directory_hint()}
-            editor_id = UUID(str(arguments['editorId']))
-            snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
-            doc = next((d for d in snapshot.editorDocuments if d.id == editor_id and d.kind == 'motion'), None)
-            if doc is None:
-                raise ProjectError('未找到对应的动效编辑文档。', 404, code='missing_object')
-            web_dump = doc.data.web.model_dump(mode='json') if doc.data.web is not None else None
-            if not isinstance(web_dump, dict) or not str(web_dump.get('html') or '').strip():
-                raise ProjectError('动效编辑文档尚未包含可渲染的 Web 画面内容。', 422, code='invalid_input')
-            bindings = [
-                {
-                    'id': str(item.id),
-                    'assetId': str(item.asset.assetId),
-                    'kind': item.asset.kind,
-                    'title': str(item.title or ''),
-                    'src': '',
-                }
-                for item in doc.data.inputs
-                if item.asset.kind in {'image', 'video', 'audio'}
-            ]
             if name == 'motion_inspect':
-                visual_bindings = [b for b in bindings if b['kind'] in {'image', 'video'}]
-                res = await asyncio.to_thread(
+                editor_id = UUID(str(arguments['editorId']))
+                snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+                doc = next((d for d in snapshot.editorDocuments if d.id == editor_id and d.kind == 'motion'), None)
+                if doc is None:
+                    raise ProjectError('未找到对应的动效编辑文档。', 404, code='missing_object')
+                web_dump = doc.data.web.model_dump(mode='json') if doc.data.web is not None else None
+                if not isinstance(web_dump, dict) or not str(web_dump.get('html') or '').strip():
+                    raise ProjectError('动效编辑文档尚未包含可渲染的 Web 画面内容。', 422, code='invalid_input')
+                visual_bindings = [
+                    {
+                        'id': str(item.id),
+                        'assetId': str(item.asset.assetId),
+                        'kind': item.asset.kind,
+                        'title': str(item.title or ''),
+                        'src': '',
+                    }
+                    for item in doc.data.inputs
+                    if item.asset.kind in {'image', 'video'}
+                ]
+                return await asyncio.to_thread(
                     inspect_web_motion_frames,
                     web=web_dump,
                     width=int(doc.data.width),
@@ -441,14 +449,97 @@ class AgentTools:
                     project_id=str(project_id),
                     assets_service=self.assets,
                 )
-                return res
-            with self.projects.local.transaction() as db:
-                project_directory, _, _ = self.projects._load(db, project_id)
-            work = execution_directory or project_directory / 'agent-runs' / str(turn_id) / 'work'
-            work.mkdir(parents=True, exist_ok=True)
-            target_arg = str(arguments['path'])
-            candidate = Path(target_arg)
-            resolved_out = Path(os.path.abspath(candidate if candidate.is_absolute() else work / candidate))
+            raw_editor = arguments.get('editorId')
+            editor_id = UUID(str(raw_editor)) if raw_editor else None
+            raw_publish = arguments.get('publishItemId')
+            publish_item_id = UUID(str(raw_publish)) if raw_publish else None
+            raw_target = arguments.get('path')
+            target_arg = str(raw_target) if raw_target is not None and str(raw_target).strip() else None
+            raw_title = arguments.get('title')
+            title = str(raw_title) if raw_title is not None else None
+            raw_op = arguments.get('operationId')
+            command_id = UUID(str(raw_op)) if raw_op else agent_command_id(turn_id, call_id)
+            if target_arg is None and publish_item_id is None:
+                raise ProjectError('请提供导出路径 path 或发布目标 publishItemId。', 422, code='invalid_input')
+            if editor_id is None and publish_item_id is None:
+                raise ProjectError('请提供动效文档 editorId 或发布目标 publishItemId。', 422, code='invalid_input')
+            work = None
+            resolved_out = None
+            if target_arg is not None:
+                with self.projects.local.transaction() as db:
+                    project_directory, _, _ = self.projects._load(db, project_id)
+                work = execution_directory or project_directory / 'agent-runs' / str(turn_id) / 'work'
+                work.mkdir(parents=True, exist_ok=True)
+                work_abs = Path(os.path.abspath(work))
+                candidate = Path(target_arg)
+                resolved_out = Path(os.path.abspath(candidate if candidate.is_absolute() else work / candidate))
+                if not resolved_out.is_relative_to(work_abs) or resolved_out == work_abs:
+                    raise ProjectError('只能发布本轮执行目录中的文件。', 403)
+            if publish_item_id is not None:
+                replayed, prep_val = await asyncio.to_thread(
+                    lambda: prepare_motion_publication(
+                        self.projects,
+                        project_id,
+                        command_id=command_id,
+                        item_id=publish_item_id,
+                        editor_id=editor_id,
+                        title=title,
+                        session=session,
+                        source='agent',
+                    )
+                )
+                if replayed:
+                    receipt, meta = prep_val
+                    if resolved_out is not None and work is not None and target_arg is not None and receipt.status == 'applied' and meta.get('assetId'):
+                        def _sync_replay_mp4() -> None:
+                            asset_uuid = UUID(meta['assetId'])
+                            snap = self.projects.snapshot(project_id)
+                            asset_obj = next(a for a in snap.assets if a.id == asset_uuid)
+                            if os.path.lexists(resolved_out):
+                                digest = sha256()
+                                with execution_file(work, target_arg, create=False) as existing_stream:
+                                    for chunk in iter(lambda: existing_stream.read(1024 * 1024), b''):
+                                        digest.update(chunk)
+                                if asset_obj.fingerprint != 'sha256:' + digest.hexdigest():
+                                    raise ProjectError('该 commandId 已用于不同输入，请使用新的命令标识。', 409, code='command_conflict')
+                                return
+                            media_stream, _ = self.assets.open_media(project_id, asset_uuid, snapshot=snap)
+                            with media_stream, execution_file(work, target_arg, create=True) as dst:
+                                shutil.copyfileobj(media_stream, dst, length=1024 * 1024)
+                        await asyncio.to_thread(_sync_replay_mp4)
+                    replayed_out = {
+                        'replayed': True,
+                        **receipt.model_dump(mode='json'),
+                        **meta,
+                        'editorId': meta['sourceEditorId'],
+                        **({'path': str(resolved_out)} if resolved_out is not None else {}),
+                    }
+                    if receipt.status == 'rejected' and receipt.issues:
+                        replayed_out['code'] = receipt.issues[0].code
+                    return replayed_out
+                _, doc = prep_val
+                editor_id = doc.id
+            else:
+                snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+                doc = next((d for d in snapshot.editorDocuments if d.id == editor_id and d.kind == 'motion'), None)
+                if doc is None:
+                    raise ProjectError('未找到对应的动效编辑文档。', 404, code='missing_object')
+            web_dump = doc.data.web.model_dump(mode='json') if doc.data.web is not None else None
+            if not isinstance(web_dump, dict) or not str(web_dump.get('html') or '').strip():
+                raise ProjectError('动效编辑文档尚未包含可渲染的 Web 画面内容。', 422, code='invalid_input')
+            if resolved_out is not None and os.path.lexists(resolved_out):
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(resolved_out))
+            bindings = [
+                {
+                    'id': str(item.id),
+                    'assetId': str(item.asset.assetId),
+                    'kind': item.asset.kind,
+                    'title': str(item.title or ''),
+                    'src': '',
+                }
+                for item in doc.data.inputs
+                if item.asset.kind in {'image', 'video', 'audio'}
+            ]
             timeout_sec = max(5.0, min(600.0, float(arguments.get('timeout') or 300.0)))
             visual_bindings = [b for b in bindings if b['kind'] in {'image', 'video'}]
             audio_sources = [b for b in bindings if b['kind'] in {'audio', 'video'}]
@@ -481,10 +572,35 @@ class AgentTools:
                 err_code = str(status.get('errorCode') or ('motion_render_cancelled' if status.get('status') == 'cancelled' else 'motion_render_failed'))
                 raise ProjectError(str(status.get('error') or 'Web 动效导出失败。'), 500, code=err_code)
             out_src = motion_web_render_manager.get_video_path(job_id, expected_project_id=str(project_id))
-            def _write_exec_mp4() -> None:
-                with execution_file(work, target_arg, create=True) as dst, out_src.open('rb') as src_stream:
-                    shutil.copyfileobj(src_stream, dst, length=1024 * 1024)
-            await asyncio.to_thread(_write_exec_mp4)
+            if work is not None and target_arg is not None:
+                def _write_exec_mp4() -> None:
+                    with execution_file(work, target_arg, create=True) as dst, out_src.open('rb') as src_stream:
+                        shutil.copyfileobj(src_stream, dst, length=1024 * 1024)
+                await asyncio.to_thread(_write_exec_mp4)
+            if publish_item_id is not None:
+                receipt, meta = await asyncio.to_thread(
+                    lambda: publish_rendered_motion_mp4(
+                        self.projects,
+                        project_id,
+                        item_id=publish_item_id,
+                        editor_id=doc.id,
+                        mp4_path=out_src,
+                        command_id=command_id,
+                        title=title,
+                        session=session,
+                        source='agent',
+                    )
+                )
+                published_out = {
+                    **receipt.model_dump(mode='json'),
+                    **meta,
+                    'jobId': job_id,
+                    'editorId': str(doc.id),
+                    **({'path': str(resolved_out)} if resolved_out is not None else {}),
+                }
+                if receipt.status == 'rejected' and receipt.issues:
+                    published_out['code'] = receipt.issues[0].code
+                return published_out
             return {
                 'jobId': job_id,
                 'editorId': str(editor_id),

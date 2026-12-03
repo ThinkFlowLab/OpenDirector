@@ -175,6 +175,7 @@ ENGLISH_BY_CODE = {
     "invalid_project": "The project or asset identifier is invalid.",
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
+    "command_conflict": "This identifier was already used with different input. Use a new identifier.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
@@ -255,6 +256,8 @@ def localized_error_for_language(
         return 'The trim ends after the source video. Choose an end time within the source duration.'
     if status == 409 and chinese == '此视频裁切正在进行，请等待结果。':
         return 'This trim is already running. Wait for its result.'
+    if status == 409 and chinese == '此动效发布正在进行，请等待结果。':
+        return 'This motion publication is already running. Wait for its result.'
     if code == 'reference_invalid':
         chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
         if chat:

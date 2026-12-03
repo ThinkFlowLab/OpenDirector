@@ -11,6 +11,7 @@ STARTED = time.monotonic()
 
 from contextlib import redirect_stdout
 from enum import Enum
+import errno
 from hashlib import sha256
 import inspect
 import json
@@ -256,19 +257,145 @@ def motion_inspect(
     emit(_motion_api_request(client, "POST", "/api/creation/motion/inspect-frames", json=body))
 
 
-@group("motion").command("render", help="Render a saved Motion document to a local MP4 video file.")
+def _enrich_motion_publish_receipt(client, value: dict) -> dict:
+    if value.get("status") == "rejected":
+        emit(value)
+        raise typer.Exit(1)
+    canvas_versions = {
+        item["id"]: item["revision"]
+        for item in value.get("changed", [])
+        if item.get("objectType") == "canvas_item"
+    }
+    if not canvas_versions:
+        return value
+    enriched = {**value, "canvasItems": []}
+    try:
+        for item_id, revision in canvas_versions.items():
+            item = client.query("object.get", objectId=item_id, revision=revision)
+            enriched["canvasItems"].append(
+                {
+                    **{
+                        field: item[field]
+                        for field in ("id", "kind", "revision", "parentId", "position", "width", "height", "visible")
+                    },
+                    **({"autoLayout": item["autoLayout"]} if item.get("autoLayout") else {}),
+                    "coordinateSpace": "canvas" if item["parentId"] is None else "parent",
+                }
+            )
+    except (ProjectError, OSError, httpx.HTTPError) as error:
+        enriched["geometryReadError"] = str(error)
+    return enriched
+
+
+def _stream_motion_download(client, url_path: str, output: Path) -> None:
+    try:
+        with client.http.stream("GET", url_path) as response:
+            if not response.is_success:
+                response.read()
+                raise client.response_error(response)
+            try:
+                with output.open("xb") as stream:
+                    for chunk in response.iter_bytes():
+                        stream.write(chunk)
+            except BaseException:
+                if not isinstance(sys.exc_info()[1], FileExistsError):
+                    output.unlink(missing_ok=True)
+                raise
+    except httpx.RequestError as error:
+        message = _cli_motion_msg(
+            "下载动效导出视频需要正在运行的 API，请检查 OPENDIRECTOR_API_URL。",
+            "Downloading the rendered Motion MP4 requires a running API. Check OPENDIRECTOR_API_URL.",
+        )
+        raise ProjectError(f"{message} {error.request.url}", status=503, code="motion_api_unavailable") from error
+
+
+@group("motion").command(
+    "render",
+    help="Render a saved Motion document to a local MP4 file, publish it as a linked video result on the canvas, or both.",
+)
 def motion_render(
     ctx: typer.Context,
-    editor_id: Annotated[UUID, typer.Option()],
-    output: Annotated[Path, typer.Option()],
+    editor_id: Annotated[
+        UUID | None,
+        typer.Option(help="Motion editor document UUID; inferred from --publish-item-id when omitted."),
+    ] = None,
+    output: Annotated[Path | None, typer.Option(help="New local MP4 output path.")] = None,
+    publish_item_id: Annotated[
+        UUID | None,
+        typer.Option(help="Source Motion canvas item UUID; publishes the rendered MP4 as a linked video node."),
+    ] = None,
+    title: Annotated[
+        str | None,
+        typer.Option(help="Published video node and asset title; defaults to <Motion title>.mp4."),
+    ] = None,
     timeout: Annotated[float, typer.Option(min=5.0, max=600.0)] = 300.0,
 ):
+    if output is None and publish_item_id is None:
+        raise typer.BadParameter("Pass --output, --publish-item-id, or both.")
+    if editor_id is None and publish_item_id is None:
+        raise typer.BadParameter("Pass --editor-id or --publish-item-id.")
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
-        emit(client.call("motion_render", dict(editorId=str(editor_id), path=str(output), timeout=timeout)))
+        arguments: dict[str, object] = {"timeout": timeout}
+        if editor_id is not None:
+            arguments["editorId"] = str(editor_id)
+        if output is not None:
+            arguments["path"] = str(output)
+        if publish_item_id is not None:
+            arguments["publishItemId"] = str(publish_item_id)
+        if title is not None:
+            arguments["title"] = title
+        if client.operation_id is not None:
+            arguments["operationId"] = str(client.operation_id)
+        value = client.call("motion_render", arguments, identity=client.operation_id)
+        if publish_item_id is not None:
+            value = _enrich_motion_publish_receipt(client, value)
+        emit(value)
         return
-    body = _motion_editor_payload(client, editor_id)
+    operation = client.operation_id or uuid4()
+    resolved_editor_id = editor_id
+    if publish_item_id is not None:
+        if client.project is None:
+            raise ProjectError("Select a project with --project UUID.")
+        client.open()
+        prep = _motion_api_request(
+            client,
+            "POST",
+            "/api/creation/motion/publish-prepare",
+            json={
+                "projectId": str(client.project),
+                "itemId": str(publish_item_id),
+                "editorId": str(editor_id) if editor_id is not None else None,
+                "commandId": str(operation),
+                "title": title,
+            },
+        )
+        if prep.get("replayed"):
+            if output is not None:
+                if prep.get("status") == "applied" and prep.get("assetId"):
+                    if os.path.lexists(output):
+                        asset = client.request("GET", client.path(f"/assets/{prep['assetId']}"))
+                        digest = sha256()
+                        with output.open("rb") as stream:
+                            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                                digest.update(chunk)
+                        if asset["fingerprint"] != "sha256:" + digest.hexdigest():
+                            raise ProjectError(
+                                "Operation ID was already used with different file content.",
+                                409,
+                                code="command_conflict",
+                            )
+                    else:
+                        _stream_motion_download(client, client.path(f"/assets/{prep['assetId']}/content"), output)
+                prep = {**prep, "path": str(output)}
+            emit(_enrich_motion_publish_receipt(client, prep))
+            return
+        resolved_editor_id = UUID(str(prep["editorId"]))
+    assert resolved_editor_id is not None
+    if output is not None and os.path.lexists(output):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(output))
+    body = _motion_editor_payload(client, resolved_editor_id)
     started = _motion_api_request(client, "POST", "/api/creation/motion/render-jobs", json=body)
     job_id = str(started["jobId"])
     deadline = time.monotonic() + timeout
@@ -296,29 +423,29 @@ def motion_render(
             status=500,
             code=err_code,
         )
-    try:
-        with client.http.stream("GET", f"/api/creation/motion/render-jobs/{job_id}/video") as response:
-            if not response.is_success:
-                response.read()
-                raise client.response_error(response)
-            try:
-                with output.open("xb") as stream:
-                    for chunk in response.iter_bytes():
-                        stream.write(chunk)
-            except BaseException:
-                if not isinstance(sys.exc_info()[1], FileExistsError):
-                    output.unlink(missing_ok=True)
-                raise
-    except httpx.RequestError as error:
-        message = _cli_motion_msg(
-            "下载动效导出视频需要正在运行的 API，请检查 OPENDIRECTOR_API_URL。",
-            "Downloading the rendered Motion MP4 requires a running API. Check OPENDIRECTOR_API_URL.",
+    if output is not None:
+        _stream_motion_download(client, f"/api/creation/motion/render-jobs/{job_id}/video", output)
+    if publish_item_id is not None:
+        published = _motion_api_request(
+            client,
+            "POST",
+            f"/api/creation/motion/render-jobs/{job_id}/publish",
+            json={
+                "projectId": str(client.project),
+                "itemId": str(publish_item_id),
+                "editorId": str(resolved_editor_id),
+                "commandId": str(operation),
+                "title": title,
+            },
         )
-        raise ProjectError(f"{message} {error.request.url}", status=503, code="motion_api_unavailable") from error
+        if output is not None:
+            published = {**published, "path": str(output)}
+        emit(_enrich_motion_publish_receipt(client, published))
+        return
     emit(
         dict(
             jobId=job_id,
-            editorId=str(editor_id),
+            editorId=str(resolved_editor_id),
             path=str(output),
             width=body["width"],
             height=body["height"],
