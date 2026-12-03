@@ -140,6 +140,7 @@ ENGLISH_BY_CODE = {
     "antigravity_denied": "Antigravity requested a tool outside OpenDirector's allowed scope. It was denied and this turn has no reply.",
     "antigravity_empty": "Antigravity returned no reply for this turn. Check the native trace.",
     "agent_dependency_unavailable": "Bundled Agent is unavailable. Reinstall with pip install --force-reinstall opendirector; for a source checkout, use pip install -e .",
+    "model_read_timeout": "The model did not respond in time, so this turn has ended. Try again later, or check that the model service is available.",
     "invalid_input": "The request is invalid. Check the required fields and their formats.",
     "invalid_project": "The project or asset identifier is invalid.",
     "missing_object": "The requested item no longer exists.",
