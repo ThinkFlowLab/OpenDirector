@@ -1269,6 +1269,64 @@
             "description": "Audio samples per second.",
             "title": "Samplerate"
           },
+          "taskType": {
+            "anyOf": [
+              {
+                "enum": [
+                  "text2audio",
+                  "reference",
+                  "separation",
+                  "dubbing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Audio operation fixed when the job was accepted.",
+            "title": "Tasktype"
+          },
+          "speechRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Speaking-rate offset fixed when the job was accepted.",
+            "title": "Speechrate"
+          },
+          "loudnessRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Loudness offset fixed when the job was accepted.",
+            "title": "Loudnessrate"
+          },
+          "pitchRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Pitch offset fixed when the job was accepted.",
+            "title": "Pitchrate"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -1553,6 +1611,73 @@
             "default": null,
             "description": "Music with one audio reference: cap the length at the reference length (unset follows it) instead of durationSeconds",
             "title": "Durationfromreference"
+          },
+          "taskType": {
+            "default": "text2audio",
+            "description": "Audio operation; the adapter derives outgoing reference roles from it.",
+            "enum": [
+              "text2audio",
+              "reference",
+              "separation",
+              "dubbing"
+            ],
+            "title": "Tasktype",
+            "type": "string"
+          },
+          "speechRate": {
+            "default": 0,
+            "description": "Speaking-rate percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Speechrate",
+            "type": "integer"
+          },
+          "loudnessRate": {
+            "default": 0,
+            "description": "Loudness percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Loudnessrate",
+            "type": "integer"
+          },
+          "pitchRate": {
+            "default": 0,
+            "description": "Pitch offset in semitones.",
+            "maximum": 12,
+            "minimum": -12,
+            "title": "Pitchrate",
+            "type": "integer"
+          },
+          "outputFormat": {
+            "default": "mp3",
+            "description": "Requested audio container format.",
+            "enum": [
+              "mp3",
+              "wav"
+            ],
+            "title": "Outputformat",
+            "type": "string"
+          },
+          "sampleRate": {
+            "anyOf": [
+              {
+                "enum": [
+                  8000,
+                  16000,
+                  24000,
+                  32000,
+                  44100,
+                  48000
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Requested audio samples per second.",
+            "title": "Samplerate"
           }
         },
         "title": "AudioParameters",
@@ -4531,6 +4656,15 @@
               "storage_unavailable",
               "submission_unknown",
               "provider_error",
+              "audio_music_unsupported",
+              "audio_mode_required",
+              "audio_task_unsupported",
+              "seed_audio_base_url",
+              "audio_reference_image",
+              "audio_reference_audio",
+              "audio_reference_count",
+              "audio_reference_mix",
+              "audio_reference_video",
               "moss_speech_text",
               "moss_speech_voice",
               "moss_speech_reference",
@@ -8541,6 +8675,43 @@
             "default": null,
             "description": "Whether audio-only references are supported.",
             "title": "Audioreferencestandalone"
+          },
+          "audioTasks": {
+            "default": [],
+            "description": "Audio operations accepted in unified mode; empty keeps text reading only.",
+            "items": {
+              "enum": [
+                "text2audio",
+                "reference",
+                "separation",
+                "dubbing"
+              ],
+              "type": "string"
+            },
+            "title": "Audiotasks",
+            "type": "array"
+          },
+          "outputFormats": {
+            "default": [],
+            "description": "Accepted audio container formats in unified mode.",
+            "items": {
+              "enum": [
+                "mp3",
+                "wav"
+              ],
+              "type": "string"
+            },
+            "title": "Outputformats",
+            "type": "array"
+          },
+          "sampleRates": {
+            "default": [],
+            "description": "Accepted audio sample rates in unified mode.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Samplerates",
+            "type": "array"
           },
           "generateAudioOptions": {
             "anyOf": [
@@ -21171,6 +21342,64 @@
             "description": "Audio samples per second.",
             "title": "Samplerate"
           },
+          "taskType": {
+            "anyOf": [
+              {
+                "enum": [
+                  "text2audio",
+                  "reference",
+                  "separation",
+                  "dubbing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Audio operation fixed when the job was accepted.",
+            "title": "Tasktype"
+          },
+          "speechRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Speaking-rate offset fixed when the job was accepted.",
+            "title": "Speechrate"
+          },
+          "loudnessRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Loudness offset fixed when the job was accepted.",
+            "title": "Loudnessrate"
+          },
+          "pitchRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Pitch offset fixed when the job was accepted.",
+            "title": "Pitchrate"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -21465,6 +21694,73 @@
             "default": null,
             "description": "Music with one audio reference: cap the length at the reference length (unset follows it) instead of durationSeconds",
             "title": "Durationfromreference"
+          },
+          "taskType": {
+            "default": "text2audio",
+            "description": "Audio operation; the adapter derives outgoing reference roles from it.",
+            "enum": [
+              "text2audio",
+              "reference",
+              "separation",
+              "dubbing"
+            ],
+            "title": "Tasktype",
+            "type": "string"
+          },
+          "speechRate": {
+            "default": 0,
+            "description": "Speaking-rate percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Speechrate",
+            "type": "integer"
+          },
+          "loudnessRate": {
+            "default": 0,
+            "description": "Loudness percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Loudnessrate",
+            "type": "integer"
+          },
+          "pitchRate": {
+            "default": 0,
+            "description": "Pitch offset in semitones.",
+            "maximum": 12,
+            "minimum": -12,
+            "title": "Pitchrate",
+            "type": "integer"
+          },
+          "outputFormat": {
+            "default": "mp3",
+            "description": "Requested audio container format.",
+            "enum": [
+              "mp3",
+              "wav"
+            ],
+            "title": "Outputformat",
+            "type": "string"
+          },
+          "sampleRate": {
+            "anyOf": [
+              {
+                "enum": [
+                  8000,
+                  16000,
+                  24000,
+                  32000,
+                  44100,
+                  48000
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Requested audio samples per second.",
+            "title": "Samplerate"
           }
         },
         "required": [
@@ -24519,6 +24815,15 @@
               "storage_unavailable",
               "submission_unknown",
               "provider_error",
+              "audio_music_unsupported",
+              "audio_mode_required",
+              "audio_task_unsupported",
+              "seed_audio_base_url",
+              "audio_reference_image",
+              "audio_reference_audio",
+              "audio_reference_count",
+              "audio_reference_mix",
+              "audio_reference_video",
               "moss_speech_text",
               "moss_speech_voice",
               "moss_speech_reference",
@@ -28676,6 +28981,43 @@
             "default": null,
             "description": "Whether audio-only references are supported.",
             "title": "Audioreferencestandalone"
+          },
+          "audioTasks": {
+            "default": [],
+            "description": "Audio operations accepted in unified mode; empty keeps text reading only.",
+            "items": {
+              "enum": [
+                "text2audio",
+                "reference",
+                "separation",
+                "dubbing"
+              ],
+              "type": "string"
+            },
+            "title": "Audiotasks",
+            "type": "array"
+          },
+          "outputFormats": {
+            "default": [],
+            "description": "Accepted audio container formats in unified mode.",
+            "items": {
+              "enum": [
+                "mp3",
+                "wav"
+              ],
+              "type": "string"
+            },
+            "title": "Outputformats",
+            "type": "array"
+          },
+          "sampleRates": {
+            "default": [],
+            "description": "Accepted audio sample rates in unified mode.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Samplerates",
+            "type": "array"
           },
           "generateAudioOptions": {
             "anyOf": [

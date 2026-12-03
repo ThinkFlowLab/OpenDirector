@@ -17,6 +17,8 @@ def _self_hosted_video(task):
 
 
 def _execution_timeout(task):
+    if task['kind'] == 'audio' and (task.get('referenceInputs') or {}).get('profile') == 'seed-audio':
+        return 3600
     return 4 * 3600 if _self_hosted_video(task) else 1800
 
 

@@ -213,6 +213,15 @@ class CreationGeneration(GenerationRuntime):
                 recording = next(records[asset_id] for asset_id in node['referenceIds'] if records[asset_id]['kind'] == 'audio')
                 if intent.get('durationFromReference', True) and recording['durationMs']:
                     params['duration'] = reference_music_seconds(recording['durationMs'] / 1000)
+        elif spec.kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
+            params = {'task': intent.get('taskType', 'text2audio'),
+                      'output_format': intent.get('outputFormat', 'mp3')}
+            for key, name in (('speech_rate', 'speechRate'), ('loudness_rate', 'loudnessRate'),
+                              ('pitch_rate', 'pitchRate')):
+                if intent.get(name):
+                    params[key] = intent[name]
+            if intent.get('sampleRate'):
+                params['sample_rate'] = intent['sampleRate']
         elif spec.kind == 'audio' and intent.get('voice'):
             params['voice' if config['protocol'] == 'openai' else 'speaker'] = intent['voice']
         if spec.kind == 'video':
@@ -296,6 +305,11 @@ class CreationGeneration(GenerationRuntime):
         if kind == 'audio' and parameters.get('creation_type') == 'music':
             return dict(kind=kind, creationType='music', format='mp3', maxDurationSeconds=parameters['duration'],
                         scoreMode=parameters.get('score_mode'), seed=parameters.get('seed'))
+        if kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
+            return dict(kind=kind, taskType=parameters.get('task', 'text2audio'),
+                        format=parameters.get('output_format', 'mp3'), sampleRate=parameters.get('sample_rate'),
+                        speechRate=parameters.get('speech_rate'), loudnessRate=parameters.get('loudness_rate'),
+                        pitchRate=parameters.get('pitch_rate'))
         if kind == 'audio':
             if input_rules(config)['profile'] in {'moss-speech', 'minimax-speech'}:
                 return dict(kind=kind, voice=parameters['voice'], format='mp3')

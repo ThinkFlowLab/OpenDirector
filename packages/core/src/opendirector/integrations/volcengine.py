@@ -16,6 +16,8 @@ from opendirector.domain.generation import GenerationError
 from opendirector.integrations.chat_completions import ChatCompletions, chat_payload
 from opendirector.integrations.reference_inputs import generation_references, request_size
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
+from opendirector.integrations.seed_audio import (artifact_urls as seed_audio_artifacts, is_seed_audio,
+    request_body as seed_audio_body)
 from opendirector.media.probe import require_ffprobe
 
 
@@ -76,6 +78,11 @@ class VolcengineGeneration:
     def validate(self, kind, config):
         if kind in {"video", "audio"}:
             require_ffprobe()
+        if kind == "audio" and is_seed_audio(config["modelId"]):
+            if "/api/plan/" in urlsplit(config["url"]).path:
+                raise ProjectError("Seed Audio 1.5 需要方舟内容生成接口地址（…/api/v3），请使用对应的模型预设。",
+                                   422, code="seed_audio_base_url")
+            return
         if kind == "audio" and config["modelId"] not in {"doubao-seed-tts-2.0", "seed-tts-2.0"}:
             raise ProjectError("当前音频生成支持火山 Agent Plan 的 doubao-seed-tts-2.0。", 409)
 
@@ -198,6 +205,18 @@ class VolcengineGeneration:
                         if value.get("status") not in {"queued", "running", "submitted"}:
                             raise protocol_failure(stage)
                         await asyncio.sleep(self.poll_interval)
+                if kind == "audio" and is_seed_audio(config["modelId"]):
+                    payload = seed_audio_body(config, prompt, task["parameters"],
+                                              prepared['images'], prepared['audios'])
+                    request_size(payload, prepared['rules']['requestBytes'])
+                    async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
+                                             headers=headers, json=payload) as response:
+                        value = json.loads(await bounded(response, stage=stage, secrets=secrets))
+                    stage = 'download'
+                    urls = seed_audio_artifacts(value)
+                    if result_ready:
+                        await result_ready(payload['output_format'], urls[0])
+                    return payload['output_format'], await self._download(client, urls[0], secrets=secrets)
                 if kind == "audio":
                     url = endpoint(config["url"], "/tts/unidirectional")
                     headers = {"X-Api-Key": config["apiKey"], "X-Api-Resource-Id": "seed-tts-2.0", "X-Api-Request-Id": str(uuid4())}

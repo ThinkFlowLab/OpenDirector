@@ -491,3 +491,38 @@ test("structure control sends exactly one video as the control and keeps it out 
     ["reference"],
   );
 });
+
+test("a unified speech model defaults to the unified mode and keeps it", () => {
+  const unified = {
+    ...config("audio", {
+      profile: "seed-audio",
+      allowedKinds: [],
+      maxImages: 0,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: [],
+      audioTasks: ["text2audio"],
+      outputFormats: ["mp3", "wav"],
+    }),
+    protocol: "volcengine" as const,
+    modelId: "doubao-seed-audio-1-5-261128",
+  };
+  const settings = {
+    ...generationDefaults("audio"),
+    modelConfigId: unified.id,
+    prompt: "“你好，这里是 Seed Audio 的试音。”",
+    audioMode: "tts" as const,
+  };
+  const normalized = serviceGenerationSettings(settings, unified);
+  assert.equal(normalized.audioMode, "unified");
+  assert.equal(normalized.voiceName, undefined);
+  assert.equal(backendBlocker(normalized, [], [unified]), null);
+  const reading = {
+    ...unified,
+    inputRules: { ...unified.inputRules, profile: "tts", audioTasks: [] },
+  };
+  assert.match(
+    backendBlocker({ ...settings, audioMode: "unified" }, [], [reading])!,
+    /文本朗读/,
+  );
+});

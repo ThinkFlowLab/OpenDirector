@@ -88,6 +88,15 @@ class InputRules(Contract):
         default=None, exclude_if=lambda value: value is None, description='Supported explicit image frame slots.')
     audioReferenceStandalone: bool | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Whether audio-only references are supported.')
+    audioTasks: tuple[Literal['text2audio', 'reference', 'separation', 'dubbing'], ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Audio operations accepted in unified mode; empty keeps text reading only.')
+    outputFormats: tuple[Literal['mp3', 'wav'], ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Accepted audio container formats in unified mode.')
+    sampleRates: tuple[int, ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Accepted audio sample rates in unified mode.')
 
     generateAudioOptions: tuple[Annotated[bool, Field(strict=True)], ...] | None = Field(
         default=None, min_length=1, max_length=2, exclude_if=lambda value: value is None,

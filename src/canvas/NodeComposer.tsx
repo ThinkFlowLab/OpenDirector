@@ -406,7 +406,10 @@ export function NodeComposer({
       ? Boolean(config && isMusicModel(config))
       : settings.audioCreationType === "music");
   const reading =
-    mode === "audio" && !music && (backend || settings.audioMode === "tts");
+    mode === "audio" &&
+    !music &&
+    !config?.inputRules.audioTasks?.length &&
+    (backend || settings.audioMode === "tts");
   // YuE2-style music models can follow one connected recording.
   const musicReferences =
     music && Boolean(config?.inputRules.allowedKinds.includes("audio"));
@@ -1229,12 +1232,22 @@ export function NodeComposer({
                     <option value="unified">
                       {t("generation.audioMode.unified")}
                     </option>
-                    <option value="tts">{t("generation.audioMode.tts")}</option>
+                    {/* A unified adapter publishes its operations and rejects
+                        text reading outright, so do not offer it there. */}
+                    {!config?.inputRules.audioTasks?.length && (
+                      <option value="tts">
+                        {t("generation.audioMode.tts")}
+                      </option>
+                    )}
                   </select>
                 )}
               </>
             )}
-            {mode === "audio" && backend && !music && !voiceLibrary && (
+            {mode === "audio" &&
+              backend &&
+              !music &&
+              !voiceLibrary &&
+              !config?.inputRules.audioTasks?.length && (
               <input
                 aria-label={t(
                   voiceRequired

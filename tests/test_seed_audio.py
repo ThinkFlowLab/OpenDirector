@@ -1,0 +1,240 @@
+"""Seed Audio 1.5: verified request shape, accepted intent and one durable job.
+
+The live-service facts behind these expectations are recorded in
+``docs/development/seed-audio-1-5-probe.md``.
+"""
+import asyncio
+import json
+import subprocess
+from uuid import UUID
+
+import httpx
+import pytest
+
+from opendirector.domain.creation.generation import AudioGenerationSpec, validate_generation
+from opendirector.domain.creation.models import InputRules, ModelConfigPublic
+from opendirector.domain.input_rules import input_rules
+from opendirector.domain.projects import ProjectError
+from opendirector.integrations.seed_audio import artifact_urls, request_body
+from opendirector.integrations.volcengine import VolcengineGeneration
+from test_creation_contracts import entity, model as public_model
+from test_creation_canvas_service import project  # noqa: F401  (pytest fixture)
+from test_creation_generation_service import anyio_backend  # noqa: F401  (pytest fixture)
+from test_creation_parameters import done, setup, submit
+
+
+pytestmark = pytest.mark.cpu
+MODEL = 'doubao-seed-audio-1-5-261128'
+MODEL_ID = UUID(int=20)
+CONTENT_BASE = 'https://ark.cn-beijing.volces.com/api/v3'
+PLAN_BASE = 'https://ark.cn-beijing.volces.com/api/plan/v3'
+
+
+def config(url=CONTENT_BASE, model=MODEL):
+    return {'kind': 'audio', 'modelId': model, 'url': url, 'protocol': 'volcengine',
+            'connectionType': 'api', 'authMode': 'bearer', 'name': 'Seed Audio 1.5'}
+
+
+def audio_spec(**parameters):
+    fields = {'mode': 'unified', 'creationType': 'audio'}
+    fields.update(parameters)
+    return AudioGenerationSpec(**entity(66, kind='audio', modelConfigId=MODEL_ID,
+                                        prompt='“你好，这里是 Seed Audio 的试音。”', parameters=fields))
+
+
+def seed_model(url=CONTENT_BASE):
+    return public_model('audio', protocol='volcengine', url=url, modelId=MODEL, connectionType='api', authMode='bearer')
+
+
+def test_adapter_publishes_only_the_verified_operation():
+    rules = InputRules.model_validate(input_rules(config()))
+    assert rules.profile == 'seed-audio'
+    assert rules.audioTasks == ('text2audio',)
+    assert rules.allowedKinds == ('image', 'audio') and rules.maxImages == 1 and rules.maxAudios == 6
+    assert rules.referencesAllowed is True
+    assert rules.maxPromptCharacters == 10000
+    assert rules.outputFormats == ('mp3', 'wav')
+    assert rules.sampleRates == (8000, 16000, 24000, 32000, 44100, 48000)
+
+
+def test_text_reading_services_keep_the_reading_profile():
+    assert input_rules(config(url=PLAN_BASE, model='seed-tts-2.0'))['profile'] == 'tts'
+    assert input_rules({**config(), 'protocol': 'openai'})['profile'] == 'tts'
+
+
+@pytest.mark.parametrize('format_name', ['mp3', 'wav'])
+@pytest.mark.parametrize('rate', [8000, 16000, 24000, 32000, 44100, 48000])
+def test_every_published_option_is_accepted_by_the_contract(format_name, rate):
+    spec = audio_spec(outputFormat=format_name, sampleRate=rate)
+    assert spec.parameters.outputFormat == format_name and spec.parameters.sampleRate == rate
+    rules = InputRules.model_validate(input_rules(config()))
+    assert format_name in rules.outputFormats and rate in rules.sampleRates
+
+
+def test_request_body_carries_only_the_accepted_prosody_controls():
+    body = request_body(config(), '台词', {'output_format': 'wav', 'sample_rate': 48000,
+                                          'speech_rate': -10, 'loudness_rate': 5, 'pitch_rate': 2})
+    assert body == {'model': MODEL, 'content': [{'type': 'text', 'text': '台词'}],
+                    'output_format': 'wav',
+                    'audio_config': {'sample_rate': 48000, 'speech_rate': -10,
+                                     'loudness_rate': 5, 'pitch_rate': 2}}
+    assert request_body(config(), '台词', {'output_format': 'mp3'}) == {
+        'model': MODEL, 'content': [{'type': 'text', 'text': '台词'}], 'output_format': 'mp3'}
+
+
+def test_incomplete_artifact_lists_are_rejected():
+    with pytest.raises(ValueError):
+        artifact_urls({'content': {'audios': []}})
+    with pytest.raises(ValueError):
+        artifact_urls({'content': {'audios': [{}]}})
+    with pytest.raises(KeyError):
+        artifact_urls({'content': {}})
+    assert artifact_urls({'content': {'audios': [{'url': 'https://a/1.mp3'},
+                                                 {'url': 'https://a/2.mp3'}]}}) == ('https://a/1.mp3', 'https://a/2.mp3')
+
+
+def test_agent_plan_base_is_refused_before_any_request():
+    provider = VolcengineGeneration(None, httpx.MockTransport(lambda request: pytest.fail('must not request')))
+    with pytest.raises(ProjectError) as caught:
+        provider.validate('audio', {**config(url=PLAN_BASE), 'apiKey': 'key'})
+    assert caught.value.code == 'seed_audio_base_url'
+    provider.validate('audio', {**config(), 'apiKey': 'key'})
+
+
+def test_unified_mode_is_accepted_only_for_the_unified_profile():
+    validate_generation(audio_spec(), seed_model())
+    for parameters, code in [({'mode': 'tts'}, 'audio_mode_required'),
+                             ({'creationType': 'music'}, 'audio_music_unsupported'),
+                             ({'taskType': 'dubbing'}, 'audio_task_unsupported')]:
+        with pytest.raises(ProjectError) as caught:
+            validate_generation(audio_spec(**parameters), seed_model())
+        assert caught.value.code == code
+    reading = public_model('audio', protocol='volcengine', url=PLAN_BASE, modelId='seed-tts-2.0')
+    with pytest.raises(ValueError, match='文本朗读'):
+        validate_generation(audio_spec(), reading)
+
+
+@pytest.mark.anyio
+async def test_unified_text_to_audio_reaches_the_content_api_and_reopens(project):
+    store, pid, _ = project
+    audio = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'sine=frequency=440:sample_rate=44100', '-t', '0.3',
+                            '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=audio, headers={'content-type': 'audio/mpeg'})
+        posted.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={'id': '0217', 'model': MODEL, 'output_format': 'mp3',
+            'content': {'audios': [{'url': 'http://fixture.invalid/api/v3/result.mp3'}]},
+            'usage': {'duration_ms': 3000, 'final_duration_ms': 300}})
+
+    runner, target, spec_id = setup(
+        project, 'audio', dict(mode='unified', creationType='audio', speechRate=8, sampleRate=44100,
+                               outputFormat='mp3', taskType='text2audio'),
+        handler, protocol='volcengine', model=MODEL, url=CONTENT_BASE)
+    try:
+        _, receipt = await submit(project, runner, target, spec_id)
+        assert receipt.status == 'accepted', receipt
+        await done(runner)
+        snapshot = store.snapshot(pid)
+        job = snapshot.jobs[-1]
+        assert job.status == 'succeeded', job.errorDetails
+        assert posted == [('/api/v3/contents/generations', {
+            'model': MODEL, 'content': [{'type': 'text', 'text': 'Make an output'}],
+            'output_format': 'mp3', 'audio_config': {'sample_rate': 44100, 'speech_rate': 8}})]
+        assert job.execution.taskType == 'text2audio'
+        assert job.execution.speechRate == 8 and job.execution.format == 'mp3'
+        assert job.inputSnapshot.spec.parameters.mode == 'unified'
+        assert next(a for a in snapshot.assets if a.id == job.asset.assetId).kind == 'audio'
+        assert 'fixture-key' not in job.model_dump_json()
+    finally:
+        await runner.close()
+
+
+def reference_store(tmp_path):
+    from PIL import Image
+    import io
+    import wave
+    from generation_helpers import new_project
+    from opendirector.application.creation_generation import CreationGeneration
+    from opendirector.application.creation_tool_assets import CreationToolAssets
+    from opendirector.infrastructure.local_projects import LocalProjects
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    projects, pid, session = new_project(tmp_path, 'Seed Audio 参考')
+    store = CreationGeneration(projects, ModelConfigs(tmp_path)).store
+    canvas = CreationToolAssets(projects)
+    buffer = io.BytesIO(); Image.new('RGB', (512, 512), 'teal').save(buffer, 'PNG')
+    image = canvas.import_file(str(pid), str(UUID(int=31)), '场景.png', buffer.getvalue(), session)
+    def voice(seconds, name):
+        buffer = io.BytesIO()
+        with wave.open(buffer, 'wb') as wav:
+            wav.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
+            wav.writeframes(b'\0\0' * 24000 * seconds)
+        return canvas.import_file(str(pid), str(UUID(int=32 + seconds)), name, buffer.getvalue(), session)
+    return store, str(pid), image, voice(3, '样音.wav'), voice(1, '过短.wav')
+
+
+def reference_task(owner, refs, **changes):
+    from opendirector.integrations.reference_inputs import generation_references
+    return generation_references(store_task(owner, refs), config(), **changes)
+
+
+def store_task(owner, refs):
+    return {'kind': 'audio', 'projectId': owner, 'prompt': '“按这个音色说一句。”',
+            'referenceIds': [asset['id'] for asset in refs],
+            'parameters': {'mode': 'unified', 'creationType': 'audio'}}
+
+
+def prepared(store, owner, refs):
+    from opendirector.integrations.reference_inputs import generation_references
+    return generation_references(store, store_task(owner, refs), config())
+
+
+def test_one_image_reference_travels_as_a_reference_image(tmp_path):
+    store, owner, image, _, _ = reference_store(tmp_path)
+    ready = prepared(store, owner, [image])
+    assert len(ready['images']) == 1 and ready['audios'] == []
+    assert [entry['role'] for entry in ready['manifest']] == ['reference_image']
+    body = request_body(config(), ready['prompt'], {'output_format': 'mp3'}, ready['images'], ready['audios'])
+    assert body['content'][1]['type'] == 'image_url'
+    assert body['content'][1]['role'] == 'reference_image'
+    assert body['content'][1]['image_url']['url'].startswith('data:image/png;base64,')
+
+
+def test_voice_references_travel_as_reference_audio(tmp_path):
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    ready = prepared(store, owner, [voice, voice])
+    assert len(ready['audios']) == 1 and ready['images'] == []
+    assert {entry['role'] for entry in ready['manifest']} == {'reference_audio'}
+    body = request_body(config(), ready['prompt'], {'output_format': 'mp3'}, ready['images'], ready['audios'])
+    assert [item['type'] for item in body['content']] == ['text', 'audio_url']
+    assert body['content'][1]['audio_url']['url'].startswith('data:audio/wav;base64,')
+
+
+def test_image_and_voice_references_cannot_be_mixed(tmp_path):
+    store, owner, image, voice, _ = reference_store(tmp_path)
+    with pytest.raises(ProjectError) as failure:
+        prepared(store, owner, [image, voice])
+    assert failure.value.code == 'audio_reference_mix'
+
+
+def test_voice_references_must_be_two_to_thirty_seconds(tmp_path):
+    store, owner, _, _, short = reference_store(tmp_path)
+    with pytest.raises(ProjectError) as failure:
+        prepared(store, owner, [short])
+    assert failure.value.code == 'audio_reference_audio'
+
+
+def test_video_references_stay_unsupported(tmp_path):
+    store, owner, _, _, _ = reference_store(tmp_path)
+    video = {'id': str(UUID(int=40)), 'name': '片段.mp4', 'type': 'video/mp4', 'kind': 'video',
+             'fingerprint': 'fixture', 'durationMs': 5000}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', video) if asset_id == video['id'] else original(project_id, asset_id)
+    with pytest.raises(ProjectError) as failure:
+        prepared(store, owner, [video])
+    assert failure.value.code == 'audio_reference_video'
