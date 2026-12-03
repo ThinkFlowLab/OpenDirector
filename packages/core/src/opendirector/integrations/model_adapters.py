@@ -1022,6 +1022,41 @@ def npz_shapes(data: bytes) -> dict[str, tuple[int, ...]]:
     return shapes
 
 
+BODY_VECTORS = {'box': 4, 'camera_translation': 3, 'global_rotation': 3}
+BODY_PARAMETERS = ('body_pose', 'hand_pose', 'shape', 'scale')
+
+
+def _numbers(values, length=None) -> bool:
+    return (isinstance(values, list) and (length is None or len(values) == length)
+            and all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in values))
+
+
+def checked_bodies(value, requested: set[tuple[int, int]]) -> tuple[list[dict], bytes]:
+    """The bodies and mesh archive of a /videos/bodies answer, refused (ValueError) unless they cover exactly the
+    requested (frame, id) pairs, each record carries the fields the renderer and layout read, and the archive holds
+    one mesh row per body."""
+    found = [dict(body, frame_index=int(frame['frame_index'])) for frame in value['frames'] for body in frame['bodies']]
+    keys = [(body['frame_index'], int(body['id'])) for body in found]
+    if len(keys) != len(set(keys)) or set(keys) != requested:
+        raise ValueError('bodies answer covers other people')
+    for body in found:
+        if (any(not _numbers(body.get(name), length) for name, length in BODY_VECTORS.items())
+                or any(not _numbers(body.get(name)) for name in BODY_PARAMETERS)
+                or not isinstance(body.get('keypoints_3d'), list) or not all(_numbers(point, 3) for point in body['keypoints_3d'])):
+            raise ValueError('bodies answer record')
+    archive = base64.b64decode(value['vertices'], validate=True)
+    shapes, rows = npz_shapes(archive), len(found)
+    vertices, faces = shapes.get('vertices', ()), shapes.get('faces', ())
+    if (len(vertices) != 3 or vertices[0] != rows or vertices[2] != 3 or len(faces) != 2 or faces[1] != 3
+            or shapes.get('frame_index') != (rows,) or shapes.get('id') != (rows,)):
+        raise ValueError('bodies answer meshes')
+    with np.load(io.BytesIO(archive), allow_pickle=False) as arrays:
+        meshes = list(zip(arrays['frame_index'].tolist(), arrays['id'].tolist()))
+    if len(set(meshes)) != rows or set(meshes) != requested:
+        raise ValueError('bodies answer meshes cover other people')
+    return found, archive
+
+
 def is_camera_model(config) -> bool:
     """Depth Anything 3 checkpoints estimate a camera for every depth map; other depth models do not."""
     name = config['modelId'].rstrip('/').rsplit('/', 1)[-1].lower()
@@ -1057,6 +1092,7 @@ class VllmOmniCamera(ModelAdapter):
             if (value['inverse'] is not False or cameras.get('convention') != 'opencv_world_to_camera' or len(shapes) != 1
                     or not indices or list(indices) != sorted(set(indices)) or indices[0] < 0 or indices[-1] >= request.frames
                     or any(len(matrix) != 3 or any(len(row) != 3 for row in matrix) for matrix in intrinsics)
+                    or any(not (math.isfinite(matrix[axis][axis]) and matrix[axis][axis] > 0) for matrix in intrinsics for axis in (0, 1))
                     or any(len(matrix) != 3 or any(len(row) != 4 for row in matrix) for matrix in extrinsics)):
                 raise ValueError('camera response')
             maps = base64.b64decode(value['depth'], validate=True)
@@ -1111,11 +1147,10 @@ class VllmOmniBodies(ModelAdapter):
                                              extensions={'model_parameters': {'fields': form, 'file_count': 3}}) as response:
                         value = json.loads(await bounded(response, stage='submit', secrets=(config.get('apiKey', ''),),
                                                          limit=self.RESPONSE_BYTES))
-                found = [dict(body, frame_index=int(frame['frame_index'])) for frame in value['frames'] for body in frame['bodies']]
-                if len(found) != sum(len(frame['instances']) for frame in chunk) or not value['vertices']:
-                    raise ValueError('bodies response')
+                requested = {(int(frame['frame_index']), int(item['id'])) for frame in chunk for item in frame['instances']}
+                found, archive = checked_bodies(value, requested)
                 names = tuple(str(name) for name in value['keypoint_names'])
-                return str(value['model']), names, found, base64.b64decode(value['vertices'], validate=True)
+                return str(value['model']), names, found, archive
             model, names, found, archive = await _call('submit', work)
             bodies.extend(found)
             meshes.append(archive)

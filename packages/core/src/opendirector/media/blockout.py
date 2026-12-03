@@ -433,6 +433,11 @@ def _compact(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+def _members(pairs) -> bytes:
+    """Compact JSON object members (without braces) for (key, value) pairs, in order."""
+    return ','.join(f'{_compact(key)}:{_compact(value)}' for key, value in pairs).encode()
+
+
 class BlockoutRender:
     """Renders a blockout from body answers that arrive in parts, holding one part at a time.
 
@@ -553,20 +558,21 @@ class BlockoutRender:
                           'extrinsics': _rounded(np.concatenate([camera.rotation, camera.translation[:, None] * unit], 1), 5)}
                          for frame, camera in enumerate(self.cameras)]
         spread = np.percentile(np.asarray(self.ratios) * meters, [10, 50, 90]).round(4).tolist() if meters else None
-        head = _compact({
-            'format': LAYOUT_FORMAT, 'version': 1, 'frames': self.count, 'fps': self.fps, 'width': self.width, 'height': self.height,
-            'camera': {'model': self.capture.model, 'axes': 'opencv', 'extrinsics': 'world_to_camera', 'world': 'first_frame_camera',
-                       'unit': 'meter' if meters else 'depth_model_unit', 'metersPerDepthUnit': round(meters, 6) if meters else None,
-                       'estimatedFrames': list(self.capture.frame_indices), 'frames': camera_frames},
-            'scene': {'keyframes': [self.capture.frame_indices[slot] for slot in self.keyframes],
-                      'triangles': int(len(self.scene.faces)), 'gridPixels': SCENE_STEP, 'minimumConfidence': MIN_CONFIDENCE},
-            'alignment': {'samples': len(self.ratios), 'correctionPercentiles': {'p10': spread[0], 'p50': spread[1], 'p90': spread[2]}
-                          if spread else None},
-            'people': {'model': self.model, 'keypointNames': self.keypoint_names, 'tracks': []}})
-        pieces = [head[:-len('[]}}')].encode(), b'[']
+        head = [('format', LAYOUT_FORMAT), ('version', 1), ('frames', self.count), ('fps', self.fps), ('width', self.width),
+                ('height', self.height),
+                ('camera', {'model': self.capture.model, 'axes': 'opencv', 'extrinsics': 'world_to_camera', 'world': 'first_frame_camera',
+                            'unit': 'meter' if meters else 'depth_model_unit',
+                            'metersPerDepthUnit': round(meters, 6) if meters else None,
+                            'estimatedFrames': list(self.capture.frame_indices), 'frames': camera_frames}),
+                ('scene', {'keyframes': [self.capture.frame_indices[slot] for slot in self.keyframes],
+                           'triangles': int(len(self.scene.faces)), 'gridPixels': SCENE_STEP, 'minimumConfidence': MIN_CONFIDENCE}),
+                ('alignment', {'samples': len(self.ratios),
+                               'correctionPercentiles': {'p10': spread[0], 'p50': spread[1], 'p90': spread[2]} if spread else None})]
+        people = [('model', self.model), ('keypointNames', self.keypoint_names)]
+        pieces = [b'{', _members(head), b',"people":{', _members(people), b',"tracks":[']
         for number, identity in enumerate(identity for identity in self.identities if self.entries[identity]):
             color = '#%02x%02x%02x' % tuple(round(value * 255) for value in self.colors[identity])
-            pieces.extend([b',' if number else b'', _compact({'id': identity, 'color': color})[:-1].encode(), b',"frames":['])
+            pieces.extend([b',' if number else b'', b'{', _members([('id', identity), ('color', color)]), b',"frames":['])
             for index, (_, entry) in enumerate(sorted(self.entries[identity], key=lambda item: item[0])):
                 pieces.extend([b',' if index else b'', entry])
             pieces.append(b']}')

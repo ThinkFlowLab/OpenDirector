@@ -329,6 +329,17 @@ def test_camera_adapter_rejects_answers_that_are_not_opencv_cameras_for_each_map
         call_camera(camera_answer(**changes))
 
 
+@pytest.mark.parametrize('matrix', [
+    [[0.0, 0, 48], [0, 100.0, 32], [0, 0, 1]],
+    [[100.0, 0, 48], [0, -100.0, 32], [0, 0, 1]],
+    [[float('nan'), 0, 48], [0, 100.0, 32], [0, 0, 1]],
+    [[float('inf'), 0, 48], [0, 100.0, 32], [0, 0, 1]],
+])
+def test_camera_adapter_refuses_focal_lengths_that_are_not_finite_and_positive(matrix):
+    with pytest.raises(GenerationError):
+        call_camera(camera_answer(intrinsics=[matrix] * 2))
+
+
 def test_camera_adapter_refuses_more_frames_than_the_clip_has():
     with pytest.raises(GenerationError):
         call_camera(camera_answer(), frames=2)
@@ -341,18 +352,27 @@ def body_tracks(frames, people):
                   tuple(tuple((0.0, 0.0, 1.0, 1.0) for _ in range(people if index in frames else 0)) for index in range(max(frames) + 2)))
 
 
-def bodies_server(log, *, drop=0):
+def body_record(identity):
+    return {'id': identity, 'box': [0.0, 0.0, 1.0, 1.0], 'camera_translation': [0, 0, 3], 'global_rotation': [0.0, 0.0, 0.0],
+            'body_pose': [0.0] * 133, 'hand_pose': [0.0] * 108, 'shape': [0.0] * 45, 'scale': [0.0] * 28,
+            'keypoints_3d': [[0.0, 0.0, 0.0]] * 70}
+
+
+def bodies_server(log, *, drop=0, mutate=None, rows_of=None, vertices=(2, 3)):
     def handle(request):
         fields = fields_of(request)
         listed = json.loads(fields['frames'])
         log.append((listed, json.loads(fields['intrinsics'])))
-        frames = [{'frame_index': frame['frame_index'], 'bodies': [{'id': item['id'], 'camera_translation': [0, 0, 3]}
-                                                                   for item in frame['instances']]} for frame in listed]
+        frames = [{'frame_index': frame['frame_index'], 'bodies': [body_record(item['id']) for item in frame['instances']]}
+                  for frame in listed]
         if drop:
             frames[-1]['bodies'] = frames[-1]['bodies'][:-drop]
+        if mutate:
+            mutate(frames)
         rows = [(frame['frame_index'], body['id']) for frame in frames for body in frame['bodies']]
+        rows = rows_of(rows) if rows_of else rows
         archive = io.BytesIO()
-        np.savez(archive, vertices=np.zeros((len(rows), 2, 3), dtype=np.float16), faces=np.zeros((1, 3), dtype=np.int32),
+        np.savez(archive, vertices=np.zeros((len(rows), *vertices), dtype=np.float16), faces=np.zeros((1, 3), dtype=np.int32),
                  frame_index=np.array([row[0] for row in rows], dtype=np.int32), id=np.array([row[1] for row in rows], dtype=np.int32))
         return httpx.Response(200, json={'model': BODIES[2], 'keypoint_names': ['nose'], 'frames': frames,
                                          'vertices': base64.b64encode(archive.getvalue()).decode()})
@@ -381,6 +401,45 @@ def test_body_adapter_splits_requests_at_512_bodies_and_sends_each_frame_its_int
 def test_body_adapter_refuses_an_answer_missing_a_body():
     with pytest.raises(GenerationError):
         call_bodies(body_tracks({0, 1}, 3), bodies_server([], drop=1))
+
+
+def renamed(frames):
+    frames[0]['bodies'][0]['id'] = 99
+
+
+def doubled(frames):
+    frames[0]['bodies'][1]['id'] = frames[0]['bodies'][0]['id']
+
+
+def without(key):
+    def change(frames):
+        del frames[0]['bodies'][0][key]
+    return change
+
+
+def replaced(key, value):
+    def change(frames):
+        frames[0]['bodies'][0][key] = value
+    return change
+
+
+@pytest.mark.parametrize('server', [
+    {'mutate': renamed},
+    {'mutate': doubled},
+    *({'mutate': without(key)} for key in ('box', 'camera_translation', 'global_rotation', 'body_pose', 'hand_pose', 'shape',
+                                            'scale', 'keypoints_3d')),
+    {'mutate': replaced('camera_translation', [0, 3])},
+    {'mutate': replaced('box', [0.0, 0.0, 'wide', 1.0])},
+    {'mutate': replaced('keypoints_3d', [[0.0, 0.0]] * 70)},
+    {'mutate': replaced('camera_translation', [0.0, float('nan'), 3.0])},
+    {'rows_of': lambda rows: rows[:-1]},
+    {'rows_of': lambda rows: [(rows[0][0], 99), *rows[1:]]},
+    {'vertices': (2,)},
+    {'vertices': (2, 2)},
+])
+def test_body_adapter_refuses_answers_that_do_not_hold_every_requested_body_and_mesh(server):
+    with pytest.raises(GenerationError):
+        call_bodies(body_tracks({0, 1}, 3), bodies_server([], **server))
 
 
 def crowd_services(log, frames, *, people=4, vertices=18439):
@@ -444,7 +503,10 @@ def test_blockout_memory_is_bounded_by_the_person_frame_cap(project):
     stays for the whole task (each body's layout entry and the tracker's mask runs) grows with person-frames, which
     the tool caps at 8,192. A clip at that cap (8 people on 1,020 frames, 18,439 vertices per mesh) is compared with
     a short one (4 people on 120 frames). The traced peak includes these doubles' own encoded answers, of which
-    httpx keeps two or three of about 37 MB each until garbage collection, so it is above what the tool holds."""
+    httpx keeps two or three of about 37 MB each until garbage collection, so it is above what the tool holds.
+    The doubles' masks are 6 by 20 pixel bars of a dozen runs each; a real person's mask has hundreds (348 on
+    average on the 480x832 park clip), about 1.4 KB more per person-frame as 4-byte integers, roughly 11 MB at
+    the cap, which this test does not include."""
     store, project_id, session = project
     configs = configure_blockout(store)
     peaks, cases = {}, {'short': (4, 120, 24, 2 + 2), 'cap': (8, 1020, 34, 4 + 32)}
