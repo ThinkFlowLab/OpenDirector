@@ -1,3 +1,4 @@
+import { availabilityBlocker, availabilityInputLimit } from "./availability.ts";
 import { voiceIssue, type VoiceCapabilities } from "./voices.ts";
 import { nodeByteSize } from "../canvas/uploadPolicy.ts";
 import type { CanvasNode, GenerationSettings } from "../canvas/model.ts";
@@ -9,6 +10,7 @@ import {
   effectiveVideoMode,
   generateAudioOptions,
   referenceByteLimit,
+  promptOptionalWithMedia,
   resolutionChoices,
 } from "../contracts/ruleFacts.generated.ts";
 import { subjectReferenceNodes } from "../canvas/subjectReferences.ts";
@@ -17,11 +19,12 @@ import { frameImageLimitIssue } from "../canvas/frameReferences.ts";
 import { nodeDownstreamKinds } from "../canvas/connectionPolicy.ts";
 import { tNow } from "../i18n/messages.ts";
 import type { MessageKey } from "../i18n/types.ts";
+import type { ModelAvailability } from "../contracts/generated.ts";
 
 /** Model configurations and input rules published by the local API. */
 export type ModelKind = "agent" | "image" | "video" | "audio" | "vision";
-export type BackendVideoMode = "first_frame" | "reference" | "continuation";
-export type VideoAdapter = "auto" | "fasth3" | "minimax_h3" | "standard";
+export type BackendVideoMode = "first_frame" | "reference" | "continuation" | "control";
+export type VideoAdapter = "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
 export interface VideoCapabilities {
   outputs: {
     resolution: string;
@@ -41,6 +44,10 @@ export interface InputRules {
   maxImages: number;
   imageBytes?: number;
   videoBytes?: number;
+  audioBytes?: number | null;
+  referenceMediaMinSeconds?: number | null;
+  referenceMediaSeconds?: number | null;
+  maxKeyframes?: number;
   requestBytes?: number;
   maxPromptCharacters?: number | null;
   voiceRequired?: boolean | null;
@@ -62,6 +69,8 @@ export interface InputRules {
 }
 
 export interface ModelConfig {
+  capabilityAutoCheck?: boolean | null;
+  availability?: ModelAvailability | null;
   providerId?: string | null;
   id: string;
   kind: ModelKind;
@@ -71,6 +80,7 @@ export interface ModelConfig {
   protocol:
     | "openai"
     | "volcengine"
+    | "higgsfield_open"
     | "minimax_video_v2"
     | "kling_video"
     | "bigmodel_video"
@@ -83,14 +93,15 @@ export interface ModelConfig {
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
   inputRules: InputRules;
-  inputModalities?: ("text" | "image")[] | null;
+  inputModalities?: ("text" | "image" | "video" | "audio")[] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
 }
 
 export interface BackendReference {
   node: CanvasNode;
-  role: "reference" | "firstFrame" | "lastFrame" | "continuation";
+  role: "reference" | "firstFrame" | "lastFrame" | "continuation" | "control" | "keyframe";
+  seconds?: number;
 }
 
 /** SAM configurations serve editing tools, including legacy vision entries. */
@@ -215,6 +226,10 @@ export function backendReferenceIssue(
 ): string | null {
   const kind = node.data.kind;
   const rules = config.inputRules;
+  const unusedInReading =
+    settings.mode === "audio" && !isMusicModel(config)
+      ? tNow("generation.issue.audioModeReference")
+      : null;
   if (
     settings.mode === "video" &&
     settings.videoMode === "first-last" &&
@@ -241,11 +256,13 @@ export function backendReferenceIssue(
   if (kind === "text")
     return rules.allowedKinds.includes("text")
       ? node.data.text?.trim()
-        ? null
+        ? (unusedInReading ?? null)
         : tNow("errors.rules.textEmpty")
       : tNow("errors.rules.textReference");
   const continuation =
     settings.mode === "video" && settings.videoMode === "continuation";
+  if (kind === "audio" && settings.mode === "video" && settings.videoMode === "control")
+    return tNow("errors.rules.controlAudio");
   if (kind === "video" && !continuation && !rules.maxVideos)
     return rules.videoModes.includes("continuation")
       ? tNow("errors.rules.videoContinuation")
@@ -254,6 +271,7 @@ export function backendReferenceIssue(
     return tNow("errors.rules.kindReference", {
       kind: tNow(LABELS[kind] ?? "errors.rules.kindImage"),
     });
+  if (unusedInReading) return unusedInReading;
   return node.data.src && node.data.assetState !== "missing"
     ? null
     : tNow("errors.rules.mediaMissing");
@@ -273,7 +291,7 @@ export function backendReferences(
             (resource) =>
               !(
                 resource.type === "video" &&
-                settings.videoMode === "continuation"
+                (settings.videoMode === "continuation" || settings.videoMode === "control")
               ) && !backendReferenceIssue(resource, settings, config),
           )
         : [node],
@@ -299,13 +317,52 @@ export function backendReferences(
         .map((node) => ({ node, role: "reference" as const })),
     ];
   }
-  return usable.map((node) => ({
-    node,
-    role:
-      settings.videoMode === "continuation" && node.data.kind === "video"
-        ? "continuation"
-        : "reference",
-  }));
+  return usable.map((node) => {
+    const pinned = settings.mode === "video" ? pinnedFrameSeconds(settings, node.data.kind, node.id) : undefined;
+    if (pinned !== undefined) return { node, role: "keyframe" as const, seconds: pinned };
+    return {
+      node,
+      role:
+        settings.videoMode === "continuation" && node.data.kind === "video"
+          ? ("continuation" as const)
+          : settings.videoMode === "control" && node.data.kind === "video"
+            ? ("control" as const)
+            : ("reference" as const),
+    };
+  });
+}
+
+export function pinnedFrameSeconds(
+  settings: Pick<GenerationSettings, "videoMode" | "pinnedFrames"> | undefined,
+  sourceKind: string | undefined,
+  sourceId: string | undefined,
+): number | undefined {
+  if (!settings || sourceKind !== "image" || !sourceId) return undefined;
+  if ((settings.videoMode ?? "reference") !== "reference") return undefined;
+  return settings.pinnedFrames?.find((frame) => frame.nodeId === sourceId)?.seconds;
+}
+
+export function canvasReferenceFrameTime(
+  settings: Pick<GenerationSettings, "videoMode" | "pinnedFrames"> | undefined,
+  sourceKind: string | undefined,
+  ref: {
+    binding: string;
+    role?: string | null;
+    frameTimeMs?: number | null;
+    source: { id?: string } | { assetId: string };
+  },
+): number | undefined {
+  if (ref.binding === "pinned")
+    return settings &&
+      sourceKind === "image" &&
+      (settings.videoMode ?? "reference") === "reference" &&
+      ref.role === "keyframe" &&
+      typeof ref.frameTimeMs === "number"
+      ? ref.frameTimeMs
+      : undefined;
+  const sourceId = ref.binding === "follow_current" && "id" in ref.source ? ref.source.id : undefined;
+  const seconds = pinnedFrameSeconds(settings, sourceKind, sourceId);
+  return seconds === undefined ? undefined : Math.round(seconds * 1000);
 }
 
 /** Canvas slot assignment for a saved reference. The backend stores this role. */
@@ -313,7 +370,7 @@ export function canvasReferenceRole(
   settings:
     | Pick<
         GenerationSettings,
-        "videoMode" | "firstFrameNodeId" | "lastFrameNodeId"
+        "videoMode" | "firstFrameNodeId" | "lastFrameNodeId" | "pinnedFrames"
       >
     | undefined,
   sourceKind: string | undefined,
@@ -322,10 +379,14 @@ export function canvasReferenceRole(
     role?: string | null;
     source: { id?: string } | { assetId: string };
   },
-): "reference" | "first_frame" | "last_frame" | "continuation" {
+): "reference" | "first_frame" | "last_frame" | "continuation" | "control" | "keyframe" {
   const sourceId = "id" in ref.source ? ref.source.id : undefined;
+  if (canvasReferenceFrameTime(settings, sourceKind, ref) !== undefined) return "keyframe";
   if (settings?.videoMode === "continuation" && sourceKind === "video") {
     return "continuation";
+  }
+  if (settings?.videoMode === "control" && sourceKind === "video") {
+    return "control";
   }
   if (
     settings?.videoMode === "first-last" &&
@@ -444,7 +505,7 @@ export function serviceGenerationSettings(
   }
   next = serviceImageSettings(serviceAudioSettings(next, config), config);
   if (modelChanged) {
-    next.imagePreset = "none";
+    if (next.imagePreset === "product-views") next.imagePreset = "none";
     if (next.voiceSelection) {
       if (voiceIssue(next.voiceSelection, config.inputRules.voiceLibrary)) {
         next.voiceName = undefined;
@@ -505,8 +566,8 @@ export function serviceVideoSettings(
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
     next.durationSeconds = caps!.defaultDuration;
   if (
-    next.videoMode === "continuation" &&
-    !config.inputRules.videoModes.includes("continuation")
+    (next.videoMode === "continuation" || next.videoMode === "control") &&
+    !config.inputRules.videoModes.includes(next.videoMode)
   )
     next.videoMode = "reference";
   const resolutions = backendResolutions(next, config, incoming);
@@ -559,9 +620,22 @@ export function backendBlocker(
     return tNow("errors.rules.transcriptionModel");
   if (!isGenerationModel(config))
     return tNow("errors.rules.segmentationModel");
+  const references = backendReferences(settings, [...incoming, ...pinned], config);
+  const imageCount = references.filter((ref) => ref.node.data.kind === "image").length;
+  const profile = settings.mode === "audio" ? (isMusicModel(config) ? "lyrics_to_music" : "text_to_speech")
+    : settings.mode === "image" ? (imageCount > 1 ? "images_to_image" : imageCount === 1 ? "image_to_image" : "text_to_image")
+    : references.some((ref) => ref.role === "continuation") ? "video_continuation"
+    : references.some((ref) => ref.node.data.kind === "video") ? "video_to_video"
+    : references.some((ref) => ref.node.data.kind === "image") ? "image_to_video" : "text_to_video";
+  const capabilityIssue = availabilityBlocker(config, profile);
+  if (capabilityIssue) return capabilityIssue;
   if (
     !settings.prompt.trim() &&
-    !hasImplicitTextPrompt(settings, [...incoming, ...pinned], config)
+    !hasImplicitTextPrompt(settings, [...incoming, ...pinned], config) &&
+    !promptOptionalWithMedia({
+      profile: config.inputRules.profile,
+      hasMedia: references.some((ref) => ["image", "video", "audio"].includes(ref.node.data.kind)),
+    })
   )
     return settings.mode !== "audio"
       ? tNow("errors.rules.promptRequired")
@@ -598,7 +672,7 @@ export function backendBlocker(
       limit: rules.maxPromptCharacters,
     });
   if (settings.mode === "image") {
-    if (settings.imagePreset && settings.imagePreset !== "none")
+    if (settings.imagePreset === "product-views")
       return tNow("errors.rules.productViews");
     if (
       !backendAspectRatios(settings, config).includes(settings.aspectRatio) ||
@@ -653,10 +727,13 @@ export function backendBlocker(
     }).includes(false)
   )
     return tNow("errors.rules.audioDisable");
-  const references = backendReferences(settings, [...incoming, ...pinned], config);
   if (settings.mode === "video") {
     const durations = backendDurations(config);
-    if (durations.length && !durationMatches(settings.durationSeconds, durations, rules.fractionalDuration))
+    if (
+      settings.videoMode !== "control" &&
+      durations.length &&
+      !durationMatches(settings.durationSeconds, durations, rules.fractionalDuration)
+    )
       return tNow("errors.rules.duration");
     if (
       rules.outputResolutions &&
@@ -688,11 +765,40 @@ export function backendBlocker(
       references.filter((item) => item.role === "continuation").length !== 1
     )
       return tNow("errors.rules.continuationSource");
+    if (settings.videoMode === "control") {
+      const control = references.filter((item) => item.role === "control");
+      if (control.length !== 1) return tNow("errors.rules.controlSource");
+      const seconds = control[0]!.node.data.media?.durationSeconds;
+      const [low, high] = RULE_FACTS.controlVideoSeconds;
+      if (seconds !== undefined && (seconds < low || seconds > high + 0.05))
+        return tNow("errors.rules.controlDuration", { low, high });
+    }
+  }
+  const keyframes = references.filter((item) => item.role === "keyframe");
+  if (keyframes.length) {
+    const limit = rules.maxKeyframes ?? 0;
+    if (!limit) return tNow("errors.rules.keyframeUnsupported");
+    if (keyframes.length > limit) return tNow("errors.rules.keyframeCount", { limit });
+    const frames = keyframes.map((item) => keyframeFrame(item.seconds ?? 0));
+    if (frames.some((frame) => frame >= Math.round(settings.durationSeconds * RULE_FACTS.keyframeFps)))
+      return tNow("errors.rules.keyframeTime", { seconds: settings.durationSeconds });
+    if (new Set(frames).size !== frames.length) return tNow("errors.rules.keyframeDuplicate");
+    if (!references.some((item) => item.role === "reference" && ["image", "video"].includes(String(item.node.data.kind))))
+      return tNow("errors.rules.keyframeReference");
   }
   const count = (kind: string) =>
     references.filter(
-      (item) => item.role !== "continuation" && item.node.data.kind === kind,
+      (item) =>
+        item.role !== "continuation" && item.role !== "control" && item.role !== "keyframe" && item.node.data.kind === kind,
     ).length;
+  for (const kind of ["image", "video", "audio"] as const) {
+    const limit = availabilityInputLimit(config, profile, kind);
+    const current = count(kind);
+    if (limit !== null && current > limit)
+      return tNow(kind === "image" ? "errors.capability.imageCount" : "errors.rules.serviceInputLimit", {
+        kind: tNow(LABELS[kind] ?? "errors.rules.kindImage"), limit, current,
+      });
+  }
   for (const [kind, limit] of [
     ["image", rules.maxImages],
     ["video", rules.maxVideos],
@@ -706,22 +812,26 @@ export function backendBlocker(
   return null;
 }
 
+export const keyframeFrame = (seconds: number) =>
+  Math.round((Math.round(seconds * 1000) * RULE_FACTS.keyframeFps) / 1000);
+
 /** The same budget applies to following nodes, pinned assets and expanded subjects. */
 export function referenceBudgetIssue(
   sources: readonly CanvasNode[],
   config: ModelConfig,
   settings?: GenerationSettings,
 ) {
-  const usable = settings
-    ? backendReferences(settings, sources, config)
-        .filter((ref) => ref.role !== "continuation")
-        .map((ref) => ref.node)
+  const sent = settings
+    ? backendReferences(settings, sources, config).filter((ref) => ref.role !== "continuation")
+    : undefined;
+  const usable = sent
+    ? sent.filter((ref) => ref.role !== "keyframe").map((ref) => ref.node)
     : sources.flatMap((node) =>
         node.type === "subject" ? subjectReferenceNodes(node) : [node],
       );
   let total = 0;
   const seen = new Set<string>();
-  for (const source of usable) {
+  for (const source of sent ? sent.map((ref) => ref.node) : usable) {
     const key = `${source.id}:${source.type}:${source.data.src ?? source.data.text ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -730,12 +840,24 @@ export function referenceBudgetIssue(
       kind: source.type,
       imageBytes: config.inputRules.imageBytes,
       videoBytes: config.inputRules.videoBytes,
+      audioBytes: config.inputRules.audioBytes,
     });
     if (size > limit) return tNow("errors.rules.referenceFileSize");
     total += size;
   }
   if (total > (config.inputRules.requestBytes ?? Infinity))
     return tNow("errors.rules.referenceBudget");
+  const maximumSeconds = config.inputRules.referenceMediaSeconds;
+  if (maximumSeconds != null) {
+    const minimumSeconds = config.inputRules.referenceMediaMinSeconds ?? 0;
+    for (const kind of ["video", "audio"] as const) {
+      const seconds = usable.filter((source) => source.type === kind)
+        .map((source) => source.data.media?.durationSeconds);
+      if (seconds.some((value) => value == null || value < minimumSeconds) ||
+          seconds.reduce<number>((sum, value) => sum + (value ?? 0), 0) > maximumSeconds)
+        return tNow("errors.rules.referenceDuration", { minimum: minimumSeconds, maximum: maximumSeconds });
+    }
+  }
   for (const [kind, maximum] of [
     ["image", config.inputRules.maxImages],
     ["video", config.inputRules.maxVideos],

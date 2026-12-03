@@ -1,5 +1,13 @@
 /** Tool catalog, tool editors and local media tools. */
 export const tools = {
+  "tools.compression.title": "视频压缩",
+  "tools.compression.preset": "压缩档位",
+  "tools.compression.hint": "后台压缩为 MP4（H.264 + AAC），保持时长、比例与帧率，不放大画面。保留原文件，另存压缩结果；默认保留第一条音轨。大小取决于内容，已压缩的视频不保证进一步缩小。",
+  "tools.compression.start": "开始压缩",
+  "errors.tools.phase.compressVideo": "正在压缩视频",
+  "errors.tools.error.compressionPreset": "请选择有效的压缩档位。",
+  "errors.tools.error.compressionSource": "压缩时请选择一个视频。",
+
   "tools.nodeTask.presetNote": "生成结果会连接到当前节点。",
   "tools.nodeTask.panelAria": "{title}面板",
   "tools.nodeTask.close": "退出{title}",
@@ -253,6 +261,14 @@ export const tools = {
   "tools.videoEditor.upscale.resolution": "输出清晰度",
   "tools.videoEditor.depth.resolution": "输出清晰度",
   "tools.videoEditor.interpolation.fps": "目标帧率",
+  "tools.videoEditor.matting.mask": "遮罩（黑底白色对象）",
+  "tools.videoEditor.composite.mask": "遮罩视频",
+  "tools.videoEditor.composite.chooseMask": "选择画布上的遮罩视频",
+  "tools.videoEditor.composite.stretch": "明暗范围",
+  "tools.videoEditor.composite.stretchOn": "拉伸到完整范围",
+  "tools.videoEditor.composite.stretchOff": "保持原值",
+  "tools.videoEditor.composite.hint":
+    "当前视频作为内容（例如深度视频），只保留遮罩白色区域内的画面，其余变黑。可作为 FastH3「结构控制」的控制视频。",
   "tools.videoEditor.matting.background": "输出背景",
   "tools.videoEditor.matting.black": "黑色",
   "tools.videoEditor.matting.green": "绿色",
@@ -266,6 +282,7 @@ export const tools = {
   "tools.videoEditor.separation.description": "按描述",
   "tools.videoEditor.extract.hint": "提取所选范围的原音轨，保存为 WAV。",
   "tools.videoEditor.local.hint": "本地处理后生成 WebM。处理需要播放所选片段。",
+  "tools.videoEditor.outputFormat": "保存格式",
   "tools.videoEditor.probing": "正在读取实际视频时长…",
   "tools.videoEditor.unavailableFallback": "当前未连接此操作的 AI 服务。",
   "tools.videoEditor.unavailableHint": "可保存设置或导入处理结果。",
@@ -356,6 +373,7 @@ export const tools = {
   "tools.localMedia.subtitle.audio": "解码本地音轨并按采样范围导出 WAV。",
   "tools.localMedia.subtitle.video":
     "以正常速度在浏览器内重编码为 WebM；范围精度受浏览器帧调度影响。",
+  "tools.localMedia.subtitle.mp4": "在浏览器内将所选片段保存为 MP4。",
   "tools.localMedia.apply.busy": "处理中…",
   "tools.localMedia.apply.frame": "把当前帧加入画布",
   "tools.localMedia.apply.default": "处理并加入画布",

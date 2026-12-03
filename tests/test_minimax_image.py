@@ -2,6 +2,8 @@ import asyncio
 import base64
 import io
 import json
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -9,9 +11,12 @@ import httpx
 import pytest
 from PIL import Image
 
+from generation_helpers import command as generation_command
 from opendirector.domain.capabilities import ImageRequest
 from opendirector.domain.generation import GenerationError
+from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.integrations.generation_capability_parameters import generation_capability_parameters
 from opendirector.integrations.model_adapters import adapter_for
 from opendirector.integrations.providers import GenerationProviders
 from opendirector.application.creation_generation import CreationGeneration
@@ -19,6 +24,9 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import parse_command
 from test_creation_assets import import_asset, ref
 from test_creation_canvas_service import project, media, send, ver
+
+
+pytestmark = pytest.mark.cpu
 
 URL = 'https://api.minimax.cn/v1'
 RESULT = 'https://93.184.215.14/output.png'
@@ -30,6 +38,61 @@ def png(color):
     buffer = io.BytesIO()
     Image.new('RGB', (128, 128), color).save(buffer, format='PNG')
     return buffer.getvalue()
+
+
+def test_self_hosted_h3_aspect_ratios_are_frozen_and_sent(project):
+    projects, pid, session = project
+    configs = ModelConfigs(projects.local.repository)
+    url = 'http://gpu-box:18152/v1'
+    saved = configs.save('image', url, MODELS[0], 'fixture-key', protocol='openai',
+                         connection_type='self_hosted', auth_mode='bearer')
+    sizes = {
+        '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536',
+        '4:3': '1600x1200', '3:4': '1200x1600', '16:9': '1920x1080',
+        '9:16': '1080x1920', '21:9': '2240x960',
+    }
+    rules = saved['inputRules']
+    assert {output['aspectRatio']: output['size'] for output in rules['imageOutputs']} == sizes
+    image = png('blue')
+    asset, _, _ = import_asset(project, 'source.png', image)
+    calls = []
+
+    def respond(request):
+        assert request.headers['authorization'] == 'Bearer fixture-key'
+        if request.url.path == '/v1/images/edits':
+            message = BytesParser(policy=policy.default).parsebytes(
+                b'Content-Type: ' + request.headers['content-type'].encode() + b'\r\n\r\n' + request.content)
+            fields = {part.get_param('name', header='content-disposition'): part.get_payload(decode=True)
+                      for part in message.iter_parts()}
+            assert fields['image'] == image
+            calls.append((request.url.path, fields['size'].decode()))
+        else:
+            calls.append((request.url.path, json.loads(request.content)['size']))
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(image).decode()}]})
+
+    async def run():
+        runner = CreationGeneration(projects, configs)
+        runner.provider = GenerationProviders(runner.store, httpx.MockTransport(respond))
+        try:
+            for ratio, size in sizes.items():
+                edit = ratio == '9:16'
+                command = generation_command(project, saved, parameters={'aspectRatio': ratio},
+                                             references=[asset.id] if edit else [])
+                source = 'agent' if edit else 'ui'
+                receipt = await runner.execute(command, session=session, source=source)
+                assert receipt.status == 'accepted', receipt
+                await asyncio.gather(*(worker.future for worker in list(runner.jobs.values())))
+                job = runner.get_job(pid, receipt.jobIds[0])
+                assert job.status == 'succeeded', (ratio, calls, job.errorDetails)
+                assert job.execution.size == size
+                assert calls[-1] == ('/v1/images/' + ('edits' if edit else 'generations'), size)
+        finally:
+            await runner.close()
+
+    asyncio.run(run())
+    assert len(calls) == len(sizes)
+    hosted = configs.save('image', url, MODELS[0], 'fixture-key', protocol='openai')
+    assert hosted['inputRules']['profile'] == 'compatible'
 
 
 @pytest.mark.parametrize('model', MODELS)
@@ -79,6 +142,36 @@ def test_image_generation_and_ordered_edits(tmp_path, model):
     assert calls[0][1]['size'] == '2720x1536'
     expected = [{'image_url': 'data:image/png;base64,' + base64.b64encode(data).decode()} for data in (first, second)]
     assert calls[0][1]['images'] == calls[2][1]['images'] == expected
+    adapter = adapter_for(config)
+    projections = [
+        generation_capability_parameters(config, 'image', {'size': '2720x1536'}, has_images=True),
+        adapter.image_parameters(1024, 1024, has_images=False),
+        adapter.image_parameters(1024, 1024, has_images=True),
+    ]
+    actual = [{key: value for key, value in body.items() if key not in {'model', 'prompt', 'images'}}
+              for _, body in calls]
+    checked = [{key: value for key, value in item.items() if key not in {'width', 'height'}}
+               for item in projections]
+    assert checked == actual
+
+
+@pytest.mark.parametrize('field', ['mask', 'reference'])
+def test_unsupported_auxiliary_image_is_not_silently_dropped(tmp_path, field):
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('image', URL, MODELS[0], 'test-key', protocol='openai')
+    config = configs.resolve(saved['id'], 'image')
+    calls = []
+
+    def respond(request):
+        calls.append(request.method)
+        return (httpx.Response(200, content=png('blue')) if request.method == 'GET'
+                else httpx.Response(200, json={'data': [{'url': RESULT}]}))
+
+    adapter = adapter_for(config, httpx.MockTransport(respond))
+    with pytest.raises(ProjectError) as failure:
+        asyncio.run(adapter.image(config, ImageRequest('Edit', 128, 128, png('red'), **{field: png('blue')})))
+    assert failure.value.code == 'image_input_mask'
+    assert calls == []
 
 
 def test_submission_timeout_does_not_retry(tmp_path):

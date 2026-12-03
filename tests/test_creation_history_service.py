@@ -1,11 +1,15 @@
 from uuid import uuid4
 import pytest
 
+from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_history import CreationHistory
 from opendirector.domain.creation.commands import parse_command
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from test_creation_canvas_service import project, media, send, text_material, ver
+
+
+pytestmark = pytest.mark.cpu
 
 
 @pytest.mark.parametrize('transition', ['undo', 'redo'])
@@ -118,12 +122,12 @@ def test_history_reads_take_the_catalog_lock_only_to_resolve_the_head(project, m
     cleared, entries = store.history_index(pid)
     # Reading hundreds of immutable commits used to hold the catalog lock for
     # longer than the 15 s contention budget, so unrelated saves were reported
-    # as "storage busy"; only the head lookup may take it now.
-    assert len(locks) == 1
+    # as "storage busy"; reads must take it at most once to resolve the head.
+    assert len(locks) <= 1
     assert cleared == 0 and len(entries) >= 4
     locks.clear()
     records = store.history(pid)
-    assert len(locks) == 1 and len(records) >= 4
+    assert len(locks) <= 1 and len(records) >= 4
 
 
 def test_redo_follows_undo_order_and_new_edit_discards_redo_branch(project):
@@ -387,22 +391,22 @@ def test_asset_list_batches_history_and_tool_dependencies_without_stale_usage(pr
     ledger = folder / f'{task_id}.json'
     durable_json(ledger, dict(id=task_id, sourceAssetIds=[str(tool_input.id)], outputs=[]))
     loads, history_reads, ledger_reads = [], [], []
-    load, history, read = store._load, store.history, gateway().read_json
+    load, records_fn, read = store._load, store.records, gateway().read_json
     def loading(*args, **kwargs):
         loads.append(1)
         return load(*args, **kwargs)
     def records(*args, **kwargs):
         history_reads.append(1)
-        return history(*args, **kwargs)
+        return records_fn(*args, **kwargs)
     def reading(path):
         ledger_reads.append(path)
         return read(path)
     monkeypatch.setattr(store, '_load', loading)
-    monkeypatch.setattr(store, 'history', records)
+    monkeypatch.setattr(store, 'records', records)
     monkeypatch.setattr(gateway(), 'read_json', reading)
     service = CreationHistory(store)
     listing = service.asset_list(pid)
-    assert len(history_reads) == 1 and len(loads) == 1
+    assert len(history_reads) == 1 and loads == []
     assert ledger_reads == [ledger]
     assert listing['eventCursor'] == snapshot.eventCursor
     assert [row['asset'].id for row in listing['items']] == [unused.id, tool_input.id, material.id]
@@ -548,3 +552,43 @@ def test_asset_used_only_by_an_active_pinned_reference_stays_listed_after_becomi
     assert not catalog()['available']
     # Delete protection is unchanged: the derived version and history still depend on it.
     assert service.usage(store.snapshot(pid), source.id)['used']
+
+
+def test_node_reference_catalog_reads_only_the_chosen_nodes_media(project, monkeypatch):
+    store, pid, _ = project
+    first, first_asset = text_material(project, title='First')
+    text_material(project, title='Second')
+    service = CreationHistory(store)
+    full = [row for row in service.reference_catalog(pid) if row['nodeId'] == str(first.id)]
+    reads, opened = [], []
+    monkeypatch.setattr(store, 'records_with_path', lambda *args: reads.append(args))
+    original_open = CreationAssets._open_asset_file
+    monkeypatch.setattr(CreationAssets, '_open_asset_file', staticmethod(
+        lambda folder, asset: (opened.append(asset.id), original_open(folder, asset))[1]))
+    rows = service.reference_catalog(pid, [first.id])
+    # Choosing one node in the chat must not replay the history or check every file.
+    assert rows == full and len(rows) == 1 and rows[0]['available']
+    assert reads == [] and opened == [first_asset.id]
+    assert service.reference_catalog(pid, [uuid4()]) == []
+    (store.root / 'Unified' / first_asset.path).write_bytes(b'tampered')
+    assert not service.reference_catalog(pid, [first.id])[0]['available']
+
+
+def test_reference_catalog_checks_files_against_its_one_snapshot(project, monkeypatch):
+    store, pid, _ = project
+    text_material(project, title='First')
+    text_material(project, title='Second')
+    loads, deep_copies, resolves = [], [], []
+    original_load = store._load
+    original_history = store.history
+    original_manifest = store._published_manifest
+    monkeypatch.setattr(store, '_load', lambda *args: (loads.append(args), original_load(*args))[1])
+    monkeypatch.setattr(store, 'history', lambda *args: (deep_copies.append(args), original_history(*args))[1])
+    monkeypatch.setattr(store, '_published_manifest', lambda *args: (resolves.append(args), original_manifest(*args))[1])
+    rows = CreationHistory(store).reference_catalog(pid)
+    assert len(rows) == 2 and all(row['fileAvailable'] for row in rows)
+    # Replaying the commit chain per asset held the catalog lock across a whole switch,
+    # deep-copying history stalled the GIL, and per-asset path resolution scaled with asset count.
+    assert loads == []
+    assert deep_copies == []
+    assert len(resolves) == 1

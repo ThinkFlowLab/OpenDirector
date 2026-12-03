@@ -4,6 +4,7 @@ import type { MessageKey, MessageParams } from "../i18n/types.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { getActiveLocale } from "../i18n/messages.ts";
 import { translateToolText } from "./toolText.ts";
+import { capabilityErrorText } from "./capabilityErrorText.ts";
 
 const CJK = /[\u3400-\u9fff]/;
 
@@ -13,11 +14,14 @@ export interface ToolTaskFailure {
 }
 
 const CODE: Record<string, MessageKey> = {
+  video_compression_preset: "errors.tools.error.compressionPreset",
+  video_compression_source: "errors.tools.error.compressionSource",
   tool_concept_translation: "errors.tools.error.conceptTranslation",
   tool_no_video_match: "errors.tools.error.noVideoMatch",
 };
 
 const PHASE: Record<string, MessageKey> = {
+  正在压缩视频: "errors.tools.phase.compressVideo",
   准备素材: "errors.tools.phase.prepare",
   停止处理中: "errors.tools.phase.stopping",
   正在扩展画面: "errors.tools.phase.outpaint",
@@ -125,6 +129,8 @@ export function toolTaskError(
   t: Translate = defaultTranslate,
   failure?: ToolTaskFailure,
 ): string | undefined {
+  const capability = text && capabilityErrorText(text, t);
+  if (capability) return capability;
   const key = failure && CODE[failure.code];
   if (key) return t(key, failure?.params);
   if (!text) return undefined;

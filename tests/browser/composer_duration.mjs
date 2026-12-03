@@ -1,3 +1,4 @@
+import { addCanvasNode } from "./canvas_creation.mjs";
 import { chooseGenerationModel } from "./model_picker.mjs";
 /** Isolated API only: independent duration control obeys model choices and persists. */
 import assert from "node:assert/strict";
@@ -107,10 +108,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
   await page.getByText("已保存到本机", { exact: true }).waitFor();
-  await page
-    .getByRole("toolbar", { name: "画布创作工具" })
-    .getByRole("button", { name: "添加视频", exact: true })
-    .click();
+  await addCanvasNode(page, "视频");
   const editor = page.getByRole("textbox", { name: "生成提示词", exact: true });
   await chooseGenerationModel(page, `config:${fastConfig.id}`);
   await editor.fill(
@@ -149,6 +147,20 @@ try {
   });
   await trigger.click();
   await popup.waitFor();
+  const followControl = popup.getByRole("checkbox", {
+    name: "跟随控制视频",
+    exact: true,
+  });
+  const mode = page.getByRole("combobox", {
+    name: "视频创作模式",
+    exact: true,
+  });
+  await followControl.check();
+  assert.equal(await mode.inputValue(), "control");
+  assert.equal(await trigger.innerText(), "跟随控制视频");
+  assert.equal(await slider.count(), 0);
+  await followControl.uncheck();
+  assert.equal(await mode.inputValue(), "reference");
   await slider.press("End");
   assert.equal(await slider.getAttribute("aria-valuetext"), "15 秒");
   assert.equal(await select.inputValue(), "15");
@@ -168,7 +180,8 @@ try {
     Math.abs(triggerBox.y - popupBox.y - popupBox.height - 8) <= 1,
     JSON.stringify({ triggerBox, popupBox }),
   );
-  assert.ok(popupBox.height <= 75, JSON.stringify(popupBox));
+  const manualControlsBox = await popup.locator(".cw-duration-controls").boundingBox();
+  assert.ok(manualControlsBox.height <= 59, JSON.stringify(manualControlsBox));
   assert.equal(
     await popup.getByRole("button").count(),
     0,
@@ -250,6 +263,9 @@ try {
   await chooseGenerationModel(page, `config:${config.id}`);
   await trigger.click();
   await popup.waitFor();
+  assert.equal(await followControl.count(), 0);
+  const fixedDurationBox = await popup.boundingBox();
+  assert.ok(fixedDurationBox.height <= 75, JSON.stringify(fixedDurationBox));
   assert.deepEqual(await popup.locator(".cw-duration-tick").allTextContents(), [
     "0",
     "5",
@@ -296,12 +312,31 @@ try {
       await decimalTrigger.click();
       const decimalPopup = page.getByRole("dialog", { name: dialogName, exact: true });
       const decimalInput = decimalPopup.getByLabel(inputName, { exact: true });
+      const decimalSlider = decimalPopup.getByRole("slider");
+      const minimum = Number(await decimalInput.getAttribute("min"));
+      const maximum = Number(await decimalInput.getAttribute("max"));
+      assert.ok(Number.isFinite(minimum) && maximum > minimum);
+      const notice = decimalPopup.locator(".cw-duration-notice");
+      for (const [key, endpoint, outside] of [
+        ["Home", minimum, minimum - 1],
+        ["End", maximum, maximum + 1],
+      ]) {
+        await decimalSlider.press(key);
+        assert.equal(await decimalInput.inputValue(), String(endpoint), locale);
+        assert.equal(await notice.count(), 0, locale);
+        await decimalInput.fill(String(outside));
+        await decimalInput.press("Enter");
+        await notice.waitFor({ state: "visible" });
+        assert.equal(await decimalInput.inputValue(), String(endpoint), locale);
+        // A valid endpoint clears an existing warning immediately.
+        await decimalSlider.press(key);
+        assert.equal(await notice.count(), 0, locale);
+      }
       await decimalInput.fill("15");
       await decimalInput.press("Enter");
       if (decimalConfig.id === h3Config.id)
         assert.match(await decimalPopup.locator(".cw-duration-output").innerText(), /362.*15\.083333/);
       assert.equal(await decimalPopup.locator(".cw-duration-notice").count(), 0);
-      const decimalSlider = decimalPopup.getByRole("slider");
       assert.equal(await decimalSlider.getAttribute("step"), "1");
       const dragBox = await decimalSlider.boundingBox();
       await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);

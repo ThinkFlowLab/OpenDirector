@@ -1,49 +1,10 @@
+import { PriorityLimiter } from "./priorityLimiter.ts";
 /** Requests to the local OpenDirector API started by scripts/opendirector.py. */
 import { detectLocale } from "../i18n/locale.ts";
 import type { Locale } from "../i18n/types.ts";
 import { tNow } from "../i18n/messages.ts";
 
-export const sessionId = crypto.randomUUID();
-
 const SESSION_KEY = "opendirector.session.v1";
-const lockName = (id: string) => `opendirector.session.${id}`;
-
-interface SessionLocks {
-  request(name: string, callback: () => Promise<void>): Promise<void>;
-  query(): Promise<{ held?: { name?: string }[] }>;
-}
-
-/** Release this tab's previous page lease after a reload or crash.
- *
- * Each page load uses a new session. When the previous page could not send its
- * release (crash, killed process, lost keepalive), its lease would otherwise
- * block the reloaded tab as "another window" until it expires. The previous
- * session is released only when no live page still holds its Web Lock, so a
- * duplicated tab, which copies sessionStorage, never releases a live window.
- * Without Web Locks nothing is released and the lease simply expires. */
-export async function releaseStaleSession(
-  previous: string | null,
-  current: string,
-  locks: SessionLocks | undefined,
-  release: (id: string) => Promise<unknown>,
-  pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
-) {
-  if (!locks) return false;
-  // Hold this page's lock for its lifetime; the browser drops it on unload.
-  void locks.request(lockName(current), () => new Promise<void>(() => {})).catch(() => {});
-  if (!previous || previous === current) return false;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    // A reloading page may still be tearing down; look again briefly.
-    if (attempt) await pause(250);
-    const state = await locks.query().catch(() => null);
-    if (!state) return false;
-    if (!state.held?.some((lock) => lock.name === lockName(previous))) {
-      await release(previous).catch(() => {});
-      return true;
-    }
-  }
-  return false;
-}
 
 function tabStorage(): Storage | null {
   try {
@@ -54,25 +15,40 @@ function tabStorage(): Storage | null {
 }
 
 const previousSession = tabStorage()?.getItem(SESSION_KEY) ?? null;
-/** This page replaced an earlier page of the same tab (reload or reconnect). */
 export const reloadedTab = previousSession !== null;
-try {
-  tabStorage()?.setItem(SESSION_KEY, sessionId);
-} catch {
-  // Private modes may refuse storage; the lease then just expires.
+export let sessionId = previousSession ?? crypto.randomUUID();
+
+async function claimSession(id: string): Promise<boolean> {
+  if (!globalThis.navigator?.locks) return true;
+  return new Promise((resolve, reject) => {
+    void navigator.locks.request(`opendirector.session.${id}`, { ifAvailable: true }, async (lock) => {
+      resolve(Boolean(lock));
+      if (lock) await new Promise<void>(() => {});
+    }).catch(reject);
+  });
 }
 
-/** Requests wait until a stale lease from this tab's previous page is gone. */
-const sessionReady = releaseStaleSession(
-  previousSession,
-  sessionId,
-  (globalThis.navigator as { locks?: SessionLocks } | undefined)?.locks,
-  (id) =>
-    fetch(`/api/creation/sessions/${id}`, {
-      method: "DELETE",
-      headers: { "X-OpenDirector-Request": "1" },
-    }),
-).catch(() => false);
+function installSession(id: string) {
+  sessionId = id;
+  headers["X-OpenDirector-Session"] = id;
+  try {
+    tabStorage()?.setItem(SESSION_KEY, id);
+  } catch {
+    // Storage can be disabled in the browser.
+  }
+  globalThis.window?.opendirectorDesktop?.registerSession(id);
+}
+
+export async function rotateSession() {
+  const id = crypto.randomUUID();
+  await claimSession(id);
+  installSession(id);
+}
+
+const sessionReady = (async () => {
+  if (await claimSession(sessionId).catch(() => true)) installSession(sessionId);
+  else await rotateSession();
+})();
 
 export class ApiError extends Error {
   status: number | null;
@@ -106,11 +82,43 @@ export async function responseError(response: Response) {
   );
 }
 
-export async function request<T>(
+type LeaseRecovery = (projectId: string) => Promise<boolean>;
+let leaseRecovery: LeaseRecovery | undefined;
+
+/** Installed by the project session owner: renew this page's lease on `projectId`.
+ *
+ * A lease lapses when renewals stop for a minute (a suspended page, a renewal
+ * stuck on a dropped connection). The server rejects the write with
+ * `session_expired` before applying anything, so one renewal and one resend of
+ * the same request is safe; commands are also deduplicated by commandId. */
+export function setLeaseRecovery(recover: LeaseRecovery | undefined) {
+  leaseRecovery = recover;
+}
+
+const PROJECT_PATH = /^\/creation\/projects\/([^/?]+)\//;
+
+// Leave connection capacity for opening projects and accepting commands.
+const backgroundReads = new PriorityLimiter(2);
+export function backgroundRead<T>(task: () => Promise<T>, signal?: AbortSignal) {
+  return backgroundReads.run(task, { signal });
+}
+
+const BACKGROUND_PROJECT_READ = /^\/creation\/projects\/[^/]+\/(?:assistant(?:\/[^?]*)?|reference-catalog(?!\?nodeId=)|reference-evidence|canvas-texts|history|version-counts)(?:\?|$)/;
+
+export function request<T>(path: string, options: RequestInit = {}, leaseRenewed = false): Promise<T> {
+  const run = () => requestNow<T>(path, options, leaseRenewed);
+  if ((options.method === undefined || options.method === "GET") && BACKGROUND_PROJECT_READ.test(path))
+    return backgroundRead(run, options.signal ?? undefined);
+  return run();
+}
+
+async function requestNow<T>(
   path: string,
   options: RequestInit = {},
+  leaseRenewed = false,
 ): Promise<T> {
   await sessionReady;
+  const requestedSession = sessionId;
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
@@ -121,7 +129,23 @@ export async function request<T>(
     if (options.signal?.aborted) throw failure;
     throw new ApiError(tNow("api.networkError"), null, "network_error");
   }
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) {
+    const error = await responseError(response);
+    const projectId = PROJECT_PATH.exec(path)?.[1];
+    if (
+      error.status === 409 &&
+      error.code === "session_expired" &&
+      !leaseRenewed &&
+      requestedSession === sessionId &&
+      projectId &&
+      leaseRecovery &&
+      !options.signal?.aborted &&
+      (await leaseRecovery(projectId).catch(() => false))
+    ) {
+      if (requestedSession === sessionId) return requestNow<T>(path, options, true);
+    }
+    throw error;
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }

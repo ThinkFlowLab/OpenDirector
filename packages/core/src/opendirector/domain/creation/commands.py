@@ -5,9 +5,11 @@ from uuid import UUID
 from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
 
 from .assets import AssetRef, MediaMetadata
-from .base import Contract, Digest, GenerationKind, MediaKind, ObjectVersion, Point, Positive, Revision, digest, unique
-from .canvas import CanvasItem
+from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, NonNegative, ObjectVersion, Point, Positive, Revision, digest, unique
+from .segment_run import SegmentRunPlan
+from .canvas import GroupAssembly, CanvasItem
 from .editors import EditorDocument
+from .pipeline import PipelineCachePolicy, PipelineScope
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
 from .generation import GenerationSpec, Job, PromptPart, Reference
 
@@ -16,8 +18,12 @@ class ProjectCreate(Contract):
     name: str = Field(min_length=1, max_length=100, pattern=r'\S', description='User-visible name.')
 
 
-class ProjectRename(ProjectCreate):
-    pass
+    defaultNameIndex: Positive | None = Field(default=None, exclude_if=lambda value: value is None,
+                                          description="Index for an automatically named initial project.")
+
+
+class ProjectRename(Contract):
+    name: str = Field(min_length=1, max_length=100, pattern=r'\S', description='User-visible name.')
 
 
 class AssetImport(Contract):
@@ -36,6 +42,16 @@ class ArtifactPublish(Contract):
     name: str = Field(min_length=1, max_length=255, description='User-visible name.')
     expectedKind: MediaKind | None = Field(default=None, description='Required media kind, when specified.')
     sources: tuple[AssetRef, ...] = Field(default=(), max_length=100, description='Ordered source asset versions.')
+    sourceItemId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Canvas node holding the source asset, when the derivation should appear on the canvas.')
+    sourceAssetId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Asset read from the source canvas node when preparing the artifact.')
+
+    @model_validator(mode='after')
+    def canvas_source(self):
+        if (self.sourceItemId is None) != (self.sourceAssetId is None):
+            raise ValueError('Artifact canvas provenance requires both sourceItemId and sourceAssetId.')
+        return self
 
 
 class AssetWriteText(Contract):
@@ -60,11 +76,51 @@ class AssetDelete(Contract):
         return self
 
 
-class CanvasShow(Contract):
+class GroupPlanDraft(Contract):
+    model_config = ConfigDict(json_schema_extra={'examples': [{
+        'groupId': '00000000-0000-0000-0000-000000000001',
+        'plan': {
+            'source': {
+                'assetId': '00000000-0000-0000-0000-000000000002',
+                'kind': 'video', 'revision': 1, 'fingerprint': 'sha256:' + '0' * 64,
+            },
+            'fps': 24, 'frameCount': 24,
+            'entries': [{
+                'kind': 'generated', 'sourceStart': 0, 'sourceEnd': 24,
+                'itemId': '00000000-0000-0000-0000-000000000003',
+                'shot': 'opening', 'step': {'kind': 'anchor'},
+            }],
+        },
+        'assembly': {
+            'timelineItemId': '00000000-0000-0000-0000-000000000004',
+            'outputItemId': '00000000-0000-0000-0000-000000000005',
+            'clips': [{
+                'itemId': '00000000-0000-0000-0000-000000000003',
+                'inFrame': 0, 'outFrame': 24,
+            }],
+        },
+    }]})
+
+    groupId: UUID = Field(description='Canvas group holding the draft.')
+    plan: SegmentRunPlan = Field(description='Segment intervals in source order.')
+    assembly: GroupAssembly = Field(description='Retained frames for the generated intervals.')
+    planLocale: Literal['zh-CN', 'en-US'] = Field(default='zh-CN', description='Language of the published plan.')
+    planNotes: str = Field(default='', max_length=16000, description='Notes accompanying the plan.')
+
+
+PositionSpace = Literal['parent', 'canvas']
+
+
+class CanvasPlacement(Contract):
+    positionSpace: PositionSpace | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Use parent-relative coordinates by default, or canvas for absolute coordinates.')
+
+
+class CanvasShow(CanvasPlacement):
     item: CanvasItem = Field(description='Canvas display item to create or restore.')
 
 
-class CanvasCreateGeneration(Contract):
+class CanvasCreateGeneration(CanvasPlacement):
     spec: GenerationSpec = Field(description='New configuration with purpose=generation.')
     item: CanvasItem = Field(description='Visible item bound to spec.id with role=generation.')
     references: tuple[Reference, ...] = Field(default=(), description='Input references. Every canvas-derived reference must retain its source node: source.id for follow_current, sourceVersion for pinned. Never replace a canvas reference with an asset-only binding.')
@@ -84,9 +140,9 @@ class CanvasCreateGeneration(Contract):
         return self
 
 
-class CanvasMoveItem(Contract):
+class CanvasMoveItem(CanvasPlacement):
     itemId: UUID = Field(description='Canvas item ID.')
-    position: Point = Field(description='Position in the owning canvas or stage.')
+    position: Point = Field(description='Target position in the selected coordinate space.')
 
 
 class CanvasMove(Contract):
@@ -98,15 +154,34 @@ class CanvasMove(Contract):
         return self
 
 
-class CanvasPresentationUpdate(Contract):
+class CanvasPresentationUpdate(CanvasPlacement):
     itemId: UUID = Field(description='Canvas item ID.')
     title: str | None = Field(default=None, max_length=255, description='User-visible title.')
     width: Positive | None = Field(default=None, description='Width in pixels.')
     height: Positive | None = Field(default=None, description='Height in pixels.')
     zIndex: int | None = Field(default=None, strict=True, description='Canvas stacking order.')
     locked: bool | None = Field(default=None, description='Whether edits to this object are blocked.')
+    # Omitted when unset so commands recorded before this field keep their fingerprint.
+    color: CanvasColor | None = Field(default=None, exclude_if=lambda value: value is None, description="Group background color in #RRGGBB format, or '' for the default.")
     parentId: UUID | None = Field(default=None, description='Parent canvas group ID, or null for the root.')
     # Presence of parentId distinguishes retaining a group from ungrouping.
+    autoLayout: Literal['run', 'pipeline', 'free'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Enable Pipeline layout for a top-level group, or use free to return it to manual layout.')
+
+    position: Point | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Target position when setting parentId, relative to that parent by default. Use canvas.move for position-only changes.')
+    preserveCanvasPosition: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Retain the absolute position when changing parentId. Use parentId=null to ungroup.')
+
+    @model_validator(mode='after')
+    def validate_placement(self):
+        if (self.position is not None or self.preserveCanvasPosition) and 'parentId' not in self.model_fields_set:
+            raise ValueError('An explicit reparent placement requires parentId')
+        if self.preserveCanvasPosition and self.position is not None:
+            raise ValueError('preserveCanvasPosition cannot be combined with position')
+        if self.positionSpace is not None and self.position is None:
+            raise ValueError('positionSpace requires position')
+        return self
 
 
 class CanvasHide(Contract):
@@ -119,11 +194,57 @@ class CanvasMaterialize(Contract):
     discardGenerationDraft: bool = Field(default=False, description='Whether material replacement discards the generation draft.')
 
 
+class VideoTrim(Contract):
+    sourceItemId: UUID = Field(description='Stable canvas video node ID from the plan or project snapshot.')
+    source: AssetRef = Field(description='Exact video asset version observed on the source node when planning the trim.',
+        examples=[{'assetId': '00000000-0000-0000-0000-000000000000', 'revision': 1,
+                   'fingerprint': 'sha256:' + '0' * 64, 'kind': 'video'}])
+    startSeconds: NonNegative = Field(description='Start of the retained range in the source video, in seconds.')
+    endSeconds: Positive = Field(description='End of the retained range in the source video, in seconds.')
+    name: str = Field(min_length=1, max_length=255, pattern=r'\S', description='User-visible name of the new video asset and node.')
+
+    @model_validator(mode='after')
+    def source_range(self):
+        if self.source.kind != 'video':
+            raise ValueError('Video trim requires a video source')
+        if self.startSeconds >= self.endSeconds:
+            raise ValueError('endSeconds must be greater than startSeconds')
+        return self
+
+
+
 class CanvasApplyEdit(Contract):
     itemId: UUID = Field(description='Canvas item ID.')
     source: AssetRef = Field(description='Input source or recorded provenance.')
     asset: AssetRef = Field(description='Immutable asset version.')
     editorId: UUID = Field(description='Editable document ID.')
+
+
+class PipelineStart(Contract):
+    scope: PipelineScope = Field(description='Target canvas scope to compile and execute.')
+    cachePolicy: PipelineCachePolicy = Field(default='reuse', description='Cache reuse strategy for unchanged nodes.')
+    forceFromItemId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional step ID from which to force re-execution when cachePolicy is force_from_node.')
+    stopOnFailure: bool = Field(default=False, description='Whether to cancel remaining pending steps after the first failure.')
+    maxConcurrency: Annotated[int, Field(strict=True, ge=1, le=16)] = Field(default=4,
+        description='Maximum number of independent pipeline steps executed concurrently.')
+
+
+class PipelineControl(Contract):
+    executionId: UUID = Field(description='Target Pipeline execution ID.')
+
+
+class PipelineRetry(Contract):
+    executionId: UUID = Field(description='Target settled Pipeline execution ID to retry.')
+    stopOnFailure: bool = Field(default=False, description='Whether to cancel remaining pending steps after the first failure.')
+    maxConcurrency: Annotated[int, Field(strict=True, ge=1, le=16)] = Field(default=4,
+        description='Maximum number of independent pipeline steps executed concurrently.')
+
+
+class PipelineAdopt(Contract):
+    executionId: UUID = Field(description='Target Pipeline execution ID awaiting candidate adoption.')
+    itemId: UUID = Field(description='Canvas item ID whose candidate is being adopted.')
+    jobId: UUID = Field(description='Succeeded candidate job ID to adopt.')
 
 
 class TimelinePublishRender(Contract):
@@ -285,6 +406,8 @@ class CommandBase(Contract):
         required = []
         if self.type in {'project.rename', 'project.trash', 'project.restore'}:
             required = [('project', self.projectId)]
+        elif self.type in {'group.saveRunPlan', 'group.publishRun'}:
+            required = [('canvas_item', payload.groupId)]
         elif self.type == 'canvas.publishMedia':
             required = [('canvas_item', payload.itemId), *[('asset', o.asset.assetId) for o in payload.outputs]]
             if payload.sourceEditorId:
@@ -330,14 +453,25 @@ _COMMANDS = (
     ('AssetMetadataCommand', 'asset.updateMetadata', AssetMetadataUpdate, 'Rename an asset.'),
     ('AssetDeleteCommand', 'asset.delete', AssetDelete, 'Delete assets after an impact preview.'),
     ('CanvasCreateGenerationCommand', 'canvas.createGeneration', CanvasCreateGeneration, 'Create a visible generation node and references atomically, preserving canvas source connections, including pinned ones.'),
+    ('GroupSavePlanCommand', 'group.saveRunPlan', GroupPlanDraft, 'Save a draft segment plan.'),
+    ('GroupPublishRunCommand', 'group.publishRun', GroupPlanDraft, 'Publish the segment plan as a Markdown canvas node.'),
     ('CanvasShowCommand', 'canvas.show', CanvasShow, 'Create or restore a canvas display item.'),
     ('CanvasMoveCommand', 'canvas.move', CanvasMove, 'Move one or more canvas items.'),
     ('CanvasUpdateCommand', 'canvas.update', CanvasPresentationUpdate, 'Update canvas presentation, grouping or lock state.'),
+    ('CanvasLayoutRunsCommand', 'canvas.layoutRuns', EmptyPayload, 'Arrange the current canvas Run groups.'),
+    ('CanvasLayoutPipelinesCommand', 'canvas.layoutPipelines', EmptyPayload, 'Arrange the current canvas Pipeline groups and their children without moving locked groups.'),
     ('CanvasHideCommand', 'canvas.hide', CanvasHide, 'Remove a canvas item; preserves project contents. Remove all visible items to clear the canvas.'),
     ('CanvasMaterializeCommand', 'canvas.materialize', CanvasMaterialize, 'Bind an asset to an empty or material canvas item.'),
     ('CanvasApplyEditCommand', 'canvas.applyEdit', CanvasApplyEdit, 'Apply an editor result to a canvas item.'),
+    ('VideoTrimCommand', 'video.trim', VideoTrim, 'Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot.'),
     ('CanvasPublishMediaCommand', 'canvas.publishMedia', CanvasPublishMedia, 'Publish edited media outputs with their editor snapshot.'),
     ('TimelinePublishRenderCommand', 'timeline.publishRender', TimelinePublishRender, 'Publish a rendered timeline result.'),
+    ('PipelineStartCommand', 'pipeline.start', PipelineStart, 'Compile and start a durable concurrent Pipeline execution in the background.'),
+    ('PipelinePauseCommand', 'pipeline.pause', PipelineControl, 'Pause an active Pipeline execution after its in-flight steps finish.'),
+    ('PipelineResumeCommand', 'pipeline.resume', PipelineControl, 'Resume a paused Pipeline execution.'),
+    ('PipelineCancelCommand', 'pipeline.cancel', PipelineControl, 'Cancel pending steps and request cancellation of running steps in a Pipeline execution.'),
+    ('PipelineRetryCommand', 'pipeline.retry', PipelineRetry, 'Retry failed or skipped steps of a settled Pipeline execution while reusing succeeded steps.'),
+    ('PipelineAdoptCommand', 'pipeline.adopt', PipelineAdopt, 'Adopt a candidate job for an awaiting Pipeline step and continue downstream execution.'),
     ('NodeVersionApplyCommand', 'canvas.applyVersion', NodeVersionApply, 'Apply a historical asset version and its reference policy to a canvas item.'),
     ('CanvasConfigureCommand', 'canvas.configure', CanvasConfigure, 'Bind a generation configuration to a canvas item.'),
     ('CanvasEditorAttachCommand', 'canvas.attachEditor', CanvasEditorAttach, 'Attach an editor document to a canvas item.'),
@@ -367,7 +501,7 @@ for _name, _type, _payload, _description in _COMMANDS:
     COMMAND_MODELS[_type] = _model
     globals()[_name] = _model
 
-_BATCH_TYPES = {'canvas.show', 'canvas.move', 'canvas.update', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
+_BATCH_TYPES = {'canvas.createGeneration', 'canvas.show', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
                 'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'result.select', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
@@ -401,10 +535,15 @@ def command_fingerprint(command: Command) -> str:
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
-IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'role_restricted', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
+IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
+                    'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
                     'kling_model', 'kling_mode', 'kling_image', 'kling_frames', 'kling_prompt', 'kling_aspect', 'kling_output', 'kling_cancel',
+                    'higgsfield_model', 'higgsfield_key', 'higgsfield_output', 'higgsfield_parameters', 'higgsfield_mode',
+                    'higgsfield_image', 'higgsfield_format', 'higgsfield_media_size', 'higgsfield_duration',
+                    'higgsfield_reference_count', 'higgsfield_reference_changed', 'higgsfield_frames', 'higgsfield_references', 'higgsfield_prompt',
+                    'capability_unavailable', 'capability_paused', 'capability_connection_changed',
                     'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown', 'provider_error',
                     'moss_speech_text', 'moss_speech_voice', 'moss_speech_reference', 'moss_prompt_limit',
                     'moss_image_size', 'moss_image_reference', 'moss_layout_reference',
@@ -425,6 +564,15 @@ class ContractIssue(Contract):
     message: str = Field(min_length=1, max_length=500, description='Human-readable issue description.')
     objectId: UUID | None = Field(default=None, description='Target business object ID.')
     field: str | None = Field(default=None, max_length=200, description='Path of the field responsible for this issue.')
+    relatedObjectId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Other business object involved in the issue.')
+
+
+class CanvasPlacementReceipt(Contract):
+    itemId: UUID = Field(description='Placed canvas item ID.')
+    parentId: UUID | None = Field(description='Persisted parent group ID, or null at the canvas root.')
+    position: Point = Field(description='Persisted parent-relative position.')
+    canvasPosition: Point = Field(description='Final absolute canvas position.')
 
 
 class CommandReceipt(Contract):
@@ -436,6 +584,10 @@ class CommandReceipt(Contract):
     jobIds: tuple[UUID, ...] = Field(default=(), description='Generation jobs associated with this operation.')
     issues: tuple[ContractIssue, ...] = Field(default=(), description='Validation or execution issues.')
     eventCursor: int | None = Field(default=None, strict=True, ge=0, description='Latest committed project event cursor.')
+    canvasPlacements: tuple[CanvasPlacementReceipt, ...] = Field(default=(), exclude_if=lambda value: not value,
+        description='Final persisted geometry for explicit canvas placement operations.')
+    pipelineExecutionId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Durable execution created or updated by a Pipeline command.')
 
     @model_validator(mode='after')
     def outcome(self):
@@ -489,13 +641,40 @@ class CanvasStatusQuery(QueryBase):
     waitSeconds: float = Field(default=0, ge=0, le=30, description='Wait for generation changes; zero returns immediately.')
 
 
+class JobStatusQuery(QueryBase):
+    type: Literal['job.status'] = Field(description='Read several generation jobs, optionally waiting for terminal states.')
+    objectIds: tuple[UUID, ...] = Field(default=(), max_length=50, description='Generation job IDs; every unfinished project job when empty.')
+    waitSeconds: float = Field(default=0, ge=0, le=300, description='Wait for terminal states; zero returns immediately.')
+    until: Literal['all', 'any'] = Field(default='all', description='Return after every selected job or any job reaches a terminal state.')
+
+
 class AssetPreviewQuery(QueryBase):
     type: Literal['asset.preview'] = Field(description='Preview an asset; does not establish model observation.')
     objectId: UUID = Field(description='Asset ID.')
 
 
+class PipelinePlanQuery(QueryBase):
+    type: Literal['pipeline.plan'] = Field(description='Compile a Pipeline DAG read-only and preview cache hits, dependencies, and issues.')
+    scope: PipelineScope = Field(description='Target canvas scope to compile.')
+    cachePolicy: PipelineCachePolicy = Field(default='reuse', description='Cache reuse strategy to preview.')
+    forceFromItemId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional step ID from which to force re-execution when cachePolicy is force_from_node.')
+
+
+class PipelineExecutionQuery(QueryBase):
+    type: Literal['pipeline.execution.get'] = Field(description='Read a durable Pipeline execution.')
+    objectId: UUID = Field(description='Pipeline execution ID returned by pipeline.start.')
+
+
+class PipelineExecutionsQuery(QueryBase):
+    type: Literal['pipeline.executions.list'] = Field(description='List Pipeline execution history for the project or one group.')
+    groupId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional canvas group ID filter.')
+
+
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
-                  CanvasStatusQuery | AssetPreviewQuery, Field(discriminator='type')]
+                  CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | PipelinePlanQuery |
+                  PipelineExecutionQuery | PipelineExecutionsQuery, Field(discriminator='type')]
 
 
 class ChangedObject(Contract):

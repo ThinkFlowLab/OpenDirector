@@ -61,10 +61,15 @@ import { downloadFile, downloadFilename } from "./assets";
 import { mediaBlobDataUrl } from "./localMediaRuntime";
 import { exportTimelineFcpxml, exportTimelinePackage } from "./timelineExport";
 import type { LinkedMediaResult } from "./linkedResults";
+import { AssetMedia } from "./useAssetMedia.tsx";
+import { fetchMediaSource } from "../backend/creationClient.ts";
 
 export interface TimelineEditorProps {
   node: CanvasNode;
+  readOnly?: boolean;
   resources?: CanvasResource[];
+  projectResources?: CanvasResource[];
+  onReadProjectMedia?: (assetId: string, signal: AbortSignal) => Promise<string>;
   /** Returns false when the canvas rejected the edit, so the session stays open. */
   onApply: (data: TimelineData) => boolean | void | Promise<boolean | void>;
   onRender: (result: LinkedMediaResult) => boolean | Promise<boolean>;
@@ -104,7 +109,10 @@ interface ClipDrag {
 
 export function TimelineEditor({
   node,
+  readOnly = false,
   resources = [],
+  projectResources = [],
+  onReadProjectMedia,
   onApply,
   onRender,
   onPrepareRender,
@@ -174,13 +182,18 @@ export function TimelineEditor({
     [busy, setBusy] = useState(false),
     [audioTrack, setAudioTrack] = useState("");
   const [inserted, setInserted] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [downloadStarted, setDownloadStarted] = useState(false);
   const [renderProgress, setRenderProgress] = useState<number | null>(null);
   const [rendered, setRendered] = useState<Blob | null>(null);
   const [textSourceId, setTextSourceId] = useState("");
   const fontInput = useRef<HTMLInputElement>(null);
-  const textResources = resources.filter(
-    (r) => r.kind === "text" && !/\.(srt|ass|vtt)$/i.test(r.title),
-  );
+  const textResources = useMemo(() => {
+    const canvasText = resources.filter((r) => r.kind === "text");
+    const canvasIds = new Set(canvasText.map((r) => r.assetId));
+    const projectText = projectResources.filter((r) => r.kind === "text" && !canvasIds.has(r.assetId));
+    return [...canvasText, ...projectText].filter((r) => !/\.(srt|ass|vtt)$/i.test(r.title));
+  }, [resources, projectResources]);
   const jsonInput = useRef<HTMLInputElement>(null),
     history = useRef<{ past: TimelineData[]; future: TimelineData[] }>({
       past: [],
@@ -202,7 +215,7 @@ export function TimelineEditor({
   const [snapping, setSnapping] = useState(true);
   const [libraryShown, setLibraryShown] = useState(true),
     [libraryWidth, setLibraryWidth] = useState(210),
-    [trackHeight, setTrackHeight] = useState(260);
+    [trackHeight, setTrackHeight] = useState(180);
   const [packageProgress, setPackageProgress] = useState<number | null>(null);
   const panelDrag = useRef<{
     pointerId: number;
@@ -304,8 +317,8 @@ export function TimelineEditor({
     [librarySource, setLibrarySource] = useState<TimelineLibrarySource>("all");
   const libraryResources = useMemo(
     () =>
-      timelineLibraryResources(timeline, resources, librarySource, libraryKind),
-    [resources, timeline, libraryKind, librarySource],
+      timelineLibraryResources(timeline, resources, librarySource, libraryKind, projectResources),
+    [resources, projectResources, timeline, libraryKind, librarySource],
   );
   const segments = useMemo(
     () => timelineSegments(dragPreview ?? timeline),
@@ -468,6 +481,7 @@ export function TimelineEditor({
     operation: (current: TimelineData) => TimelineData,
     gesture?: string,
   ) => {
+    if (readOnly) return;
     try {
       const next = operation(timelineRef.current);
       const invalid = timelineError(next);
@@ -600,7 +614,10 @@ export function TimelineEditor({
   const addResource = async (resource: CanvasResource) => {
     const controller = beginLoad();
     try {
-      const resolved = await withMediaDuration(resource, controller.signal);
+      const source = !resource.src && resource.assetId && onReadProjectMedia
+        ? { ...resource, src: await onReadProjectMedia(resource.assetId, controller.signal) }
+        : resource;
+      const resolved = await withMediaDuration(source, controller.signal);
       if (ownsLoad(controller))
         change((current) =>
           addTimelineClip(
@@ -698,7 +715,7 @@ export function TimelineEditor({
             };
         if (resource.text !== undefined) text = resource.text;
         else {
-          const response = await fetch(source.src!, {
+          const response = await fetchMediaSource(source.src!, {
             signal: controller.signal,
           });
           if (!response.ok) throw new Error(t("timeline.text.sourceError"));
@@ -1060,6 +1077,7 @@ export function TimelineEditor({
     setPlaying(false);
     setRendered(null);
     setInserted(false);
+    setDownloadStarted(false);
     setRenderProgress(0);
     try {
       const publish = onPrepareRender
@@ -1095,6 +1113,7 @@ export function TimelineEditor({
   };
   const insertRender = async () => {
     if (!rendered) return;
+    setPublishing(true);
     const controller = beginLoad();
     try {
       const src = await mediaBlobDataUrl(rendered, controller.signal);
@@ -1127,7 +1146,20 @@ export function TimelineEditor({
             : t("timeline.error.addCanvasFailed"),
         );
     } finally {
-      if (ownsLoad(controller)) setBusy(false);
+      if (ownsLoad(controller)) {
+        setPublishing(false);
+        setBusy(false);
+      }
+    }
+  };
+  const downloadRender = () => {
+    if (!rendered) return;
+    try {
+      downloadFile(rendered, downloadFilename(node.data.title, "video/mp4"));
+      setDownloadStarted(true);
+    } catch (cause) {
+      setDownloadStarted(false);
+      setError(cause instanceof Error ? cause.message : t("canvas.workspace.toast.downloadFailed"));
     }
   };
   const editableAtPlayhead =
@@ -1169,6 +1201,151 @@ export function TimelineEditor({
     track.title ||
     t(track.kind === "audio" ? "timeline.track.audio" : "timeline.track.video");
 
+  const monitor = (
+    <div className="cw-timeline-monitor">
+      <div className="cw-timeline-picture-area">
+        <div
+          className={`cw-timeline-screen${duration ? "" : " is-empty"}`}
+          style={{
+            aspectRatio: `${timeline.width}/${timeline.height}`,
+            width: `min(100cqw, calc(100cqh * ${timeline.width / timeline.height}))`,
+          }}
+        >
+          {currentVisual?.clip.resource.src ? (
+            currentVisual.clip.resource.kind === "image" ? (
+              <AssetMedia
+                as="img"
+                src={currentVisual.clip.resource.src}
+                alt={currentVisual.clip.resource.title}
+              />
+            ) : (
+              <AssetMedia
+                as="video"
+                key={currentVisual.clip.id}
+                ref={bindMedia(currentVisual.clip)}
+                src={currentVisual.clip.resource.src}
+                playsInline
+                preload="auto"
+                onLoadedMetadata={(event) =>
+                  mediaReady(
+                    event.currentTarget,
+                    currentVisual.clip,
+                    currentVisual.start,
+                  )
+                }
+                onError={() => {
+                  setPlaying(false);
+                  setError(t("timeline.player.videoError"));
+                }}
+              />
+            )
+          ) : !duration ? (
+            <div className="cw-timeline-monitor-empty">
+              <CanvasIcon name="video" size={38} />
+              <span>
+                {duration
+                  ? t("timeline.player.noVideo")
+                  : t("timeline.player.empty")}
+              </span>
+            </div>
+          ) : null}
+          <TimelineTextPreview
+            timeline={dragPreview ?? timeline}
+            position={position}
+            className="cw-timeline-text-preview"
+            onError={(reason) => setError(reason.message)}
+          />
+          {!readOnly && <TimelineTextPosition
+            {...textCallbacks}
+            timeline={dragPreview ?? timeline}
+            position={position}
+          />}
+          {currentAudio.map((segment) => (
+            <AssetMedia
+              as="audio"
+              key={segment.clip.id}
+              ref={bindMedia(segment.clip)}
+              src={segment.clip.resource.src}
+              preload="auto"
+              onLoadedMetadata={(event) =>
+                mediaReady(
+                  event.currentTarget,
+                  segment.clip,
+                  segment.start,
+                )
+              }
+              onError={() => {
+                setPlaying(false);
+                setError(t("timeline.player.audioError"));
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      {currentVisual && !currentVisual.clip.resource.src && (
+        <p role="alert" className="cw-domain-note">
+          {t("timeline.player.sourceUnavailable")}
+        </p>
+      )}
+      <div className="cw-timeline-transport">
+        <button
+          aria-label={t("timeline.player.start")}
+          onClick={() => seek(0)}
+          disabled={!duration}
+        >
+          ↤
+        </button>
+        <button
+          className="cw-timeline-play"
+          aria-label={
+            playing
+              ? t("timeline.player.pause")
+              : t("timeline.player.play")
+          }
+          disabled={!duration || busy}
+          onClick={() => {
+            if (position >= duration) setPosition(0);
+            setPlaying((current) => !current);
+          }}
+        >
+          <CanvasIcon name={playing ? "stop" : "play"} size={18} />
+        </button>
+        <output>
+          {timeLabel(position)} <span>/ {timeLabel(duration)}</span>
+        </output>
+        <label>
+          {t("timeline.player.fps")}
+          <select
+            disabled={readOnly}
+            value={timeline.fps}
+            onChange={(event) =>
+              change((current) => ({
+                ...current,
+                fps: Number(event.target.value),
+              }))
+            }
+          >
+            {[24, 25, 30, 50, 60].map((fps) => (
+              <option key={fps} value={fps}>
+                {fps} fps
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <ControlSlider
+        className="cw-timeline-seek"
+        aria-label={t("timeline.player.seek")}
+        min={0}
+        max={Math.max(0.01, duration)}
+        step={1 / timeline.fps}
+        value={position}
+        onChange={(event) => seek(Number(event.target.value))}
+        disabled={!duration}
+      />
+    </div>
+  );
+
   return (
     <EditorModal
       title={t("timeline.header.title", { title: node.data.title })}
@@ -1176,10 +1353,10 @@ export function TimelineEditor({
       className="cw-timeline-dialog"
       onClose={onClose}
       onApply={() => void applyTimeline()}
-      disabled={busy || node.locked || !textInputValid || gesturePending}
+      disabled={readOnly || busy || node.locked || !textInputValid || gesturePending}
       error={error}
       actions={
-        <>
+        <div inert={readOnly} className="cw-preview-selection-controls">
           {onPreparePackageImport && (
             <>
               <button
@@ -1240,7 +1417,7 @@ export function TimelineEditor({
           >
             {t("timeline.action.renderMp4")}
           </button>
-        </>
+        </div>
       }
     >
       {hasTextResources && (
@@ -1298,12 +1475,7 @@ export function TimelineEditor({
           </span>
           <button
             disabled={busy}
-            onClick={() =>
-              downloadFile(
-                rendered,
-                downloadFilename(node.data.title, "video/mp4"),
-              )
-            }
+            onClick={downloadRender}
           >
             {t("timeline.action.downloadMp4")}
           </button>
@@ -1311,10 +1483,11 @@ export function TimelineEditor({
             disabled={busy || node.locked || inserted}
             onClick={() => void insertRender()}
           >
-            {inserted
+            {publishing ? t("timeline.output.publishing") : inserted
               ? t("timeline.action.addedToCanvas")
               : t("timeline.action.addToCanvas")}
           </button>
+          {downloadStarted && <span>{t("timeline.render.downloadStarted")}</span>}
         </div>
       )}
       <fieldset
@@ -1354,12 +1527,11 @@ export function TimelineEditor({
           style={
             {
               "--cw-library-width": `${libraryWidth}px`,
-              "--cw-track-height": `${trackHeight}px`,
             } as CSSProperties
           }
         >
           {libraryShown && (
-            <aside className="cw-timeline-library">
+            <aside className="cw-timeline-library" inert={readOnly}>
               <div className="cw-timeline-text-actions">
                 <button onClick={() => void createText()}>
                   {t("timeline.text.add")}
@@ -1543,145 +1715,8 @@ export function TimelineEditor({
               }}
             />
           )}
-          <div className="cw-timeline-monitor">
-            <div className="cw-timeline-picture-area">
-              <div
-                className={`cw-timeline-screen${duration ? "" : " is-empty"}`}
-                style={{
-                  aspectRatio: `${timeline.width}/${timeline.height}`,
-                  width: `min(100cqw, calc(100cqh * ${timeline.width / timeline.height}))`,
-                }}
-              >
-                {currentVisual?.clip.resource.src ? (
-                  currentVisual.clip.resource.kind === "image" ? (
-                    <img
-                      src={currentVisual.clip.resource.src}
-                      alt={currentVisual.clip.resource.title}
-                    />
-                  ) : (
-                    <video
-                      key={currentVisual.clip.id}
-                      ref={bindMedia(currentVisual.clip)}
-                      src={currentVisual.clip.resource.src}
-                      playsInline
-                      preload="auto"
-                      onLoadedMetadata={(event) =>
-                        mediaReady(
-                          event.currentTarget,
-                          currentVisual.clip,
-                          currentVisual.start,
-                        )
-                      }
-                      onError={() => {
-                        setPlaying(false);
-                        setError(t("timeline.player.videoError"));
-                      }}
-                    />
-                  )
-                ) : !duration ? (
-                  <div className="cw-timeline-monitor-empty">
-                    <CanvasIcon name="video" size={38} />
-                    <span>
-                      {duration
-                        ? t("timeline.player.noVideo")
-                        : t("timeline.player.empty")}
-                    </span>
-                  </div>
-                ) : null}
-                <TimelineTextPreview
-                  timeline={dragPreview ?? timeline}
-                  position={position}
-                  className="cw-timeline-text-preview"
-                  onError={(reason) => setError(reason.message)}
-                />
-                <TimelineTextPosition
-                  {...textCallbacks}
-                  timeline={dragPreview ?? timeline}
-                  position={position}
-                />
-                {currentAudio.map((segment) => (
-                  <audio
-                    key={segment.clip.id}
-                    ref={bindMedia(segment.clip)}
-                    src={segment.clip.resource.src}
-                    preload="auto"
-                    onLoadedMetadata={(event) =>
-                      mediaReady(
-                        event.currentTarget,
-                        segment.clip,
-                        segment.start,
-                      )
-                    }
-                    onError={() => {
-                      setPlaying(false);
-                      setError(t("timeline.player.audioError"));
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-            {currentVisual && !currentVisual.clip.resource.src && (
-              <p role="alert" className="cw-domain-note">
-                {t("timeline.player.sourceUnavailable")}
-              </p>
-            )}
-            <div className="cw-timeline-transport">
-              <button
-                aria-label={t("timeline.player.start")}
-                onClick={() => seek(0)}
-                disabled={!duration}
-              >
-                ↤
-              </button>
-              <button
-                className="cw-timeline-play"
-                aria-label={
-                  playing
-                    ? t("timeline.player.pause")
-                    : t("timeline.player.play")
-                }
-                disabled={!duration || busy}
-                onClick={() => {
-                  if (position >= duration) setPosition(0);
-                  setPlaying((current) => !current);
-                }}
-              >
-                <CanvasIcon name={playing ? "stop" : "play"} size={18} />
-              </button>
-              <output>
-                {timeLabel(position)} <span>/ {timeLabel(duration)}</span>
-              </output>
-              <label>
-                {t("timeline.player.fps")}
-                <select
-                  value={timeline.fps}
-                  onChange={(event) =>
-                    change((current) => ({
-                      ...current,
-                      fps: Number(event.target.value),
-                    }))
-                  }
-                >
-                  {[24, 25, 30, 50, 60].map((fps) => (
-                    <option key={fps} value={fps}>
-                      {fps} fps
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <ControlSlider
-              className="cw-timeline-seek"
-              aria-label={t("timeline.player.seek")}
-              min={0}
-              max={Math.max(0.01, duration)}
-              step={1 / timeline.fps}
-              value={position}
-              onChange={(event) => seek(Number(event.target.value))}
-              disabled={!duration}
-            />
-          </div>
-          <aside className="cw-timeline-inspector">
+          {monitor}
+          <aside className="cw-timeline-inspector" inert={readOnly}>
             <div className="cw-domain-section-heading">
               <h3>
                 {selected
@@ -2016,9 +2051,9 @@ export function TimelineEditor({
           >
             {t("timeline.toolbar.fit")}
           </button>
-        </div>
-        <div className="cw-timeline-drag-status" role="status">
-          {dragMessage}
+          <div className="cw-timeline-drag-status" role="status">
+            {dragMessage}
+          </div>
         </div>
         <div
           className="cw-timeline-height-resizer"
@@ -2054,6 +2089,7 @@ export function TimelineEditor({
         >
           <div
             className="cw-timeline-tracks"
+            inert={readOnly}
             style={
               {
                 width: trackWidth,
@@ -2244,9 +2280,10 @@ export function TimelineEditor({
             ))}
           </div>
         </div>
-        <p className="cw-domain-note cw-timeline-footnote">
-          {t("timeline.track.dragHint")}
-        </p>
+        <details className="cw-timeline-help">
+          <summary>{t("timeline.track.help")}</summary>
+          <p className="cw-domain-note">{t("timeline.track.dragHint")}</p>
+        </details>
         <input
           className="cw-domain-file-input"
           ref={nativePackageInput}

@@ -116,24 +116,77 @@ try {
   await panel.getByRole("button", { name: "发送消息", exact: true }).click();
   await until(
     () => api(path),
-    (value) => value.messages.at(-1)?.status === "complete",
-    "First reply must be persisted",
+    (value) =>
+      value.messages.at(-1)?.status === "complete" &&
+      value.activeTurnId === undefined,
+    "First reply must be persisted and release the active turn",
   );
   await panel
     .getByText("已收到创作要求。这是隔离测试回复。", { exact: true })
     .waitFor();
+  await panel.getByRole("button", { name: "停止回复", exact: true }).waitFor({ state: "hidden" });
 
   await editor.fill("海边草稿");
-  await panel.getByLabel("选择对话参考文件", { exact: true }).setInputFiles({
-    name: "story-reference.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from("A private reference for the first session"),
-  });
+  // Keep the real upload in flight across both layouts. Check its handle and
+  // registration, so a restart or an accepted upload with lost draft is visible.
+  const uploadPath = `**/projects/${projectId}/uploads/*`;
+  const uploadRequests = [];
+  let releaseUpload;
+  const uploadGate = new Promise((resolve) => { releaseUpload = resolve; });
+  const holdUpload = async (route) => {
+    const request = route.request();
+    uploadRequests.push({ method: request.method(), url: request.url() });
+    if (request.method() === "PUT") await uploadGate;
+    return route.continue();
+  };
+  await page.route(uploadPath, holdUpload);
+  const imports = [];
+  const recordImport = (request) => {
+    if (request.method() !== "POST" || !request.url().endsWith("/commands")) return;
+    const command = request.postDataJSON();
+    if (command.type === "asset.import") imports.push(command);
+  };
+  page.on("request", recordImport);
+  const messagesBeforeUpload = (await api(path)).messages;
+  try {
+    await panel.getByLabel("选择对话参考文件", { exact: true }).setInputFiles({
+      name: "story-reference.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("A private reference for the first session"),
+    });
+    await until(() => uploadRequests.length, Boolean, "Reference upload starts");
+    for (const mode of ["agent", "canvas"]) {
+      await page.getByTestId(`workspace-mode-${mode}`).click();
+      await until(
+        () => page.locator(".cw-workspace").getAttribute("data-workspace-mode"),
+        (value) => value === mode,
+        `Upload-time switch to ${mode} (page errors: ${errors.join(", ")})`,
+      );
+      const current = await api(path);
+      assert.equal(current.conversationId, first.conversationId);
+      assert.deepEqual(current.messages, messagesBeforeUpload);
+      assert.equal(current.assets.length, 0, "unacknowledged upload stays pending");
+    }
+  } finally {
+    releaseUpload();
+    await page.unroute(uploadPath, holdUpload);
+  }
   const draft = await until(
     () => api(path),
     (value) => value.draft.includes("海边草稿") && value.assets.length === 1,
     "Reference draft must persist",
   );
+  page.off("request", recordImport);
+  assert.deepEqual(uploadRequests.map(({ method }) => method), ["PUT"]);
+  assert.equal(imports.length, 1);
+  assert.equal(imports[0].projectId, projectId);
+  assert.equal(imports[0].payload.uploadHandle, uploadRequests[0].url.split("/").at(-1));
+  const imported = (await api(`/creation/projects/${projectId}`)).assets.find(
+    (asset) => asset.name === "story-reference.txt",
+  );
+  assert.equal(draft.assets[0].id, imported.id);
+  assert.equal(draft.conversationId, first.conversationId);
+  assert.deepEqual(draft.messages, messagesBeforeUpload);
   await create.click();
   const second = await until(
     () => api(path),
@@ -278,6 +331,126 @@ try {
     !JSON.stringify(contexts.at(-1)).includes("海边短片"),
     "New session model context must not contain the old story",
   );
+
+  // Release the turn only after the full list has arrived in the stream.
+  const suggestions = panel.getByRole("group", { name: "建议回复", exact: true });
+  const send = panel.getByRole("button", { name: "发送消息", exact: true });
+  const choice = "展开海边重逢的完整分镜";
+  const listItems = panel.locator(".cw-chat-markdown ul").filter({ hasText: choice }).getByRole("listitem");
+  await api("/creation-test-assistant-gate", { open: false });
+  await editor.fill("建议回复验收");
+  await send.click();
+  await listItems.nth(3).waitFor();
+  assert.equal(await suggestions.count(), 0);
+  await api("/creation-test-assistant-gate", { open: true });
+  const options = suggestions.getByRole("button");
+  await options.last().waitFor();
+  assert.equal(await options.count(), 3);
+
+  const resize = panel.getByRole("separator", { name: "调整 AI 对话宽度" });
+  const dock = await page.locator(".cw-workspace").getAttribute("data-chat-dock");
+  const widen = dock === "right" ? -1 : 1;
+  const bounds = await resize.boundingBox();
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  const rows = () => options.evaluateAll((buttons) =>
+    new Set(buttons.map((button) => button.getBoundingClientRect().top)).size,
+  );
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + widen * 240, y, { steps: 5 });
+  await page.mouse.up();
+  const wideRows = await rows();
+  const wideBounds = await resize.boundingBox();
+  await page.mouse.move(wideBounds.x + wideBounds.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(x - widen * 170, y, { steps: 5 });
+  await page.mouse.up();
+  assert.ok(await rows() > wideRows, "Suggested reply buttons should wrap as the panel narrows");
+  await resize.press("End");
+
+  const choiceButton = suggestions.getByRole("button", { name: choice, exact: true });
+  let turnRequests = 0;
+  page.on("request", (item) => {
+    if (item.method() === "POST" && item.url().endsWith("/assistant/turns")) turnRequests++;
+  });
+  await editor.fill("我想自己回复");
+  const typedDraft = await until(() => api(path), (value) => value.draft === "我想自己回复", "Save typed draft");
+  assert.ok(await choiceButton.isVisible(), "Suggestions should remain visible while drafting");
+  assert.equal(await choiceButton.getAttribute("title"), "用这条建议填写草稿");
+  await choiceButton.click();
+  const replacement = await until(() => api(path), (value) => value.draft === choice, "Save suggested text as a draft");
+  assert.deepEqual(replacement.messages, typedDraft.messages);
+  assert.equal(await editorText(), choice);
+  assert.ok(await editor.evaluate((element) => element === document.activeElement));
+  await editor.press("ControlOrMeta+z");
+  assert.equal(await editorText(), "我想自己回复");
+  await editor.fill("");
+  const beforeChoice = await until(() => api(path), (value) => value.draft === "", "Clear previous draft");
+  await choiceButton.click();
+  assert.equal(await editorText(), choice, "Selecting a suggestion should fill the empty composer");
+  const revised = choice + "！";
+  await page.keyboard.insertText("！");
+  const filled = await until(() => api(path), (value) => value.draft === revised, "Save the user's edit before sending");
+  assert.deepEqual(filled.messages, beforeChoice.messages);
+  assert.equal(turnRequests, 0);
+  const request = page.waitForRequest((item) =>
+    item.method() === "POST" && item.url().endsWith("/assistant/turns"),
+  );
+  await send.click();
+  const submitted = (await request).postDataJSON();
+  assert.equal(submitted.text, revised);
+  assert.deepEqual(submitted.content, filled.draftContent);
+  assert.deepEqual(submitted.assets, []);
+  const afterChoice = await until(
+    () => api(path),
+    (value) => value.messages.length === beforeChoice.messages.length + 2 &&
+      value.messages.at(-1)?.status === "complete",
+    "Manually sending a suggested reply must persist one ordinary user turn",
+  );
+  assert.equal(afterChoice.messages.at(-2).role, "user");
+  assert.equal(afterChoice.messages.at(-2).text, revised);
+  assert.equal(turnRequests, 1);
+  await suggestions.waitFor({ state: "detached" });
+  await listItems.nth(3).waitFor();
+
+  // A reference-only draft is editable too. Keep the attachment through replacement, reload and Send.
+  await editor.fill("建议回复验收");
+  await send.click();
+  await choiceButton.waitFor();
+  const chooser = page.waitForEvent("filechooser");
+  await panel.getByRole("button", { name: "上传参考", exact: true }).click();
+  await (await chooser).setFiles({
+    name: "shot-notes.txt", mimeType: "text/plain", buffer: Buffer.from("Storyboard notes"),
+  });
+  const attached = await until(() => api(path), (value) => value.assets.length === 1, "Save attachment");
+  await choiceButton.click();
+  await until(() => api(path), (value) => value.draft.includes(choice), "Save choice with attachment");
+  await panel.getByRole("button", { name: "使用技能", exact: true }).click();
+  await panel.getByRole("option", { name: /character-replacement/ }).click();
+  const alternate = "换一个安静克制的结尾";
+  await suggestions.getByRole("button", { name: alternate, exact: true }).click();
+  const edited = await until(() => api(path), (value) => value.draft.includes(alternate), "Replace the draft again");
+  assert.deepEqual(edited.messages, attached.messages);
+  assert.deepEqual(edited.assets, attached.assets);
+  assert.deepEqual(edited.draftContent.filter((part) => part.type === "reference"),
+    attached.draftContent.filter((part) => part.type === "reference"));
+  assert.deepEqual(edited.skills, ["character-replacement"]);
+  assert.deepEqual(edited.draftContent.filter((part) => part.type === "text").map((part) => part.text.trim()), [alternate]);
+  await page.reload();
+  await page.getByText("已保存到本机", { exact: true }).waitFor();
+  await show();
+  await until(editorText, (text) => text.includes(alternate) && text.includes("shot-notes.txt") &&
+    text.includes("/character-replacement"), "Restore edited draft");
+  const manualRequest = page.waitForRequest((item) => item.method() === "POST" && item.url().endsWith("/assistant/turns"));
+  await send.click();
+  const manual = (await manualRequest).postDataJSON();
+  assert.equal(manual.text, edited.draft);
+  assert.deepEqual(manual.content, edited.draftContent);
+  assert.deepEqual(manual.skills, edited.skills);
+  assert.deepEqual(manual.assets, edited.assets.map((asset) => asset.id));
+  await until(() => api(path), (value) => value.messages.length === edited.messages.length + 2 &&
+    value.messages.at(-1)?.status === "complete", "Complete the manually submitted turn");
 
   // History stays inside a narrow assistant, closes outside, and all header controls fit.
   await panel.evaluate((element) =>

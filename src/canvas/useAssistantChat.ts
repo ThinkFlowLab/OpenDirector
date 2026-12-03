@@ -1,10 +1,12 @@
+import { availabilityBlocker } from "../backend/availability.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { rememberAgentSelection, restoreAgentSelection, builtinThinking } from "./agentPreferences";
+import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
 import { errorMessage } from "../backend/api";
 import {
   attachChat,
   ChatTurnEnded,
   type ChatEvent,
+  streamedText,
   conversation,
   conversations,
   activateConversation,
@@ -17,14 +19,13 @@ import {
   stopChat,
   type ChatAsset,
   type Conversation,
+  type ModelSelections,
   conversationIsEmpty,
 } from "../backend/chat";
 import { flushChatDraft, rememberChat } from "../backend/chatDrafts";
-import { creationClient } from "../backend/creationClient.ts";
-import { fingerprint } from "../backend/generation";
 import { getActiveLocale } from "../i18n/messages.ts";
 import type { BackendModels } from "../backend/models";
-import { loadReferenceCatalog } from "../backend/referenceCatalog.ts";
+import { loadNodeReferences } from "../backend/referenceCatalog.ts";
 import { isGenerationModel } from "../backend/rules";
 import { resolveGenerationModel } from "./modelResolution.ts";
 import {
@@ -75,10 +76,13 @@ export function useAssistantChat(
   onTurnEnd: () => void,
   t: Translate,
   open: boolean,
+  readOnly = false,
 ) {
   const [value, setValue] = useState<Conversation>(empty);
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const mode = readOnly ? "preview" : "edit";
+  const [loadedMode, setLoadedMode] = useState<typeof mode | null>(null);
+  const loaded = loadedMode === mode;
   const [runtimesLoading, setRuntimesLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [sending, setSending] = useState(false);
@@ -135,6 +139,8 @@ export function useAssistantChat(
   const onEnd = useRef(onTurnEnd);
   onEnd.current = onTurnEnd;
 
+  const canWrite = useRef(!readOnly);
+  canWrite.current = !readOnly;
   const refreshConversations = useCallback(async (saveDraft = false) => {
     listController.current?.abort();
     const abort = new AbortController();
@@ -142,7 +148,7 @@ export function useAssistantChat(
     setThreadsLoading(true);
     setThreadsError("");
     try {
-      if (saveDraft) {
+      if (saveDraft && canWrite.current) {
         rememberChat(projectId, current.current);
         await flushChatDraft(projectId);
         abort.signal.throwIfAborted();
@@ -165,7 +171,7 @@ export function useAssistantChat(
   useEffect(() => {
     alive.current = true;
     let cancelled = false;
-    setLoaded(false);
+    setLoadedMode(null);
     setRuntimes([]);
     setRuntimesLoading(true);
     setError("");
@@ -188,7 +194,7 @@ export function useAssistantChat(
       .then(({ conversation: saved, activeTurnId }) => {
         if (cancelled) return;
         setValue(restoreConversation(projectId, saved, Boolean(activeTurnId)));
-        setLoaded(true);
+        setLoadedMode(mode);
         // Navigation only detached the previous view; pick the run back up.
         if (activeTurnId) void resume.current(activeTurnId);
       })
@@ -215,7 +221,7 @@ export function useAssistantChat(
       uploadController.current?.abort();
       listController.current?.abort();
     };
-  }, [projectId, loadAttempt, refreshConversations]);
+  }, [projectId, loadAttempt, refreshConversations, mode]);
 
   useEffect(() => {
     if (loaded && !runtimesLoading && runtimes.length && value.runtime &&
@@ -225,11 +231,11 @@ export function useAssistantChat(
   }, [loaded, runtimesLoading, runtimes, value.runtime]);
 
   useLayoutEffect(() => {
-    if (loaded) rememberChat(projectId, value);
-  }, [projectId, loaded, value]);
+    if (loaded && !readOnly) rememberChat(projectId, value);
+  }, [projectId, loaded, value, readOnly]);
   useEffect(() => {
     if (
-      !loaded ||
+      readOnly || !loaded ||
       !runtimes.some((item) => item.id === (value.runtime ?? "default"))
     )
       return;
@@ -257,10 +263,11 @@ export function useAssistantChat(
     value.runtimeModel,
     value.harnessModels,
     runtimes,
+    readOnly,
   ]);
 
   useEffect(() => {
-    if (!loaded || !catalog.connected) return;
+    if (!loaded || !catalog.connected || sending) return;
     setValue((previous) => {
       const selections = { ...previous.modelSelections };
       let changed = false;
@@ -268,23 +275,26 @@ export function useAssistantChat(
         const options = catalog.models.filter(
           (model) => model.kind === kind && isGenerationModel(model),
         );
-        if (!options.some((model) => model.id === selections[kind])) {
+        const preferred = kind === "agent" ? undefined
+          : preferredMediaModel(projectId, previous.conversationId, kind, options);
+        let next = preferred ?? selections[kind];
+        if (!options.some((model) => model.id === next)) {
           // Canvas creation uses the same deterministic generation fallback
           // before the assistant conversation has loaded. Loading the picker
           // must not silently change that choice to the API's first row.
           const resolution = kind === "agent" ? null
             : resolveGenerationModel({}, kind, catalog.models);
-          const next = kind === "agent" ? options[0]?.id ?? null
+          next = kind === "agent" ? options[0]?.id ?? null
             : resolution?.status === "default" ? resolution.modelConfigId : null;
-          if (selections[kind] !== next) {
-            selections[kind] = next;
-            changed = true;
-          }
+        }
+        if (selections[kind] !== next) {
+          selections[kind] = next;
+          changed = true;
         }
       }
       return changed ? { ...previous, modelSelections: selections } : previous;
     });
-  }, [loaded, catalog.connected, catalog.models]);
+  }, [projectId, loaded, catalog.connected, catalog.models, sending]);
 
   const agent = catalog.models.find(
     (model) =>
@@ -313,7 +323,13 @@ export function useAssistantChat(
     return () => abort.abort();
   }, [open, loaded, runtimesLoading, runtimeToCheck, refreshRuntimes]);
 
+  const checkCapabilities = catalog.refreshAvailability;
+  useEffect(() => {
+    if (open && currentRuntime?.modelSource === "settings" && agent) void checkCapabilities([agent.id]);
+  }, [open, currentRuntime?.modelSource, agent?.id, checkCapabilities]);
+  const availabilityIssue = currentRuntime?.modelSource === "settings" ? availabilityBlocker(agent, "text_response") : null;
   const canSend =
+    !availabilityIssue &&
     currentRuntime?.status === "ready" &&
     !!currentRuntime.available &&
     (currentRuntime.modelSource === "cli" || !!agent);
@@ -351,6 +367,7 @@ export function useAssistantChat(
     commit?: (assets: ReferenceAsset[]) => boolean | Promise<boolean>,
   ) => {
     if (
+      !canWrite.current ||
       !loaded ||
       switching.current ||
       uploading.current ||
@@ -368,7 +385,7 @@ export function useAssistantChat(
     try {
       const assets = await read(abort.signal);
       abort.signal.throwIfAborted();
-      if (!alive.current) return false;
+      if (!alive.current || !canWrite.current) return false;
       if (
         new Set([...current.current.assets, ...assets].map((asset) => asset.id))
           .size > 64
@@ -415,10 +432,16 @@ export function useAssistantChat(
             }),
           );
         {
-          const client = creationClient(projectId);
-          await client.refresh();
-          const catalog = await loadReferenceCatalog(projectId, signal);
-          const selected = nodes.flatMap((node) => {
+          // The canvas was saved before this, so the server resolves the nodes'
+          // current media itself and checks each file against its recorded
+          // fingerprint; media reads also refuse changed bytes. Neither a full
+          // canvas re-read nor downloading and hashing every file is needed.
+          const catalog = await loadNodeReferences(
+            projectId,
+            nodes.map((node) => node.id),
+            signal,
+          );
+          return nodes.flatMap((node) => {
             const assets = catalog.filter(
               (asset) => asset.nodeId === node.id && asset.available,
             );
@@ -426,15 +449,6 @@ export function useAssistantChat(
               throw new Error(t("assistant.error.noUsableAssets"));
             return assets;
           });
-          for (const asset of selected) {
-            signal.throwIfAborted();
-            if (
-              (await fingerprint(await client.blob(asset.id))) !==
-              asset.fingerprint
-            )
-              throw new Error(t("assistant.error.referenceChangedBatch"));
-          }
-          return selected;
         }
       },
       signal,
@@ -443,6 +457,7 @@ export function useAssistantChat(
 
   const send = async () => {
     if (
+      !canWrite.current ||
       !loaded ||
       switching.current ||
       submitting.current ||
@@ -459,13 +474,10 @@ export function useAssistantChat(
         {
           id,
           conversationId: input.conversationId,
-          modelId: agent?.id,
-          runtime: input.runtime ?? "default",
-          runtimeModel: input.runtimeModel,
+          ...assistantModelSelection(input, agent?.id),
           text: input.draft,
           content: input.draftContent,
           assets: input.assets.map((asset) => asset.id),
-          thinking: builtinThinking(input, agent?.id),
           modelSelections: input.modelSelections,
           skills: input.skills ?? [],
         },
@@ -515,8 +527,14 @@ export function useAssistantChat(
           if (!alive.current) return;
           if (event.type === "start") {
             setStarted(true);
-            setValue({
-              ...event.conversation,
+            // Accept the server's draft reset while keeping current picker selections.
+            setValue((previous) => ({
+              ...previous,
+              conversationId: event.conversation.conversationId,
+              draft: event.conversation.draft,
+              draftContent: event.conversation.draftContent,
+              assets: event.conversation.assets,
+              skills: event.conversation.skills,
               messages: event.conversation.messages.map((message) =>
                 message.status === "streaming"
                   ? {
@@ -525,14 +543,14 @@ export function useAssistantChat(
                     }
                   : message,
               ),
-            });
-          } else if (event.type === "delta") {
+            }));
+          } else if (event.type === "delta" || event.type === "replace") {
             setThinkingNow(false);
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) =>
                 message.id === assistantId
-                  ? { ...message, text: message.text + event.text }
+                  ? { ...message, text: streamedText(message.text, event) }
                   : message,
               ),
             }));
@@ -569,7 +587,9 @@ export function useAssistantChat(
             }));
             if (event.status !== "running") onEnd.current();
           } else if (event.type === "end") {
-            if (event.conversation) setValue(event.conversation);
+            const messages = event.conversation?.messages;
+            // The reply can finish before the next draft reaches autosave.
+            if (messages) setValue((previous) => ({ ...previous, messages }));
             if (event.error) setError(displayError(event.error));
           }
         },
@@ -600,14 +620,14 @@ export function useAssistantChat(
     id?: string,
     create = false,
   ): Promise<boolean> => {
-    if (!loaded || submitting.current || uploading.current || switching.current)
+    if (!canWrite.current || !loaded || submitting.current || uploading.current || switching.current)
       return false;
     if (create && conversationIsEmpty(current.current)) return true;
     if (!create && current.current.conversationId === id) return true;
     id ??= crypto.randomUUID();
     switching.current = true;
     setChanging(true);
-    setLoaded(false);
+    setLoadedMode(null);
     setError("");
     try {
       rememberChat(projectId, current.current);
@@ -628,12 +648,12 @@ export function useAssistantChat(
       switching.current = false;
       if (alive.current) {
         setChanging(false);
-        setLoaded(true);
+        setLoadedMode(mode);
       }
     }
   };
   const stop = async () => {
-    if (!turnId.current || stopping) return;
+    if (!canWrite.current || !turnId.current || stopping) return;
     setStopping(true);
     try {
       await stopChat(projectId, turnId.current);
@@ -646,19 +666,27 @@ export function useAssistantChat(
       }
     }
   };
+  const updateSelection = (next: Conversation) => {
+    current.current = next;
+    rememberChat(projectId, next);
+    setValue(next);
+    setError("");
+  };
   return {
     value,
     runtimes,
     runtimesLoading,
     refreshRuntimes,
-    setValue,
     selectAgent: (patch: Partial<Conversation>) => {
       const next = {...current.current, ...patch};
       rememberAgentSelection(projectId, next);
-      current.current = next;
-      rememberChat(projectId, next);
-      setValue(next);
-      setError("");
+      updateSelection(next);
+    },
+    selectMediaModel: (kind: keyof ModelSelections, id: string) => {
+      if (kind === "agent") return;
+      const previous = current.current;
+      rememberMediaSelection(projectId, previous.conversationId, kind, id);
+      updateSelection({ ...previous, modelSelections: { ...previous.modelSelections, [kind]: id } });
     },
     setContent,
     referenceAssets: [...knownAssets.current.values()],
@@ -677,6 +705,7 @@ export function useAssistantChat(
     setError,
     agent,
     canSend,
+    availabilityIssue,
     adding,
     upload,
     addNodes,

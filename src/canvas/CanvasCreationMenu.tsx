@@ -43,14 +43,18 @@ type CreationActions = {
   onCreate: (kind: CanvasNodeKind) => void;
   onAssets: () => void;
   onUpload: () => void;
+  onImportUrl?: () => void;
 };
 
 export function CreationMenuContent({
   onCreate,
   onAssets,
   onUpload,
+  onImportUrl,
   allowedKinds,
-}: CreationActions & { allowedKinds?: readonly CanvasNodeKind[] }) {
+}: CreationActions & {
+  allowedKinds?: readonly CanvasNodeKind[];
+}) {
   const t = useT();
   return (
     <>
@@ -99,6 +103,12 @@ export function CreationMenuContent({
             <CanvasIcon name="rail-upload" size={18} />
             <span>{t("canvas.menu.localUpload")}</span>
           </button>
+          {onImportUrl && (
+            <button role="menuitem" onClick={onImportUrl}>
+              <CanvasIcon name="link" size={18} />
+              <span>{t("canvas.menu.importFromLink")}</span>
+            </button>
+          )}
         </>
       )}
     </>
@@ -115,6 +125,7 @@ export function CanvasCreationMenu({
   onPaste,
   onUndo,
   onRedo,
+  onOrganizeRuns,
   onClose,
   ...actions
 }: CreationActions & {
@@ -127,6 +138,7 @@ export function CanvasCreationMenu({
   onPaste: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onOrganizeRuns?: () => void;
   onClose: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -197,9 +209,7 @@ export function CanvasCreationMenu({
         closeSubmenu();
         trigger.current?.focus();
       } else {
-        root.current
-          ?.closest<HTMLElement>(".cw-workspace")
-          ?.focus({ preventScroll: true });
+        root.current?.closest<HTMLElement>(".cw-workspace")?.focus({ preventScroll: true });
         close.current();
       }
     };
@@ -214,6 +224,9 @@ export function CanvasCreationMenu({
     onCreate: (kind: CanvasNodeKind) => run(() => actions.onCreate(kind)),
     onAssets: () => run(actions.onAssets),
     onUpload: () => run(actions.onUpload),
+    onImportUrl: actions.onImportUrl
+      ? () => run(actions.onImportUrl!)
+      : undefined,
   };
   const shortcuts = navigator.platform.includes("Mac")
     ? ["⌘V", "⌘⇧Z", "⌘Z"]
@@ -237,9 +250,7 @@ export function CanvasCreationMenu({
               closeSubmenu();
               trigger.current?.focus();
             } else {
-              root.current
-                ?.closest<HTMLElement>(".cw-workspace")
-                ?.focus({ preventScroll: true });
+              root.current?.closest<HTMLElement>(".cw-workspace")?.focus({ preventScroll: true });
               onClose();
             }
           } else menuKeys(event);
@@ -275,6 +286,15 @@ export function CanvasCreationMenu({
                 <CanvasIcon name="chevronRight" size={18} />
               </button>
               <hr />
+              {onOrganizeRuns && (
+                <button
+                  role="menuitem"
+                  onPointerEnter={closeSubmenu}
+                  onClick={() => run(onOrganizeRuns)}
+                >
+                  <span>{t("canvas.workspace.menu.organizeRuns")}</span>
+                </button>
+              )}
               <button
                 role="menuitem"
                 disabled={!canPaste}

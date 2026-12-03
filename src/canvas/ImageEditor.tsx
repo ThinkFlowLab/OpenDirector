@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -10,11 +11,14 @@ import { useT } from "../i18n/I18nProvider.tsx";
 import type { Translate } from "../i18n/I18nProvider.tsx";
 import type { CanvasNode } from "./model";
 import { LayerBoard } from "./LayerBoard";
+import { EditorModeSwitchContext } from "./workspace/WorkspaceModeSwitch";
 import type { LayerDocument } from "./layerDocument";
 import "./image-editor.css";
 import { INITIAL_CROP_OPTIONS, type ImageCropState } from "./imageCrop.ts";
 import type { ImageCropOptions as EditOptions } from "../contracts/generated.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import { resolveMediaSource } from "../backend/creationClient.ts";
 
 export interface ImageEditorProps {
   node: CanvasNode;
@@ -108,7 +112,7 @@ function renderImage(
 }
 
 function localImageSource(src: string): boolean {
-  if (/^data:image\//i.test(src)) return true;
+  if (/^data:image\//i.test(src) || parseAssetSource(src)) return true;
   try {
     const url = new URL(src, window.location.href);
     return (
@@ -169,6 +173,7 @@ function CropEditor({
   onOpenLayers: (src: string, unchanged: boolean) => void;
 }) {
   const t = useT();
+  const modeSwitch = useContext(EditorModeSwitchContext);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [options, setOptions] = useState<EditOptions>({ ...INITIAL_OPTIONS });
   const [loadError, setLoadError] = useState("");
@@ -276,7 +281,17 @@ function CropEditor({
         setLoading(false);
       }
     };
-    source.src = src;
+    void resolveMediaSource(src).then(
+      (url) => {
+        if (!cancelled) source.src = url;
+      },
+      () => {
+        if (!cancelled) {
+          setLoadError(t("editors.image.error.readFailed"));
+          setLoading(false);
+        }
+      },
+    );
     return () => {
       cancelled = true;
       source.onload = null;
@@ -315,6 +330,7 @@ function CropEditor({
     document.body.style.overflow = "hidden";
     dialogRef.current?.focus();
     const handleKey = (event: KeyboardEvent) => {
+      if (!dialogRef.current?.contains(event.target as Node)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -447,6 +463,7 @@ function CropEditor({
               <span>{node.data.title}</span>
             </h2>
           </div>
+          {modeSwitch}
           <div className="cw-editor-header-actions">
             <button
               type="button"

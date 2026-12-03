@@ -6,11 +6,12 @@ import shlex
 import subprocess
 import sys
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 import httpx
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from opendirector import cli
@@ -20,6 +21,9 @@ from opendirector.application.voice_library import VoiceLibrary
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api.main import create_app
+
+
+pytestmark = pytest.mark.cpu
 
 
 def test_cli_preserves_the_font_error_code_and_english_diagnostic(tmp_path, monkeypatch):
@@ -154,7 +158,10 @@ def test_cli_project_write_replay_and_lock(tmp_path, monkeypatch):
     assert shown["canvasItems"][0]["width"] == 352
     item = invoke(["project", "show"])["canvasItems"][0]
     assert item["binding"]["objectRef"]["assetId"] == asset["id"]
-    assert item["title"] == asset["name"]  # UI text revisions need a valid file name.
+    assert item["title"] == "plan.txt"
+    named = invoke(["canvas", "add-material", "--asset", asset["id"], "--x", "20", "--y", "400", "--title", "Plan B"])
+    assert next(value for value in invoke(["project", "show"])["canvasItems"]
+                if value["id"] == named["canvasItems"][0]["id"])["title"] == "Plan B"
 
     file = tmp_path / "upload.txt"
     file.write_text("Imported text")
@@ -207,6 +214,27 @@ def test_cli_project_write_replay_and_lock(tmp_path, monkeypatch):
         "--expected-version", f"canvas_item:{item['id']}:{unchanged['canvasItems'][0]['revision']}"])
     assert batch["canvasItems"][0]["visible"] is False
     assert batch["canvasItems"][0]["position"] == geometry["position"]
+
+    parent_id = str(uuid4())
+    invoke(["canvas", "show", "--item", json.dumps({
+        "id": parent_id, "projectId": str(project), "kind": "group", "position": {"x": 1600, "y": 620},
+    })])
+    for language, x in (("zh-CN", 1650), ("en-US", 1670)):
+        monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", language)
+        video = next(node for node in invoke(["project", "show"])["canvasItems"] if node["id"] == video["id"])
+        placed = invoke(["canvas", "update", "--item-id", video["id"], "--parent-id", parent_id,
+                         "--position-space", "canvas", "--position", json.dumps({"x": x, "y": 700}),
+                         "--expected-version", f"canvas_item:{video['id']}:{video['revision']}"])
+        assert placed["canvasPlacements"] == [{
+            "itemId": video["id"], "parentId": parent_id, "position": {"x": x - 1600, "y": 80},
+            "canvasPosition": {"x": x, "y": 700},
+        }]
+    ungrouped = invoke(["canvas", "update", "--item-id", video["id"], "--parent-id", "null",
+                        "--preserve-canvas-position", "true", "--expected-version",
+                        f"canvas_item:{video['id']}:{placed['canvasItems'][0]['revision']}"])
+    assert ungrouped["canvasPlacements"][0]["parentId"] is None
+    assert ungrouped["canvasPlacements"][0]["position"] == {"x": 1670, "y": 700}
+    assert invoke(["project", "show"])["references"] == references
 
     fail_geometry_read = True
     readback_failed = invoke(["canvas", "add-material", "--asset", asset["id"], "--x", "900", "--y", "40"])
@@ -279,6 +307,69 @@ def plain_help(value):
     return re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', value)
 
 
+def test_cli_write_explains_and_takes_over_a_project_another_window_edits(tmp_path, monkeypatch):
+    api = TestClient(create_app(LocalProjects(tmp_path)), headers={"X-OpenDirector-Request": "1"})
+    original_client = httpx.Client
+
+    def forward(request):
+        response = api.request(request.method, request.url.path, headers=dict(request.headers), content=request.read())
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: original_client(**kwargs, transport=httpx.MockTransport(forward)))
+    runner = CliRunner()
+    project = str(uuid4())
+    assert runner.invoke(cli.app, ["--project", project, "project", "create", "--name", "Take over"]).exit_code == 0
+    window = {"X-OpenDirector-Session": str(uuid4())}
+    path = f"/api/creation/projects/{project}"
+    assert api.post(path + "/open", headers={**window, "X-OpenDirector-Persistent": "true"}).is_success
+    write = ["asset", "write-text", "--name", "plan.txt", "--text", "Plan"]
+
+    refused = runner.invoke(cli.app, ["--project", project, *write])
+    assert refused.exit_code == 1
+    assert "--take-over" in str(refused.exception) and refused.exception.code == "project_open_elsewhere"
+    assert api.get(path + "/edit-session", headers=window).json() == {"mode": "edit"}
+
+    taken = runner.invoke(cli.app, ["--project", project, "--take-over", *write])
+    assert taken.exit_code == 0, taken.output
+    assert json.loads(taken.output)["status"] == "applied"
+    assert api.get(path + "/edit-session", headers=window).json() == {"mode": "preview"}
+    again = runner.invoke(cli.app, ["--project", project, "asset", "write-text", "--name", "notes.txt", "--text", "Notes"])
+    assert again.exit_code == 0, again.output
+    assert api.post(path + "/edit-session", headers=window).json() == {"mode": "edit"}
+
+    monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", "zh-CN")
+    chinese = runner.invoke(cli.app, ["--project", project, *write])
+    assert chinese.exit_code == 1
+    assert str(chinese.exception).startswith("该项目正在其他窗口中打开")
+    assert "--take-over" in str(chinese.exception) and "在此编辑" in str(chinese.exception)
+    monkeypatch.delenv("OPENDIRECTOR_LANGUAGE")
+
+    kept = str(uuid4())
+    held = runner.invoke(cli.app, ["--project", project, "--session", kept, "--take-over", *write])
+    assert held.exit_code == 0, held.output
+    assert api.get(path + "/edit-session", headers={"X-OpenDirector-Session": kept}).json() == {"mode": "edit"}
+
+
+def test_a_cli_takeover_lease_expires_like_any_cli_lease(tmp_path, monkeypatch):
+    from opendirector.infrastructure import local_projects
+    api = TestClient(create_app(LocalProjects(tmp_path)), headers={"X-OpenDirector-Request": "1"})
+    project = str(uuid4())
+    path = f"/api/creation/projects/{project}"
+    assert api.post(path + "/commands", json={"commandId": str(uuid4()), "projectId": project, "type": "project.create",
+                                               "payload": {"name": "Lease"}}).is_success
+    window, killed = {"X-OpenDirector-Session": str(uuid4())}, {"X-OpenDirector-Session": str(uuid4())}
+    assert api.post(path + "/open", headers={**window, "X-OpenDirector-Persistent": "true"}).is_success
+    assert api.post(path + "/edit-session", headers={**killed, "X-OpenDirector-Persistent": "false"}).json() == {"mode": "edit"}
+    browser = {"X-OpenDirector-Session": str(uuid4())}
+    later = local_projects.time.time() + LocalProjects.LEASE_SECONDS + 1
+    monkeypatch.setattr(local_projects.time, "time", lambda: later)
+    assert api.post(path + "/open", headers={"X-OpenDirector-Session": str(uuid4())}).is_success
+    assert api.post(path + "/edit-session", headers=browser).json() == {"mode": "edit"}
+    much_later = later + 10 * LocalProjects.LEASE_SECONDS
+    monkeypatch.setattr(local_projects.time, "time", lambda: much_later)
+    assert api.get(path + "/edit-session", headers=browser).json() == {"mode": "edit"}
+
+
 def test_all_cli_business_commands_have_help(help_color):
     runner = CliRunner()
     for kind in cli.COMMANDS:
@@ -343,10 +434,9 @@ def test_accepted_cli_receipt_provides_wait_commands(monkeypatch):
     try:
         result = client.execute("generation.submit", {})
         commands = result["next"]["commands"]
-        assert len(commands) == 2
-        for job_id, command in zip(jobs, commands):
-            assert shlex.split(command) == ["opendirector", "--url", "http://localhost:18765",
-                "--project", project, "job", "wait", job_id, "--timeout", "60"]
+        assert len(commands) == 1
+        assert shlex.split(commands[0]) == ["opendirector", "--url", "http://localhost:18765",
+            "--project", project, "job", "wait", *jobs, "--timeout", "60"]
         assert "next" not in receipt
     finally:
         client.http.close()
@@ -474,3 +564,267 @@ def test_timeline_default_font_is_offline_and_does_not_open_a_project(monkeypatc
     assert value['version'] == '2.004'
     assert value['fingerprint'] == 'sha256:' + sha256(path.read_bytes()).hexdigest()
     assert not (tmp_path / 'unused').exists()
+
+
+def wait_context(monkeypatch, states):
+    """Record every server call job wait makes."""
+    from types import SimpleNamespace
+    calls = []
+    states = list(states)
+
+    def query(kind, **arguments):
+        calls.append((kind, arguments))
+        return states.pop(0) if len(states) > 1 else states[0]
+    return SimpleNamespace(command_path="job wait", obj=SimpleNamespace(command="", query=query)), calls
+
+
+TERMINAL = {"succeeded", "failed", "cancelled", "interrupted"}
+
+
+def test_job_wait_covers_every_job_in_one_call_per_window(monkeypatch, capsys):
+    jobs = [str(uuid4()), str(uuid4())]
+    context, calls = wait_context(monkeypatch, [
+        {"jobs": [{"id": jobs[0], "status": "running"}, {"id": jobs[1], "status": "queued"}]},
+        {"jobs": [{"id": jobs[0], "status": "succeeded"}, {"id": jobs[1], "status": "succeeded"}]},
+    ])
+    cli.job_wait(context, [UUID(job) for job in jobs], False, 300)
+    assert [kind for kind, _ in calls] == ["job.status", "job.status"]
+    assert calls[0][1]["objectIds"] == jobs
+    assert calls[0][1]["until"] == "all"
+    assert calls[0][1]["waitSeconds"] == cli.WAIT_WINDOW
+    emitted = json.loads(capsys.readouterr().out)
+    assert emitted["completed"] == 2 and emitted["failed"] == 0
+
+
+def test_job_wait_all_waits_for_unfinished_jobs_without_naming_ids(monkeypatch, capsys):
+    job = str(uuid4())
+    context, calls = wait_context(monkeypatch, [{"jobs": [{"id": job, "status": "succeeded"}]}])
+    cli.job_wait(context, None, True, 30)
+    assert calls[0][1]["objectIds"] == []
+    assert json.loads(capsys.readouterr().out)["completed"] == 1
+
+
+def test_job_wait_reports_a_failure_that_settles_while_it_waits(monkeypatch, capsys):
+    jobs = [str(uuid4()), str(uuid4())]
+    context, calls = wait_context(monkeypatch, [
+        {"jobs": [{"id": jobs[0], "status": "running"}, {"id": jobs[1], "status": "running"}]},
+        {"jobs": [{"id": jobs[0], "status": "succeeded"},
+                  {"id": jobs[1], "status": "failed", "errorDetails": {"category": "provider"}}]},
+    ])
+    with pytest.raises(typer.Exit) as error:
+        cli.job_wait(context, [UUID(job) for job in jobs], False, 300)
+    assert error.value.exit_code == 1
+    assert calls[1][1]["objectIds"] == jobs
+    emitted = json.loads(capsys.readouterr().out)
+    assert emitted["completed"] == 1 and emitted["failed"] == 1
+    assert emitted["jobs"][1]["errorDetails"] == {"category": "provider"}
+    assert "errorDetails" in emitted["note"]
+
+
+def test_job_wait_says_so_when_nothing_is_running(monkeypatch, capsys):
+    context, calls = wait_context(monkeypatch, [{"jobs": []}])
+    cli.job_wait(context, None, True, 30)
+    assert calls[0][1]["objectIds"] == []
+    emitted = json.loads(capsys.readouterr().out)
+    assert emitted["jobs"] == [] and emitted["completed"] == 0 and emitted["failed"] == 0
+    assert "still running" in emitted["note"]
+
+
+def test_a_wait_window_fits_the_agent_socket_timeout():
+    """One wait window plus its snapshot read must answer before the read times out."""
+    assert cli.WAIT_WINDOW + 60 <= cli.SOCKET_TIMEOUT
+    assert cli.WAIT_WINDOW > 0
+
+
+def test_job_wait_reports_failure_and_timeout_with_distinct_exit_codes(monkeypatch, capsys):
+    job = str(uuid4())
+    failed, _ = wait_context(monkeypatch, [{"jobs": [{"id": job, "status": "failed"}]}])
+    with pytest.raises(typer.Exit) as error:
+        cli.job_wait(failed, [UUID(job)], False, 30)
+    assert error.value.exit_code == 1
+    assert json.loads(capsys.readouterr().out)["failed"] == 1
+    running, _ = wait_context(monkeypatch, [{"jobs": [{"id": job, "status": "running"}]}])
+    with pytest.raises(typer.Exit) as error:
+        cli.job_wait(running, [UUID(job)], False, 0)
+    assert error.value.exit_code == 2
+    assert json.loads(capsys.readouterr().out)["timeout"] is True
+
+
+def test_project_show_summary_keeps_every_identity_without_record_bodies(monkeypatch, capsys):
+    from types import SimpleNamespace
+    def asset(index):
+        return {"id": str(uuid4()), "revision": 1, "kind": "image", "name": f"asset-{index}",
+                "metadata": {"width": 2048, "height": 2048, "durationSeconds": None},
+                "fingerprint": "sha256:" + "a" * 64, "provenance": {"prompt": "x" * 4096}, "source": {"path": "/tmp/asset.png"}}
+    snapshot = {"project": {"id": str(uuid4()), "name": "Demo", "revision": 7},
+                "assets": [asset(index) for index in range(40)],
+                "canvasItems": [{"id": str(uuid4()), "revision": 2, "kind": "image", "visible": True,
+                                 "position": {"x": 0, "y": 0}, "width": 352, "height": 198,
+                                 "binding": {"role": "generation", "objectRef": {"id": str(uuid4())}}}],
+                "generationSpecs": [{"id": str(uuid4()), "revision": 3, "purpose": "generation",
+                                     "modelConfigId": str(uuid4()), "currentResultId": None}],
+                "jobs": [{"id": str(uuid4()), "revision": 2, "status": "succeeded", "phase": "complete"}],
+                "results": [{"id": str(uuid4()), "jobId": str(uuid4()), "asset": {"assetId": str(uuid4())}}],
+                "references": [], "editorDocuments": []}
+    client = SimpleNamespace(command="", live=False, snapshot=lambda: snapshot)
+    context = SimpleNamespace(command_path="project show", obj=client)
+    cli.project_show(context, True)
+    summary = json.loads(capsys.readouterr().out)
+    assert len(summary["assets"]) == 40 and summary["assets"][0]["width"] == 2048
+    assert summary["project"]["revision"] == 7
+    assert summary["counts"]["assets"] == 40
+    assert "fingerprint" not in summary["assets"][0] and "provenance" not in summary["assets"][0]
+    assert len(json.dumps(summary)) * 4 < len(json.dumps(snapshot))
+
+
+def test_project_show_summary_keeps_reference_and_editor_identities(monkeypatch, capsys):
+    """reference.update and editor.save take these IDs, so the summary must carry them."""
+    from types import SimpleNamespace
+    reference, document = str(uuid4()), str(uuid4())
+    snapshot = {"project": {"id": str(uuid4()), "name": "Demo", "revision": 7},
+                "references": [{"id": reference, "revision": 4, "targetSpecId": str(uuid4()),
+                                 "binding": "pinned", "role": "first_frame", "order": 2, "active": True,
+                                 "source": {"assetId": str(uuid4()), "fingerprint": "sha256:" + "b" * 64}}],
+                "editorDocuments": [{"id": document, "revision": 9, "kind": "timeline", "title": "Main",
+                                      "data": {"tracks": [1, 2, 3]}}]}
+    client = SimpleNamespace(command="", live=False, snapshot=lambda: snapshot)
+    context = SimpleNamespace(command_path="project show", obj=client)
+    cli.project_show(context, True)
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["references"] == [{"id": reference, "revision": 4, "targetSpecId": snapshot["references"][0]["targetSpecId"],
+                                      "binding": "pinned", "role": "first_frame", "order": 2, "active": True}]
+    assert summary["editorDocuments"] == [{"id": document, "revision": 9, "kind": "timeline", "title": "Main"}]
+    assert summary["counts"]["references"] == 1 and summary["counts"]["editorDocuments"] == 1
+
+
+def test_capabilities_lists_commands_and_query_types_once(help_color):
+    result = CliRunner().invoke(cli.app, ["capabilities", "--compact"])
+    assert result.exit_code == 0, result.output
+    digest = json.loads(result.output)
+    kinds = {entry["type"]: entry for entry in digest["commands"] if entry.get("type")}
+    assert {"generation.submit", "canvas.createGeneration", "generationSpec.update", "job.cancel"} <= set(kinds)
+    assert all(entry["summary"] and entry["command"].strip() == entry["command"] for entry in digest["commands"])
+    assert kinds["canvas.show"]["required"] == ["item"]
+    assert kinds["generation.submit"]["required"] == ["expectedSpecRevision", "specId"]
+    assert "fields" not in kinds["generation.submit"]
+    assert {"job.status", "job.get", "canvas.status"} <= set(digest["queries"])
+    assert digest["wait"] == "opendirector job wait --all"
+    assert "opendirector --help" not in result.output
+
+
+def test_capabilities_names_commands_that_have_no_command_model(help_color):
+    """Discovery must cover the parser, not only commands built from a model."""
+    result = CliRunner().invoke(cli.app, ["capabilities", "--compact"])
+    assert result.exit_code == 0, result.output
+    listed = {entry["command"]: entry for entry in json.loads(result.output)["commands"]}
+    assert {"job wait", "job show", "project show", "query", "model list", "model show",
+            "model availability", "asset import", "video create", "video compress",
+            "video compression-task", "canvas add-material",
+            "canvas text create", "timeline import", "timeline export", "timeline default-font",
+            "voice list", "voice create", "voice delete"} <= set(listed)
+    assert listed["canvas add-material"]["required"] == ["asset", "x", "y"]
+    assert listed["job show"]["required"] == ["job_id"]
+    assert "options" not in listed["job show"]
+    assert set(listed["video compress"]["required"]) == {"asset_id", "operation_id"}
+    assert listed["video compression-task"]["required"] == ["task_id"]
+    result = CliRunner().invoke(cli.app, ["capabilities"])
+    assert result.exit_code == 0, result.output
+    detailed = {entry["command"]: entry for entry in json.loads(result.output)["commands"]}
+    query_options = {option.split()[-1] for option in detailed["query"]["options"]}
+    assert "--asset-id" not in query_options
+    assert "--object-id" in query_options
+    assert {"--asset-id", "--operation-id", "--preset"} <= set(detailed["video compress"]["options"])
+    assert "--action" in detailed["video compression-task"]["options"]
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["http", "agent"])
+def test_revision_scoped_object_queries_use_head_snapshot_before_shared_records(tmp_path, monkeypatch, live):
+    import asyncio
+    from opendirector.agent.tools import AgentTools
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.domain.creation.commands import ObjectQuery
+    from opendirector.domain.creation.validation import ContractError
+    from opendirector.infrastructure.creation_projects import CreationProjects
+
+    local = LocalProjects(tmp_path)
+    projects = CreationProjects(local)
+    api = TestClient(create_app(local), headers={"X-OpenDirector-Request": "1"})
+    original_client = httpx.Client
+
+    def forward(request):
+        response = api.request(request.method, request.url.path, headers=dict(request.headers), content=request.read())
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs:
+                        original_client(**kwargs, transport=httpx.MockTransport(forward)))
+    project_id, turn_id = uuid4(), uuid4()
+    runner = CliRunner()
+    monkeypatch.delenv("OPENDIRECTOR_AGENT_SOCKET", raising=False)
+    monkeypatch.delenv("OPENDIRECTOR_AGENT_HOST", raising=False)
+    created = runner.invoke(cli.app, ["--project", str(project_id), "project", "create", "--name", "Head first"])
+    assert created.exit_code == 0, created.output
+
+    if live:
+        session = str(uuid4())
+        projects.open(project_id, session)
+        business = AgentTools(projects, None, ModelConfigs(tmp_path))
+        monkeypatch.setenv("OPENDIRECTOR_AGENT_SOCKET", "in-process-test")
+        monkeypatch.setattr(cli.Client, "call", lambda self, name, arguments, *, identity=None:
+            asyncio.run(business.execute(project_id, turn_id, session, str(identity or uuid4()),
+                                         name, arguments, roots=[], config=None, native_runtime="codex")))
+
+    def invoke(args, *, content=None, status=0):
+        result = runner.invoke(cli.app, ["--project", str(project_id), *args], input=content)
+        assert result.exit_code == status, result.output
+        return json.loads(result.output)
+
+    first = invoke(["canvas", "text", "create", "--file", "-", "--title", "One", "--x", "10", "--y", "20"], content="v1")
+    second = invoke(["canvas", "text", "create", "--file", "-", "--title", "Two", "--x", "300", "--y", "20"], content="v1")
+    first_id, second_id = first["itemId"], second["itemId"]
+
+    monkeypatch.setattr(CreationProjects, "history",
+                        lambda *args, **kwargs: pytest.fail("object.get must not deep-copy full commit history"))
+
+    updated = invoke(["canvas", "text", "update", "--id", first_id, "--file", "-",
+                      "--expected-version", f"canvas_item:{first_id}:1"], content="v2")
+    assert updated["canvasItems"][0]["revision"] == 2
+
+    moved = invoke(["creation", "batch", "--operations", json.dumps([{
+        "type": "canvas.move",
+        "payload": {"items": [
+            {"itemId": first_id, "position": {"x": 50, "y": 60}},
+            {"itemId": second_id, "position": {"x": 400, "y": 60}},
+        ]},
+    }]), "--expected-version", f"canvas_item:{first_id}:2", "--expected-version", f"canvas_item:{second_id}:1"])
+    assert {row["id"]: row["revision"] for row in moved["canvasItems"]} == {first_id: 3, second_id: 2}
+
+    canvas = CreationCanvas(projects)
+    with monkeypatch.context() as head_only:
+        head_only.setattr(CreationProjects, "records",
+                          lambda *args, **kwargs: pytest.fail("head revision lookup must not scan commit records"))
+        current = canvas.query_snapshot(ObjectQuery(
+            queryId=uuid4(), type="object.get", projectId=project_id, objectId=UUID(first_id), revision=3))
+        assert current.position.x == 50 and current.revision == 3
+
+    before = [record.model_dump_json() for record in projects.records(project_id)]
+    shared_items = {id(item) for record in projects.records(project_id) for item in record.snapshot.canvasItems}
+    shared_positions = {id(item.position) for record in projects.records(project_id) for item in record.snapshot.canvasItems}
+    historical = canvas.query_snapshot(ObjectQuery(
+        queryId=uuid4(), type="object.get", projectId=project_id, objectId=UUID(first_id), revision=1))
+    assert historical.position.x == 10 and historical.revision == 1
+    assert id(historical) not in shared_items and id(historical.position) not in shared_positions
+    assert invoke(["query", "object.get", "--object-id", first_id, "--file", "-"],
+                  content=json.dumps({"revision": 1}))["position"] == {"x": 10.0, "y": 20.0}
+    failed = runner.invoke(cli.app, ["--project", str(project_id), "query", "object.get", "--object-id", first_id, "--file", "-"],
+                           input=json.dumps({"revision": 99}))
+    assert failed.exit_code == 1 and failed.exception is not None
+    assert [record.model_dump_json() for record in projects.records(project_id)] == before
+
+    with pytest.raises(ContractError) as missing:
+        canvas.query_snapshot(ObjectQuery(
+            queryId=uuid4(), type="object.get", projectId=project_id, objectId=UUID(first_id), revision=99))
+    assert missing.value.issue.code == "missing_object"
+    with pytest.raises(ContractError) as not_a_job:
+        canvas.query_snapshot(ObjectQuery(
+            queryId=uuid4(), type="job.get", projectId=project_id, objectId=UUID(first_id), revision=3))
+    assert not_a_job.value.issue.code == "missing_object"

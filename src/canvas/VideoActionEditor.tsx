@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
-import { translateTool } from "./toolText.ts";
+import { translateTool, translateToolText } from "./toolText.ts";
 import { CanvasIcon } from "./CanvasIcon";
 import { ControlSlider } from "./ControlSlider";
 import { TooltipButton } from "./TooltipButton";
@@ -25,6 +25,7 @@ import {
   type CanvasToolTask,
   type ToolParameters,
   type ToolValue,
+  type ToolField,
 } from "./toolCatalog";
 import { centeredVideoCrop, fitVideoCrop, type VideoCrop } from "./videoCrop";
 import { withMediaDuration } from "./editorMedia";
@@ -38,6 +39,7 @@ import {
   type VideoTimeRange,
 } from "./videoActionRuntime";
 import "./video-action-editor.css";
+import { AssetMedia } from "./useAssetMedia.tsx";
 
 export interface VideoActionEditorProps {
   node: CanvasNode;
@@ -54,6 +56,9 @@ export interface VideoActionEditorProps {
   onGenerate?: (task: CanvasToolTask) => void;
   /** Why the connected services cannot run this tool, from the tool catalog. */
   unavailableReason?: string;
+  /** Canvas nodes offered as the second source of two-source tools. */
+  nodes?: readonly CanvasNode[];
+  fields?: readonly ToolField[];
 }
 
 const LOCAL = new Set<CanvasToolId>([
@@ -102,6 +107,8 @@ function VideoActionSession({
   onClose,
   onGenerate,
   unavailableReason,
+  nodes = [],
+  fields = [],
 }: VideoActionEditorProps) {
   const { t, locale } = useI18n();
   const definition = translateTool(
@@ -110,10 +117,22 @@ function VideoActionSession({
   );
   const saved =
     draft?.tool === tool &&
-    draft.sourceNodeIds.length === 1 &&
+    draft.sourceNodeIds.length <= definition.maxSources &&
     draft.sourceNodeIds[0] === node.id
       ? draft
       : undefined;
+  // Mask composite takes this video as content and a second video node as its mask.
+  const needsMask = tool === "video-mask-composite";
+  const maskCandidates = nodes.filter(
+    (item) => item.id !== node.id && item.type === "video" && item.data.src,
+  );
+  const [maskSource, setMaskSource] = useState(
+    needsMask &&
+      maskCandidates.some((item) => item.id === saved?.sourceNodeIds[1])
+      ? saved!.sourceNodeIds[1]!
+      : "",
+  );
+  const maskSourceRef = useRef(maskSource);
   const initialParameters = {
     ...initialToolParameters(definition),
     ...initialVideoActionParameters(tool),
@@ -285,7 +304,9 @@ function VideoActionSession({
     if (tool === "video-crop") values.aspectRatio = cropRatio;
     return createCanvasToolTask(
       tool,
-      [node.id],
+      needsMask && maskSourceRef.current
+        ? [node.id, maskSourceRef.current]
+        : [node.id],
       values,
       regionTool &&
         cropRef.current &&
@@ -684,7 +705,14 @@ function VideoActionSession({
                   if (active.current && !operation.signal.aborted)
                     setCurrentPosition(seconds);
                 },
-                tool === "video-crop" ? cropRef.current! : undefined,
+                {
+                  crop: tool === "video-crop" ? cropRef.current! : undefined,
+                  mp4Source:
+                    tool === "video-trim" &&
+                    frozenTask.parameters.outputFormat === "mp4"
+                      ? node.data.src
+                      : undefined,
+                },
               );
       exported.current = { key: outputKey, output };
       if (
@@ -714,7 +742,9 @@ function VideoActionSession({
     video.current?.pause();
     onClose();
   };
-  const inputError = videoActionInputError(tool, parameters, duration, range);
+  const inputError =
+    videoActionInputError(tool, parameters, duration, range) ??
+    (needsMask && !maskSource ? t("errors.videoAction.maskSource") : undefined);
   const choices = (
     label: string,
     field: string,
@@ -725,6 +755,7 @@ function VideoActionSession({
       <select
         aria-label={label}
         value={String(parameters[field] ?? "")}
+        disabled={busy}
         onChange={(event) => {
           const selected = values.find(
             ([value]) => String(value) === event.target.value,
@@ -771,7 +802,8 @@ function VideoActionSession({
               }
             : null;
   const playback = (
-    <video
+    <AssetMedia
+      as="video"
       ref={bindVideo}
       src={node.data.src}
       crossOrigin="anonymous"
@@ -1226,7 +1258,40 @@ function VideoActionSession({
             ["black", t("tools.videoEditor.matting.black")],
             ["green", t("tools.videoEditor.matting.green")],
             ["transparent", t("tools.videoEditor.matting.transparent")],
+            ["mask", t("tools.videoEditor.matting.mask")],
           ])}
+        {needsMask && (
+          <label className="cw-va-setting">
+            <span>{t("tools.videoEditor.composite.mask")}</span>
+            <select
+              aria-label={t("tools.videoEditor.composite.mask")}
+              value={maskSource}
+              onChange={(event) => {
+                maskSourceRef.current = event.target.value;
+                setMaskSource(event.target.value);
+                setNotice("");
+                onDraftChange(task());
+              }}
+            >
+              <option value="">
+                {t("tools.videoEditor.composite.chooseMask")}
+              </option>
+              {maskCandidates.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.data.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {needsMask &&
+          choices(t("tools.videoEditor.composite.stretch"), "stretch", [
+            [true, t("tools.videoEditor.composite.stretchOn")],
+            [false, t("tools.videoEditor.composite.stretchOff")],
+          ])}
+        {needsMask && (
+          <p className="cw-va-hint">{t("tools.videoEditor.composite.hint")}</p>
+        )}
         {tool === "video-subtitle-erasure" && (
           <label className="cw-va-confirm">
             <input
@@ -1250,7 +1315,21 @@ function VideoActionSession({
         {tool === "extract-audio" && (
           <p className="cw-va-hint">{t("tools.videoEditor.extract.hint")}</p>
         )}
-        {(tool === "video-trim" || tool === "video-crop") && (
+        {tool === "video-compress" && (
+          <>
+            {choices(t("tools.compression.preset"), "preset",
+              (fields.find((field) => field.key === "preset")?.options ?? []).map((option) =>
+                [option.value, translateToolText(locale, option.label)]))}
+            <p className="cw-va-hint">{t("tools.compression.hint")}</p>
+          </>
+        )}
+        {tool === "video-trim" &&
+          choices(t("tools.videoEditor.outputFormat"), "outputFormat", [
+            ["webm", "WebM"],
+            ["mp4", "MP4"],
+          ])}
+        {(tool === "video-crop" ||
+          (tool === "video-trim" && parameters.outputFormat !== "mp4")) && (
           <p className="cw-va-hint">{t("tools.videoEditor.local.hint")}</p>
         )}
         {probing && (
@@ -1354,7 +1433,7 @@ function VideoActionSession({
                 }
               }}
             >
-              {t("tools.videoEditor.generate")}
+              {tool === "video-compress" ? t("tools.compression.start") : t("tools.videoEditor.generate")}
             </button>
           </>
         )}

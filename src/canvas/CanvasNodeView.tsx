@@ -10,6 +10,7 @@ import { resourceFromNode } from "./operations";
 import { timelineDuration } from "./timeline";
 import { SubjectNodeCard } from "./SubjectNodeCard";
 import { CanvasIcon } from "./CanvasIcon";
+import { AssetMediaActive, useAssetMedia, useInViewport } from "./useAssetMedia.tsx";
 import { TooltipButton } from "./TooltipButton";
 import { GeneratingOverlay } from "./GeneratingOverlay";
 import { TimelinePendingVideo } from "./TimelineOutput";
@@ -50,6 +51,13 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   const actions = useContext(CanvasActionsContext);
   const kind = data.kind;
   const hasAsset = Boolean(data.src) && data.assetState !== "missing";
+  const [viewportProbe, inViewport] = useInViewport<HTMLSpanElement>();
+  const mediaEnabled = useContext(AssetMediaActive) && inViewport;
+  const media = useAssetMedia(
+    ["image", "video", "audio"].includes(kind) ? data.src : undefined,
+    mediaEnabled,
+  );
+  const mediaPending = Boolean(data.src) && media.state !== "ready";
   const locked = Boolean(actions?.isLocked(id));
   const activity = ["text", "image", "video", "audio"].includes(kind)
     ? actions?.generationActivity(id)
@@ -65,16 +73,24 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   if (data.timelineOutput) return <TimelinePendingVideo id={id} selected={selected} output={data.timelineOutput} />;
 
   return (
+    <AssetMediaActive.Provider value={mediaEnabled}>
     <NodeFrame
       id={id}
       kind={kind}
       title={data.title || t(kindNameKeys[kind])}
       selected={selected}
       empty={
-        kind === "subject" ? !data.subject?.main?.src : !hasAsset && !data.text
+        kind === "subject"
+          ? !data.subject?.main?.src
+          : !hasAsset && !mediaPending && !data.text
       }
       busy={Boolean(activity)}
     >
+      <span
+        ref={viewportProbe}
+        className="cw-node-viewport-probe"
+        aria-hidden="true"
+      />
       {kind === "group" ? (
         <div className="cw-group-interior" />
       ) : kind === "subject" ? (
@@ -82,7 +98,15 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
       ) : ["timeline", "stack", "tool", "external"].includes(kind) ? (
         <DomainCard id={id} data={data} actions={actions} />
       ) : kind === "text" ? (
-        actions?.isTextEditing(id) ? (
+        data.assetState === "loading" ? (
+          <div className="cw-text-placeholder" role="status" aria-busy="true" data-canvas-text-loading>
+            {t("canvasNodes.media.loading")}
+          </div>
+        ) : data.assetState === "missing" && data.backendAssetId ? (
+          <div className="cw-text-placeholder" role="status">
+            {t("canvasNodes.media.failed")}
+          </div>
+        ) : actions?.isTextEditing(id) ? (
           <TextNodeEditor
             id={id}
             defaultValue={data.text ?? ""}
@@ -113,12 +137,42 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
             )}
           </div>
         )
+      ) : mediaPending ? (
+        <div
+          className="cw-node-placeholder cw-node-media-status"
+          role="status"
+          aria-busy={media.state === "loading"}
+        >
+          <span className="cw-placeholder-symbol">
+            <CanvasIcon name={kind} size={20} />
+          </span>
+          <span className="cw-placeholder-label">
+            {t(
+              media.state === "loading"
+                ? "canvasNodes.media.loading"
+                : "canvasNodes.media.failed",
+            )}
+          </span>
+          {media.state === "failed" && (
+            <button
+              type="button"
+              className="cw-placeholder-upload nodrag nopan"
+              disabled={actions?.readOnly}
+              onClick={(event) => {
+                event.stopPropagation();
+                media.retry();
+              }}
+            >
+              {t("canvasNodes.media.retry")}
+            </button>
+          )}
+        </div>
       ) : hasAsset ? (
         <div className="cw-node-media">
           {kind === "image" && (
             <img
               className="cw-image-preview"
-              src={data.src}
+              src={media.src}
               alt={data.title}
               draggable={false}
               onLoad={(event) =>
@@ -132,7 +186,11 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
           {kind === "video" && (
             <CanvasVideoPreview
               className="cw-video-preview"
-              src={data.src}
+              src={media.src}
+              assetSource={data.src}
+              itemId={id}
+              locked={locked}
+              readOnly={actions?.readOnly}
               playsInline
               preload="metadata"
               selected={selected}
@@ -165,7 +223,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
               </div>
               <audio
                 className="nodrag nopan"
-                src={data.src}
+                src={media.src}
                 controls
                 preload="metadata"
                 onClick={selectMedia}
@@ -232,6 +290,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
         <NodeResizeControl
           position="bottom-right"
           className="cw-text-resize nodrag nopan"
+          shouldResize={() => !actions?.readOnly}
           minWidth={TEXT_NODE_MIN_SIZE.width}
           minHeight={TEXT_NODE_MIN_SIZE.height}
           onResizeStart={() => actions?.beginResize()}
@@ -253,6 +312,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
         />
       )}
     </NodeFrame>
+    </AssetMediaActive.Provider>
   );
 }
 

@@ -9,6 +9,9 @@ from opendirector.agent import runtime
 from process_helpers import python_cli
 
 
+pytestmark = pytest.mark.cpu
+
+
 @pytest.mark.parametrize(('engine', 'output', 'exit_code', 'expected'), [
     ('codex', '', 0, 'ready'),
     ('codex', '', 1, 'needs_login'),
@@ -39,8 +42,8 @@ def test_catalog_probes_cli_and_bundled_separately(monkeypatch):
 
     monkeypatch.setattr(runtime, 'runtime_readiness', probe)
     result = asyncio.run(runtime.configured_runtimes())
-    assert calls == ['default', 'opencode', 'jiuwenswarm', 'deepseek', 'codex', 'claude']
-    assert [item['status'] for item in result] == ['ready', 'ready', 'ready', 'ready', 'ready', 'needs_login']
+    assert calls == ['default', 'opencode', 'jiuwenswarm', 'deepseek', 'codex', 'claude', 'pi', 'antigravity']
+    assert [item['status'] for item in result] == ['ready', 'ready', 'ready', 'ready', 'ready', 'needs_login', 'ready', 'ready']
 
 
 def test_opencode_binary_sources(monkeypatch, tmp_path):

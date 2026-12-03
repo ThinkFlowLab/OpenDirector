@@ -1,10 +1,13 @@
 import {
   useMemo,
   useReducer,
+  useRef,
   type Dispatch,
+  type RefObject,
   type SetStateAction,
 } from "react";
 import type { ModelSelections } from "../../backend/chat.ts";
+import type { Asset } from "../../contracts/generated.ts";
 import type { ActiveGeneration } from "../generationActivity.ts";
 import { createHistory, type CanvasHistory } from "../history.ts";
 import type { ResultSource } from "../linkedResults.ts";
@@ -13,6 +16,7 @@ import type { SubjectMediaSlot } from "../subjectMedia.ts";
 import type { CanvasToolId, ToolParameters } from "../toolCatalog.ts";
 import type { SubjectImportTab } from "../library/SubjectImportDialog.tsx";
 import type { PortSide } from "../connectionPorts.ts";
+import type { SettingsModelKind } from "../ModelServiceForm.tsx";
 
 export type WorkspacePanel = "assets" | "search" | "history" | null;
 
@@ -107,7 +111,7 @@ export type WorkspaceState = {
   showEdges: boolean;
   menu: WorkspaceMenu | null;
   saveStatus: WorkspaceSaveStatus;
-  preview: CanvasNode | null;
+  preview: CanvasNode | Asset | null;
   editing: CanvasNode | null;
   editorMode: WorkspaceEditorMode;
   actionSession: WorkspaceActionSession | null;
@@ -118,6 +122,7 @@ export type WorkspaceState = {
   settingsOpen: boolean;
   businessHistory: { undo: boolean; redo: boolean };
   settingsCategory: "general" | "models";
+  settingsModelKind: SettingsModelKind | null;
   welcomeOpen: boolean;
   activeGenerations: ActiveGeneration[];
   arrivingNodes: ReadonlySet<string>;
@@ -187,6 +192,7 @@ const workspaceKeys = [
   "settingsOpen",
   "businessHistory",
   "settingsCategory",
+  "settingsModelKind",
   "welcomeOpen",
   "activeGenerations",
   "arrivingNodes",
@@ -247,10 +253,11 @@ export function createWorkspaceState(): WorkspaceState {
     settingsOpen: false,
     businessHistory: { undo: false, redo: false },
     settingsCategory: "general",
+    settingsModelKind: null,
     welcomeOpen: false,
     activeGenerations: [],
     arrivingNodes: new Set(),
-    assistantOpen: false,
+    assistantOpen: true,
     assistantSelectionRequest: 0,
     presentationFocus: 0,
     zoom: 1,
@@ -288,12 +295,32 @@ export function workspaceSetters(
   ) as WorkspaceSetters;
 }
 
-export function useWorkspaceStore(): WorkspaceState & WorkspaceSetters {
+export function useWorkspaceStore(): WorkspaceState & WorkspaceSetters & {
+  historyWriteVersion: RefObject<number>;
+  historyRenderVersion: number;
+} {
   const [state, dispatch] = useReducer(
     workspaceReducer,
     undefined,
     createWorkspaceState,
   );
-  const setters = useMemo(() => workspaceSetters(dispatch), [dispatch]);
-  return { ...state, ...setters };
+  const historyWriteVersion = useRef(0);
+  const [historyRenderVersion, advanceHistoryVersion] = useReducer(
+    (version: number) => version + 1,
+    0,
+  );
+  const setters = useMemo(() => {
+    const setters = workspaceSetters(dispatch);
+    return {
+      ...setters,
+      setHistory: (value: SetStateAction<CanvasHistory>) => {
+        // An async refresh must see this write before React renders it.
+        historyWriteVersion.current++;
+        setters.setHistory(value);
+        // Also render no-op writes so deferred refreshes can resume.
+        advanceHistoryVersion();
+      },
+    };
+  }, [dispatch, advanceHistoryVersion]);
+  return { ...state, ...setters, historyWriteVersion, historyRenderVersion };
 }

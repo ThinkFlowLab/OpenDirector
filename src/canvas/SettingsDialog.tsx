@@ -3,6 +3,7 @@ import { CanvasIcon } from "./CanvasIcon";
 import { ModelSettings } from "./ModelSettings";
 import { errorMessage } from "../backend/api";
 import type { BackendModels } from "../backend/models";
+import type { SettingsModelKind } from "./ModelServiceForm";
 import type { Theme, ThemeControls } from "./theme";
 import { useI18n, useT } from "../i18n/I18nProvider";
 import type { Locale } from "../i18n/types";
@@ -126,11 +127,15 @@ export function SettingsDialog({
   catalog,
   theme,
   initialCategory,
+  initialModelKind = null,
+  canvasEntry,
   onClose,
 }: {
   catalog: BackendModels;
   theme: ThemeControls;
   initialCategory: "general" | "models";
+  initialModelKind?: SettingsModelKind | null;
+  canvasEntry?: { ready: boolean; onContinue: () => void };
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -216,6 +221,12 @@ export function SettingsDialog({
             </h2>
           </header>
           <div className="cw-settings-body">
+            {canvasEntry && (
+              <div className="cw-settings-notice">
+                <span role="status">{t(canvasEntry.ready ? "firstRun.canvasModelReady" : "firstRun.canvasModelRequired")}</span>
+                <button type="button" disabled={!canvasEntry.ready} onClick={canvasEntry.onContinue}>{t("firstRun.enterCanvas")}</button>
+              </div>
+            )}
             {theme.error && (
               <div className="cw-settings-notice" role="alert">
                 <span>{theme.error}</span>
@@ -230,7 +241,11 @@ export function SettingsDialog({
             {category === "general" ? (
               <GeneralSettings catalog={catalog} theme={theme} />
             ) : (
-              <ModelSettings catalog={catalog} onClose={onClose} />
+              <ModelSettings
+                catalog={catalog}
+                initialKind={initialModelKind}
+                onClose={onClose}
+              />
             )}
           </div>
         </section>

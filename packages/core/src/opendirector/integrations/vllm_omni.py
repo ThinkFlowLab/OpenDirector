@@ -22,11 +22,57 @@ from opendirector.integrations.volcengine import bounded, endpoint
 from opendirector.media.probe import require_ffprobe
 
 FPS = 24
-RATIOS = {'16:9', '9:16', '1:1', '4:3', '3:4'}
+RATIOS = {'21:9', '16:9', '9:16', '1:1', '4:3', '3:4'}
 
 
 def video_frame_parameters(seconds: float, fps: int = FPS, num_frames: int | None = None) -> dict[str, int]:
     return {'fps': fps, 'num_frames': num_frames if num_frames is not None else round(seconds * fps)}
+
+
+def generation_fields(parameters, mode, *, has_images=False, has_audio=False, continue_size=None):
+    """Prepare the same non-media fields for admission and multipart execution."""
+    fields = video_frame_parameters(parameters.get('duration', 5), parameters.get('fps', FPS), parameters.get('num_frames'))
+    if parameters.get('resolution') and parameters.get('size'):
+        fields['size'] = parameters['size']
+    extra = {}
+    if mode == 'continuation':
+        extra['task'] = 'ref2va' if has_images or has_audio else 't2va'
+        width, height = continue_size or (None, None)
+        if width and height:
+            fields['size'] = f'{width}x{height}'
+    elif mode == 'reference':
+        extra['task'] = 'ref2va'
+    elif has_images:
+        extra['task'] = 'fl2va'
+    else:
+        extra['task'] = 't2va'
+        # H3 requires aspect_ratio for t2va without continue_from, even with an explicit size.
+        ratio = parameters.get('ratio')
+        extra['aspect_ratio'] = ratio if ratio in RATIOS else '16:9'
+    return fields, extra
+
+
+def capability_parameters(fields, extra):
+    """Expose actual scalar request fields, including the serialized extra_params."""
+    result = {**fields, **extra}
+    size = result.get('size')
+    if isinstance(size, str) and 'x' in size:
+        width, height = size.split('x')
+        result.update(width=int(width), height=int(height))
+    return result
+
+
+def timeline_guide_fields(frames):
+    if not frames:
+        return {}
+    manifest = [{'frame_index': frame, 'image': {'upload_index': index}} for index, frame in enumerate(frames)]
+    return {'timeline_guides': json.dumps(manifest), 'quality': 'lossless'}
+
+
+def timeline_guide_parts(prepared):
+    guides = prepared.get('guides') or []
+    files = [('guide_files', (guide['name'], guide['data'], guide['mime'])) for guide in guides]
+    return timeline_guide_fields([guide['frame'] for guide in guides]), files
 
 
 def _upload(data_uri, name):
@@ -47,6 +93,20 @@ def _continuation_failure(stage):
         suggestion='请重新生成上一段视频后再接续，或改用首帧/素材参考模式；当前输入已保留。'), 409)
 
 
+async def continuation_rejection(response, stage, secrets):
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk[:max(0, 65536 - len(body))])
+        if len(body) >= 65536:
+            break
+    try:
+        value = json.loads(body)
+    except (ValueError, UnicodeError):
+        value = None
+    raise _continuation_failure(stage) if _missing_latents(value) else provider_failure(
+        value, stage=stage, headers=response.headers, http_status=400, secrets=secrets)
+
+
 class VllmOmniGeneration:
     def __init__(self, store, transport=None, poll_interval=3):
         self.store, self.transport, self.poll_interval = store, transport, poll_interval
@@ -62,37 +122,21 @@ class VllmOmniGeneration:
 
     def form(self, config, task, prepared):
         mode = task.get('videoMode', 'first_frame')
-        seconds = task['parameters'].get('duration', 5)
-        ratio = task['parameters'].get('ratio')
-        frames = video_frame_parameters(seconds, task['parameters'].get('fps', FPS), task['parameters'].get('num_frames'))
+        values, extra = generation_fields(task['parameters'], mode, has_images=bool(prepared['images']),
+                                         has_audio=bool(prepared['audios']), continue_size=prepared['continueSize'])
         fields = {'model': config['modelId'], 'prompt': prepared['prompt'],
-                  **{key: str(value) for key, value in frames.items()}}
-        if task['parameters'].get('resolution') and task['parameters'].get('size'):
-            fields['size'] = task['parameters']['size']
-        files, extra = [], {}
+                  **{key: str(value) for key, value in values.items()}}
+        files = []
         if mode == 'continuation':
-            # T2VA follows the cached tail closely; attached images or audio
-            # make it a Ref2VA continuation, whose cut can be less seamless.
-            references = prepared['images'] or prepared['audios']
-            extra.update(task='ref2va' if references else 't2va', continue_from=prepared['continueFrom'])
-            width, height = prepared['continueSize'] or (None, None)
-            if width and height:
-                fields['size'] = f'{width}x{height}'
-        else:
-            if mode == 'reference':
-                extra['task'] = 'ref2va'
-            elif prepared['images']:
-                extra['task'] = 'fl2va'
-                files.append(('input_reference', _upload(prepared['images'][0], 'first_frame')))
-                prepared = {**prepared, 'images': []}
-            else:
-                extra['task'] = 't2va'
-                # An explicit size already fixes the frame; sending a conflicting
-                # aspect_ratio would contradict it.
-                if 'size' not in fields:
-                    extra['aspect_ratio'] = ratio if ratio in RATIOS else '16:9'
+            extra['continue_from'] = prepared['continueFrom']
+        elif mode != 'reference' and prepared['images']:
+            files.append(('input_reference', _upload(prepared['images'][0], 'first_frame')))
+            prepared = {**prepared, 'images': []}
         files.extend(('input_references', _upload(image, f'image_{index}')) for index, image in enumerate(prepared['images'], 1))
         files.extend(('input_references', _upload(audio, f'audio_{index}')) for index, audio in enumerate(prepared['audios'], 1))
+        guide_fields, guide_files = timeline_guide_parts(prepared)
+        fields.update(guide_fields)
+        files.extend(guide_files)
         fields['extra_params'] = json.dumps(extra)
         return fields, files
 
@@ -112,9 +156,7 @@ class VllmOmniGeneration:
                     parts = [(name, (None, value)) for name, value in fields.items()] + files
                     async with client.stream('POST', base, headers=headers, files=parts, extensions={'model_parameters': {'fields': fields, 'file_count': len(files)}}) as response:
                         if response.status_code == 400 and task.get('videoMode') == 'continuation':
-                            value = json.loads(await response.aread())
-                            raise _continuation_failure(stage) if _missing_latents(value) else provider_failure(
-                                value, stage=stage, headers=response.headers, http_status=400, secrets=secrets)
+                            await continuation_rejection(response, stage, secrets)
                         external_id = json.loads(await bounded(response, stage=stage, secrets=secrets))['id']
                     if not isinstance(external_id, str) or not external_id or len(external_id) > 200:
                         raise protocol_failure(stage)

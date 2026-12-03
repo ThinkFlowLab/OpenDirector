@@ -72,6 +72,16 @@ export interface ProviderPreset {
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
+    id: "higgsfield-open",
+    name: "Higgsfield Open",
+    kinds: ["video"],
+    url: "https://api.higgsfield.ai",
+    protocol: "higgsfield_open",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["sand/magi-2"] },
+  },
+  {
     id: "bigmodel-video",
     name: "智谱 BigModel 视频",
     logoOrganization: "zai-org",
@@ -205,6 +215,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "bearer",
   },
   {
+    id: "atlascloud",
+    name: "Atlas Cloud",
+    kinds: ["agent"],
+    url: "https://api.atlascloud.ai/v1",
+    protocol: "openai",
+    connectionType: "api",
+    authMode: "bearer",
+  },
+  {
     id: "zhipu",
     logoOrganization: "zai-org",
     name: "智谱 BigModel",
@@ -247,6 +266,26 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: "volcengine",
     connectionType: "api",
     authMode: "bearer",
+    // Agent Plan documents these per modality; picking the provider selects
+    // them so the composer has a working model without a discovery round.
+    // https://ark.volcengine.com/region:cn-beijing/docs/agent-plan-personal-visual-models
+    // https://ark.volcengine.com/region:cn-beijing/docs/agent-plan-personal-voice-model
+    modelsByKind: {
+      image: [
+        "doubao-seedream-5.5",
+        "doubao-seedream-5.0-pro",
+        "doubao-seedream-5.0-flash",
+      ],
+      video: [
+        "doubao-seedance-2.5",
+        "doubao-seedance-2.5-flash",
+        "doubao-seedance-2.0",
+        "doubao-seedance-2.0-fast",
+        "doubao-seedance-2.0-mini",
+      ],
+      // The voice API keys the model by X-Api-Resource-Id, not a model path.
+      audio: ["seed-tts-2.0"],
+    },
   },
   ...(
     [
@@ -312,11 +351,13 @@ export function providerPresetFor(model: ModelConfig): string {
 
 export function providerOptions(
   kind: ModelKind,
+  allowProtocol?: (protocol: ModelConfig["protocol"]) => boolean,
 ): Pick<
   ProviderPreset,
   "id" | "name" | "logoOrganization" | "group" | "optionLabel"
 >[] {
-  return PROVIDER_PRESETS.filter((preset) => preset.kinds.includes(kind)).map(
+  return PROVIDER_PRESETS.filter((preset) => preset.kinds.includes(kind) &&
+    (!allowProtocol || allowProtocol(preset.protocol))).map(
     (preset) => ({
       ...preset,
       name: providerName(preset.name),

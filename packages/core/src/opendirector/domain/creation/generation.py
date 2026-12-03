@@ -8,13 +8,15 @@ from uuid import UUID
 from pydantic import Field, JsonValue, model_validator
 
 from opendirector.domain.minimax_models import MINIMAX_MODELS
+from opendirector.domain.image_presets import PRESETS
+from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationFailure, ResultCheck
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (
-    FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, LYRICS_MAX_LENGTH, MAX_REFERENCES,
+    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LYRICS_MAX_LENGTH, MAX_REFERENCES,
     MUSIC_SECONDS_INITIAL, MUSIC_SECONDS_MAX, MUSIC_SECONDS_MIN, PROMPT_MAX_LENGTH,
     REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS,
-    duration_matches, effective_video_mode, generate_audio_options,
+    duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
 )
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
@@ -31,7 +33,10 @@ class ImageParameters(Contract):
         description='Image rendering quality; auto leaves the provider request unchanged.')
     size: str = Field(default='auto', pattern=r'^(?:auto|2K|[1-9]\d{2,3}x[1-9]\d{2,3})$', description='Requested image dimensions or size preset.')
     aspectRatio: str | None = Field(default=None, pattern=r'^[1-9]\d?:[1-9]\d?$', description='Output width-to-height ratio.')
-    preset: Literal['none', 'product-views'] = Field(default='none', description='Selected generation or motion preset.')
+    preset: str = Field(default='none', pattern=r'^(?:none|product-views|[a-z0-9-]{1,40})$',
+        description='Selected generation or prompt-skill preset.')
+    faceEmphasis: bool = Field(default=False, exclude_if=lambda value: not value,
+        description='Preset alternate framing that emphasises the face.')
     responseFormat: Literal['url'] = Field(default='url', description='Provider response representation.')
     outputFormat: Literal['png'] = Field(default='png', description='Generated image encoding.')
 
@@ -153,7 +158,9 @@ class FollowingSource(Contract):
 
 class ReferenceBase(ProjectEntity):
     targetSpecId: UUID = Field(description='Target generation configuration ID.')
-    role: Literal['reference', 'first_frame', 'last_frame', 'continuation'] = Field(default='reference', description='Business role of this binding or reference.')
+    role: Literal['reference', 'first_frame', 'last_frame', 'continuation', 'control', 'keyframe'] = Field(default='reference', description='Business role of this binding or reference.')
+    frameTimeMs: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda value: value is None,
+        description='For role keyframe: where in the generated video this picture is pinned, in milliseconds from its start.')
     order: int = Field(default=0, ge=0, strict=True, description='Reference ordering within the target configuration.')
     active: bool = Field(default=True, description='Whether this reference participates in generation.')  # Retained tombstone prevents revision ABA on undo.
 
@@ -181,7 +188,9 @@ Reference = Annotated[PinnedReference | FollowingReference, Field(discriminator=
 
 class ResolvedReference(Contract):
     referenceId: UUID = Field(description='Generation reference ID.')
-    role: Literal['reference', 'first_frame', 'last_frame', 'continuation'] = Field(description='Business role of this binding or reference.')
+    role: Literal['reference', 'first_frame', 'last_frame', 'continuation', 'control', 'keyframe'] = Field(description='Business role of this binding or reference.')
+    frameTimeMs: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None,
+        description='For role keyframe: where in the generated video this picture is pinned, in milliseconds from its start.')
     asset: AssetRef = Field(description='Immutable asset version.')
     metadata: MediaMetadata = Field(description='Verified media properties.')
     sourceVersion: ObjectVersion | None = Field(default=None, description='Captured source object version.')
@@ -197,6 +206,8 @@ class InputSnapshot(Contract):
     spec: GenerationSpec = Field(description='Generation configuration for this operation.')
     model: ModelSnapshot = Field(description='Fixed model configuration for this execution.')
     references: tuple[ResolvedReference, ...] = Field(default=(), description='Ordered generation reference bindings.')
+    presetPrompt: str | None = Field(default=None, exclude_if=lambda value: value is None,
+                                    description='Image preset instructions frozen when the job is accepted.')
 
     @model_validator(mode='after')
     def identity(self):
@@ -306,9 +317,13 @@ class Job(ProjectEntity):
     adoptionMaterial: AssetRef | None = Field(default=None, description='Material version reserved for adoption.')
     adopted: bool = Field(default=False, description='Whether the generated result was adopted.')
     adapterParameters: dict[str, JsonValue] = Field(default_factory=dict, description='Fixed provider-specific execution parameters.')
+    agentRunId: UUID | None = Field(default=None, exclude_if=lambda value: value is None, description='Agent turn that submitted this job; omitted for jobs not submitted by an Agent.')
+    agentCallId: str | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda value: value is None, description='Tool call within that turn that submitted this job; the command ID derives from both.')
 
     @model_validator(mode='after')
     def execution_identity(self):
+        if (self.agentRunId is None) != (self.agentCallId is None):
+            raise ValueError('Agent run and call identity are recorded together')
         if self.showAdditionalResult and (self.originItemId is None or self.adoptionPolicy != 'candidate_only'):
             raise ValueError('Additional result display requires an origin and candidate-only adoption')
         if self.inputSnapshot.spec.projectId != self.projectId:
@@ -371,7 +386,32 @@ def implicit_text_prompt(spec: GenerationSpec, references: tuple[ResolvedReferen
         ref.asset.kind == 'text' and ref.transmission == 'content' for ref in references)
 
 
-def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, references: tuple[ResolvedReference, ...] = ()):
+def validate_keyframes(spec, rules, keyframes, *, has_reference):
+    if not rules.maxKeyframes:
+        raise ProjectError('当前模型不支持指定帧生成，请移除关键帧或更换模型。', 422, code='keyframe_unsupported')
+    if spec.parameters.videoMode != 'reference':
+        raise ProjectError('关键帧只能用于素材参考模式，不能与首尾帧、接续或结构控制同时使用。', 422, code='keyframe_mode')
+    if any(ref.asset.kind != 'image' for ref in keyframes):
+        raise ProjectError('关键帧必须是图片。', 422, code='keyframe_kind')
+    if len(keyframes) > rules.maxKeyframes:
+        raise ProjectError(f'最多指定 {rules.maxKeyframes} 个关键帧，当前为 {len(keyframes)} 个。', 422, code='keyframe_count')
+    if not has_reference:
+        raise ProjectError('指定帧生成还需要至少一张普通参考图片或一段参考视频。', 422, code='keyframe_needs_reference')
+    seconds = spec.parameters.durationSeconds
+    times = [ref.frameTimeMs for ref in keyframes]
+    if any(value is None for value in times):
+        raise ProjectError('每个关键帧都需要指定时间点。', 422, code='keyframe_time')
+    if seconds is None:
+        raise ProjectError('指定关键帧时需要先设置视频时长。', 422, code='keyframe_time')
+    frames = [keyframe_frame(value) for value in times]
+    if any(frame >= round(seconds * KEYFRAME_FPS) for frame in frames):
+        raise ProjectError(f'关键帧的时间点必须早于视频结束（{seconds:g} 秒）。', 422, code='keyframe_time')
+    if len(set(frames)) != len(frames):
+        raise ProjectError('两个关键帧不能落在同一帧上，请把时间点至少错开 1/24 秒。', 422, code='keyframe_time')
+
+
+def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, references: tuple[ResolvedReference, ...] = (),
+                        *, submitting: bool = False):
     """Pure shared validation; it never submits, uploads or changes a project."""
     if spec.modelConfigId != model.id or model.kind != ('agent' if spec.kind == 'text' else spec.kind):
         raise ValueError('所选模型与生成类型不匹配。')
@@ -383,7 +423,12 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError('扒谱模型仅用于参照音乐生成，请选择音乐生成模型。')
     written = (any(isinstance(part, PromptReference) or part.text.strip() for part in spec.promptContent)
                if spec.promptContent is not None else bool(spec.prompt.strip()))
-    if not written and not implicit_text_prompt(spec, references):
+    optional_prompt = prompt_optional_with_media({
+        'profile': model.inputRules.profile,
+        'hasMedia': any(ref.transmission != 'context_only' and ref.asset.kind in {'image', 'video', 'audio'} for ref in references),
+    })
+    has_preset = spec.kind == 'image' and spec.parameters.preset in PRESETS
+    if not written and not has_preset and not implicit_text_prompt(spec, references) and not optional_prompt:
         raise ValueError('请填写生成提示词。')
     rules = model.inputRules
     if rules.referencesAllowed is False and references:
@@ -405,11 +450,14 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     unique([(ref.referenceId, ref.asset.assetId) for ref in references], 'resolved reference assets')
     if spec.promptContent and any(isinstance(part, PromptReference) and part.referenceId not in {ref.referenceId for ref in references} for part in spec.promptContent):
         raise ValueError('提示词引用了未解析的参考素材。')
+    keyframes = [ref for ref in references if ref.role == 'keyframe']
+    references = tuple(ref for ref in references if ref not in keyframes)
     transmitted = [ref for ref in references if ref.role != 'continuation' and ref.transmission != 'context_only']
-    if sum(ref.metadata.size for ref in transmitted) > rules.requestBytes:
+    if sum(ref.metadata.size for ref in (*transmitted, *keyframes)) > rules.requestBytes:
         raise ValueError('参考素材总大小超过模型请求上限。')
     for ref in transmitted:
-        limit = rules.imageBytes if ref.asset.kind == 'image' else rules.videoBytes if ref.asset.kind == 'video' else rules.requestBytes
+        limit = (rules.imageBytes if ref.asset.kind == 'image' else rules.videoBytes if ref.asset.kind == 'video'
+                 else rules.audioBytes if ref.asset.kind == 'audio' and rules.audioBytes is not None else rules.requestBytes)
         if ref.metadata.size > limit:
             raise ValueError('参考文件超过模型的单文件大小限制。')
     kinds = [ref.asset.kind for ref in references if ref.transmission != 'context_only']
@@ -427,12 +475,15 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         count = sum(ref.asset.kind == kind for ref in transmitted)
         if count > limit:
             label = {'image': '图片', 'video': '视频', 'audio': '音频'}[kind]
+            if kind == 'image':
+                raise ProjectError(f'最多支持 {limit} 张图片，当前为 {count} 张。', code='image_input_count')
             raise ValueError(f'{label}参考素材数量超过上限。')
     if spec.kind == 'image':
         from opendirector.domain.image_output import resolve_image_output
         if spec.parameters.quality != 'auto' and spec.parameters.quality not in (rules.imageQualities or ()):
             raise ProjectError('当前模型不支持所选图片质量，请选择自动或切换模型。', 422, code='image_quality_unsupported')
-        if spec.parameters.preset != 'none':
+        # Only the legacy service-side preset is unsupported here.
+        if spec.parameters.preset == 'product-views':
             raise ValueError('当前服务不支持产品三视图预设，请使用自由创作。')
         resolve_image_output(model.model_dump(), rules.model_dump(), spec.parameters.model_dump())
     if spec.kind == 'audio' and rules.profile == 'vllm-omni-music':
@@ -443,9 +494,11 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     if spec.kind == 'audio' and spec.promptContent is not None and not any(part.type == 'text' and part.text.strip() for part in spec.promptContent):
         raise ValueError('语音生成需要实际文本，不能只使用参考标签。')
     if spec.kind != 'video':
-        if any(ref.role != 'reference' for ref in references):
+        if keyframes or any(ref.role != 'reference' for ref in references):
             raise ValueError('首尾帧和续写参考只能用于视频生成。')
         return
+    if keyframes:
+        validate_keyframes(spec, rules, keyframes, has_reference=any(ref.asset.kind in {'image', 'video'} for ref in transmitted))
     params = spec.parameters
     if rules.profile == 'minimax-h3-official':
         if model.modelId not in MINIMAX_MODELS:
@@ -462,6 +515,15 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError(f'首尾帧模式最多连接 {FRAME_IMAGE_LIMIT} 个图片节点，请先断开多余连线。')
     if params.videoMode not in rules.videoModes:
         raise ValueError(f"当前模型不支持视频模式 {params.videoMode}；允许值：{', '.join(rules.videoModes)}。")
+    if submitting and model.videoAdapter == 'fasth3_dual' and params.videoMode == 'first_frame':
+        # Both anchors are the point of this adapter; a lone anchor or a
+        # text-to-video request belongs to another adapter or mode. Auxiliary
+        # media would otherwise be filtered to context_only without a word.
+        if any(ref.asset.kind in {'audio', 'video'} for ref in references):
+            raise ValueError('FastH3 首尾帧模式不接受音频或视频参考，请移除后再生成。')
+        slots = {ref.role for ref in references if ref.asset.kind == 'image'}
+        if slots != {'first_frame', 'last_frame'}:
+            raise ValueError('FastH3 首尾帧需要同时提供首帧和尾帧，请补齐两个槽位后再生成。')
     if params.videoMode == 'continuation':
         continuation = [ref for ref in references if ref.role == 'continuation']
         if len(continuation) != 1 or continuation[0].asset.kind != 'video' or kinds.count('video') != 1:
@@ -470,6 +532,19 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError('视频续写会沿用原视频尺寸，不能修改分辨率。')
     elif any(ref.role == 'continuation' for ref in references):
         raise ValueError('续写参考必须使用续写模式。')
+    if params.videoMode == 'control':
+        # FastH3 + ControlNet: one structure (depth) video fixes motion and layout; images give the look.
+        control = [ref for ref in transmitted if ref.role == 'control']
+        if len(control) != 1 or control[0].asset.kind != 'video' or kinds.count('video') != 1:
+            raise ValueError('结构控制需要且只能连接一个控制视频（例如人物深度视频）。')
+        if kinds.count('audio'):
+            raise ValueError('结构控制模式不接受音频参考。')
+        seconds = control[0].metadata.durationSeconds
+        if seconds is None or not CONTROL_VIDEO_SECONDS[0] <= seconds <= CONTROL_VIDEO_SECONDS[1] + 0.05:
+            low, high = CONTROL_VIDEO_SECONDS
+            raise ValueError(f'控制视频需要 {low:g}–{high:g} 秒，生成时长与它一致。')
+    elif any(ref.role == 'control' for ref in references):
+        raise ValueError('控制视频必须使用结构控制模式。')
     if params.videoMode == 'first_frame' and (kinds.count('image') > (FRAME_IMAGE_LIMIT if rules.frameRoles and 'last_frame' in rules.frameRoles else 1) or any(kind in {'audio', 'video'} for kind in kinds)):
         raise ValueError('首帧模式最多只能连接一个图片参考和文本。')
     for role in ('first_frame', 'last_frame'):
@@ -483,10 +558,15 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     if kinds.count('audio') and not rules.audioReferenceStandalone and not (kinds.count('image') or kinds.count('video')):
         raise ValueError('音频参考必须同时连接图片或视频参考。')
     for kind in ('audio', 'video'):
-        seconds = [ref.metadata.durationSeconds for ref in transmitted if ref.asset.kind == kind]
+        # The control video is the output's timeline, not a reference clip; its own limit applies above.
+        seconds = [ref.metadata.durationSeconds for ref in transmitted if ref.asset.kind == kind and ref.role != 'control']
         minimum = 2 if kind == 'audio' or rules.profile == 'minimax-h3-official' else 0
-        if any(value is None or value < minimum or value <= 0 for value in seconds) or sum(seconds) > REFERENCE_MEDIA_SECONDS:
+        minimum = rules.referenceMediaMinSeconds if rules.referenceMediaMinSeconds is not None else minimum
+        maximum = rules.referenceMediaSeconds if rules.referenceMediaSeconds is not None else REFERENCE_MEDIA_SECONDS
+        if any(value is None or value < minimum or value <= 0 for value in seconds) or sum(seconds) > maximum:
             label = '视频' if kind == 'video' else '音频'
+            if rules.referenceMediaSeconds is not None:
+                raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
             raise ValueError(f'{label}参考的时长必须已知，且总时长不能超过 {REFERENCE_MEDIA_SECONDS} 秒。')
     if rules.profile == 'fasth3-omni' and sum(kind in {'image', 'video', 'audio'} for kind in kinds) > FASTH3_MEDIA_REFERENCE_LIMIT:
         raise ValueError(f'FastH3 最多支持 {FASTH3_MEDIA_REFERENCE_LIMIT} 个媒体参考。')
@@ -495,7 +575,7 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         if params.resolution not in choices:
             raise ValueError('当前参考模式不支持该输出分辨率。')
     caps = rules.videoCapabilities
-    if caps and params.durationSeconds is not None:
+    if caps and params.durationSeconds is not None and params.videoMode != 'control':
         choices = [output for output in caps.outputs if params.resolution == 'auto' or output.resolution == params.resolution]
         if not any(duration_matches(params.durationSeconds, output.durations, rules.fractionalDuration) for output in choices):
             raise ValueError('当前时长与分辨率组合不受支持。')

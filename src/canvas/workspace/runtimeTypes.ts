@@ -3,6 +3,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { useToolCatalog } from "../../backend/tools.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import type { Locale } from "../../i18n/types.ts";
+import type { ProjectEditorTarget } from "../assistantResultEditors.ts";
 import type { GenerationJob } from "../generationHistory.ts";
 import type { NodeGenerationActivity } from "../generationActivity.ts";
 import type { CanvasHistory } from "../history.ts";
@@ -15,6 +16,7 @@ import type {
   CanvasNodeKind,
 } from "../model.ts";
 import { SaveQueue } from "../saveQueue.ts";
+import type { WorkspaceMode } from "../workspaceMode";
 import { multiSelectionGeometry } from "../selectionReferences.ts";
 import type { SubjectMediaSlot } from "../subjectMedia.ts";
 import type { CanvasToolId, ToolParameters } from "../toolCatalog.ts";
@@ -25,6 +27,12 @@ import {
   type WorkspaceState,
 } from "./state.ts";
 import type { ServiceRun } from "./workspaceChrome.tsx";
+import type {
+  PipelineCachePolicy,
+  PipelineControlAction,
+  PipelineExecution,
+  PipelineStep,
+} from "./useWorkspaceGeneration.ts";
 
 export type WorkspaceFlowNode = Node<CanvasNodeData, CanvasNodeKind>;
 
@@ -36,6 +44,7 @@ type CanvasReferences = ReturnType<typeof useCanvasReferences>;
  */
 export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
   doc: CanvasDocument;
+  openProjectEditor: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
   single: CanvasNode | null;
   composerNode: CanvasNode | undefined;
   textWindowNode: CanvasNode | undefined;
@@ -45,12 +54,20 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
   t: Translate;
   locale: Locale;
   setLocale: (locale: Locale) => void;
-  notify: (message: string) => void;
+  notify: (message: string, options?: { error?: boolean }) => void;
   flow: ReactFlowInstance<WorkspaceFlowNode, Edge>;
   jobs: GenerationJob[];
   setJobs: Dispatch<SetStateAction<GenerationJob[]>>;
   readJobs: (signal?: AbortSignal) => Promise<GenerationJob[]>;
+  recoverServiceTask: (job: GenerationJob) => Promise<void>;
+  activePipeline?: PipelineExecution | null;
+  selectedGroupPipeline?: PipelineExecution | null;
+  pipelineStepByNode: ReadonlyMap<string, PipelineStep>;
+  pipelineControlBusy?: boolean;
+  runFromNodePipeline: (itemId: string, groupId?: string) => Promise<void>;
+  controlPipeline: (executionId: string, action: PipelineControlAction) => Promise<boolean>;
   command: (value: CanvasCommand) => void;
+  commitCanvasCommand: (value: CanvasCommand, failureMessage: string) => Promise<void>;
   change: (fn: (document: CanvasDocument) => CanvasDocument) => void;
   begin: () => void;
   end: () => void;
@@ -67,6 +84,9 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
     throwOnFailure?: boolean,
   ) => Promise<boolean>;
   historyRef: RefObject<CanvasHistory>;
+  mounted: RefObject<boolean>;
+  historyWriteVersion: RefObject<number>;
+  historyRenderVersion: number;
   selectedRef: RefObject<string[]>;
   actionSessionRef: RefObject<WorkspaceActionSession | null>;
   lockedIds: Set<string>;
@@ -82,6 +102,11 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
   >;
   selectionAtPointerDown: RefObject<string[]>;
   root: RefObject<HTMLDivElement | null>;
+  canvasRegion: RefObject<HTMLDivElement | null>;
+  workspaceMode: WorkspaceMode;
+  changeWorkspaceMode: (mode: WorkspaceMode) => boolean;
+  assistantVisible: boolean;
+  canvasVisible: boolean;
   composerElement: RefObject<HTMLDivElement | null>;
   toolbarElement: RefObject<HTMLDivElement | null>;
   fileInput: RefObject<HTMLInputElement | null>;

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   creationJobs,
@@ -8,14 +7,10 @@ import {
 } from "../src/backend/creationJobs.ts";
 import { creationClient } from "../src/backend/creationClient.ts";
 import type { ProjectSnapshot } from "../src/contracts/generated.ts";
+import projectFixture from "./fixtures/creation-project.json" with { type: "json" };
 
 function fixture() {
-  const snapshot = JSON.parse(
-    readFileSync(
-      new URL("./fixtures/creation-project.json", import.meta.url),
-      "utf8",
-    ),
-  ) as ProjectSnapshot;
+  const snapshot = structuredClone(projectFixture) as ProjectSnapshot;
 
   const active = {
     ...structuredClone(snapshot.jobs[0]!),
@@ -32,6 +27,14 @@ function fixture() {
     active,
   };
 }
+
+test("the history projection retains the execution revision used by confirmed recovery", () => {
+  const { snapshot, active } = fixture();
+  const job = { ...active, status: "failed" as const, revision: 17 };
+  const projected = creationJobs({ ...snapshot, jobs: [job] })[0]!;
+  assert.equal(projected.revision, 17);
+  assert.equal(projected.status, "failed");
+});
 
 test("a slow old preview cannot delay preparation or cancellation metadata", async () => {
   const { snapshot, active } = fixture();
@@ -159,4 +162,63 @@ test("a failed job carries its service reason so the toast can show it", () => {
     jobs: [{ ...active, status: "succeeded" as const }],
   }).find((j) => j.id === active.id)!;
   assert.equal(done.failure, undefined);
+});
+
+test("video history shows measured duration separately before the preview loads", () => {
+  const { snapshot } = fixture();
+  const job = snapshot.jobs[0]!;
+  const assetId = snapshot.results[0]!.asset.assetId;
+  const completed = {
+    ...snapshot,
+    jobs: [{
+      ...job,
+      inputSnapshot: {
+        ...job.inputSnapshot,
+        spec: {
+          ...job.inputSnapshot.spec,
+          kind: "video" as const,
+          parameters: {
+            generateAudio: true, videoMode: "first_frame" as const,
+            durationSeconds: 4, aspectRatio: "16:9", resolution: "480P",
+          },
+        },
+      },
+      execution: {
+        kind: "video" as const, durationSeconds: 4,
+        size: "832x480", resolution: "480P", fps: 24, numFrames: 107,
+        numInferenceSteps: 20, guidanceScale: null, seed: null,
+        watermark: null, generateAudio: null,
+      },
+    }],
+    assets: snapshot.assets.map((asset) => asset.id === assetId ? {
+      ...asset,
+      kind: "video" as const,
+      metadata: { ...asset.metadata, mimeType: "video/mp4", durationSeconds: 107 / 24 },
+    } : asset),
+  };
+  const [row] = creationJobs(completed);
+  assert.equal(row?.preview?.state, "pending");
+  assert.deepEqual(row?.videoDuration, { requestedSeconds: 4, resultSeconds: 107 / 24 });
+  const [withoutResult] = creationJobs({ ...completed, results: [] });
+  assert.deepEqual(withoutResult?.videoDuration, { requestedSeconds: 4, resultSeconds: undefined });
+});
+
+test("a succeeded job names the result its origin node now shows", () => {
+  const { snapshot } = fixture();
+  const job = { ...snapshot.jobs[0]!, originItemId: "00000000-0000-0000-0000-000000000033" };
+  const delivered = (value: ProjectSnapshot) =>
+    creationJobs({ ...value, jobs: [job] })[0]!.deliveredAssetId;
+  assert.equal(delivered(snapshot), "00000000-0000-0000-0000-00000000000f");
+  // Another current result, or a running job, has nothing delivered yet.
+  assert.equal(
+    delivered({
+      ...snapshot,
+      generationSpecs: snapshot.generationSpecs.map((spec) => ({ ...spec, currentResultId: null })),
+    }),
+    undefined,
+  );
+  assert.equal(
+    creationJobs({ ...snapshot, jobs: [{ ...job, status: "running" as const }] })[0]!.deliveredAssetId,
+    undefined,
+  );
 });

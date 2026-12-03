@@ -1,4 +1,5 @@
 /** Isolated fixture only: native caret movement, dismissal and asset labels. */
+import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -163,10 +164,7 @@ try {
   const checked = [];
   const persistedReferences = [];
   for (const kind of ["图片", "视频"]) {
-    await page
-      .getByRole("toolbar", { name: "画布创作工具" })
-      .getByRole("button", { name: `添加${kind}`, exact: true })
-      .click();
+    await addCanvasNode(page, kind);
     const editor = page.getByRole("textbox", {
       name: "生成提示词",
       exact: true,
@@ -247,6 +245,14 @@ try {
     await editor.press("ArrowRight");
     assert.equal(await caret(), 3);
     await closed();
+    await editor.press("ArrowLeft");
+    assert.equal(await caret(), 2);
+    await opened();
+    // Rapid leave/re-enter after Escape must reopen even if selectionchange
+    // never reports the outside caret (#394). Escape without motion stays closed.
+    await editor.press("Escape");
+    await closed();
+    await editor.press("ArrowRight");
     await editor.press("ArrowLeft");
     assert.equal(await caret(), 2);
     await opened();
