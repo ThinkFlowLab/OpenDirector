@@ -485,6 +485,17 @@ def motion_routes(
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
+    @router.get("/render-assets/LICENSE")
+    async def get_motion_render_three_license():
+        path = await run_in_threadpool(resolve_bundled_static_file, "assets/motion-templates/LICENSE")
+        if path is None:
+            return Response(status_code=404, content="Not found")
+        return FileResponse(
+            path=str(path),
+            media_type="text/plain; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
     @router.get("/render-page/{token}")
     async def get_motion_render_page(token: str):
         bundle = motion_web_render_manager.get_page_bundle(token)

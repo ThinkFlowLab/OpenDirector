@@ -1,9 +1,19 @@
+import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react";
 import { build as esbuild } from "esbuild";
 
 const MOTION_THREE_ASSET_PATH = "assets/motion-templates/three.min.js";
+const MOTION_THREE_LICENSE_PATH = "assets/motion-templates/LICENSE";
 let cachedThreeBundle: Promise<Uint8Array> | null = null;
+
+function readMotionThreeLicense(): Buffer {
+  const bytes = readFileSync(new URL("./node_modules/three/LICENSE", import.meta.url));
+  if (bytes.byteLength === 0) {
+    throw new Error("Upstream Three.js LICENSE file is empty");
+  }
+  return bytes;
+}
 
 function buildMotionThreeBundle(): Promise<Uint8Array> {
   if (!cachedThreeBundle) {
@@ -15,6 +25,7 @@ function buildMotionThreeBundle(): Promise<Uint8Array> {
       globalName: "THREE",
       platform: "browser",
       target: "es2020",
+      banner: { js: "/*! For license information please see LICENSE */" },
       legalComments: "inline",
       write: false,
     }).then((result) => {
@@ -36,6 +47,18 @@ function motionThreeBundlePlugin(): Plugin {
     if (pathname.startsWith("/fonts/")) {
       res.setHeader("Access-Control-Allow-Origin", "*");
       next();
+      return;
+    }
+    if (pathname === `/${MOTION_THREE_LICENSE_PATH}`) {
+      try {
+        const licenseBytes = readMotionThreeLicense();
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.end(licenseBytes);
+      } catch (err) {
+        next(err);
+      }
       return;
     }
     if (pathname !== `/${MOTION_THREE_ASSET_PATH}`) {
@@ -61,11 +84,19 @@ function motionThreeBundlePlugin(): Plugin {
       server.middlewares.use(serveBundle);
     },
     async generateBundle() {
-      const bytes = await buildMotionThreeBundle();
+      const [bytes, licenseBytes] = await Promise.all([
+        buildMotionThreeBundle(),
+        Promise.resolve(readMotionThreeLicense()),
+      ]);
       this.emitFile({
         type: "asset",
         fileName: MOTION_THREE_ASSET_PATH,
         source: bytes,
+      });
+      this.emitFile({
+        type: "asset",
+        fileName: MOTION_THREE_LICENSE_PATH,
+        source: licenseBytes,
       });
     },
   };

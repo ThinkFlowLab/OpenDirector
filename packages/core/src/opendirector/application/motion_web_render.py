@@ -715,6 +715,9 @@ def _ensure_cold_three_bundle() -> Path | None:
                 timeout=30,
             )
             tmp_path.replace(out_path)
+            three_license = SOURCE_ROOT / "node_modules" / "three" / "LICENSE"
+            if three_license.is_file():
+                shutil.copy2(three_license, cache_dir / "LICENSE")
             _COLD_THREE_PATH = out_path
             return out_path
         except Exception as exc:
@@ -744,6 +747,10 @@ def resolve_bundled_static_file(rel_path: str) -> Path | None:
             continue
     if clean == "assets/motion-templates/three.min.js":
         return _ensure_cold_three_bundle()
+    if clean == "assets/motion-templates/LICENSE" and SOURCE_ROOT is not None:
+        three_license = SOURCE_ROOT / "node_modules" / "three" / "LICENSE"
+        if three_license.is_file():
+            return three_license.resolve()
     return None
 
 
