@@ -125,10 +125,18 @@ def resolve_reference(snapshot, reference):
         asset = assets.get(ref.assetId)
         if asset is None or asset.fingerprint != ref.fingerprint:
             raise ContractError('reference_invalid', '参考素材不存在或内容已变化。', reference.id)
-        resolved.append(ResolvedReference(referenceId=reference.id, role=reference.role, frameTimeMs=reference.frameTimeMs, asset=asset_ref(asset),
+        resolved.append(ResolvedReference(referenceId=reference.id, role=reference.role, frameTimeMs=reference.frameTimeMs,
+            asset=ref if reference.binding == 'pinned' else asset_ref(asset),
             metadata=asset.metadata, sourceVersion=source_version, documentVersion=document_version, subjectRole=subject_role,
             name=asset.name, sourceTitle=source_title))
     return resolved
+
+
+def reference_source_key(reference):
+    if reference['binding'] == 'follow_current':
+        return ('follow_current', reference['source']['id'])
+    version = reference.get('sourceVersion') or {}
+    return ('pinned', reference['source'], version.get('id'), reference.get('subjectRole'))
 
 
 def reference_policy(spec, values, rules=None, *, selected_frame=False):
@@ -506,6 +514,9 @@ class CreationCanvas:
 
     def _write_reference(self, data, kind, reference) -> str | None:
         ref = reference.model_dump(mode='json')
+        source_key = reference_source_key(ref)
+        connected = [r for r in data['references'] if r['active'] and r['targetSpecId'] == ref['targetSpecId']
+                     and reference_source_key(r) == source_key]
         changed_source = False
         if str(ref['projectId']) != str(data['project']['id']):
             raise ContractError('invalid_input', '参考不属于当前工程。')
@@ -517,8 +528,7 @@ class CreationCanvas:
         if kind == 'reference.add':
             if not reference.active:
                 raise ContractError('invalid_input', '新增参考必须为有效关系。', reference.id)
-            duplicate = next((r for r in data['references'] if r['active'] and (r['targetSpecId'], r['binding'], r['source']) == (ref['targetSpecId'], ref['binding'], ref['source'])), None)
-            if duplicate:
+            if connected:
                 return None
             if any(r['id'] == ref['id'] for r in data['references']):
                 raise ContractError('invalid_input', '参考标识已使用。', reference.id)
@@ -529,23 +539,22 @@ class CreationCanvas:
             data['references'].append(ref)
         else:
             old = self._get(data, 'reference', reference.id)
-            changed_source = (old['binding'], old['source']) != (ref['binding'], ref['source'])
+            changed_source = reference_source_key(old) != source_key
             if kind == 'reference.restore':
                 if old['revision'] != ref['revision']:
                     raise ContractError('revision_conflict', '参考已发生变化，请重新读取后恢复。', reference.id)
                 if old['active'] or not ref['active']:
                     raise ContractError('invalid_input', '仅能恢复已移除的参考关系。', reference.id)
-                if (old['targetSpecId'], old['binding'], old['source']) != (ref['targetSpecId'], ref['binding'], ref['source']):
+                if old['targetSpecId'] != ref['targetSpecId'] or changed_source:
                     raise ContractError('invalid_input', '恢复参考不能改变原有来源和目标。', reference.id)
             elif old['active'] != ref['active']:
                 raise ContractError('role_restricted', '参考的移除与恢复需使用对应生命周期命令。', reference.id)
             if old['targetSpecId'] != ref['targetSpecId']:
                 raise ContractError('invalid_input', '不能转移参考的目标配置。', reference.id)
-            if any(other['id'] != old['id'] and other['active'] and (other['targetSpecId'], other['binding'], other['source']) == (ref['targetSpecId'], ref['binding'], ref['source']) for other in data['references']):
+            if any(other['id'] != old['id'] for other in connected):
                 raise ContractError('reference_invalid', '该参考来源已连接到目标配置。', reference.id)
+            old.clear()
             old.update(ref)
-            if 'frameTimeMs' not in ref:
-                old.pop('frameTimeMs', None)
         if reference.binding == 'follow_current':
             if kind in {'reference.add', 'reference.restore'} or changed_source:
                 self._editable(data, reference.source.id)

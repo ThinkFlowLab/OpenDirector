@@ -1316,34 +1316,29 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }}
         />
       )}
-      <CanvasToolRail
-        menuOpen={Boolean(menu?.trigger)}
-        libraryOpen={libraryOpen}
-        onToggleMenu={(trigger) => {
-          if (menu?.trigger === trigger) {
-            setMenu(null);
-            return;
-          }
-          const { right, top } = trigger.getBoundingClientRect();
-          setMenu({ mode: "create", trigger, x: right, y: top, world: center() });
-        }}
-        onAssets={() => setLibraryOpen(true)}
-        onUpload={() => openFilePicker()}
-      />
-      {!doc.nodes.length && ready && (
-        <div className="cw-empty">
-          <h1>{t("canvas.workspace.empty.title")}</h1>
-          <p>{t("canvas.workspace.empty.hint")}</p>
-          <button
-            type="button"
-            disabled={readOnly || exampleLoading}
-            onClick={() => void openExamplePicker()}
-          >
-            {t("canvas.workspace.empty.browseExamples")}
-            <CanvasIcon name="chevronRight" size={14} />
-          </button>
-        </div>
-      )}
+      <div className="cw-canvas-tools">
+        <CanvasToolRail
+          readOnly={readOnly}
+          libraryOpen={libraryOpen}
+          onCreate={(kind) => addNode(kind)}
+          onAssets={() => setLibraryOpen(true)}
+          onUpload={() => openFilePicker()}
+        />
+        {!doc.nodes.length && ready && (
+          <div className="cw-empty">
+            <h1>{t("canvas.workspace.empty.title")}</h1>
+            <p>{t("canvas.workspace.empty.hint")}</p>
+            <button
+              type="button"
+              disabled={readOnly || exampleLoading}
+              onClick={() => void openExamplePicker()}
+            >
+              {t("canvas.workspace.empty.browseExamples")}
+              <CanvasIcon name="chevronRight" size={14} />
+            </button>
+          </div>
+        )}
+      </div>
       {!ready && <div className="cw-loading canvas-loading-message"><span className="canvas-loading-spinner" aria-hidden="true" />{t("canvas.workspace.loading.opening")}</div>}
 
       <div className="cw-bottom-left">
@@ -2150,7 +2145,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           x={menu.x}
           y={menu.y}
           mode={menu.mode ?? "context"}
-          anchor={menu.trigger}
           canPaste={Boolean(clipboard.current?.nodes.length)}
           canUndo={businessHistory.undo && !historyReplaying}
           canRedo={businessHistory.redo && !historyReplaying}
@@ -2682,6 +2676,15 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         </button>
       )}
 
+      {assistantLayout.dockPreview && (
+        <div className="cw-assistant-dock-preview" data-dock-preview={assistantLayout.dockPreview}
+          style={{
+            top: assistantLayout.surface.top + 14,
+            left: assistantLayout.dockPreview === "left" ? assistantLayout.surface.left + 14 : undefined,
+          }}>
+          <span>{t(assistantLayout.dockPreview === "left" ? "assistant.panel.releaseDockLeft" : "assistant.panel.releaseDockRight")}</span>
+        </div>
+      )}
       {ready && !welcomeOpen && (
         <AssistantPanel
           key={doc.id}
