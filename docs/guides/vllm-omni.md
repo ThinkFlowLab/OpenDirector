@@ -217,7 +217,8 @@ Commands emit JSON and exit 1 on a blocked plan or failure; argument errors exit
 | Code | Next step |
 | --- | --- |
 | `gpu_probe_failed`, `gpu_probe_incomplete` | Check NVIDIA driver visibility and `nvidia-smi`; missing data is not zero usage. |
-| `gpu_selection_required`, `gpu_visibility_unresolved` | Select an assigned physical index or UUID within the existing visibility. |
+| `gpu_selection_required` | Pass an assigned, visible GPU to `--gpu` using its `nvidia-smi` index or full UUID. |
+| `gpu_visibility_unresolved` | Ask the environment administrator to confirm the GPU allocation and provide a valid UUID-based `CUDA_VISIBLE_DEVICES` mask. A numeric mask is rejected before `--gpu` is evaluated. |
 | `unsupported_gpu_architecture`, `driver_too_old` | Select a compatible recipe/environment; retain existing system drivers. |
 | `insufficient_free_vram`, `insufficient_host_memory`, `insufficient_disk_space` | Use allocated resources with sufficient headroom; budgets are not minimum-hardware claims. |
 | `model_download_failed`, `model_file_invalid` | Check the fixed snapshot, mirror and available space; preserve partial files and inspect invalid files. |

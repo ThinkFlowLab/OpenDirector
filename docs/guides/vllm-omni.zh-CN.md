@@ -162,7 +162,8 @@ OpenDirector 当前没有语音转文字模型预设或自动 ASR 工具。不�
 | 代码 | 下一步 |
 | --- | --- |
 | `gpu_probe_failed`、`gpu_probe_incomplete` | 检查 NVIDIA 驱动及 `nvidia-smi`；缺失数据不能按零占用处理。 |
-| `gpu_selection_required`、`gpu_visibility_unresolved` | 在已有可见设备和分配范围内选择物理索引或 UUID。 |
+| `gpu_selection_required` | 用 `--gpu` 指定已分配且可见的 GPU，填写其 `nvidia-smi` 物理索引或完整 UUID。 |
+| `gpu_visibility_unresolved` | 联系环境管理员确认 GPU 分配，并提供有效的 UUID 形式的 `CUDA_VISIBLE_DEVICES` 掩码。数字掩码会在处理 `--gpu` 之前被拒绝。 |
 | `unsupported_gpu_architecture`、`driver_too_old` | 选择兼容配方或环境，保留现有系统驱动。 |
 | `insufficient_free_vram`、`insufficient_host_memory`、`insufficient_disk_space` | 使用有足够余量的已分配资源；预算不是最低硬件承诺。 |
 | `model_download_failed`、`model_file_invalid` | 检查固定快照、镜像与空间，保留断点并核查无效文件。 |
