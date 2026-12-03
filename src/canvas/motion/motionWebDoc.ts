@@ -342,10 +342,12 @@ export function copyMotionWebDoc(web: MotionWebDoc): MotionWebDoc {
   const overrides: Record<string, MotionWebClipOverride> = {};
   if (web.overrides && typeof web.overrides === "object") {
     for (const [key, val] of Object.entries(web.overrides)) {
-      if (!key || !val || typeof val !== "object") continue;
+      if (Object.keys(overrides).length >= 128) break;
+      const cleanKey = key.trim().slice(0, 100);
+      if (!cleanKey || !val || typeof val !== "object") continue;
       const cleaned = copyMotionWebOverride(val);
       if (Object.keys(cleaned).length > 0) {
-        overrides[key] = cleaned;
+        overrides[cleanKey] = cleaned;
       }
     }
   }
@@ -362,8 +364,14 @@ export function copyMotionWebDoc(web: MotionWebDoc): MotionWebDoc {
 
   return {
     version: 1,
-    baseWidth: Number.isFinite(web.baseWidth) && web.baseWidth >= 320 ? Math.round(web.baseWidth) : 1920,
-    baseHeight: Number.isFinite(web.baseHeight) && web.baseHeight >= 240 ? Math.round(web.baseHeight) : 1080,
+    baseWidth:
+      Number.isFinite(web.baseWidth) && web.baseWidth >= 320
+        ? Math.min(3840, Math.round(web.baseWidth))
+        : 1920,
+    baseHeight:
+      Number.isFinite(web.baseHeight) && web.baseHeight >= 240
+        ? Math.min(2160, Math.round(web.baseHeight))
+        : 1080,
     theme: {
       background: bg,
       ...(bg2 && bg2 !== bg ? { backgroundGradientTo: bg2 } : {}),
@@ -372,9 +380,11 @@ export function copyMotionWebDoc(web: MotionWebDoc): MotionWebDoc {
       ...(surface ? { surfaceColor: surface } : {}),
       ...(border ? { borderColor: border } : {}),
     },
-    html: typeof web.html === "string" ? web.html : "",
-    css: typeof web.css === "string" ? web.css : "",
-    ...(typeof web.script === "string" && web.script.trim() ? { script: web.script } : {}),
+    html: typeof web.html === "string" ? web.html.slice(0, 131072) : "",
+    css: typeof web.css === "string" ? web.css.slice(0, 131072) : "",
+    ...(typeof web.script === "string" && web.script.trim()
+      ? { script: web.script.slice(0, 65536) }
+      : {}),
     ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
   };
 }

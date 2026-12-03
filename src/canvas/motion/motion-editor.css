@@ -3788,6 +3788,7 @@
 }
 
 .cw-motion-confirm-card {
+  position: relative;
   width: 100%;
   max-width: 400px;
   border-radius: 14px;
@@ -3796,6 +3797,11 @@
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
   padding: 20px 22px;
   color: #f1f5f9;
+}
+
+.cw-motion-confirm-card .cw-motion-error {
+  position: static;
+  margin: 0 0 14px;
 }
 
 .cw-motion-confirm-card h3 {

@@ -1,4 +1,3 @@
-"""Tests for the source-faithful lossless Motion Director Reference Asset Pipeline (native SVG, lossless mount + soft bg removal, reference-conditioned image gen)."""
 from __future__ import annotations
 
 import asyncio
@@ -55,7 +54,6 @@ def _to_data_url(raw: bytes, mime: str = "image/png") -> str:
 
 
 def _make_sharp_two_color_logo(*, transparent_bg: bool = True, white_fg: bool = False) -> bytes:
-    """Create a crisp 240x120 2-color geometric logo with an inner cutout hole."""
     bg = (0, 0, 0, 0) if transparent_bg else (255, 255, 255, 255)
     im = Image.new("RGBA", (240, 120), bg)
     draw = ImageDraw.Draw(im)
@@ -72,7 +70,6 @@ def _make_sharp_two_color_logo(*, transparent_bg: bool = True, white_fg: bool = 
 
 
 def _make_antialiased_opaque_logo() -> bytes:
-    """Create a 240x120 opaque white-background logo with genuine anti-aliased edges (rendered at 4x then LANCZOS downscaled)."""
     hi = Image.new("RGBA", (960, 480), (255, 255, 255, 255))
     draw = ImageDraw.Draw(hi)
     draw.ellipse([80, 60, 440, 420], fill=(22, 93, 255, 255))
@@ -83,7 +80,6 @@ def _make_antialiased_opaque_logo() -> bytes:
 
 
 def _make_photographic_image(w: int = 200, h: int = 140) -> bytes:
-    """Create a crisp multi-tone continuous-gradient textured scene simulating a sharp photograph."""
     im = Image.new("RGB", (w, h))
     px = im.load()
     assert px is not None

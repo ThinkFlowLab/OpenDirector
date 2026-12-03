@@ -229,6 +229,9 @@ def _motion_editor_payload(client, editor_id: UUID) -> dict:
 def motion_skills(ctx: typer.Context):
     client = ctx.obj
     client.command = ctx.command_path
+    if client.live:
+        emit(client.call("motion_skills", {}))
+        return
     emit(_motion_api_request(client, "GET", "/api/creation/motion/skills"))
 
 
@@ -241,6 +244,9 @@ def motion_inspect(
 ):
     client = ctx.obj
     client.command = ctx.command_path
+    if client.live:
+        emit(client.call("motion_inspect", dict(editorId=str(editor_id), mode=mode, includeImage=include_image)))
+        return
     body = _motion_editor_payload(client, editor_id)
     body.pop("audioVolume", None)
     body.pop("videoAudioVolume", None)
@@ -259,6 +265,9 @@ def motion_render(
 ):
     client = ctx.obj
     client.command = ctx.command_path
+    if client.live:
+        emit(client.call("motion_render", dict(editorId=str(editor_id), path=str(output), timeout=timeout)))
+        return
     body = _motion_editor_payload(client, editor_id)
     started = _motion_api_request(client, "POST", "/api/creation/motion/render-jobs", json=body)
     job_id = str(started["jobId"])
@@ -292,9 +301,14 @@ def motion_render(
             if not response.is_success:
                 response.read()
                 raise client.response_error(response)
-            with output.open("xb") as stream:
-                for chunk in response.iter_bytes():
-                    stream.write(chunk)
+            try:
+                with output.open("xb") as stream:
+                    for chunk in response.iter_bytes():
+                        stream.write(chunk)
+            except BaseException:
+                if not isinstance(sys.exc_info()[1], FileExistsError):
+                    output.unlink(missing_ok=True)
+                raise
     except httpx.RequestError as error:
         message = _cli_motion_msg(
             "下载动效导出视频需要正在运行的 API，请检查 OPENDIRECTOR_API_URL。",

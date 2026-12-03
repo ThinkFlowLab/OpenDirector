@@ -1,4 +1,3 @@
-"""Streaming tool-calling Web Motion Director Agent loop (Declarative HTML + CSS + SVG + Editable Overrides)."""
 from __future__ import annotations
 
 import asyncio
@@ -36,7 +35,11 @@ from opendirector.application.motion_skills import (
     discover_motion_skills,
     read_motion_skill,
 )
-from opendirector.application.motion_web_render import MotionInspectSession, inspect_web_motion_frames
+from opendirector.application.motion_web_render import (
+    MotionInspectSession,
+    _strip_outer_stage_wrapper,
+    inspect_web_motion_frames,
+)
 from opendirector.domain.projects import ProjectError
 from opendirector.installation import SOURCE_ROOT
 from opendirector.integrations.chat_completions import chat_payload
@@ -430,27 +433,6 @@ def _default_empty_web_doc() -> dict[str, Any]:
     }
 
 
-def _strip_outer_stage_wrapper(html: str) -> str:
-    s = html.strip()
-    m = re.match(r"^<div\b([^>]*)>([\s\S]*)</div>\s*$", s, re.I)
-    if not m:
-        return s
-    attrs, inner = m.group(1), m.group(2)
-    if not re.search(r'\bid\s*=\s*["\']stage["\']', attrs, re.I):
-        return s
-    if re.search(r"\b(?:data-clip-id|class|style)\s*=", attrs, re.I):
-        return s
-    depth = 1
-    for tok in re.finditer(r"<(/?)div\b[^>]*>", inner, re.I):
-        if tok.group(1):
-            depth -= 1
-            if depth == 0:
-                return s
-        else:
-            depth += 1
-    return inner.strip() if depth == 1 else s
-
-
 def _sanitize_html_fragment(raw_html: str) -> str:
     cleaned = _DANGEROUS_TAG_RE.sub("", str(raw_html or ""))
     cleaned = _INLINE_EVENT_RE.sub("", cleaned)
@@ -562,7 +544,6 @@ def sanitize_web_doc(raw: Any, fallback: dict[str, Any] | None = None) -> dict[s
 
 
 class _ClipInventoryParser(HTMLParser):
-    """Lightweight HTML parser to enumerate [data-clip-id] elements & exact ranges server-side."""
 
     _VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
 
@@ -629,7 +610,6 @@ _CSS_ZINDEX_DECL_RE = re.compile(r"(?:^|;)\s*z-index\s*:\s*(-?\d+)\b", re.I)
 
 
 def _extract_css_z_index_for_clip(css: str, attrs: dict[str, str], clip_id: str) -> int | None:
-    """Resolve explicit author z-index from inline style or stylesheet rules matching id/class/data-clip-id."""
     inline_style = attrs.get("style") or ""
     if inline_style:
         m = _CSS_ZINDEX_DECL_RE.search(inline_style)
@@ -732,7 +712,6 @@ def _parse_web_clips_summary(web: dict[str, Any], duration: float) -> list[dict[
 
 
 class _ClipSpanLocator(HTMLParser):
-    """Offset-accurate HTMLParser locating balanced [data-clip-id] spans while ignoring HTML comments."""
 
     _VOID_TAGS = _ClipInventoryParser._VOID_TAGS
 
@@ -835,7 +814,6 @@ def _locate_clip_spans(html: str) -> tuple[list[dict[str, Any]], tuple[int, int]
 
 
 def _ensure_root_clip_id(snippet: str, cid: str) -> str:
-    """Ensure the first real HTML start tag (ignoring leading comments) carries exact data-clip-id=cid without duplication."""
     _, first_tag = _locate_clip_spans(snippet)
     if first_tag is None:
         return snippet
@@ -854,7 +832,6 @@ def _replace_or_remove_clip_in_html(
     target_ids: set[str],
     replacement_by_id: dict[str, str] | None = None,
 ) -> tuple[str, set[str], set[str]]:
-    """Structurally remove or replace balanced [data-clip-id] elements while ignoring HTML comments."""
     replacement_by_id = replacement_by_id or {}
     spans, _ = _locate_clip_spans(html)
     selected: list[dict[str, Any]] = []
@@ -887,7 +864,6 @@ def _replace_or_remove_clip_in_html(
 
 
 def _remove_scoped_clip_css(existing_css: str, clip_id: str) -> str:
-    """Strip any paired or legacy scoped CSS blocks belonging to `clip_id`."""
     if not existing_css or not clip_id:
         return existing_css or ""
     esc = re.escape(clip_id)
@@ -904,7 +880,6 @@ def _remove_scoped_clip_css(existing_css: str, clip_id: str) -> str:
 
 
 def _upsert_scoped_clip_css(existing_css: str, clip_id: str, extra_css: str) -> str:
-    """Replace any prior scoped CSS block for `clip_id` with a cleanly delimited block."""
     base = _remove_scoped_clip_css(existing_css, clip_id)
     snippet = extra_css.strip()
     if not snippet:
@@ -923,7 +898,6 @@ _FORBIDDEN_SCRIPT_RE = re.compile(
 
 
 def _redact_inline_data_uris(text: str) -> tuple[str, int]:
-    """Replace oversized inline base64 image data URIs in read views to protect context budgets."""
     if not text or "base64," not in text:
         return text, 0
     count = 0
@@ -938,7 +912,6 @@ def _redact_inline_data_uris(text: str) -> tuple[str, int]:
 
 
 def _extract_clip_html(html: str, clip_id: str) -> str | None:
-    """Extract the exact balanced HTML element matching `data-clip-id` while ignoring HTML comments."""
     if not html or not clip_id:
         return None
     spans, _ = _locate_clip_spans(html)
@@ -949,7 +922,6 @@ def _extract_clip_html(html: str, clip_id: str) -> str | None:
 
 
 def _filter_css_for_clip(css: str, clip_id: str) -> str:
-    """Keep all shared base CSS plus `clip_id`'s scoped block while omitting other clips' paired blocks."""
     if not css or not clip_id:
         return css
     other_paired_re = re.compile(
@@ -996,7 +968,6 @@ def _strip_outer_balanced_parens(text: str) -> str:
 
 
 def _is_uninvoked_wrapper_script(stripped_script: str) -> bool:
-    """Detect a top-level unused arrow or function wrapper that executes nothing under `new Function('ctx', body)`."""
     body = _strip_outer_balanced_parens(stripped_script.strip().rstrip(";").strip())
     if not body:
         return False
@@ -1185,7 +1156,6 @@ if (ts) {
 
 
 def _validate_frame_script(script: str) -> str | None:
-    """Statically validate deterministic JS frame script syntax and lexical references without executing user code."""
     src = str(script or "").strip()
     if not src:
         return None
@@ -1262,7 +1232,6 @@ def _reconcile_overrides_after_upsert(
     previous_snippet: str | None = None,
     clear_all: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Drop stale overrides ONLY when the rewritten HTML actually changed the corresponding attribute/text, preserving untouched user edits and timeline lane."""
     if not existing_ov:
         return {}, []
     if clear_all:
@@ -1342,7 +1311,6 @@ def _selector_tail_matches_clip(tail: str, attrs: dict[str, str], clip_id: str) 
 
 
 def _detect_full_stage_inset_selectors(css: str) -> tuple[bool, list[str]]:
-    """Return (has_global_clip_inset_rule, list_of_inset_selector_tails) from cleaned CSS."""
     if not css:
         return False, []
     cleaned = _CSS_COMMENT_RE.sub("", css)
@@ -1380,7 +1348,6 @@ _CSS_VAR_REF_RE = re.compile(r"var\(\s*(--[a-zA-Z0-9_-]+)\b")
 
 
 def _iter_top_level_css_math_exprs(cleaned_css: str) -> list[str]:
-    """Extract top-level balanced CSS calc()/clamp()/min()/max() expressions."""
     exprs: list[str] = []
     pos = 0
     n = len(cleaned_css)
@@ -1408,7 +1375,6 @@ def _iter_top_level_css_math_exprs(cleaned_css: str) -> list[str]:
 
 
 def _detect_css_unitless_time_mismatches(css: str) -> list[str]:
-    """Detect CSS calc()/clamp() expressions mixing unitless runtime time vars with s/ms time units (IACVT)."""
     if not css:
         return []
     cleaned = _CSS_COMMENT_RE.sub("", css)
@@ -1448,7 +1414,6 @@ def _detect_css_unitless_time_mismatches(css: str) -> list[str]:
 
 
 def _lint_motion_composition(web: dict[str, Any], duration: float) -> list[str]:
-    """Run deterministic zero-cost structural & pacing diagnostics and return concise actionable warnings."""
     warnings: list[str] = []
     html = str(web.get("html") or "")
     css = str(web.get("css") or "")
@@ -1644,7 +1609,6 @@ def _lint_motion_composition(web: dict[str, Any], duration: float) -> list[str]:
 
 
 def _parse_tool_args_lenient(raw_args: str) -> dict[str, Any]:
-    """Parse tool-call JSON strictly first, then attempt minimal safe repair (trailing commas / bare newlines)."""
     text = (raw_args or "").strip()
     if not text:
         return {}
@@ -1731,11 +1695,7 @@ def _build_director_system_prompt(
         if has_image_gen
         else "Image generation (`generate_image`) is currently NOT configured (rely on inline SVG/Canvas/CSS or connected media)."
     )
-    lang_rule = (
-        "Reply concisely in the same language as the user's message (default Simplified Chinese if unclear)."
-        if language == "zh-CN"
-        else "Reply concisely in the same language as the user's message (default English if unclear)."
-    )
+    lang_rule = "Reply concisely in the same language as the user's message."
 
     return (
         f"You are OpenDirector's interactive **Web Motion Director Agent** ({safe_zone}).\n"
@@ -1743,6 +1703,51 @@ def _build_director_system_prompt(
         f"{WEB_MOTION_CRAFT_CONTRACT}\n"
         f"SKILLS CATALOG:\n{skills_block}{loaded_skills_block}\n"
     )
+
+
+def _infer_text_language(text: str, fallback: str = "en-US") -> str:
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh-CN"
+    if re.search(r"[A-Za-z]", text):
+        return "en-US"
+    return "zh-CN" if fallback == "zh-CN" else "en-US"
+
+
+def _infer_user_language(messages: list[dict[str, str]], fallback: str = "en-US") -> str:
+    for msg in reversed(messages):
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            content = str(msg.get("content") or "").strip()
+            if content:
+                return _infer_text_language(content, fallback=fallback)
+    return "zh-CN" if fallback == "zh-CN" else "en-US"
+
+
+def _bind_registered_asset_slots(web: dict[str, Any], slot_by_url: dict[str, str]) -> dict[str, Any]:
+    if not slot_by_url:
+        return web
+    html = str(web.get("html") or "")
+    if not html:
+        return web
+
+    def _inject_slot(m: re.Match[str]) -> str:
+        full_tag = m.group(0)
+        if "data-media-slot=" in full_tag.lower():
+            return full_tag
+        src_val = m.group(2)
+        slot_id = slot_by_url.get(src_val)
+        if not slot_id:
+            return full_tag
+        return f'{m.group(1)} data-media-slot="{slot_id}"{m.group(3)}'
+
+    updated_html = re.sub(
+        r'(<img\b[^>]*?\bsrc=["\'])([^"\']+)(["\'][^>]*?>)',
+        _inject_slot,
+        html,
+        flags=re.I,
+    )
+    if updated_html == html:
+        return web
+    return {**web, "html": updated_html}
 
 
 def _execute_director_tool(
@@ -2492,7 +2497,6 @@ def _hash_web_rev(web: dict[str, Any], duration: float) -> str:
 
 
 def _extract_inspect_defect_keys(result_dict: dict[str, Any]) -> list[str]:
-    """Extract normalized defect keys from an inspect_frames result for turn-scoped anti-loop tracking."""
     keys: set[str] = set()
     clip_id = str(result_dict.get("clipId") or "").strip()
 
@@ -2587,9 +2591,12 @@ async def stream_motion_director_chat(
     render_headers: dict[str, str] | None = None,
     project_id: str | None = None,
     assets_service: Any | None = None,
+    session: str | None = None,
+    require_session: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Run a streaming multi-step tool-calling Web Motion Director chat turn."""
     config = motion_generation._resolve_agent_model(model_id)
+    user_lang = _infer_user_language(messages, fallback="en-US")
+    registered_turn_assets: dict[str, str] = {}
 
     modalities = set(config.get("inputModalities") or ("text",))
     effective_thinking = _motion_thinking(config, thinking)
@@ -2699,7 +2706,6 @@ async def stream_motion_director_chat(
             )
         )
     def _load_connected_image_original_bytes(img_entry: dict[str, Any]) -> tuple[bytes | None, str | None]:
-        """Prefer full-resolution lossless registered project asset / local file BEFORE falling back to preview dataUrl."""
         aid_str = str(img_entry.get("assetId") or "").strip()
         if aid_str and project_id and assets_service is not None:
             try:
@@ -3175,12 +3181,18 @@ async def stream_motion_director_chat(
                     if err or not ref_bytes:
                         return {"ok": False, "error": err or "Reference image unavailable."}, "missing reference"
                     remove_bg = bool(p_args.get("removeBackground", False))
+                    session_kwargs = (
+                        {"session": session, "require_session": require_session}
+                        if (require_session or session is not None)
+                        else {}
+                    )
                     res = await asyncio.to_thread(
                         persist_reference_image_bytes,
                         ref_bytes,
                         remove_background=remove_bg,
                         project_id=project_id,
                         assets_service=assets_service,
+                        **session_kwargs,
                     )
                     bg_tag = " · bg-removed" if res.get("backgroundRemoved") else ""
                     alpha_tag = " · alpha" if res.get("hasAlpha") and not bg_tag else ""
@@ -3235,6 +3247,11 @@ async def stream_motion_director_chat(
                     getattr(motion_generation, "model_configs", None) or getattr(motion_generation, "configs", None),
                     require_edit=use_ref,
                 )
+                session_kwargs = (
+                    {"session": session, "require_session": require_session}
+                    if (require_session or session is not None)
+                    else {}
+                )
                 res = await generate_motion_image(
                     str(p_args.get("prompt") or ""),
                     config=img_cfg,
@@ -3243,6 +3260,7 @@ async def stream_motion_director_chat(
                     reference_images=ref_images,
                     project_id=project_id,
                     assets_service=assets_service,
+                    **session_kwargs,
                 )
                 ref_tag = f" · ref×{res['usedReferenceCount']}" if res.get("usedReferenceCount") else ""
                 summ = (
@@ -3278,7 +3296,7 @@ async def stream_motion_director_chat(
                         oai_cfg = _find_openai_search_config(motion_generation, config)
                         res = await run_web_search(
                             q,
-                            language=language,
+                            language=_infer_text_language(q, fallback=user_lang),
                             max_results=int(max_res) if isinstance(max_res, int) and not isinstance(max_res, bool) else 5,
                             openai_config=oai_cfg,
                         )
@@ -3391,7 +3409,7 @@ async def stream_motion_director_chat(
                         oai_search_cfg = _find_openai_search_config(motion_generation, config)
                         result_dict = await run_web_search(
                             q,
-                            language=language,
+                            language=_infer_text_language(q, fallback=user_lang),
                             max_results=int(max_res) if isinstance(max_res, int) and not isinstance(max_res, bool) else 5,
                             openai_config=oai_search_cfg,
                         )
@@ -3605,7 +3623,42 @@ async def stream_motion_director_chat(
                     "result": result_json[:4000],
                 }
 
+                if (
+                    fn_name in {"generate_image", "prepare_reference_asset"}
+                    and ok
+                    and isinstance(result_dict, dict)
+                    and result_dict.get("assetId")
+                    and result_dict.get("url")
+                ):
+                    reg_aid = str(result_dict["assetId"])
+                    reg_url = str(result_dict["url"])
+                    reg_slot = str(result_dict.get("slotId") or f"motion-asset-{reg_aid[:12]}")
+                    reg_title = str(result_dict.get("name") or reg_slot)
+                    registered_turn_assets[reg_url] = reg_slot
+                    if not any(b.get("id") == reg_slot for b in render_media_bindings):
+                        render_media_bindings.append(
+                            {
+                                "id": reg_slot,
+                                "assetId": reg_aid,
+                                "kind": "image",
+                                "title": reg_title,
+                                "src": reg_url,
+                            }
+                        )
+                    yield {
+                        "type": "asset_registered",
+                        "slotId": reg_slot,
+                        "assetId": reg_aid,
+                        "url": reg_url,
+                        "title": reg_title,
+                        "mimeType": "image/png",
+                        "width": result_dict.get("width"),
+                        "height": result_dict.get("height"),
+                    }
+
                 if mutated:
+                    if registered_turn_assets:
+                        working_web = _bind_registered_asset_slots(working_web, registered_turn_assets)
                     web_updated = True
                     web_rev_hash = _hash_web_rev(working_web, working_duration)
                     inspect_cache.clear()
@@ -3711,6 +3764,8 @@ async def stream_motion_director_chat(
                 filmstrip_msg_indices.append(len(chat_messages) - 1)
 
         rollback_error_note: str | None = None
+        rollback_error_raw: str | None = None
+        did_rollback = False
         if (
             web_updated
             and had_inspect_in_turn
@@ -3747,7 +3802,9 @@ async def stream_motion_director_chat(
                 probe_errs = probe_res.get("runtimeErrors") or []
                 if probe_errs:
                     err_txt = str(probe_errs[0])[:220]
+                    rollback_error_raw = err_txt
                     if last_clean_state is not None:
+                        did_rollback = True
                         working_web, working_duration = last_clean_state
                         web_rev_hash = _hash_web_rev(working_web, working_duration)
                         yield {
@@ -3760,14 +3817,20 @@ async def stream_motion_director_chat(
                             "automatically rolled back to the previous verified clean composition."
                         )
                     else:
-                        rollback_error_note = f"Runtime script error detected on final check: {err_txt}"
+                        rollback_error_note = (
+                            f"Final check detected a runtime script error ({err_txt}); "
+                            "no prior verified composition was available to roll back to."
+                        )
 
         if rollback_error_note and finished_with_text:
-            warn_line = (
-                f"\n\n> 注意：最后一次未验收的脚本修改触发了运行时错误，已自动回滚到上一版已验收的正常版本（{rollback_error_note}）。"
-                if language == "zh-CN"
-                else f"\n\n> Note: {rollback_error_note}"
-            )
+            if user_lang == "zh-CN":
+                warn_line = (
+                    f"\n\n> 注意：最后一次未验收的脚本修改触发了运行时错误（{rollback_error_raw}），已自动回滚到上一版已验收的正常版本。"
+                    if did_rollback
+                    else f"\n\n> 注意：最终检查检测到脚本运行时错误（{rollback_error_raw}）；当前没有可回滚的历史验收版本，请检查或继续修复脚本。"
+                )
+            else:
+                warn_line = f"\n\n> Note: {rollback_error_note}"
             yield {"type": "delta", "text": warn_line}
 
         if not finished_with_text:
@@ -3803,7 +3866,7 @@ async def stream_motion_director_chat(
                     f"已达到本轮最大工具步数（{MAX_AGENT_STEPS} 步），"
                     + ("已将已完成的修改同步到画布。" if web_updated else "画布未发生变更。")
                     + (f"\n执行回执：{receipt_lines}" if receipt_lines else "")
-                    if language == "zh-CN"
+                    if user_lang == "zh-CN"
                     else f"Reached the per-turn tool step limit ({MAX_AGENT_STEPS} steps). "
                     + ("Completed edits have been synced to the canvas." if web_updated else "No canvas edits were committed.")
                     + (f"\nReceipts: {receipt_lines}" if receipt_lines else "")
@@ -3818,15 +3881,15 @@ async def stream_motion_director_chat(
             "webUpdated": web_updated,
             "sceneUpdated": web_updated,
         }
-    except ProjectError as exc:
-        summary = "Request failed" if language == "en-US" else "执行失败"
+    except ProjectError:
+        summary = "request failed"
         for stale_id, stale_name in list(inflight_tools.items()):
             yield {"type": "tool_end", "id": stale_id, "name": stale_name, "status": "failed", "summary": summary}
         inflight_tools.clear()
         raise
     except Exception:
         logger.exception("motion_director_chat.failed")
-        summary = "Request failed" if language == "en-US" else "执行失败"
+        summary = "request failed"
         for stale_id, stale_name in list(inflight_tools.items()):
             yield {"type": "tool_end", "id": stale_id, "name": stale_name, "status": "failed", "summary": summary}
         inflight_tools.clear()

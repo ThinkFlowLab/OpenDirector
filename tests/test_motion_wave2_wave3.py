@@ -1,4 +1,3 @@
-"""Comprehensive verification suite for Wave 2 (runtime parity, structural HTML, z-index, anchor-safe resize) and Wave 3 (fast lossless PNG pipe export, single-pass inspect_frames, lean AI Director)."""
 from __future__ import annotations
 
 import asyncio
@@ -331,7 +330,6 @@ def test_wave3_parallel_io_tools_and_context_digest(tmp_path: Path, monkeypatch:
 
 
 def test_wave2_wave3_real_headless_chrome(tmp_path: Path):
-    """Real Headless Chrome verification of Wave 2 runtime semantics & Wave 3 fast export + single-pass inspect."""
     try:
         chrome_bin = find_chrome_binary()
         ffmpeg_bin = find_ffmpeg_binary()
@@ -546,8 +544,6 @@ def test_motion_offline_three_bundle_and_web_root_resolution(tmp_path: Path, mon
 
 
 def test_measure_rects_rotated_clips_and_child_obb_chrome(tmp_path: Path):
-    """Real Headless Chrome verification that CSS-rotated clips and transparent wrappers with rotated
-    or overflowing children produce accurate oriented bounding boxes (OBBs) and pivot-pinned transforms."""
     try:
         chrome_bin = find_chrome_binary()
     except Exception:

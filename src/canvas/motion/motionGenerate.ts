@@ -241,6 +241,16 @@ export type MotionChatStreamEvent =
       summary?: string;
       result?: string;
     }
+  | {
+      type: "asset_registered";
+      slotId: string;
+      assetId: string;
+      url: string;
+      title: string;
+      mimeType?: string;
+      width?: number;
+      height?: number;
+    }
   | { type: "web_update"; web: MotionWebDoc; duration: number }
   | {
       type: "done";

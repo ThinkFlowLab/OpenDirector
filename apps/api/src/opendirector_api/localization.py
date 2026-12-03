@@ -154,6 +154,7 @@ ENGLISH_BY_CODE = {
     "motion_inspect_cancelled": "Frame inspection was cancelled.",
     "motion_inspect_timeout": "Frame inspection timed out. Please try again.",
     "motion_chat_failed": "Motion Director chat failed. Please try again.",
+    "motion_api_unavailable": "Motion commands require a running API. Start the API and check OPENDIRECTOR_API_URL.",
     "motion_provider_input": "The model service rejected the input or parameters. Check your request and model capabilities.",
     "motion_provider_reference": "The model service rejected the reference media. Replace the reference asset and try again.",
     "motion_provider_authentication": "Model service authentication failed. Check the API key in Model Settings.",

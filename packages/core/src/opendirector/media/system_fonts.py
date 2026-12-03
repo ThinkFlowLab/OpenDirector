@@ -1,4 +1,3 @@
-"""Cross-platform local system font family enumeration for Motion Studio typography."""
 from __future__ import annotations
 
 import ctypes
@@ -230,7 +229,6 @@ def _is_safe_family(name: str) -> bool:
 
 @lru_cache(maxsize=1)
 def list_local_system_fonts() -> tuple[dict[str, str], ...]:
-    """Discover installed font families on the current machine, cached in memory."""
     raw: list[str] = []
     sys_name = platform.system()
     try:

@@ -2,6 +2,7 @@
 import asyncio
 from opendirector.application.model_availability import ModelAvailability
 import difflib
+import os
 import shutil
 from pathlib import Path
 from typing import get_args
@@ -323,6 +324,15 @@ def tools() -> list[dict]:
     result.append(tool_schema('timeline_package_import', 'Import a .timeline.zip file from this execution directory. Reuse operationId and archiveFingerprint on retry. Omit replacement fields to create a new editable timeline.', TimelinePackageImportFile.model_json_schema()))
 
     for name, description, properties, required in [
+        ('motion_skills', 'List built-in Web Motion Director skills and bundled skill directory.', {}, []),
+        ('motion_inspect', 'Inspect rendered frames and layout diagnostics for a saved Motion document.',
+         {'editorId': {'type': 'string', 'format': 'uuid'},
+          'mode': {'type': ['string', 'null'], 'enum': ['overview', 'range', 'seam', 'mobile', None]},
+          'includeImage': {'type': 'boolean'}}, ['editorId']),
+        ('motion_render', 'Render a saved Motion document to a new MP4 file in the active execution directory.',
+         {'editorId': {'type': 'string', 'format': 'uuid'},
+          'path': {'type': 'string'},
+          'timeout': {'type': 'number', 'minimum': 5, 'maximum': 600}}, ['editorId', 'path']),
         ('voice_list', 'Read the selected model voice library and compatibility requirements. For large MOSS libraries use pageSize 150. '
          'Continue with nextCursor as after and the returned connectionId until nextCursor is null.',
          {'modelConfigId': {'type': 'string', 'format': 'uuid'},
@@ -391,6 +401,99 @@ class AgentTools:
             request = AssetDownloadFile.model_validate(arguments)
             return await asyncio.to_thread(self.assets.download_execution_file, project_id, request,
                                            execution_directory=execution_directory)
+        if name in {'motion_skills', 'motion_inspect', 'motion_render'}:
+            from opendirector.application.motion_skills import motion_skills_directory_hint, public_motion_skills
+            from opendirector.application.motion_web_render import inspect_web_motion_frames, motion_web_render_manager
+            import time as _time
+            if name == 'motion_skills':
+                return {'skills': public_motion_skills(), 'skillsDir': motion_skills_directory_hint()}
+            editor_id = UUID(str(arguments['editorId']))
+            snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+            doc = next((d for d in snapshot.editorDocuments if d.id == editor_id and d.kind == 'motion'), None)
+            if doc is None:
+                raise ProjectError('未找到对应的动效编辑文档。', 404, code='missing_object')
+            web_dump = doc.data.web.model_dump(mode='json') if doc.data.web is not None else None
+            if not isinstance(web_dump, dict) or not str(web_dump.get('html') or '').strip():
+                raise ProjectError('动效编辑文档尚未包含可渲染的 Web 画面内容。', 422, code='invalid_input')
+            bindings = [
+                {
+                    'id': str(item.id),
+                    'assetId': str(item.asset.assetId),
+                    'kind': item.asset.kind,
+                    'title': str(item.title or ''),
+                    'src': '',
+                }
+                for item in doc.data.inputs
+                if item.asset.kind in {'image', 'video', 'audio'}
+            ]
+            if name == 'motion_inspect':
+                visual_bindings = [b for b in bindings if b['kind'] in {'image', 'video'}]
+                res = await asyncio.to_thread(
+                    inspect_web_motion_frames,
+                    web=web_dump,
+                    width=int(doc.data.width),
+                    height=int(doc.data.height),
+                    fps=int(doc.data.fps),
+                    duration=float(doc.data.duration),
+                    mode=arguments.get('mode'),
+                    include_image=bool(arguments.get('includeImage', False)),
+                    media_bindings=visual_bindings,
+                    project_id=str(project_id),
+                    assets_service=self.assets,
+                )
+                return res
+            with self.projects.local.transaction() as db:
+                project_directory, _, _ = self.projects._load(db, project_id)
+            work = execution_directory or project_directory / 'agent-runs' / str(turn_id) / 'work'
+            work.mkdir(parents=True, exist_ok=True)
+            target_arg = str(arguments['path'])
+            candidate = Path(target_arg)
+            resolved_out = Path(os.path.abspath(candidate if candidate.is_absolute() else work / candidate))
+            timeout_sec = max(5.0, min(600.0, float(arguments.get('timeout') or 300.0)))
+            visual_bindings = [b for b in bindings if b['kind'] in {'image', 'video'}]
+            audio_sources = [b for b in bindings if b['kind'] in {'audio', 'video'}]
+            started = await asyncio.to_thread(
+                lambda: motion_web_render_manager.start_job(
+                    web=web_dump,
+                    width=int(doc.data.width),
+                    height=int(doc.data.height),
+                    fps=int(doc.data.fps),
+                    duration=float(doc.data.duration),
+                    media_bindings=visual_bindings,
+                    audio_sources=audio_sources,
+                    audio_volume=float(doc.data.audioVolume),
+                    video_audio_volume=float(doc.data.videoAudioVolume),
+                    base_url=None,
+                    project_id=str(project_id),
+                    assets_service=self.assets,
+                )
+            )
+            job_id = str(started['jobId'])
+            deadline = _time.monotonic() + timeout_sec
+            status = started
+            while status.get('status') not in {'done', 'failed', 'cancelled'}:
+                if _time.monotonic() >= deadline:
+                    await asyncio.to_thread(motion_web_render_manager.cancel_job, job_id)
+                    raise ProjectError('动效导出等待超时。', 504, code='motion_render_failed')
+                await asyncio.sleep(0.25)
+                status = motion_web_render_manager.get_status(job_id)
+            if status.get('status') != 'done':
+                err_code = str(status.get('errorCode') or ('motion_render_cancelled' if status.get('status') == 'cancelled' else 'motion_render_failed'))
+                raise ProjectError(str(status.get('error') or 'Web 动效导出失败。'), 500, code=err_code)
+            out_src = motion_web_render_manager.get_video_path(job_id, expected_project_id=str(project_id))
+            def _write_exec_mp4() -> None:
+                with execution_file(work, target_arg, create=True) as dst, out_src.open('rb') as src_stream:
+                    shutil.copyfileobj(src_stream, dst, length=1024 * 1024)
+            await asyncio.to_thread(_write_exec_mp4)
+            return {
+                'jobId': job_id,
+                'editorId': str(editor_id),
+                'path': str(resolved_out),
+                'width': int(doc.data.width),
+                'height': int(doc.data.height),
+                'fps': int(doc.data.fps),
+                'duration': float(doc.data.duration),
+            }
         if name in {'timeline_package_export', 'timeline_package_import'}:
             with self.projects.local.transaction() as db:
                 project_directory, _, _ = self.projects._load(db, project_id)

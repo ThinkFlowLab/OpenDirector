@@ -144,6 +144,94 @@ try {
   await overlay.locator('[data-motion-close="true"]').click();
   await overlay.waitFor({ state: "hidden" });
 
+  const sessionHeader = saveResponse.request().headers()["x-opendirector-session"];
+  assert.ok(sessionHeader, "Expected active edit session header on save command");
+  const seedChatResp = await page.request.post(
+    `${base}/api/creation/projects/${projectId}/commands`,
+    {
+      headers: { ...headers, "X-OpenDirector-Session": sessionHeader },
+      data: {
+        commandId: crypto.randomUUID(),
+        projectId,
+        type: "editor.save",
+        expectedVersions: [
+          { objectType: "editor_document", id: persistedDoc.id, revision: persistedDoc.revision },
+        ],
+        payload: {
+          document: {
+            id: persistedDoc.id,
+            projectId,
+            revision: persistedDoc.revision,
+            kind: "motion",
+            data: {
+              ...persistedDoc.data,
+              chatHistory: [
+                { id: "hist-1", role: "user", text: "保留原对话测试", status: "complete" },
+                { id: "hist-2", role: "assistant", text: "已生成开场动效", status: "complete" },
+              ],
+            },
+          },
+        },
+      },
+    },
+  );
+  assert.ok(seedChatResp.ok(), `seed chatHistory failed: ${await seedChatResp.text()}`);
+
+  await page.reload();
+  await page.getByText("已保存到本机", { exact: true }).waitFor();
+  const reopenForNewChatBtn = page.getByRole("button", { name: "编辑动效", exact: true }).first();
+  await reopenForNewChatBtn.waitFor();
+  await reopenForNewChatBtn.click();
+  await overlay.waitFor();
+  await overlay.getByText("保留原对话测试", { exact: true }).waitFor();
+
+  const commandsUrlPattern = `**/api/creation/projects/${projectId}/commands`;
+  const failCommands = (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "simulated save failure" }),
+    });
+  await page.route(commandsUrlPattern, failCommands);
+  await overlay.locator('[data-motion-new-chat="true"]').click();
+  await overlay.locator(".cw-motion-error").waitFor();
+  assert.equal(await overlay.getByText("保留原对话测试", { exact: true }).isVisible(), true);
+  await page.unroute(commandsUrlPattern, failCommands);
+
+  await overlay.locator('[data-motion-close="true"]').click();
+  await overlay.waitFor({ state: "hidden" });
+  await page.reload();
+  await page.getByText("已保存到本机", { exact: true }).waitFor();
+  const reopenAfterFailBtn = page.getByRole("button", { name: "编辑动效", exact: true }).first();
+  await reopenAfterFailBtn.waitFor();
+  await reopenAfterFailBtn.click();
+  await overlay.waitFor();
+  await overlay.getByText("保留原对话测试", { exact: true }).waitFor();
+
+  const clearSavePromise = page.waitForResponse((response) => {
+    if (response.request().method() !== "POST") return false;
+    if (!response.url().includes(`/api/creation/projects/${projectId}/commands`)) return false;
+    try {
+      const payload = JSON.parse(response.request().postData() ?? "{}");
+      return (
+        isMotionSaveOp(payload) ||
+        (payload?.type === "creation.batch" &&
+          Array.isArray(payload?.payload?.operations) &&
+          payload.payload.operations.some(isMotionSaveOp))
+      );
+    } catch {
+      return false;
+    }
+  });
+  await overlay.locator('[data-motion-new-chat="true"]').click();
+  const clearSaveResp = await clearSavePromise;
+  assert.equal(clearSaveResp.status(), 200);
+  await overlay.getByText("保留原对话测试", { exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await overlay.locator(".cw-motion-error").count(), 0);
+
+  await overlay.locator('[data-motion-close="true"]').click();
+  await overlay.waitFor({ state: "hidden" });
+
   await page.evaluate(() => localStorage.setItem("opendirector.locale.v1", "en-US"));
   await page.reload();
   const editEnBtn = page.getByRole("button", { name: "Edit motion", exact: true }).first();

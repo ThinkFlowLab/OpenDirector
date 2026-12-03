@@ -7,7 +7,9 @@ import {
   type MotionInputData,
   type MotionStylePresetKey,
 } from "./motionPresets.ts";
+import { assetSource } from "../../backend/assetSource.ts";
 import type { LinkedMediaResult } from "../linkedResults.ts";
+import { translate } from "../../i18n/messages.ts";
 import type { MessageKey } from "../../i18n/types.ts";
 import type { MotionDirectorMessage } from "./MotionDirectorChat.tsx";
 import {
@@ -99,11 +101,14 @@ export interface MotionExportRunEnv {
 
 interface InternalRunEntry {
   snapshot: MotionNodeRunSnapshot;
+  persistedBaseline: MotionData;
   chatAbort: AbortController | null;
   renderAbort: AbortController | null;
   posterCache: Map<string, string>;
   lastAiEnv: MotionAiRunEnv | null;
   hasUnpersistedResult: boolean;
+  resetInFlight: boolean;
+  detached: boolean;
   disposed: boolean;
 }
 
@@ -125,6 +130,11 @@ export function motionPersistSignature(motion: MotionData): string {
     audioVolume: motion.audioVolume ?? 1,
     videoAudioVolume: motion.videoAudioVolume ?? 1,
     web: motion.web ?? null,
+    inputs: (motion.inputs ?? []).map((e) => ({
+      id: e.id,
+      assetId: e.resource.assetId ?? null,
+      src: e.resource.src ?? null,
+    })),
     chatHistory: motion.chatHistory ?? [],
   });
 }
@@ -163,7 +173,7 @@ function patchEntry(
 
 export function isMotionRunActive(snap: MotionNodeRunSnapshot | null | undefined): boolean {
   if (!snap) return false;
-  return snap.generating || snap.renderProgress !== null || snap.queuedTurns.length > 0;
+  return snap.generating || snap.renderProgress !== null;
 }
 
 export function getMotionRunSnapshot(
@@ -172,6 +182,21 @@ export function getMotionRunSnapshot(
 ): MotionNodeRunSnapshot | null {
   const entry = entries.get(motionRunKey(projectId, nodeId));
   return entry && !entry.disposed ? entry.snapshot : null;
+}
+
+function mergeMotionInputs(
+  current: readonly MotionInputData[] | undefined,
+  persisted: readonly MotionInputData[] | undefined,
+): MotionInputData[] | undefined {
+  const base = [...(persisted ?? [])];
+  const seen = new Set(base.map((item) => item.id));
+  for (const item of current ?? []) {
+    if (!seen.has(item.id) && !item.resource.nodeId && base.length < 16) {
+      seen.add(item.id);
+      base.push(item);
+    }
+  }
+  return base.length > 0 ? base : undefined;
 }
 
 export function attachMotionRun(params: {
@@ -186,13 +211,37 @@ export function attachMotionRun(params: {
   if (
     existing &&
     !existing.disposed &&
-    (isMotionRunActive(existing.snapshot) || existing.hasUnpersistedResult)
+    (isMotionRunActive(existing.snapshot) ||
+      existing.hasUnpersistedResult ||
+      existing.resetInFlight ||
+      existing.snapshot.queuedTurns.length > 0)
   ) {
+    existing.detached = false;
+    const mergedInputs = mergeMotionInputs(existing.snapshot.draft.inputs, params.persistedMotion.inputs);
+    const curInputsSig = JSON.stringify(existing.snapshot.draft.inputs ?? []);
+    const nextInputsSig = JSON.stringify(mergedInputs ?? []);
+    if (!existing.hasUnpersistedResult) {
+      existing.persistedBaseline = copyMotion(params.persistedMotion);
+    }
+    if (curInputsSig !== nextInputsSig) {
+      const updated = {
+        ...existing.snapshot.draft,
+        ...(mergedInputs ? { inputs: mergedInputs } : {}),
+      };
+      if (!mergedInputs) delete updated.inputs;
+      existing.snapshot = {
+        ...existing.snapshot,
+        draft: updated,
+        version: existing.snapshot.version + 1,
+      };
+      if (params.notify) emitChange(key);
+    }
     return existing.snapshot;
   }
   const initialDraft = copyMotion(params.persistedMotion);
   const initialChat = sanitizeMotionChatHistory(params.persistedMotion.chatHistory);
-  const initialSavedSig = motionPersistSignature(buildPersistableMotionData(initialDraft, initialChat));
+  const initialBaseline = buildPersistableMotionData(initialDraft, initialChat);
+  const initialSavedSig = motionPersistSignature(initialBaseline);
   const snapshot: MotionNodeRunSnapshot = {
     key,
     projectId: params.projectId || "local",
@@ -215,11 +264,14 @@ export function attachMotionRun(params: {
   };
   entries.set(key, {
     snapshot,
+    persistedBaseline: copyMotion(initialBaseline),
     chatAbort: null,
     renderAbort: null,
     posterCache: existing?.posterCache ?? new Map(),
     lastAiEnv: null,
     hasUnpersistedResult: false,
+    resetInFlight: false,
+    detached: false,
     disposed: false,
   });
   if (params.notify) {
@@ -241,6 +293,7 @@ export function markMotionRunSaved(key: string, savedSig: string, status?: strin
   const entry = entries.get(key);
   if (!entry || entry.disposed) return;
   entry.hasUnpersistedResult = false;
+  entry.persistedBaseline = buildPersistableMotionData(entry.snapshot.draft, entry.snapshot.chatMessages);
   patchEntry(entry, (prev) => ({
     ...prev,
     savedSig,
@@ -248,10 +301,76 @@ export function markMotionRunSaved(key: string, savedSig: string, status?: strin
   }));
 }
 
+export async function resetMotionConversation(
+  key: string,
+  options: {
+    nextPrompt: string;
+    persistMotion: (motion: MotionData) => Promise<boolean>;
+    failureMessage: string;
+  },
+): Promise<boolean> {
+  const entry = entries.get(key);
+  if (!entry || entry.disposed || entry.resetInFlight || entry.snapshot.generating) return false;
+  entry.resetInFlight = true;
+  const clearedPersisted = buildPersistableMotionData(entry.persistedBaseline, []);
+  const clearedSig = motionPersistSignature(clearedPersisted);
+  patchEntry(entry, (prev) => ({
+    ...prev,
+    actionError: null,
+    status: null,
+  }));
+  let ok = false;
+  let errorText: string | null = null;
+  try {
+    ok = (await options.persistMotion(copyMotion(clearedPersisted))) !== false;
+  } catch (reason) {
+    ok = false;
+    errorText = reason instanceof Error && reason.message ? reason.message : options.failureMessage;
+  } finally {
+    entry.resetInFlight = false;
+  }
+  const live = entries.get(key);
+  if (!live || live !== entry || live.disposed || live.snapshot.generating) {
+    pruneEntryIfDetachedAndIdle(key);
+    return ok;
+  }
+  if (!ok) {
+    patchEntry(live, (prev) => ({
+      ...prev,
+      actionError: errorText || options.failureMessage,
+    }));
+    return false;
+  }
+  live.persistedBaseline = copyMotion(clearedPersisted);
+  live.hasUnpersistedResult = false;
+  patchEntry(live, (prev) => {
+    const nextDraft = buildPersistableMotionData(prev.draft, []);
+    return {
+      ...prev,
+      draft: nextDraft,
+      savedSig: clearedSig,
+      chatMessages: [],
+      queuedTurns: [],
+      aiPrompt: options.nextPrompt,
+      actionError: null,
+      status: null,
+    };
+  });
+  pruneEntryIfDetachedAndIdle(key);
+  return true;
+}
+
 function pruneEntryIfDetachedAndIdle(key: string): void {
   const entry = entries.get(key);
-  if (!entry) return;
-  if (isMotionRunActive(entry.snapshot) || entry.hasUnpersistedResult) return;
+  if (!entry || !entry.detached) return;
+  if (
+    isMotionRunActive(entry.snapshot) ||
+    entry.hasUnpersistedResult ||
+    entry.resetInFlight ||
+    entry.snapshot.queuedTurns.length > 0
+  ) {
+    return;
+  }
   if ((nodeListeners.get(key)?.size ?? 0) > 0) return;
   entries.delete(key);
   emitChange(key);
@@ -260,7 +379,15 @@ function pruneEntryIfDetachedAndIdle(key: string): void {
 export function detachMotionRunIfIdle(key: string): void {
   const entry = entries.get(key);
   if (!entry) return;
-  if (isMotionRunActive(entry.snapshot) || entry.hasUnpersistedResult) return;
+  entry.detached = true;
+  if (
+    isMotionRunActive(entry.snapshot) ||
+    entry.hasUnpersistedResult ||
+    entry.resetInFlight ||
+    entry.snapshot.queuedTurns.length > 0
+  ) {
+    return;
+  }
   entries.delete(key);
   emitChange(key);
 }
@@ -426,7 +553,7 @@ export async function startMotionAiTurn(
     ],
   }));
 
-  const styleDirective = turn.styleKey ? t(turn.styleKey) : undefined;
+  const styleDirective = turn.styleKey ? translate("en-US", turn.styleKey) : undefined;
   let turnHistoryPushed = false;
   let turnWebUpdated = false;
   let receivedDone = false;
@@ -621,6 +748,38 @@ export async function startMotionAiTurn(
           return;
         }
 
+        if (event.type === "asset_registered") {
+          patchEntry(entry, (prev) => {
+            const curInputs = prev.draft.inputs ?? [];
+            if (curInputs.length >= 16) return prev;
+            if (curInputs.some((i) => i.id === event.slotId || (event.assetId && i.resource.assetId === event.assetId))) {
+              return prev;
+            }
+            const nextEntry: MotionInputData = {
+              id: event.slotId,
+              resource: {
+                id: event.slotId,
+                kind: "image",
+                title: event.title || event.slotId,
+                src: env.projectId && event.assetId ? assetSource(env.projectId, event.assetId) : event.url,
+                mimeType: event.mimeType || "image/png",
+                assetId: event.assetId,
+                ...(typeof event.width === "number" ? { width: event.width } : {}),
+                ...(typeof event.height === "number" ? { height: event.height } : {}),
+              },
+            };
+            return {
+              ...prev,
+              draft: {
+                ...prev.draft,
+                inputs: [...curInputs, nextEntry],
+              },
+            };
+          });
+          turnWebUpdated = true;
+          return;
+        }
+
         if (event.type === "web_update") {
           const nextDuration =
             Number.isFinite(event.duration) && event.duration > 0
@@ -731,6 +890,7 @@ export async function startMotionAiTurn(
       try {
         const ok = await env.persistMotion(copyMotion(syncedDraft));
         if (ok !== false && !entry.disposed) {
+          entry.persistedBaseline = copyMotion(syncedDraft);
           entry.hasUnpersistedResult = false;
           patchEntry(entry, (prev) => ({
             ...prev,
@@ -791,6 +951,7 @@ export async function startMotionAiTurn(
       try {
         const ok = await env.persistMotion(copyMotion(syncedDraft));
         if (ok !== false && !entry.disposed) {
+          entry.persistedBaseline = copyMotion(syncedDraft);
           entry.hasUnpersistedResult = false;
           patchEntry(entry, (prev) => ({ ...prev, savedSig: syncedSig }));
         } else if (!entry.disposed) {
@@ -853,11 +1014,18 @@ export async function startMotionExport(
   try {
     const publish = mode === "canvas" ? await env.prepareRender(savedDraft) : null;
     if (mode === "canvas" && publish && !entry.disposed) {
+      entry.persistedBaseline = copyMotion(savedDraft);
+      entry.hasUnpersistedResult = false;
       patchEntry(entry, (prev) => ({ ...prev, savedSig: savedDraftSig }));
     }
     if (mode === "download") {
       const applied = await env.persistMotion(savedDraft);
-      if (applied !== false && !entry.disposed) {
+      if (applied === false) {
+        throw new Error(env.t("motion.editor.saveFailed"));
+      }
+      if (!entry.disposed) {
+        entry.persistedBaseline = copyMotion(savedDraft);
+        entry.hasUnpersistedResult = false;
         patchEntry(entry, (prev) => ({ ...prev, savedSig: savedDraftSig }));
       }
     }
@@ -908,6 +1076,11 @@ export async function startMotionExport(
         patchEntry(entry, (prev) => ({
           ...prev,
           status: env.t("motion.editor.renderDone"),
+        }));
+      } else if (!ok && !entry.disposed) {
+        patchEntry(entry, (prev) => ({
+          ...prev,
+          actionError: env.t("motion.editor.saveFailed"),
         }));
       }
     }
@@ -984,7 +1157,10 @@ export function subscribeMotionRun(key: string, listener: () => void): () => voi
     const cur = nodeListeners.get(key);
     if (!cur) return;
     cur.delete(listener);
-    if (cur.size === 0) nodeListeners.delete(key);
+    if (cur.size === 0) {
+      nodeListeners.delete(key);
+      pruneEntryIfDetachedAndIdle(key);
+    }
   };
 }
 

@@ -1,4 +1,3 @@
-"""Tests for Declarative Web Motion Director chat, skills, style extraction, and Headless Chrome + FFmpeg MP4 export."""
 from __future__ import annotations
 
 import asyncio
@@ -54,17 +53,32 @@ def test_chat_payload_uses_max_completion_tokens_for_openai_gpt5():
 
 def test_deepseek_thinking_reserves_reasoning_token_headroom():
     ds_cfg = {"modelId": "deepseek-flash", "url": "https://api.deepseek.com/v1"}
-    auto_payload = chat_payload(ds_cfg, [{"role": "user", "content": "hi"}], "auto")
-    assert auto_payload["thinking"] == {"type": "enabled"}
-    assert auto_payload["reasoning_effort"] == "high"
-    assert auto_payload["max_tokens"] == 32768
-    assert "max_completion_tokens" not in auto_payload
+    default_payload = chat_payload(ds_cfg, [{"role": "user", "content": "hi"}], "auto")
+    assert default_payload["thinking"] == {"type": "enabled"}
+    assert default_payload["reasoning_effort"] == "high"
+    assert default_payload["max_tokens"] == 8192
+    assert "max_completion_tokens" not in default_payload
 
-    high_payload = chat_payload(ds_cfg, [{"role": "user", "content": "hi"}], "high", max_tokens=8192)
+    auto_payload = chat_payload(ds_cfg, [{"role": "user", "content": "hi"}], "auto", reserve_reasoning=True)
+    assert auto_payload["max_tokens"] == 32768
+
+    high_payload = chat_payload(
+        ds_cfg,
+        [{"role": "user", "content": "hi"}],
+        "high",
+        max_tokens=8192,
+        reserve_reasoning=True,
+    )
     assert high_payload["reasoning_effort"] == "max"
     assert high_payload["max_tokens"] == 57344
 
-    low_payload = chat_payload(ds_cfg, [{"role": "user", "content": "hi"}], "low", max_tokens=8192)
+    low_payload = chat_payload(
+        ds_cfg,
+        [{"role": "user", "content": "hi"}],
+        "low",
+        max_tokens=8192,
+        reserve_reasoning=True,
+    )
     assert low_payload["reasoning_effort"] == "low"
     assert low_payload["max_tokens"] == 24576
 
@@ -775,7 +789,8 @@ def test_web_search_and_generate_image_tools(tmp_path: Path):
     stream, saved_asset = assets.open_media(pid, UUID(res_img["assetId"]))
     with stream:
         assert stream.read() == _buf.getvalue()
-    assert saved_asset.provenance.source == "upload"
+    assert saved_asset.provenance.source == "manual"
+    assert saved_asset.provenance.toolTaskId is not None
     assert saved_asset.provenance.prompt == "pixel sprite"
 
     ark_seen: list[dict] = []

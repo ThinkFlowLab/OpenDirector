@@ -1,14 +1,3 @@
-"""Source-faithful lossless Reference Asset Pipeline for Motion Director.
-
-- Native `.svg` sources: sanitized and passed through losslessly with exact original
-  vector primitives, `viewBox`, and extracted brand palette (zero rasterization or re-tracing).
-- Raster uploads (PNG / JPEG / WebP / GIF): fast pure-Pillow probing (dimensions, alpha,
-  sharpness, graphic type, exact merged RGB/CMYK palette, uniform-background detection) +
-  lossless RGBA mounting into project asset storage (with optional fringe-free uniform
-  background removal via closed-form anti-aliased edge color decontamination).
-- VLM Preview: contrasting neutral-backdrop compositing strictly for vision model
-  inspection without mutating original RGBA reference bytes.
-"""
 from __future__ import annotations
 
 import base64
@@ -24,6 +13,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageChops, ImageStat
 
 from opendirector.domain.creation.assets import AssetProvenance
+from opendirector.domain.projects import ProjectError
 from opendirector.integrations.motion_image_gen import (
     _normalize_png_bytes,
     _register_generated_project_asset,
@@ -85,7 +75,6 @@ def _detect_raster_mime(raw: bytes) -> str | None:
 
 
 def is_svg_bytes(raw: bytes | None) -> bool:
-    """Return True if raw bytes appear to contain an SVG XML document."""
     if not raw or len(raw) > _MAX_SOURCE_SVG_CHARS * 2:
         return False
     head = raw[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
@@ -97,7 +86,6 @@ def is_svg_bytes(raw: bytes | None) -> bool:
 
 
 def decode_image_data_url(data_url: str | None) -> tuple[bytes, str] | None:
-    """Bounded base64 decode for PNG/JPEG/WebP/GIF data URLs."""
     if not isinstance(data_url, str):
         return None
     cleaned = data_url.strip()
@@ -188,7 +176,6 @@ def _hist_top_mean(hist: list[int], top_fraction: float, *, min_val: int = 0) ->
 
 
 def _estimate_foreground_luminance(rgba: Image.Image) -> float:
-    """Estimate mean perceived luminance of non-transparent foreground pixels."""
     work = rgba.copy()
     if max(work.width, work.height) > 128:
         work.thumbnail((128, 128), Image.Resampling.BILINEAR)
@@ -212,7 +199,6 @@ def _detect_uniform_border_color(
     rgba: Image.Image,
     tolerance: int = 24,
 ) -> tuple[tuple[int, int, int] | None, float]:
-    """Return dominant border RGB and fraction of perimeter pixels matching it (when opaque border)."""
     w, h = rgba.size
     if w < 3 or h < 3:
         return None, 0.0
@@ -249,9 +235,10 @@ def _detect_uniform_border_color(
 
 
 def probe_reference_image(raw_bytes: bytes) -> dict[str, Any]:
-    """Fast (<25ms) pure-Pillow analysis of a raster reference image's geometry, alpha, sharpness, type, and palette."""
     with Image.open(BytesIO(raw_bytes)) as opened:
         orig_w, orig_h = int(opened.width), int(opened.height)
+        if orig_w <= 0 or orig_h <= 0 or orig_w * orig_h > 25_000_000:
+            raise ValueError("Reference image dimensions are invalid or exceed the 25 MP pixel limit.")
         rgba = opened.convert("RGBA")
 
     aspect = round(orig_w / max(1, orig_h), 3)
@@ -451,10 +438,6 @@ def probe_reference_image(raw_bytes: bytes) -> dict[str, Any]:
 
 
 def prepare_vlm_preview_data_url(raw_bytes: bytes, orig_data_url: str) -> str:
-    """For transparent RGBA uploads, composite onto a clean contrasting neutral backdrop for VLM vision ONLY.
-
-    Never mutates `raw_bytes`. If the image is opaque, returns `orig_data_url` unchanged.
-    """
     with Image.open(BytesIO(raw_bytes)) as opened:
         rgba = opened.convert("RGBA")
     min_alpha, _ = rgba.getchannel("A").getextrema()
@@ -497,7 +480,6 @@ def _parse_svg_length(raw: str | None) -> float | None:
 
 
 def _sanitize_svg_element_tree(elem: ET.Element) -> None:
-    """Recursively strip unsafe SVG tags, event handlers, and external URLs while keeping vector primitives lossless."""
     for child in list(elem):
         tag_local = child.tag.split("}")[-1].lower() if isinstance(child.tag, str) else ""
         if not tag_local or tag_local in _UNSAFE_SVG_TAGS:
@@ -527,10 +509,15 @@ def _sanitize_svg_element_tree(elem: ET.Element) -> None:
 
 
 def sanitize_source_svg(raw_svg: str) -> dict[str, Any]:
-    """Sanitize a real uploaded `.svg` document losslessly and return exact vector markup + viewBox + palette."""
     if not isinstance(raw_svg, str) or not raw_svg.strip():
         return {"ok": False, "error": "Empty SVG document."}
-    stripped = _XML_DECL_OR_DOCTYPE_RE.sub("", raw_svg).strip()
+    stripped = raw_svg
+    while True:
+        next_stripped = _XML_DECL_OR_DOCTYPE_RE.sub("", stripped)
+        if next_stripped == stripped:
+            break
+        stripped = next_stripped
+    stripped = stripped.strip()
     if not stripped or "<svg" not in stripped.lower():
         return {"ok": False, "error": "Input is not a valid SVG document."}
     if len(stripped) > _MAX_SOURCE_SVG_CHARS:
@@ -662,15 +649,6 @@ def _remove_uniform_border_background_soft(
     tolerance: int = 24,
     remove_interior_holes: bool = False,
 ) -> tuple[Image.Image, bool]:
-    """Remove a uniform solid background into smooth fringe-free RGBA alpha while keeping interior foreground pixels untouched.
-
-    1. Detects the dominant border color (requiring >= 60% perimeter uniformity).
-    2. Flood-fills border-connected background pixels (plus uniform enclosed background cutouts
-       on flat graphics when `remove_interior_holes=True`, e.g., letterform holes in R/b/O) to alpha=0.
-    3. Applies closed-form alpha unmixing + color decontamination strictly on the 1-2px anti-aliased
-       transition ring adjacent to removed background pixels so curved edges composite onto any stage
-       ground without white/colored fringe halos, while interior foreground pixels stay bit-for-bit intact.
-    """
     w, h = rgba.size
     if w < 3 or h < 3:
         return rgba, False
@@ -874,8 +852,9 @@ def persist_reference_image_bytes(
     project_id: str | None = None,
     assets_service: Any | None = None,
     name_prefix: str = "motion-ref",
+    session: str | None = None,
+    require_session: bool = False,
 ) -> dict[str, Any]:
-    """Normalize raster reference bytes to lossless PNG (preserving RGBA alpha, with optional uniform background removal)."""
     probe = probe_reference_image(raw_bytes)
     background_removed = False
 
@@ -899,6 +878,7 @@ def persist_reference_image_bytes(
 
     safe_prefix = re.sub(r"[^a-zA-Z0-9_-]", "-", str(name_prefix or "motion-ref").strip())[:40].strip("-") or "motion-ref"
     filename = f"{uuid4().hex[:20]}.png"
+    asset_name = f"{safe_prefix}-{filename}"
     asset_id: str | None = None
     url: str
 
@@ -913,9 +893,13 @@ def persist_reference_image_bytes(
             png_bytes,
             project_id=project_id,
             assets_service=assets_service,
-            name=f"{safe_prefix}-{filename}",
+            name=asset_name,
             provenance=AssetProvenance(source="upload"),
+            session=session,
+            require_session=require_session,
         )
+    except ProjectError as exc:
+        return {"ok": False, "error": str(exc), "errorCode": exc.code or "session_expired"}
     except Exception as exc:
         logger.warning("motion_reference_assets.project_asset_register_failed: %s", exc)
         return {
@@ -927,6 +911,8 @@ def persist_reference_image_bytes(
         "ok": True,
         "url": url,
         "assetId": asset_id,
+        "slotId": f"motion-asset-{asset_id[:12]}",
+        "name": asset_name,
         "width": probe["width"],
         "height": probe["height"],
         "aspect": probe["aspect"],

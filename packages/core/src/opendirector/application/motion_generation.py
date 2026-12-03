@@ -1,4 +1,3 @@
-"""Shared model-resolution and sanitization helpers for the Web Motion Director service."""
 from __future__ import annotations
 
 import math
@@ -33,7 +32,6 @@ _RGB_COLOR_RE = re.compile(
 
 
 def _motion_max_tokens(config: dict, thinking: str | None = None) -> int:
-    """Choose a safe output token budget for rich Web Motion scene/code generation."""
     hostname = (urlsplit(str(config.get("url") or "")).hostname or "").lower()
     model_id = str(config.get("modelId") or "").lower()
     thinking_off = (thinking or "auto").strip().lower() in {"off", "none", "disabled"}
@@ -52,7 +50,6 @@ def _motion_max_tokens(config: dict, thinking: str | None = None) -> int:
 
 
 def _motion_thinking(config: dict, requested: str | None = None) -> str:
-    """Choose a reliable thinking mode for Web Motion Director tool calls."""
     clean = (requested or "auto").strip().lower()
     if clean in {"off", "low", "medium", "high"}:
         return clean

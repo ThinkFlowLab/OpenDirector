@@ -1,4 +1,3 @@
-"""Unit and real Headless Chrome tests for Motion-Aware inspect_frames v2."""
 from __future__ import annotations
 
 import asyncio

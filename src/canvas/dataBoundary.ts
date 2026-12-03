@@ -628,6 +628,10 @@ export function motionError(value: unknown): string | null {
       value.web.html.length > 131072 ||
       typeof value.web.css !== "string" ||
       value.web.css.length > 131072 ||
+      (value.web.script !== undefined &&
+        (typeof value.web.script !== "string" || value.web.script.length > 65536)) ||
+      (value.web.overrides !== undefined &&
+        (!record(value.web.overrides) || Object.keys(value.web.overrides).length > 128)) ||
       !record(value.web.theme) ||
       typeof value.web.theme.background !== "string"
     )
@@ -969,6 +973,7 @@ export function nodeResources(data: CanvasNodeData): CanvasResource[] {
           data.subject.voice,
         ].filter(Boolean) as CanvasResource[])
       : []),
+    ...(data.motion?.inputs?.map((entry) => entry.resource) ?? []),
   ];
 }
 
@@ -1160,6 +1165,37 @@ export function sameNodeData(a: CanvasNodeData, b: CanvasNodeData): boolean {
         (a, b) =>
           a.activeIndex === b.activeIndex &&
           sameArray(a.nodeIds, b.nodeIds, (a, b) => a === b),
+      ) &&
+      sameOptional(
+        a.motion,
+        b.motion,
+        (a, b) =>
+          a.width === b.width &&
+          a.height === b.height &&
+          a.fps === b.fps &&
+          a.duration === b.duration &&
+          a.presetId === b.presetId &&
+          (a.audioVolume ?? 1) === (b.audioVolume ?? 1) &&
+          (a.videoAudioVolume ?? 1) === (b.videoAudioVolume ?? 1) &&
+          sameOptional(
+            a.web,
+            b.web,
+            (aw, bw) =>
+              aw.version === bw.version &&
+              aw.baseWidth === bw.baseWidth &&
+              aw.baseHeight === bw.baseHeight &&
+              aw.html === bw.html &&
+              aw.css === bw.css &&
+              (aw.script ?? "") === (bw.script ?? "") &&
+              JSON.stringify(aw.theme) === JSON.stringify(bw.theme) &&
+              JSON.stringify(aw.overrides ?? {}) === JSON.stringify(bw.overrides ?? {}),
+          ) &&
+          sameArray(
+            a.inputs ?? [],
+            b.inputs ?? [],
+            (ai, bi) => ai.id === bi.id && sameResource(ai.resource, bi.resource),
+          ) &&
+          JSON.stringify(a.chatHistory ?? []) === JSON.stringify(b.chatHistory ?? []),
       ) &&
       sameOptional(
         a.tool,

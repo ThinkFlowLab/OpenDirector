@@ -551,7 +551,9 @@ export function applyCommand(
     (command.type === "remove-edges" ||
       (command.type === "update-node" &&
         command.patch.data &&
-        ("subject" in command.patch.data || "timeline" in command.patch.data)))
+        ("subject" in command.patch.data ||
+          "timeline" in command.patch.data ||
+          "motion" in command.patch.data)))
   ) {
     const logical = [...next.nodes, ...(next.hiddenNodes ?? [])];
     const previous = [...document.nodes, ...(document.hiddenNodes ?? [])];

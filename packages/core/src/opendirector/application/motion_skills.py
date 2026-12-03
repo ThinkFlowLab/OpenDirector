@@ -1,4 +1,3 @@
-"""Dedicated skill discovery & safe reading for the Motion Director Agent."""
 from __future__ import annotations
 
 import logging
@@ -37,7 +36,6 @@ def _parse_frontmatter(text: str, fallback_name: str) -> tuple[str, str]:
 
 
 def motion_skills_roots() -> list[tuple[str, Path]]:
-    """Return ordered (source_label, directory) pairs; earlier entries override later ones."""
     candidates: list[tuple[str, Path]] = []
     seen: set[Path] = set()
 
@@ -60,7 +58,6 @@ def motion_skills_roots() -> list[tuple[str, Path]]:
 
 
 def motion_skills_directory_hint() -> str:
-    """Primary user-editable directory where custom Motion Director skills can be placed."""
     base = SOURCE_ROOT if SOURCE_ROOT is not None else data_root()
     return str((base / ".opendirector" / "motion-skills").resolve())
 
@@ -103,7 +100,6 @@ def _scan_skill_dir(skill_dir: Path, source: str) -> dict[str, Any] | None:
 
 
 def discover_motion_skills() -> list[dict[str, Any]]:
-    """Discover all dedicated Motion Director skills (user/workspace override built-in)."""
     found: list[dict[str, Any]] = []
     seen_names: set[str] = set()
 
@@ -124,7 +120,6 @@ def discover_motion_skills() -> list[dict[str, Any]]:
 
 
 def public_motion_skills() -> list[dict[str, Any]]:
-    """Public metadata list safe to return over HTTP."""
     return [
         {
             "name": item["name"],
@@ -137,7 +132,6 @@ def public_motion_skills() -> list[dict[str, Any]]:
 
 
 def read_motion_skill(name: str, relative_file: str | None = None) -> dict[str, Any]:
-    """Safely read SKILL.md or an allowed companion file from a discovered Motion Director skill."""
     target_name = (name or "").strip()
     if not target_name:
         return {"ok": False, "error": "Skill name is required."}

@@ -18,6 +18,7 @@ import {
   enqueueMotionAiTurn,
   getMotionRunSnapshot,
   motionRunKey,
+  resetMotionConversation,
   startMotionAiTurn,
   startMotionExport,
   stopMotionAiTurn,
@@ -516,4 +517,301 @@ test("reattaching after idle detach notifies subscribers and accepts subsequent 
     unsub();
     abortMotionRun(projectId, nodeId);
   }
+});
+
+test("resetMotionConversation preserves chatMessages and queuedTurns through reopen on save failure and clears on retry", async () => {
+  const projectId = "proj-new-chat-fail";
+  const nodeId = "node-new-chat";
+  const key = motionRunKey(projectId, nodeId);
+  const initialPersisted: MotionData = {
+    ...defaultMotionData(),
+    chatHistory: [
+      { id: "m1", role: "user", text: "Keep this conversation", status: "complete" },
+      { id: "m2", role: "assistant", text: "Created intro motion", status: "complete" },
+    ],
+  };
+
+  try {
+    attachMotionRun({ projectId, nodeId, persistedMotion: initialPersisted });
+    enqueueMotionAiTurn(key, makeTurn("q-keep", "Queued follow-up"));
+
+    const failedFalse = await resetMotionConversation(key, {
+      nextPrompt: "",
+      persistMotion: async () => false,
+      failureMessage: "Could not save the new conversation. Please retry.",
+    });
+    assert.equal(failedFalse, false);
+    const snapAfterFalse = getMotionRunSnapshot(projectId, nodeId);
+    assert.equal(snapAfterFalse?.chatMessages.length, 2);
+    assert.equal(snapAfterFalse?.chatMessages[0]?.text, "Keep this conversation");
+    assert.equal(snapAfterFalse?.queuedTurns.length, 1);
+    assert.equal(snapAfterFalse?.draft.chatHistory?.length, 2);
+    assert.equal(snapAfterFalse?.actionError, "Could not save the new conversation. Please retry.");
+
+    const failedThrow = await resetMotionConversation(key, {
+      nextPrompt: "",
+      persistMotion: async () => {
+        throw new Error("storage write rejected");
+      },
+      failureMessage: "Could not save the new conversation. Please retry.",
+    });
+    assert.equal(failedThrow, false);
+    const snapAfterThrow = getMotionRunSnapshot(projectId, nodeId);
+    assert.equal(snapAfterThrow?.chatMessages.length, 2);
+    assert.equal(snapAfterThrow?.queuedTurns.length, 1);
+    assert.equal(snapAfterThrow?.actionError, "storage write rejected");
+
+    detachMotionRunIfIdle(key);
+    const reopenedWithQueue = attachMotionRun({
+      projectId,
+      nodeId,
+      persistedMotion: initialPersisted,
+    });
+    assert.equal(reopenedWithQueue.chatMessages.length, 2);
+    assert.equal(reopenedWithQueue.queuedTurns.length, 1);
+
+    updateMotionRun(key, (prev) => ({ ...prev, queuedTurns: [] }));
+    detachMotionRunIfIdle(key);
+    assert.equal(getMotionRunSnapshot(projectId, nodeId), null);
+    const reopenedFromDisk = attachMotionRun({
+      projectId,
+      nodeId,
+      persistedMotion: initialPersisted,
+    });
+    assert.equal(reopenedFromDisk.chatMessages.length, 2);
+    assert.equal(reopenedFromDisk.chatMessages[0]?.text, "Keep this conversation");
+
+    let persistedOnRetry: MotionData | null = null;
+    const retryOk = await resetMotionConversation(key, {
+      nextPrompt: "default prompt",
+      persistMotion: async (motion) => {
+        persistedOnRetry = motion;
+        return true;
+      },
+      failureMessage: "Could not save the new conversation. Please retry.",
+    });
+    assert.equal(retryOk, true);
+    assert.ok(persistedOnRetry);
+    assert.equal((persistedOnRetry as MotionData).chatHistory, undefined);
+    const snapAfterRetry = getMotionRunSnapshot(projectId, nodeId);
+    assert.equal(snapAfterRetry?.chatMessages.length, 0);
+    assert.equal(snapAfterRetry?.queuedTurns.length, 0);
+    assert.equal(snapAfterRetry?.aiPrompt, "default prompt");
+    assert.equal(snapAfterRetry?.actionError, null);
+
+    detachMotionRunIfIdle(key);
+    const reopenedCleared = attachMotionRun({
+      projectId,
+      nodeId,
+      persistedMotion: persistedOnRetry as MotionData,
+    });
+    assert.equal(reopenedCleared.chatMessages.length, 0);
+  } finally {
+    abortMotionRun(projectId, nodeId);
+  }
+});
+
+test("motion canvas boundary, archive/clipboard URL rewriting, uncommitted edits on new-chat, export failure, and localized tool summaries", async () => {
+  const { sameNodeData, nodeResources, motionError } = await import("../src/canvas/dataBoundary.ts");
+  const { applyCommand } = await import("../src/canvas/model.ts");
+  const { captureClipboardMedia, transferClipboardMedia } = await import("../src/canvas/clipboardMedia.ts");
+  const { buildCanvasArchive, readCanvasArchive } = await import("../src/canvas/canvasArchive.ts");
+  const { localizeToolSummary } = await import("../src/canvas/motion/motionPresets.ts");
+  const { translate } = await import("../src/i18n/messages.ts");
+
+  const baseMotion: MotionData = {
+    ...defaultMotionData(),
+    duration: 6,
+    inputs: [
+      {
+        id: "slot-1",
+        resource: {
+          id: "node:img-1",
+          nodeId: "img-1",
+          assetId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+          kind: "image",
+          title: "Hero",
+          src: "/api/creation/projects/11111111-2222-3333-4444-555555555555/assets/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/content",
+          mimeType: "image/png",
+        },
+      },
+    ],
+    web: {
+      version: 1,
+      baseWidth: 1920,
+      baseHeight: 1080,
+      theme: { background: "#0B1120", accentColor: "#D6A85A", textColor: "#F2F5FA" },
+      html: '<div data-clip-id="c1"><img data-media-slot="slot-1" src="/api/creation/projects/11111111-2222-3333-4444-555555555555/assets/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/content" /></div>',
+      css: "",
+    },
+  };
+
+  assert.equal(
+    sameNodeData(
+      { kind: "motion", title: "M1", prompt: "", motion: baseMotion },
+      { kind: "motion", title: "M1", prompt: "", motion: { ...baseMotion, duration: 10 } },
+    ),
+    false,
+  );
+  assert.equal(nodeResources({ kind: "motion", title: "M1", prompt: "", motion: baseMotion }).length, 1);
+  assert.notEqual(
+    motionError({
+      ...baseMotion,
+      web: { ...baseMotion.web!, script: "x".repeat(65537) },
+    }),
+    null,
+  );
+
+  const prunedDoc = applyCommand(
+    {
+      version: 1,
+      id: "doc-1",
+      title: "T",
+      viewport: { x: 0, y: 0, zoom: 1 },
+      settings: {} as never,
+      nodes: [
+        {
+          id: "img-1",
+          type: "image",
+          position: { x: 0, y: 0 },
+          width: 320,
+          height: 180,
+          data: { kind: "image", title: "Img", prompt: "", src: "data:image/png;base64,iVBORw0KGgo=" },
+        },
+        {
+          id: "mot-1",
+          type: "motion",
+          position: { x: 200, y: 0 },
+          width: 320,
+          height: 180,
+          data: { kind: "motion", title: "M1", prompt: "", motion: baseMotion },
+        },
+      ],
+      edges: [
+        { id: "e-1", source: "img-1", target: "mot-1", intent: "assembly_input", assemblySlotId: "slot-1" },
+      ],
+    },
+    {
+      type: "update-node",
+      id: "mot-1",
+      patch: { data: { motion: { ...baseMotion, inputs: [] } } },
+    },
+  );
+  assert.equal(prunedDoc.edges.length, 0);
+
+  const tinyPng = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const fragment = {
+    nodes: [
+      {
+        id: "mot-1",
+        type: "motion" as const,
+        position: { x: 0, y: 0 },
+        width: 320,
+        height: 180,
+        data: { kind: "motion" as const, title: "M1", prompt: "", motion: baseMotion },
+      },
+    ],
+    edges: [],
+  };
+  const captured = captureClipboardMedia("proj-old", fragment, {
+    read: async () => new Blob([tinyPng], { type: "image/png" }),
+  });
+  const transferred = await transferClipboardMedia(fragment, captured, "proj-new", async () => ({
+    assetId: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+    src: "/api/creation/projects/22222222-3333-4444-5555-666666666666/assets/bbbbbbbb-cccc-dddd-eeee-ffffffffffff/content",
+  }));
+  assert.equal(
+    transferred.nodes[0]?.data.motion?.web?.html.includes("22222222-3333-4444-5555-666666666666"),
+    true,
+  );
+  assert.equal(
+    transferred.nodes[0]?.data.motion?.web?.html.includes("11111111-2222-3333-4444-555555555555"),
+    false,
+  );
+
+  const archived = await buildCanvasArchive(
+    {
+      version: 1,
+      id: "doc-arch",
+      title: "Arch",
+      viewport: { x: 0, y: 0, zoom: 1 },
+      settings: {
+        mode: "image",
+        model: "",
+        prompt: "",
+        aspectRatio: "16:9",
+        resolution: "1K",
+        durationSeconds: 5,
+        audioEnabled: false,
+        videoMode: "first-last",
+        count: 1,
+      },
+      nodes: fragment.nodes,
+      edges: [],
+    },
+    { read: async () => new Blob([tinyPng], { type: "image/png" }) },
+  );
+  const restored = await readCanvasArchive(archived.blob);
+  assert.equal(
+    restored.document.nodes[0]?.data.motion?.web?.html.includes("data:image/png;base64,"),
+    true,
+  );
+
+  const pid = "proj-uncommitted";
+  const nid = "node-uncommitted";
+  const rKey = motionRunKey(pid, nid);
+  try {
+    attachMotionRun({
+      projectId: pid,
+      nodeId: nid,
+      persistedMotion: {
+        ...defaultMotionData(),
+        duration: 8,
+        chatHistory: [{ id: "m1", role: "user", text: "Old msg", status: "complete" }],
+      },
+    });
+    updateMotionRun(rKey, (prev) => ({ ...prev, draft: { ...prev.draft, duration: 14 } }));
+    let savedByNewChat: MotionData | null = null;
+    const okReset = await resetMotionConversation(rKey, {
+      nextPrompt: "",
+      persistMotion: async (m) => {
+        savedByNewChat = m;
+        return true;
+      },
+      failureMessage: "fail",
+    });
+    assert.equal(okReset, true);
+    assert.equal((savedByNewChat as MotionData | null)?.duration, 8);
+    assert.equal(getMotionRunSnapshot(pid, nid)?.draft.duration, 14);
+
+    enqueueMotionAiTurn(rKey, makeTurn("q-idle", "Paused queue"));
+    assert.equal(getMotionRunSnapshot(pid, nid)?.generating, false);
+    discardMotionRunIfIdle(rKey);
+    assert.equal(getMotionRunSnapshot(pid, nid), null);
+
+    attachMotionRun({ projectId: pid, nodeId: nid, persistedMotion: defaultMotionData() });
+    await startMotionExport(rKey, "canvas", defaultMotionData(), {
+      projectId: pid,
+      nodeTitle: "M1",
+      t: (k) => translate("en-US", k),
+      persistMotion: async () => true,
+      prepareRender: async () => async () => false,
+      runRenderJobFn: async () => ({ jobId: "j-pub-fail" }),
+    });
+    assert.equal(
+      getMotionRunSnapshot(pid, nid)?.actionError,
+      translate("en-US", "motion.editor.saveFailed"),
+    );
+  } finally {
+    abortMotionRun(pid, nid);
+  }
+
+  assert.equal(
+    localizeToolSummary("hero-1 (replaced)", (k, p) => translate("zh-CN", k, p)),
+    "hero-1（已替换）",
+  );
+  assert.equal(
+    localizeToolSummary("no changes", (k, p) => translate("zh-CN", k, p)),
+    "无变更",
+  );
 });

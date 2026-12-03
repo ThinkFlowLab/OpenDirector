@@ -724,3 +724,63 @@ export const MOTION_STYLE_PRESETS = [
 ] as const;
 
 export type MotionStylePresetKey = (typeof MOTION_STYLE_PRESETS)[number]["textKey"];
+
+const STATIC_TOOL_SUMMARY_KEYS: Record<string, MessageKey> = {
+  "no changes": "motion.chat.toolSummary.noChanges",
+  "empty html": "motion.chat.toolSummary.emptyHtml",
+  "invalid script": "motion.chat.toolSummary.invalidScript",
+  "invalid patch": "motion.chat.toolSummary.invalidPatch",
+  "no clips matched": "motion.chat.toolSummary.noClipsMatched",
+  "no-op patch": "motion.chat.toolSummary.noopPatch",
+  "invalid args": "motion.chat.toolSummary.invalidArgs",
+  "invalid json arguments": "motion.chat.toolSummary.invalidJson",
+  "image gen failed": "motion.chat.toolSummary.imageGenFailed",
+  "search failed": "motion.chat.toolSummary.searchFailed",
+  "read skill failed": "motion.chat.toolSummary.readSkillFailed",
+  "mount failed": "motion.chat.toolSummary.mountFailed",
+  "prepare failed": "motion.chat.toolSummary.prepareFailed",
+  "missing reference": "motion.chat.toolSummary.missingReference",
+  "request failed": "motion.chat.toolSummary.requestFailed",
+};
+
+export function localizeToolSummary(
+  summary: string | undefined,
+  t: (key: MessageKey, params?: Record<string, string | number>) => string,
+): string | undefined {
+  if (!summary) return undefined;
+  const trimmed = summary.trim();
+  const staticKey = STATIC_TOOL_SUMMARY_KEYS[trimmed.toLowerCase()];
+  if (staticKey) return t(staticKey);
+  const upsertMatch = /^(.+?)\s+\((replaced|inserted)\)$/.exec(trimmed);
+  if (upsertMatch) {
+    return t(
+      upsertMatch[2] === "replaced"
+        ? "motion.chat.toolSummary.replaced"
+        : "motion.chat.toolSummary.inserted",
+      { id: upsertMatch[1]! },
+    );
+  }
+  const patchedMatch = /^(\d+)\s+patched$/i.exec(trimmed);
+  if (patchedMatch) {
+    return t("motion.chat.toolSummary.patchedCount", { count: Number(patchedMatch[1]) });
+  }
+  const clipsMatch = /^(\d+)\s+clips\s+·\s+(.+)$/i.exec(trimmed);
+  if (clipsMatch) {
+    return t("motion.chat.toolSummary.clipsSummary", {
+      count: Number(clipsMatch[1]),
+      duration: clipsMatch[2]!,
+    });
+  }
+  const sourcesMatch = /^(\d+)\s+sources\s+·\s+(.+)$/i.exec(trimmed);
+  if (sourcesMatch) {
+    return t("motion.chat.toolSummary.sourcesCount", {
+      count: Number(sourcesMatch[1]),
+      provider: sourcesMatch[2]!,
+    });
+  }
+  const lockedMatch = /^locked:\s*(.+)$/i.exec(trimmed);
+  if (lockedMatch) {
+    return t("motion.chat.toolSummary.lockedClip", { id: lockedMatch[1]! });
+  }
+  return trimmed;
+}

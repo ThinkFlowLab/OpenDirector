@@ -49,14 +49,12 @@ def _uses_max_completion_tokens(hostname: str | None, model_id: str) -> bool:
 
 
 def _uses_openai_responses_for_tools(config: dict) -> bool:
-    """OpenAI GPT-5/GPT-6/o-series forbid reasoning + function tools on /chat/completions."""
     hostname = (urlsplit(str(config.get("url") or "")).hostname or "").lower()
     name = str(config.get("modelId") or "").rsplit("/", 1)[-1].lower()
     return hostname == "api.openai.com" and name.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
 
 
 def _build_responses_payload(config: dict, payload: dict) -> dict:
-    """Translate a Chat Completions tool-calling payload into OpenAI /v1/responses format."""
     instructions_parts: list[str] = []
     input_items: list[dict] = []
 
@@ -189,12 +187,7 @@ def chat_payload(
         else:
             effort = thinking_map.get(thinking, thinking_map["auto"])
             value.update(thinking={"type": "enabled"}, reasoning_effort=effort)
-            should_reserve = (
-                reserve_reasoning
-                if reserve_reasoning is not None
-                else (max_tokens is None or max_tokens >= CHAT_MAX_TOKENS)
-            )
-            if should_reserve:
+            if reserve_reasoning:
                 headroom = DEEPSEEK_THINKING_HEADROOM.get(effort, 24576)
                 cap = (
                     DEEPSEEK_THINKING_MAX_EFFORT_CAP

@@ -1,4 +1,3 @@
-"""Headless Chrome (CDP) + FFmpeg frame-accurate MP4 renderer for OpenDirector Web Motion compositions."""
 from __future__ import annotations
 
 import asyncio
@@ -18,6 +17,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 _DATA_URL_RE = re.compile(r"^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$", re.I)
 _SAFE_DATA_MEDIA_RE = re.compile(r"^data:(?:image|video|audio)/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+$", re.I)
 _SAFE_PROJECT_ASSET_CONTENT_RE = re.compile(
-    r"^/api/creation/projects/[0-9a-fA-F-]{8,64}/assets/[0-9a-fA-F-]{8,64}/(?:content|browser-image)$"
+    r"^/api/creation/projects/([0-9a-fA-F-]{8,64})/assets/[0-9a-fA-F-]{8,64}/(?:content|browser-image)$"
 )
 _SAFE_LIBRARY_ITEM_CONTENT_RE = re.compile(r"^/api/library/items/[0-9a-fA-F-]{8,64}/content$")
 _SAFE_EXACT_STATIC_PATHS = frozenset(
@@ -92,7 +92,16 @@ def _same_loopback_origin(url: str | None, base_url: str | None) -> bool:
     return base_origin is not None and _loopback_origin(url) == base_origin
 
 
-def _safe_relative_motion_path(raw_path: str) -> bool:
+def _project_ids_match(candidate_pid: str, allowed_project_id: str | None) -> bool:
+    if not allowed_project_id:
+        return False
+    try:
+        return UUID(str(candidate_pid)) == UUID(str(allowed_project_id))
+    except (TypeError, ValueError):
+        return False
+
+
+def _safe_relative_motion_path(raw_path: str, *, allowed_project_id: str | None = None) -> bool:
     clean = str(raw_path or "").strip()
     if not clean.startswith("/") or clean.startswith("//") or "\\" in clean or "\x00" in clean:
         return False
@@ -104,21 +113,27 @@ def _safe_relative_motion_path(raw_path: str) -> bool:
         return False
     if decoded in _SAFE_EXACT_STATIC_PATHS or decoded.startswith("/fonts/"):
         return True
-    if _SAFE_PROJECT_ASSET_CONTENT_RE.match(decoded):
-        return True
+    m_asset = _SAFE_PROJECT_ASSET_CONTENT_RE.match(decoded)
+    if m_asset:
+        return _project_ids_match(m_asset.group(1), allowed_project_id)
     if _SAFE_LIBRARY_ITEM_CONTENT_RE.match(decoded):
         return True
     return False
 
 
-def _is_allowed_same_origin_motion_path(raw_url: str, allowed_render_page_path: str | None) -> bool:
+def _is_allowed_same_origin_motion_path(
+    raw_url: str,
+    allowed_render_page_path: str | None,
+    *,
+    allowed_project_id: str | None = None,
+) -> bool:
     parsed = urllib.parse.urlsplit(str(raw_url or "").strip())
     decoded = urllib.parse.unquote(parsed.path)
     if ".." in decoded.split("/") or "\\" in decoded or "\x00" in decoded:
         return False
     if allowed_render_page_path and decoded == allowed_render_page_path:
         return True
-    return _safe_relative_motion_path(decoded)
+    return _safe_relative_motion_path(decoded, allowed_project_id=allowed_project_id)
 
 
 def _is_allowed_file_uri(url: str, allowed_roots: tuple[Path, ...]) -> bool:
@@ -155,7 +170,6 @@ def _default_allowed_file_roots(extra_dirs: list[Path] | None = None) -> tuple[P
 
 
 class _RenderMediaClipParser(HTMLParser):
-    """Extract clip timing and media slot/index bindings from Web Motion HTML without fragile regexes."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -236,8 +250,8 @@ def resolve_motion_media_bindings(
     project_id: str | None = None,
     base_url: str | None = None,
     assets_service: Any | None = None,
+    local_stage_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Resolve media bindings to server-native project URLs while strictly preserving slot order."""
     resolved: list[dict[str, Any]] = []
     clean_base = (base_url or "").rstrip("/")
     pid_uuid: UUID | None = None
@@ -246,6 +260,7 @@ def resolve_motion_media_bindings(
             pid_uuid = UUID(str(project_id))
         except (TypeError, ValueError):
             pid_uuid = None
+    allowed_pid_str = str(pid_uuid) if pid_uuid is not None else None
 
     for raw in media_bindings or []:
         if not isinstance(raw, dict):
@@ -272,15 +287,40 @@ def resolve_motion_media_bindings(
             try:
                 aid_uuid = UUID(raw_asset_id)
                 stream, asset = assets_service.open_media(pid_uuid, aid_uuid)
-                stream.close()
                 mime = str(asset.metadata.mimeType or "")
-                rep = (
-                    "browser-image"
-                    if asset.kind == "image" and mime in {"image/heic", "image/heif"}
-                    else "content"
-                )
-                rel = f"/api/creation/projects/{pid_uuid}/assets/{asset.id}/{rep}"
-                entry["src"] = f"{clean_base}{rel}" if clean_base else rel
+                if not clean_base and local_stage_dir is not None:
+                    ext = (
+                        ".png"
+                        if "png" in mime
+                        else ".jpg"
+                        if "jpeg" in mime or "jpg" in mime
+                        else ".webp"
+                        if "webp" in mime
+                        else ".mp4"
+                        if "mp4" in mime
+                        else ".webm"
+                        if "webm" in mime
+                        else ".mp3"
+                        if "mpeg" in mime or "mp3" in mime
+                        else ".wav"
+                        if "wav" in mime
+                        else ".bin"
+                    )
+                    staged = local_stage_dir / f"asset-{asset.id}{ext}"
+                    with stream:
+                        if not staged.is_file():
+                            with staged.open("wb") as out:
+                                shutil.copyfileobj(stream, out, length=1024 * 1024)
+                    entry["src"] = staged.resolve().as_uri()
+                else:
+                    stream.close()
+                    rep = (
+                        "browser-image"
+                        if asset.kind == "image" and mime in {"image/heic", "image/heif"}
+                        else "content"
+                    )
+                    rel = f"/api/creation/projects/{pid_uuid}/assets/{asset.id}/{rep}"
+                    entry["src"] = f"{clean_base}{rel}" if clean_base else rel
                 entry["available"] = True
                 entry["resolvedVia"] = "project_asset"
                 entry["resolvedProjectId"] = str(pid_uuid)
@@ -308,7 +348,7 @@ def resolve_motion_media_bindings(
             continue
 
         if raw_src.startswith("/"):
-            if _safe_relative_motion_path(raw_src):
+            if _safe_relative_motion_path(raw_src, allowed_project_id=allowed_pid_str):
                 entry["src"] = f"{clean_base}{raw_src}" if clean_base else raw_src
                 entry["available"] = True
                 entry["resolvedVia"] = "local_route"
@@ -321,7 +361,8 @@ def resolve_motion_media_bindings(
             entry["available"] = True
             entry["resolvedVia"] = "inline_data_url"
         elif _same_loopback_origin(raw_src, clean_base) and _safe_relative_motion_path(
-            urllib.parse.urlsplit(raw_src).path
+            urllib.parse.urlsplit(raw_src).path,
+            allowed_project_id=allowed_pid_str,
         ):
             entry["src"] = raw_src
             entry["available"] = True
@@ -346,7 +387,6 @@ def _pick_media_binding(
     slot_id: str | None = None,
     index: int | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Find a media binding by stable slot ID first, then by exact per-kind positional index."""
     if slot_id:
         for item in resolved_bindings:
             if item.get("id") == slot_id and item.get("kind") == kind:
@@ -362,7 +402,6 @@ def _parse_effective_media_clips(
     web: dict[str, Any],
     duration: float,
 ) -> list[dict[str, Any]]:
-    """Parse active media clips with merged override timing, offset, and media reference."""
     html = str(web.get("html") or "")
     overrides = web.get("overrides") if isinstance(web.get("overrides"), dict) else {}
     parser = _RenderMediaClipParser()
@@ -460,7 +499,6 @@ def validate_required_render_media(
     resolved_bindings: list[dict[str, Any]],
     duration: float,
 ) -> list[dict[str, Any]]:
-    """Return missing/unavailable media descriptors referenced by visible clips."""
     missing: list[dict[str, Any]] = []
     for clip in _parse_effective_media_clips(web, duration):
         if clip["hidden"]:
@@ -493,7 +531,6 @@ def compile_motion_audio_plan(
     audio_volume: float = 1.0,
     video_audio_volume: float = 1.0,
 ) -> list[dict[str, Any]]:
-    """Compile a deterministic, clip-aware audio timeline plan shared by export and preview parity checks."""
     safe_dur = max(0.1, float(duration))
     bgm_vol = max(0.0, min(2.0, float(audio_volume)))
     vid_vol = max(0.0, min(2.0, float(video_audio_volume)))
@@ -618,7 +655,6 @@ def _escape_style_close(text: str) -> str:
 
 
 def _strip_outer_stage_wrapper(html: str) -> str:
-    """Unwrap an accidental outermost plain `<div id="stage">...</div>` wrapper."""
     s = str(html or "").strip()
     m = re.match(r"^<div\b([^>]*)>([\s\S]*)</div>\s*$", s, re.I)
     if not m:
@@ -645,7 +681,6 @@ _COLD_THREE_PATH: Path | None = None
 
 
 def _ensure_cold_three_bundle() -> Path | None:
-    """Build a cached classic global `window.THREE` bundle on cold source checkouts before `npm run build`."""
     global _COLD_THREE_DIR, _COLD_THREE_PATH
     if _COLD_THREE_PATH is not None and _COLD_THREE_PATH.is_file():
         return _COLD_THREE_PATH
@@ -692,7 +727,6 @@ def _ensure_cold_three_bundle() -> Path | None:
 
 
 def resolve_bundled_static_file(rel_path: str) -> Path | None:
-    """Locate a bundled frontend/template static file across installed wheels, built dist, and source public."""
     clean = str(rel_path or "").strip().lstrip("/")
     if not clean or "\\" in clean or "\x00" in clean or ".." in clean.split("/"):
         return None
@@ -823,6 +857,80 @@ def _strip_script_elements(raw_html: str) -> str:
     return cur
 
 
+def _validate_render_web_doc(web: Any) -> dict[str, Any]:
+    if not isinstance(web, dict):
+        raise ProjectError("请求参数无效，请检查字段后重试。", status=400, code="invalid_input")
+    raw_bw = web.get("baseWidth")
+    raw_bh = web.get("baseHeight")
+    if raw_bw is None:
+        base_w = 1920
+    elif isinstance(raw_bw, bool) or _safe_int(raw_bw, None) is None:
+        raise ProjectError("请求参数无效，请检查字段后重试。", status=400, code="invalid_input")
+    else:
+        base_w = int(_safe_int(raw_bw, 1920) or 1920)
+        if not 128 <= base_w <= 3840:
+            raise ProjectError("请求参数无效，请检查字段后重试。", status=400, code="invalid_input")
+
+    if raw_bh is None:
+        base_h = 1080
+    elif isinstance(raw_bh, bool) or _safe_int(raw_bh, None) is None:
+        raise ProjectError("请求参数无效，请检查字段后重试。", status=400, code="invalid_input")
+    else:
+        base_h = int(_safe_int(raw_bh, 1080) or 1080)
+        if not 128 <= base_h <= 2160:
+            raise ProjectError("请求参数无效，请检查字段后重试。", status=400, code="invalid_input")
+
+    raw_html = web.get("html", "")
+    raw_css = web.get("css", "")
+    raw_script = web.get("script", "")
+    raw_overrides = web.get("overrides")
+    if (
+        (raw_html is not None and (not isinstance(raw_html, str) or len(raw_html) > 131072))
+        or (raw_css is not None and (not isinstance(raw_css, str) or len(raw_css) > 131072))
+        or (raw_script is not None and (not isinstance(raw_script, str) or len(raw_script) > 65536))
+        or (raw_overrides is not None and (not isinstance(raw_overrides, dict) or len(raw_overrides) > 128))
+    ):
+        raise ProjectError("请求参数无效，请检查字段后重试。", status=400, code="invalid_input")
+    return {
+        "baseWidth": base_w,
+        "baseHeight": base_h,
+        "theme": web.get("theme") if isinstance(web.get("theme"), dict) else {},
+        "overrides": raw_overrides if isinstance(raw_overrides, dict) else {},
+        "html": str(raw_html or ""),
+        "css": str(raw_css or ""),
+        "script": str(raw_script or ""),
+    }
+
+
+def build_web_motion_csp_policy(base_url: str | None = None, *, include_sandbox: bool = False) -> str:
+    origin_clean = _canonical_loopback_origin(base_url) if base_url else None
+    if origin_clean is not None:
+        core = (
+            f"default-src 'none'; "
+            f"script-src 'unsafe-inline' 'unsafe-eval' {origin_clean}; "
+            f"style-src 'unsafe-inline'; "
+            f"img-src blob: data: {origin_clean}; "
+            f"media-src blob: data: {origin_clean}; "
+            f"font-src data: {origin_clean}; "
+            f"connect-src blob: data:; "
+            f"base-uri 'none'; form-action 'none'; frame-ancestors 'none';"
+        )
+    else:
+        core = (
+            "default-src 'none'; "
+            "script-src 'unsafe-inline' 'unsafe-eval' file:; "
+            "style-src 'unsafe-inline'; "
+            "img-src blob: data: file:; "
+            "media-src blob: data: file:; "
+            "font-src data: file:; "
+            "connect-src blob: data:; "
+            "base-uri 'none'; form-action 'none';"
+        )
+    if include_sandbox:
+        return f"sandbox allow-scripts allow-same-origin; {core}"
+    return core
+
+
 def build_web_motion_render_html(
     *,
     web: dict[str, Any],
@@ -832,14 +940,14 @@ def build_web_motion_render_html(
     base_url: str | None = None,
     locale: str = "zh-CN",
 ) -> str:
-    """Build deterministic self-contained HTML from the single-source motion runtime shared with Studio preview."""
-    base_w = int(web.get("baseWidth") or 1920)
-    base_h = int(web.get("baseHeight") or 1080)
-    theme = web.get("theme") if isinstance(web.get("theme"), dict) else {}
-    overrides = web.get("overrides") if isinstance(web.get("overrides"), dict) else {}
-    raw_html = str(web.get("html") or "")
-    raw_css = str(web.get("css") or "")
-    raw_script = str(web.get("script") or "")
+    validated = _validate_render_web_doc(web)
+    base_w = validated["baseWidth"]
+    base_h = validated["baseHeight"]
+    theme = validated["theme"]
+    overrides = validated["overrides"]
+    raw_html = validated["html"]
+    raw_css = validated["css"]
+    raw_script = validated["script"]
 
     safe_html = _strip_outer_stage_wrapper(_strip_script_elements(raw_html))
     safe_css = _escape_style_close(raw_css)
@@ -879,27 +987,7 @@ def build_web_motion_render_html(
     )
     runtime_js = _escape_script_close(_load_motion_runtime_asset("motion-runtime-core.js"))
     lang = "en-US" if locale == "en-US" else "zh-CN"
-    origin_clean = _canonical_loopback_origin(base_url) if base_url else None
-    if origin_clean is not None:
-        csp_policy = (
-            f"default-src 'none'; "
-            f"script-src 'unsafe-inline' 'unsafe-eval' {origin_clean}; "
-            f"style-src 'unsafe-inline'; "
-            f"img-src blob: data: {origin_clean}; "
-            f"media-src blob: data: {origin_clean}; "
-            f"font-src data: {origin_clean}; "
-            f"connect-src blob: data:;"
-        )
-    else:
-        csp_policy = (
-            "default-src 'none'; "
-            "script-src 'unsafe-inline' 'unsafe-eval' file:; "
-            "style-src 'unsafe-inline'; "
-            "img-src blob: data: file:; "
-            "media-src blob: data: file:; "
-            "font-src data: file:; "
-            "connect-src blob: data:;"
-        )
+    csp_policy = build_web_motion_csp_policy(base_url, include_sandbox=False)
 
     return (
         f'<!doctype html>\n'
@@ -924,7 +1012,6 @@ _WS_URL_RE = re.compile(r"DevTools listening on (ws://[^\s]+)")
 
 
 class _LoopbackWebSocket:
-    """Minimal RFC 6455 loopback WebSocket client for local Chrome CDP (zero third-party deps)."""
 
     def __init__(self, ws_url: str, timeout: float = 30.0) -> None:
         parsed = urllib.parse.urlparse(ws_url)
@@ -1041,7 +1128,6 @@ class _LoopbackWebSocket:
 
 
 class _ChromePipeSession:
-    """Thread-safe local Headless Chrome CDP session over ephemeral loopback WebSocket."""
 
     def __init__(
         self,
@@ -1069,6 +1155,8 @@ class _ChromePipeSession:
         self._allowed_render_page_path: str | None = None
         self._scoped_headers: dict[str, str] = {}
         self._allowed_file_roots: tuple[Path, ...] = ()
+        self._allowed_project_id: str | None = None
+        self._main_target_id: str | None = None
         self._fetch_enabled = False
 
     def _drain_stderr(self, pipe: Any) -> None:
@@ -1097,26 +1185,37 @@ class _ChromePipeSession:
 
     def start(self) -> None:
         self._check_cancelled()
-        self.proc = subprocess.Popen(
+        chrome_args = [
+            self.chrome_bin,
+            "--headless=new",
+            "--remote-debugging-port=0",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--no-proxy-server",
+            "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE ::1",
+            "--block-new-web-contents",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--enforce-webrtc-ip-permission-check",
+            "--disable-background-networking",
+            "--disable-background-timer-throttling",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding",
+            "--disable-sync",
+            "--disable-extensions",
+            "--hide-scrollbars",
+            "--mute-audio",
+        ]
+        if sys.platform.startswith("linux") or os.environ.get("OPENDIRECTOR_CHROME_NO_SANDBOX") == "1":
+            chrome_args.append("--no-sandbox")
+        chrome_args.extend(
             [
-                self.chrome_bin,
-                "--headless=new",
-                "--remote-debugging-port=0",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-background-networking",
-                "--disable-background-timer-throttling",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-renderer-backgrounding",
-                "--disable-sync",
-                "--disable-extensions",
-                "--hide-scrollbars",
-                "--mute-audio",
-                "--no-sandbox",
                 f"--window-size={self.width},{self.height}",
                 f"--user-data-dir={self.user_data_dir}",
                 "about:blank",
-            ],
+            ]
+        )
+        self.proc = subprocess.Popen(
+            chrome_args,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -1153,8 +1252,16 @@ class _ChromePipeSession:
             target_id = created["targetId"]
         else:
             target_id = page["targetId"]
+        self._main_target_id = str(target_id)
         attached = self.send("Target.attachToTarget", {"targetId": target_id, "flatten": True})
         self.session_id = attached["sessionId"]
+        try:
+            self.send(
+                "Target.setAutoAttach",
+                {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
+            )
+        except Exception:
+            pass
         self.send("Page.enable", {}, self.session_id)
         self.send("Runtime.enable", {}, self.session_id)
         self.send(
@@ -1170,9 +1277,11 @@ class _ChromePipeSession:
         headers: dict[str, str] | None,
         allowed_file_roots: tuple[Path, ...] = (),
         allowed_render_page_path: str | None = None,
+        allowed_project_id: str | None = None,
     ) -> None:
         self._allowed_origin = _loopback_origin(base_url)
         self._allowed_render_page_path = allowed_render_page_path
+        self._allowed_project_id = allowed_project_id
         self._scoped_headers = {str(k): str(v) for k, v in (headers or {}).items() if k and v is not None}
         self._allowed_file_roots = tuple(r.resolve() for r in allowed_file_roots)
         if not self._fetch_enabled:
@@ -1180,9 +1289,7 @@ class _ChromePipeSession:
                 "Fetch.enable",
                 {
                     "patterns": [
-                        {"urlPattern": "http://*"},
-                        {"urlPattern": "https://*"},
-                        {"urlPattern": "file://*"},
+                        {"urlPattern": "*"},
                     ]
                 },
                 self.session_id,
@@ -1201,9 +1308,38 @@ class _ChromePipeSession:
         ws.send_text(json.dumps(payload, separators=(",", ":")))
 
     def _handle_event(self, msg: dict[str, Any]) -> None:
-        if msg.get("method") != "Fetch.requestPaused":
-            return
+        method = msg.get("method")
         params = msg.get("params")
+        ev_session = msg.get("sessionId") or self.session_id
+        if method == "Page.javascriptDialogOpening":
+            self._send_fire_and_forget("Page.handleJavaScriptDialog", {"accept": False}, ev_session)
+            return
+        if method == "Target.attachedToTarget" and isinstance(params, dict):
+            tinfo = params.get("targetInfo")
+            child_tid = tinfo.get("targetId") if isinstance(tinfo, dict) else None
+            if child_tid and str(child_tid) != self._main_target_id:
+                self._send_fire_and_forget("Target.closeTarget", {"targetId": str(child_tid)})
+            return
+        if method == "Page.frameNavigated" and self._fetch_enabled and isinstance(params, dict):
+            frame = params.get("frame")
+            if isinstance(frame, dict) and not frame.get("parentId"):
+                nav_url = str(frame.get("url") or "")
+                if nav_url and nav_url != "about:blank":
+                    allowed_nav = False
+                    if self._allowed_origin is not None and _loopback_origin(nav_url) == self._allowed_origin:
+                        allowed_nav = _is_allowed_same_origin_motion_path(
+                            nav_url,
+                            self._allowed_render_page_path,
+                            allowed_project_id=self._allowed_project_id,
+                        )
+                    elif self._allowed_origin is None and nav_url.lower().startswith("file://"):
+                        allowed_nav = _is_allowed_file_uri(nav_url, self._allowed_file_roots)
+                    if not allowed_nav:
+                        self._send_fire_and_forget("Page.stopLoading", {}, ev_session)
+                        self._send_fire_and_forget("Page.navigate", {"url": "about:blank"}, ev_session)
+            return
+        if method != "Fetch.requestPaused":
+            return
         if not isinstance(params, dict):
             return
         request_id = params.get("requestId")
@@ -1212,12 +1348,15 @@ class _ChromePipeSession:
             return
         req_url = str(req.get("url") or "")
         req_method = str(req.get("method") or "GET").upper()
-        ev_session = msg.get("sessionId") or self.session_id
         if (
             self._allowed_origin is not None
             and req_method in {"GET", "HEAD"}
             and _loopback_origin(req_url) == self._allowed_origin
-            and _is_allowed_same_origin_motion_path(req_url, self._allowed_render_page_path)
+            and _is_allowed_same_origin_motion_path(
+                req_url,
+                self._allowed_render_page_path,
+                allowed_project_id=self._allowed_project_id,
+            )
         ):
             continue_params: dict[str, Any] = {"requestId": request_id}
             if self._scoped_headers:
@@ -1319,6 +1458,7 @@ def _materialize_audio_source(
     *,
     binding: dict[str, Any] | None = None,
     assets_service: Any | None = None,
+    allowed_project_id: str | None = None,
 ) -> Path | None:
     if binding and assets_service is not None:
         pid = binding.get("resolvedProjectId")
@@ -1359,9 +1499,12 @@ def _materialize_audio_source(
         dest.write_bytes(raw)
         return dest
     url = src
-    if src.startswith("/") and base_url and _safe_relative_motion_path(src):
+    if src.startswith("/") and base_url and _safe_relative_motion_path(src, allowed_project_id=allowed_project_id):
         url = f"{base_url.rstrip('/')}{src}"
-    if _same_loopback_origin(url, base_url) and _safe_relative_motion_path(urllib.parse.urlsplit(url).path):
+    if _same_loopback_origin(url, base_url) and _safe_relative_motion_path(
+        urllib.parse.urlsplit(url).path,
+        allowed_project_id=allowed_project_id,
+    ):
         dest = tmp_dir / f"{name}.bin"
         headers = {"X-OpenDirector-Request": "1", **(extra_headers or {})}
         req = urllib.request.Request(url, headers=headers)
@@ -1427,18 +1570,17 @@ def _drain_pipe_to_deque(pipe: Any, tail: deque[str]) -> None:
 
 
 class MotionWebRenderManager:
-    """In-memory local render job manager for Web Motion Headless Chrome + FFmpeg MP4 exports."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._render_pages: dict[str, tuple[float, str]] = {}
+        self._render_pages: dict[str, tuple[float, str, str]] = {}
         self._jobs: dict[str, dict[str, Any]] = {}
 
-    def register_page(self, html: str) -> str:
+    def register_page(self, html: str, csp: str | None = None) -> str:
         token = uuid4().hex
+        policy = csp or build_web_motion_csp_policy(None, include_sandbox=True)
         with self._lock:
             self._prune_locked()
-            self._render_pages[token] = (time.monotonic(), html)
+            self._render_pages[token] = (time.monotonic(), html, policy)
         return token
 
     def get_page(self, token: str) -> str | None:
@@ -1446,13 +1588,18 @@ class MotionWebRenderManager:
             entry = self._render_pages.get(token)
             return entry[1] if entry else None
 
+    def get_page_bundle(self, token: str) -> tuple[str, str] | None:
+        with self._lock:
+            entry = self._render_pages.get(token)
+            return (entry[1], entry[2]) if entry else None
+
     def remove_page(self, token: str) -> None:
         with self._lock:
             self._render_pages.pop(token, None)
 
     def _prune_locked(self) -> None:
         now = time.monotonic()
-        expired_pages = [k for k, (ts, _) in self._render_pages.items() if now - ts > 600]
+        expired_pages = [k for k, (ts, _, _) in self._render_pages.items() if now - ts > 600]
         for k in expired_pages:
             self._render_pages.pop(k, None)
         expired_jobs = [
@@ -1482,6 +1629,7 @@ class MotionWebRenderManager:
         project_id: str | None = None,
         assets_service: Any | None = None,
     ) -> dict[str, Any]:
+        _validate_render_web_doc(web)
         chrome_bin = find_chrome_binary()
         ffmpeg_bin = find_ffmpeg_binary()
         request_headers = {"X-OpenDirector-Request": "1", **(extra_headers or {})}
@@ -1503,47 +1651,55 @@ class MotionWebRenderManager:
             seen_keys.add(k)
             combined_inputs.append(item)
 
-        resolved_all = resolve_motion_media_bindings(
-            combined_inputs,
-            project_id=project_id,
-            base_url=base_url,
-            assets_service=assets_service,
-        )
-        resolved_visual = [m for m in resolved_all if m.get("kind") in {"image", "video"}]
+        tmp_dir = Path(tempfile.mkdtemp(prefix="od-web-motion-mp4-"))
+        try:
+            resolved_all = resolve_motion_media_bindings(
+                combined_inputs,
+                project_id=project_id,
+                base_url=base_url,
+                assets_service=assets_service,
+                local_stage_dir=tmp_dir if not base_url else None,
+            )
+            resolved_visual = [m for m in resolved_all if m.get("kind") in {"image", "video"}]
 
-        missing_media = validate_required_render_media(
-            web=web,
-            resolved_bindings=resolved_all,
-            duration=safe_dur,
-        )
-        if missing_media:
-            details = "; ".join(f"{m['clipId']} -> {m['ref']} ({m['reason']})" for m in missing_media[:4])
-            raise ProjectError(
-                f"导出的动效引用了缺失或不可读取的关联素材：{details}",
-                status=422,
-                code="motion_media_missing",
+            missing_media = validate_required_render_media(
+                web=web,
+                resolved_bindings=resolved_all,
+                duration=safe_dur,
+            )
+            if missing_media:
+                details = "; ".join(f"{m['clipId']} -> {m['ref']} ({m['reason']})" for m in missing_media[:4])
+                raise ProjectError(
+                    f"导出的动效引用了缺失或不可读取的关联素材：{details}",
+                    status=422,
+                    code="motion_media_missing",
+                )
+
+            audio_plan = compile_motion_audio_plan(
+                web=web,
+                resolved_bindings=resolved_all,
+                duration=safe_dur,
+                audio_volume=audio_volume,
+                video_audio_volume=video_audio_volume,
             )
 
-        audio_plan = compile_motion_audio_plan(
-            web=web,
-            resolved_bindings=resolved_all,
-            duration=safe_dur,
-            audio_volume=audio_volume,
-            video_audio_volume=video_audio_volume,
-        )
+            job_id = uuid4().hex
+            out_mp4 = tmp_dir / "output.mp4"
 
-        job_id = uuid4().hex
-        tmp_dir = Path(tempfile.mkdtemp(prefix="od-web-motion-mp4-"))
-        out_mp4 = tmp_dir / "output.mp4"
-
-        html = build_web_motion_render_html(
-            web=web,
-            duration=safe_dur,
-            fps=safe_fps,
-            media_bindings=resolved_visual,
-            base_url=base_url,
-        )
-        page_token = self.register_page(html)
+            html = build_web_motion_render_html(
+                web=web,
+                duration=safe_dur,
+                fps=safe_fps,
+                media_bindings=resolved_visual,
+                base_url=base_url,
+            )
+            page_token = self.register_page(
+                html,
+                build_web_motion_csp_policy(base_url, include_sandbox=True),
+            )
+        except BaseException:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
 
         cancel_event = threading.Event()
         done_event = threading.Event()
@@ -1592,6 +1748,7 @@ class MotionWebRenderManager:
                     headers=request_headers,
                     allowed_file_roots=_default_allowed_file_roots([tmp_dir]),
                     allowed_render_page_path=render_page_path,
+                    allowed_project_id=project_id,
                 )
                 if base_url:
                     target_url = f"{base_url.rstrip('/')}/api/creation/motion/render-page/{page_token}"
@@ -1647,6 +1804,7 @@ class MotionWebRenderManager:
                             extra_headers=request_headers,
                             binding=binding,
                             assets_service=assets_service,
+                            allowed_project_id=project_id,
                         )
                         if p and _file_has_audio_stream(ffmpeg_bin, p):
                             input_index_by_key[dedup_key] = len(input_paths)
@@ -1820,6 +1978,7 @@ class MotionWebRenderManager:
                                 "expression": f"window.__OD_MOTION__.seekAndReady({t_sec:.6f}, {{ singleRaf: true }})",
                                 "awaitPromise": True,
                                 "returnByValue": True,
+                                "timeout": 5000,
                             },
                             chrome.session_id,
                         )
@@ -1997,6 +2156,21 @@ class MotionWebRenderManager:
     def read_video_bytes(self, job_id: str) -> bytes:
         return self.get_video_path(job_id).read_bytes()
 
+    def shutdown(self) -> None:
+        with self._lock:
+            job_ids = list(self._jobs.keys())
+            self._render_pages.clear()
+        for jid in job_ids:
+            try:
+                self.cancel_job(jid)
+            except Exception:
+                pass
+        with self._lock:
+            tmp_dirs = [job.get("tmpDir") for job in self._jobs.values() if job.get("tmpDir")]
+            self._jobs.clear()
+        for td in tmp_dirs:
+            shutil.rmtree(td, ignore_errors=True)
+
 
 motion_web_render_manager = MotionWebRenderManager()
 
@@ -2037,7 +2211,6 @@ VALID_INSPECT_MODES = frozenset({"overview", "range", "seam", "mobile"})
 
 
 class MotionInspectSession:
-    """Turn-scoped lazy warm Headless Chrome session reused across multiple inspect_frames calls."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -2068,7 +2241,6 @@ class MotionInspectSession:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def close(self) -> None:
-        """Close the warm Chrome session immediately and clean up all temp artifacts (idempotent)."""
         chrome_ref = self._chrome
         if chrome_ref is not None:
             chrome_ref.close()
@@ -2085,7 +2257,6 @@ def _plan_filmstrip_grid(
     mode: str = "overview",
     mobile_sheet: bool = False,
 ) -> tuple[int, int, int, int]:
-    """Return (cols, rows, max_tile_w, max_tile_h) for aspect-aware 2D contact sheets."""
     n = max(1, int(count))
     is_portrait = src_h > src_w * 1.15
 
@@ -2152,7 +2323,6 @@ def _build_labeled_filmstrip_data_url(
     stage_width: int | None = None,
     stage_height: int | None = None,
 ) -> str | None:
-    """Stitch 1-8 frame PNGs into an aspect-aware labeled 2D JPEG contact sheet."""
     if not tiles:
         return None
     try:
@@ -2295,7 +2465,6 @@ def _build_labeled_filmstrip_data_url(
 
 
 def _compute_frame_pixel_metrics(tiles: list[tuple[str, bytes]]) -> dict[str, Any] | None:
-    """Compute <1ms 64x36 grayscale frame-to-frame MAD and mean luma across captured PNGs."""
     if not tiles:
         return None
     try:
@@ -2321,7 +2490,6 @@ def _compute_frame_pixel_metrics(tiles: list[tuple[str, bytes]]) -> dict[str, An
 
 
 def _detect_timeline_seams(timeline_summary: dict[str, Any] | None, duration: float) -> list[float]:
-    """Return sorted deduplicated interior cut timestamps (0.15 < t < duration - 0.15)."""
     if not isinstance(timeline_summary, dict):
         return []
     clips = timeline_summary.get("clips")
@@ -2357,7 +2525,6 @@ def _extract_frame_entity_states(
     clip_meta: dict[str, dict[str, Any]],
     include_locked: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Extract normalized per-entity geometry & opacity states from one inspectFrame result."""
     states: dict[str, dict[str, Any]] = {}
     if clip_id:
         clip_obj = frame.get("clip")
@@ -2429,7 +2596,6 @@ def _compute_motion_summary(
     timeline_summary: dict[str, Any] | None,
     pixel_metrics: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Aggregate structured motion trajectory, stutter, static/canvas-guard, and flash-spike metrics."""
     clips_list = (timeline_summary or {}).get("clips") if isinstance(timeline_summary, dict) else []
     clip_meta = {
         str(c["id"]): c
@@ -2624,7 +2790,6 @@ def _compute_seam_report(
     timeline_summary: dict[str, Any] | None,
     pixel_metrics: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Analyze pre-cut vs post-cut continuity, jumps, blank flashes, and text double exposure."""
     clips_list = (timeline_summary or {}).get("clips") if isinstance(timeline_summary, dict) else []
     clip_meta = {
         str(c["id"]): c
@@ -2816,7 +2981,6 @@ def _compute_legibility_report(
     width: int,
     height: int,
 ) -> dict[str, Any]:
-    """Aggregate per-frame typography measurements into a compact 360px phone legibility summary."""
     short_side = min(max(1, int(width)), max(1, int(height)))
     floor_stage_px = round(short_side * 0.026, 1)
     floor_threshold_px = round(short_side * 0.026) - 0.1
@@ -2943,7 +3107,14 @@ def inspect_web_motion_frames(
     assets_service: Any | None = None,
     cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
-    """Read-only, bounded Headless Chrome frame inspection query (zero edits, zero FFmpeg, single/warm session)."""
+    try:
+        _validate_render_web_doc(web)
+    except ProjectError as exc:
+        return {
+            "ok": False,
+            "errorCode": exc.code or "invalid_input",
+            "error": _MOTION_RENDER_ERROR_MESSAGES.get(exc.code or "invalid_input", "请求参数无效，请检查字段后重试。"),
+        }
     safe_w = max(128, min(3840, int(width)))
     safe_h = max(128, min(2160, int(height)))
     safe_fps = max(1, min(60, int(fps)))
@@ -2951,11 +3122,15 @@ def inspect_web_motion_frames(
     clean_clip_id = str(clip_id or "").strip() or None
     clean_targets = [str(s).strip() for s in (targets or []) if str(s).strip()][:8]
     raw_visual = [m for m in (media_bindings or []) if isinstance(m, dict) and m.get("kind") in {"image", "video"}]
+    inspect_stage_dir: Path | None = None
+    if not base_url and raw_visual and project_id and assets_service is not None:
+        inspect_stage_dir = Path(tempfile.mkdtemp(prefix="od-web-inspect-media-"))
     bindings = resolve_motion_media_bindings(
         raw_visual,
         project_id=project_id,
         base_url=base_url,
         assets_service=assets_service,
+        local_stage_dir=inspect_stage_dir,
     )
     input_hash = _compute_inspect_input_hash(
         web=web,
@@ -3069,6 +3244,7 @@ def inspect_web_motion_frames(
             {
                 "expression": "window.__OD_MOTION__.getTimelineSummary ? window.__OD_MOTION__.getTimelineSummary() : null",
                 "returnByValue": True,
+                "timeout": 5000,
             },
             chrome.session_id,
         )
@@ -3083,6 +3259,7 @@ def inspect_web_motion_frames(
                 {
                     "expression": f"window.__OD_MOTION__.getClipInterval({json.dumps(clean_clip_id)})",
                     "returnByValue": True,
+                    "timeout": 5000,
                 },
                 chrome.session_id,
             )
@@ -3184,10 +3361,16 @@ def inspect_web_motion_frames(
 
         for sample_idx, t_sec in enumerate(sample_times):
             if cancel_event is not None and cancel_event.is_set():
-                return {"ok": False, "error": "Frame inspection cancelled.", "inputHash": input_hash}
+                return {
+                    "ok": False,
+                    "errorCode": "motion_inspect_cancelled",
+                    "error": "Frame inspection cancelled.",
+                    "inputHash": input_hash,
+                }
             if time.monotonic() >= deadline:
                 return {
                     "ok": False,
+                    "errorCode": "motion_inspect_timeout",
                     "error": "Frame inspection exceeded deadline before completing all samples.",
                     "inputHash": input_hash,
                     "partialFrames": frames_out,
@@ -3204,6 +3387,7 @@ def inspect_web_motion_frames(
                     "expression": f"window.__OD_MOTION__.inspectFrame({t_sec:.6f}, {json.dumps(frame_opts, ensure_ascii=False)})",
                     "awaitPromise": True,
                     "returnByValue": True,
+                    "timeout": 5000,
                 },
                 chrome.session_id,
             )
@@ -3422,11 +3606,13 @@ def inspect_web_motion_frames(
     def _navigate_and_wait(chrome: _ChromePipeSession, html: str, *, page_token: str | None, tmp_dir: Path) -> bool:
         chrome.send("Network.enable", {}, chrome.session_id)
         render_page_path = f"/api/creation/motion/render-page/{page_token}" if (base_url and page_token) else None
+        extra_roots = [tmp_dir, *([inspect_stage_dir] if inspect_stage_dir is not None else [])]
         chrome.configure_network_policy(
             base_url=base_url if (base_url and page_token) else None,
             headers=request_headers,
-            allowed_file_roots=_default_allowed_file_roots([tmp_dir]),
+            allowed_file_roots=_default_allowed_file_roots(extra_roots),
             allowed_render_page_path=render_page_path,
+            allowed_project_id=project_id,
         )
         if base_url and page_token:
             target_url = f"{base_url.rstrip('/')}/api/creation/motion/render-page/{page_token}"
@@ -3558,7 +3744,14 @@ def inspect_web_motion_frames(
                         if chrome_session._tmp_dir is not None:
                             shutil.rmtree(chrome_session._tmp_dir, ignore_errors=True)
                             chrome_session._tmp_dir = None
-                        new_token = motion_web_render_manager.register_page(html) if base_url else None
+                        new_token = (
+                            motion_web_render_manager.register_page(
+                                html,
+                                build_web_motion_csp_policy(base_url, include_sandbox=True),
+                            )
+                            if base_url
+                            else None
+                        )
                         new_tmp = Path(tempfile.mkdtemp(prefix="od-web-inspect-"))
                         chrome_session._page_token = new_token
                         chrome_session._tmp_dir = new_tmp
@@ -3598,7 +3791,14 @@ def inspect_web_motion_frames(
             media_bindings=bindings,
             base_url=base_url,
         )
-        oneshot_page_token = motion_web_render_manager.register_page(html) if base_url else None
+        oneshot_page_token = (
+            motion_web_render_manager.register_page(
+                html,
+                build_web_motion_csp_policy(base_url, include_sandbox=True),
+            )
+            if base_url
+            else None
+        )
         oneshot_tmp_dir = Path(tempfile.mkdtemp(prefix="od-web-inspect-"))
         oneshot_chrome = _ChromePipeSession(chrome_bin, safe_w, safe_h, cancel_event=cancel_event)
         oneshot_chrome.start()
@@ -3643,6 +3843,8 @@ def inspect_web_motion_frames(
             _CHROME_CONCURRENCY_SEMAPHORE.release()
         if oneshot_tmp_dir is not None:
             shutil.rmtree(oneshot_tmp_dir, ignore_errors=True)
+        if inspect_stage_dir is not None:
+            shutil.rmtree(inspect_stage_dir, ignore_errors=True)
 
 
 async def render_web_motion_mp4_sync(
@@ -3660,7 +3862,6 @@ async def render_web_motion_mp4_sync(
     project_id: str | None = None,
     assets_service: Any | None = None,
 ) -> bytes:
-    """Convenience async wrapper used by tests and direct callers."""
     started = motion_web_render_manager.start_job(
         web=web,
         width=width,

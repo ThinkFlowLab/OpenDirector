@@ -3064,7 +3064,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             commitNodeMotion(motionProjectId, motionNodeId, motion, opts)
           }
           onPrepareRender={async (motion) => {
-            await commitNodeMotion(motionProjectId, motionNodeId, motion, { silent: true });
+            if ((await commitNodeMotion(motionProjectId, motionNodeId, motion, { silent: true })) === false)
+              throw new Error(t("motion.editor.saveFailed"));
             return async (result) =>
               publishNodeMotionResult(
                 { documentId: motionProjectId, nodeId: motionNodeId, kind: "motion" },

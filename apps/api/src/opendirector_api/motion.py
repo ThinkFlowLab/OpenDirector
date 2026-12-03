@@ -1,4 +1,3 @@
-"""HTTP routes for Web Motion Director chat, skills, and Headless Chrome + FFmpeg MP4 rendering."""
 from __future__ import annotations
 
 import asyncio
@@ -27,9 +26,11 @@ from opendirector.application.motion_web_render import (
 from opendirector.domain.creation.assets import UploadInfo
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.creation_files import file_identity
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.ports.files import CHUNK_BYTES
+from opendirector.ports.gateway import gateway
 from opendirector_api.localization import localized_error, localized_error_for_language
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,8 @@ _CHINESE_MOTION_ERROR_BY_CODE: dict[str, str] = {
     "invalid_project": "项目或资产标识无效。",
     "missing_object": "请求的对象不存在。",
     "not_found": "请求的对象不存在。",
+    "session_expired": "工程已关闭或会话已过期，请重新打开后保存。",
+    "command_conflict": "该标识已用于不同输入，请使用新的标识。",
     "storage_unavailable": "项目存储服务不可用，请稍后重试。",
 }
 
@@ -286,6 +289,9 @@ def motion_routes(
         desktop_token = request.headers.get("x-opendirector-desktop")
         if desktop_token:
             extra_headers["X-OpenDirector-Desktop"] = desktop_token
+        session_header = (request.headers.get("x-opendirector-session") or "").strip() or None
+        if session_header:
+            extra_headers["X-OpenDirector-Session"] = session_header
         assets_svc = _get_creation_assets() if body.projectId else None
 
         async def event_stream():
@@ -315,6 +321,8 @@ def motion_routes(
                     render_headers=extra_headers,
                     project_id=body.projectId,
                     assets_service=assets_svc,
+                    session=session_header,
+                    require_session=bool(body.projectId),
                 ):
                     if await request.is_disconnected():
                         break
@@ -366,6 +374,22 @@ def motion_routes(
         visual_bindings = [m.model_dump() for m in body.mediaBindings if m.kind in {"image", "video"}]
         assets_svc = _get_creation_assets() if body.projectId else None
         cancel_ev = threading.Event()
+        watch_done = asyncio.Event()
+
+        async def _watch_disconnect() -> None:
+            while not watch_done.is_set():
+                try:
+                    if await request.is_disconnected():
+                        cancel_ev.set()
+                        return
+                except Exception:
+                    return
+                try:
+                    await asyncio.wait_for(watch_done.wait(), timeout=0.2)
+                except asyncio.TimeoutError:
+                    continue
+
+        watcher = asyncio.create_task(_watch_disconnect())
         try:
             result = await asyncio.to_thread(
                 inspect_web_motion_frames,
@@ -429,6 +453,9 @@ def motion_routes(
                     code="motion_inspect_failed",
                 ),
             }
+        finally:
+            watch_done.set()
+            watcher.cancel()
 
     @router.get("/render-assets/three.min.js")
     async def get_motion_render_three():
@@ -443,10 +470,18 @@ def motion_routes(
 
     @router.get("/render-page/{token}")
     async def get_motion_render_page(token: str):
-        html = motion_web_render_manager.get_page(token)
-        if html is None:
+        bundle = motion_web_render_manager.get_page_bundle(token)
+        if bundle is None:
             return Response(status_code=404, content="Not found")
-        return HTMLResponse(content=html)
+        html, csp = bundle
+        return HTMLResponse(
+            content=html,
+            headers={
+                "Content-Security-Policy": csp,
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @router.post("/render-jobs")
     async def start_motion_render_job(body: MotionWebRenderRequest, request: Request):
@@ -504,7 +539,6 @@ def motion_routes(
         body: MotionStageUploadRequest,
         x_opendirector_session: UUID = Header(),
     ):
-        """Stage a finished local MP4 directly from disk into project uploads (zero renderer RAM / base64)."""
         out_path = motion_web_render_manager.get_video_path(
             job_id,
             expected_project_id=str(body.projectId),
@@ -515,12 +549,22 @@ def motion_routes(
 
         def _stage() -> UploadInfo:
             session_str = str(x_opendirector_session)
+            out_fingerprint, _ = file_identity(out_path)
+            expected_name = gateway().asset_name(body.name)
             try:
                 existing = assets_svc.uploads.info(body.projectId, body.handle, session_str)
-                if existing.status in {"ready", "registered"}:
-                    return existing
-            except Exception:
-                pass
+            except ProjectError as exc:
+                if exc.status != 404:
+                    raise
+                existing = None
+            if existing is not None and existing.status in {"ready", "registered"}:
+                if existing.fingerprint != out_fingerprint or existing.name != expected_name:
+                    raise ProjectError(
+                        "该上传标识已用于不同文件，请使用新的上传标识。",
+                        status=409,
+                        code="command_conflict",
+                    )
+                return existing
             writer = assets_svc.uploads.begin(
                 body.projectId,
                 body.handle,

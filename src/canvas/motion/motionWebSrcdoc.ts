@@ -64,9 +64,8 @@ export function buildWebMotionSrcdoc(options: {
   const safeHtml = stripOuterStageWrapper(stripScriptElements(web.html));
   const safeCss = escapeStyleClose(web.css);
   const baseTag = baseHref ? `<base href="${baseHref}" />\n` : "";
-  const cspTag = origin
-    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${origin}; style-src 'unsafe-inline'; img-src blob: data: ${origin}; media-src blob: data: ${origin}; font-src data: ${origin}; connect-src blob: data:;" />\n`
-    : "";
+  const originAllowance = origin ? ` ${origin}` : "";
+  const cspTag = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'${originAllowance}; style-src 'unsafe-inline'; img-src blob: data:${originAllowance}; media-src blob: data:${originAllowance}; font-src data:${originAllowance}; connect-src blob: data:;" />\n`;
   const needsThree = /\bTHREE\b/.test(web.script ?? "");
   const threeTag = needsThree
     ? `<script src="/assets/motion-templates/three.min.js"></script>\n`

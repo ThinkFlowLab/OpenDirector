@@ -90,6 +90,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 await pipelines.close()
                 await creation_tools.close()
             finally:
+                motion_web_render_manager.shutdown()
                 await creation_generation.close()
                 availability.probe.close()
 

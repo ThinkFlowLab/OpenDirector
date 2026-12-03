@@ -1,10 +1,3 @@
-"""On-demand web search integration for OpenDirector agents.
-
-Provider priority (picks the highest-quality live source automatically):
-1. Explicit search API key via env var: TAVILY_API_KEY, BOCHA_API_KEY, SERPER_API_KEY, BRAVE_SEARCH_API_KEY.
-2. Configured OpenAI Responses API native `web_search` tool (when an api.openai.com agent config is available).
-3. Zero-key official public knowledge APIs: Wikipedia Action API (zh + en extracts) + OpenAlex scholarly works API.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -395,7 +388,6 @@ async def run_web_search(
     openai_config: dict[str, Any] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """Execute an on-demand web search and return structured results with source URLs."""
     clean_q = _clean_text(query, 240)
     if not clean_q:
         return {"ok": False, "error": "`query` must be a non-empty search string.", "results": []}
@@ -403,7 +395,7 @@ async def run_web_search(
 
     client_kwargs: dict[str, Any] = {
         "timeout": 30.0,
-        "follow_redirects": True,
+        "follow_redirects": False,
         "trust_env": trust_environment("https://en.wikipedia.org"),
         "headers": {"User-Agent": _USER_AGENT},
     }

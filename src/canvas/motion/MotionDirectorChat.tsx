@@ -3,6 +3,7 @@ import { Streamdown } from "streamdown";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import type { MotionChatToolCall } from "./motionGenerate.ts";
+import { localizeToolSummary } from "./motionPresets.ts";
 
 export interface MotionDirectorMessage {
   id: string;
@@ -71,6 +72,8 @@ const MotionToolItem = memo(function MotionToolItem({ tool }: { tool: MotionChat
   const hasArgs = Boolean(tool.arguments && Object.keys(tool.arguments).length > 0);
   const hasResult = tool.result !== undefined && tool.result !== "";
 
+  const displaySummary = localizeToolSummary(tool.summary, t);
+
   return (
     <details
       className={`cw-md-tool-item is-${tool.status}`}
@@ -88,9 +91,9 @@ const MotionToolItem = memo(function MotionToolItem({ tool }: { tool: MotionChat
           )}
         </span>
         <span className="cw-md-tool-label">{label}</span>
-        {tool.summary && (
-          <span className="cw-md-tool-summary" title={tool.summary}>
-            {tool.summary}
+        {displaySummary && (
+          <span className="cw-md-tool-summary" title={displaySummary}>
+            {displaySummary}
           </span>
         )}
         <span className={`cw-md-tool-status is-${tool.status}`}>{t(statusKey)}</span>

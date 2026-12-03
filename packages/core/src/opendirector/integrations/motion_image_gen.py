@@ -1,4 +1,3 @@
-"""On-demand image generation helper for Motion Director (transparent sprites, painted backdrops, paper cutouts)."""
 from __future__ import annotations
 
 import base64
@@ -13,9 +12,11 @@ import httpx
 from opendirector.domain.capabilities import ImageRequest
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.domain.input_rules import input_rules
+from opendirector.domain.projects import ProjectError
 from opendirector.integrations.http_settings import public_target, trust_environment
-from opendirector.integrations.model_adapters import OpenAIImages, adapter_for, image_parts
+from opendirector.integrations.model_adapters import OpenAIImages, adapter_for, auth_headers, image_parts
 from opendirector.ports.gateway import gateway
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,6 @@ async def _download_provider_image(
     config: dict[str, Any],
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> bytes:
-    """Download a provider-returned image URL with strict SSRF, redirect, and size bounds."""
     configured_origin = _origin_key(str(config.get("url") or ""))
     current_url = str(url or "").strip()
     if not current_url:
@@ -117,7 +117,6 @@ async def _download_provider_image(
 
 
 def _normalize_png_bytes(raw_bytes: bytes) -> bytes:
-    """Validate downloaded bytes as an actual image and normalize to PNG."""
     if not raw_bytes or len(raw_bytes) > _MAX_GENERATED_IMAGE_BYTES:
         raise _ImageGenValidationError("empty_or_oversized")
     try:
@@ -138,6 +137,45 @@ def _normalize_png_bytes(raw_bytes: bytes) -> bytes:
         raise _ImageGenValidationError("invalid_image") from None
 
 
+def _ensure_project_edit_session(
+    project_id: str,
+    assets_service: Any,
+    session: str | None,
+) -> None:
+    pid = UUID(str(project_id))
+    projects = getattr(assets_service, "projects", None)
+    if projects is None or not hasattr(projects, "editing_state"):
+        if not session:
+            raise ProjectError("修改工程需要已打开的会话。", 409, code="session_expired")
+        return
+    if not session:
+        raise ProjectError("修改工程需要已打开的会话。", 409, code="session_expired")
+    state = projects.editing_state(pid, session)
+    if not isinstance(state, dict) or state.get("mode") != "edit":
+        raise ProjectError("工程已关闭或会话已过期，请重新打开后保存。", 409, code="session_expired")
+
+
+def _build_model_snapshot(config: dict[str, Any]) -> ModelSnapshot | None:
+    raw_id = config.get("id")
+    if not raw_id:
+        return None
+    try:
+        return ModelSnapshot(
+            modelConfigId=UUID(str(raw_id)),
+            kind=config.get("kind") or "image",
+            modelId=str(config.get("modelId") or ""),
+            url=str(config.get("url") or ""),
+            protocol=config.get("protocol") or "openai",
+            connectionType=config.get("connectionType") or "api",
+        )
+    except Exception:
+        return None
+
+
+def _has_config_auth(item: dict[str, Any]) -> bool:
+    return bool(str(item.get("apiKey") or "").strip()) or item.get("authMode") == "none"
+
+
 def _register_generated_project_asset(
     raw_png: bytes,
     *,
@@ -145,13 +183,24 @@ def _register_generated_project_asset(
     assets_service: Any,
     name: str,
     provenance: AssetProvenance | None = None,
+    session: str | None = None,
+    require_session: bool = False,
 ) -> tuple[str, str]:
-    """Persist generated PNG into project asset storage and return (asset_id, content_url)."""
     pid = UUID(str(project_id))
+    enforce_session = require_session or session is not None
+    if enforce_session:
+        _ensure_project_edit_session(project_id, assets_service, session)
     op_uuid = uuid4()
     handle = uuid5(op_uuid, "motion-generated-image")
     registered_id = gateway().upload_asset_id(pid, handle)
-    writer = assets_service.uploads.begin(pid, handle, None, name, expected_kind="image", trusted=True)
+    writer = assets_service.uploads.begin(
+        pid,
+        handle,
+        session if enforce_session else None,
+        name,
+        expected_kind="image",
+        trusted=not enforce_session,
+    )
     try:
         writer.write(raw_png)
         info = writer.finish()
@@ -172,7 +221,8 @@ def _register_generated_project_asset(
     resolved_provenance = provenance or AssetProvenance(source="upload")
     receipt = assets_service.execute(
         command,
-        source="background",
+        session=session if enforce_session else None,
+        source="ui" if enforce_session else "background",
         provenance=resolved_provenance,
     )
     if receipt.status != "applied":
@@ -214,18 +264,18 @@ def find_image_model_config(model_configs: Any, *, require_edit: bool = False) -
         return None
     for item in items:
         mid = str(item.get("modelId") or "").lower()
-        if "gpt-image" in mid and str(item.get("apiKey") or "").strip():
+        if "gpt-image" in mid and _has_config_auth(item):
             return item
     if require_edit:
         for item in items:
             if (
                 item.get("kind") == "image"
-                and str(item.get("apiKey") or "").strip()
+                and _has_config_auth(item)
                 and _is_edit_capable_image_config(item)
             ):
                 return item
     for item in items:
-        if item.get("kind") == "image" and str(item.get("apiKey") or "").strip():
+        if item.get("kind") == "image" and _has_config_auth(item):
             return item
     return None
 
@@ -250,12 +300,13 @@ async def generate_motion_image(
     transport: httpx.AsyncBaseTransport | None = None,
     project_id: str | None = None,
     assets_service: Any | None = None,
+    session: str | None = None,
+    require_session: bool = False,
 ) -> dict[str, Any]:
-    """Generate a PNG image (text-to-image or reference-conditioned edit) using a configured image model."""
     clean_prompt = str(prompt or "").strip()[:2000]
     if not clean_prompt:
         return {"ok": False, "error": "`prompt` must be a non-empty image description."}
-    if not config or not str(config.get("apiKey") or "").strip():
+    if not config or not _has_config_auth(config):
         return {
             "ok": False,
             "error": "No image generation model (e.g. gpt-image) is configured in Model Settings.",
@@ -265,9 +316,15 @@ async def generate_motion_image(
             "ok": False,
             "error": "Project asset storage is required to persist generated images.",
         }
+    if require_session or session is not None:
+        try:
+            _ensure_project_edit_session(project_id, assets_service, session)
+        except ProjectError as exc:
+            return {"ok": False, "error": str(exc), "errorCode": exc.code or "session_expired"}
 
     base_url = str(config.get("url") or "").strip().rstrip("/")
     api_key = str(config.get("apiKey") or "").strip()
+    req_auth_headers = auth_headers(config) if config.get("authMode") == "none" else ({"Authorization": f"Bearer {api_key}"} if api_key else {})
     model_id = str(config.get("modelId") or "").strip()
     is_gpt_image = "gpt-image" in model_id.lower()
 
@@ -329,7 +386,7 @@ async def generate_motion_image(
                 async with httpx.AsyncClient(**client_kwargs) as client:
                     resp = await client.post(
                         endpoint,
-                        headers={"Authorization": f"Bearer {api_key}"},
+                        headers=req_auth_headers,
                         data=form_data,
                         files=files,
                     )
@@ -392,7 +449,7 @@ async def generate_motion_image(
             async with httpx.AsyncClient(**client_kwargs) as client:
                 resp = await client.post(
                     endpoint,
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    headers={**req_auth_headers, "Content-Type": "application/json"},
                     json=payload,
                 )
                 if resp.status_code != 200:
@@ -423,8 +480,11 @@ async def generate_motion_image(
         return {"ok": False, "error": "Image generation failed."}
 
     filename = f"{uuid4().hex[:20]}.png"
+    asset_name = f"motion-generated-{filename}"
     provenance = AssetProvenance(
-        source="upload",
+        source="manual",
+        toolTaskId=uuid4(),
+        modelSnapshot=_build_model_snapshot(config),
         prompt=clean_prompt,
     )
     try:
@@ -432,17 +492,26 @@ async def generate_motion_image(
             png_bytes,
             project_id=project_id,
             assets_service=assets_service,
-            name=f"motion-generated-{filename}",
+            name=asset_name,
             provenance=provenance,
+            session=session,
+            require_session=require_session,
         )
+    except ProjectError as exc:
+        return {"ok": False, "error": str(exc), "errorCode": exc.code or "session_expired"}
     except Exception as exc:
         logger.warning("motion_image_gen.project_asset_register_failed: %s", exc)
         return {"ok": False, "error": "Failed to persist generated image into project asset storage."}
 
+    slot_id = f"motion-asset-{asset_id[:12]}"
     out: dict[str, Any] = {
         "ok": True,
         "url": url,
         "assetId": asset_id,
+        "slotId": slot_id,
+        "name": asset_name,
+        "width": w,
+        "height": h,
         "model": model_id,
         "size": safe_size,
         "transparent": bool(transparent),

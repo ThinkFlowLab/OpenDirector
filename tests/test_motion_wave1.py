@@ -1,6 +1,3 @@
-"""Wave 1 verification suite: server-native media resolution, timed audio plan, strict patch receipts,
-SSRF + project asset persistence for generated images, step-limit synthesis, 41+ chat messages, and
-real Headless Chrome + FFmpeg export / cancellation / stage-upload idempotency."""
 from __future__ import annotations
 
 import asyncio
@@ -681,8 +678,10 @@ def test_wave1_real_headless_chrome_export_audio_sync_stage_upload_and_cancel(tm
 
 def test_motion_resolve_media_bindings_rejects_unsafe_urls_and_file_uris():
     pid = "11111111-2222-3333-4444-555555555555"
+    other_pid = "99999999-8888-7777-6666-555555555555"
     aid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     safe_proj_rel = f"/api/creation/projects/{pid}/assets/{aid}/content"
+    other_proj_rel = f"/api/creation/projects/{other_pid}/assets/{aid}/content"
     resolved = resolve_motion_media_bindings(
         [
             {"id": "s1", "kind": "image", "title": "lfi", "src": "file:///etc/passwd"},
@@ -694,11 +693,13 @@ def test_motion_resolve_media_bindings_rejects_unsafe_urls_and_file_uris():
             {"id": "s7", "kind": "image", "title": "safe-data", "src": "data:image/png;base64,iVBORw0KGgo="},
             {"id": "s8", "kind": "image", "title": "safe-same-origin", "src": f"http://127.0.0.1:18000{safe_proj_rel}"},
             {"id": "s9", "kind": "image", "title": "api-json", "src": f"/api/creation/projects/{pid}"},
+            {"id": "s10", "kind": "image", "title": "cross-proj", "src": other_proj_rel},
         ],
+        project_id=pid,
         base_url="http://127.0.0.1:18000",
     )
     by_id = {r["id"]: r for r in resolved}
-    for bad in ("s1", "s2", "s3", "s4", "s5", "s9"):
+    for bad in ("s1", "s2", "s3", "s4", "s5", "s9", "s10"):
         assert by_id[bad]["available"] is False
         assert by_id[bad]["missingReason"] == "unsafe_media_source"
         assert by_id[bad]["src"] == ""
@@ -706,6 +707,14 @@ def test_motion_resolve_media_bindings_rejects_unsafe_urls_and_file_uris():
     assert by_id["s6"]["src"] == f"http://127.0.0.1:18000{safe_proj_rel}"
     assert by_id["s7"]["available"] is True
     assert by_id["s8"]["available"] is True
+
+    no_proj = resolve_motion_media_bindings(
+        [{"id": "s6", "kind": "image", "title": "safe-rel", "src": safe_proj_rel}],
+        project_id=None,
+        base_url="http://127.0.0.1:18000",
+    )
+    assert no_proj[0]["available"] is False
+    assert no_proj[0]["missingReason"] == "unsafe_media_source"
 
 
 def test_motion_wheel_allowed_file_roots_handles_none_source_root_and_loopback_parsing(monkeypatch, tmp_path):
@@ -1474,3 +1483,292 @@ def test_openai_search_url_matching_and_html_script_stripping() -> None:
         _strip_script_elements('<script>var s = "\u0130";</script><div id="a">Hello</div>')
         == '<div id="a">Hello</div>'
     )
+
+
+def test_motion_chat_requires_edit_lease_for_asset_writes_and_emits_asset_registered(tmp_path: Path, monkeypatch) -> None:
+    from opendirector.agent.tools import AgentTools
+    from opendirector.application import motion_director_agent as mda
+    from opendirector.application.motion_web_render import motion_web_render_manager
+
+    store = LocalProjects(tmp_path)
+    projects, assets, pid, owner_session = _create_project_and_session(store)
+    configs = ModelConfigs(store.repository)
+    agent_cfg = configs.save("agent", "https://example.invalid/v1", "test-agent", "sk-agent")
+    configs.save("image", "https://api.openai.com/v1", "gpt-image-1", "sk-img")
+
+    png_bytes = _make_png_bytes((20, 140, 220))
+    provider_calls = 0
+
+    orig_gen = mda.generate_motion_image
+
+    async def _mocked_gen_image(prompt: str, **kwargs):
+        nonlocal provider_calls
+        def _handler(_req: httpx.Request) -> httpx.Response:
+            nonlocal provider_calls
+            provider_calls += 1
+            return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png_bytes).decode("ascii")}]})
+        return await orig_gen(prompt, **{**kwargs, "transport": httpx.MockTransport(_handler)})
+
+    monkeypatch.setattr(mda, "generate_motion_image", _mocked_gen_image)
+
+    class _ImgAndComposeChat:
+        def __init__(self) -> None:
+            self.step = 0
+            self.last_url = ""
+
+        async def stream(self, _cfg, payload):
+            self.step += 1
+            if self.step == 1:
+                yield {
+                    "type": "assistant_message",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call-img-1",
+                                "type": "function",
+                                "function": {"name": "generate_image", "arguments": json.dumps({"prompt": "hero badge"})},
+                            }
+                        ],
+                    },
+                }
+            elif self.step == 2:
+                tool_msg = json.loads(payload["messages"][-1]["content"])
+                if not tool_msg.get("ok"):
+                    yield {
+                        "type": "assistant_message",
+                        "message": {"role": "assistant", "content": f"lease rejected: {tool_msg.get('errorCode')}"},
+                    }
+                    return
+                self.last_url = tool_msg["url"]
+                yield {
+                    "type": "assistant_message",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call-comp-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "replace_composition",
+                                    "arguments": json.dumps(
+                                        {
+                                            "html": f'<div data-clip-id="hero"><img src="{self.last_url}" /></div>',
+                                            "css": '[data-clip-id="hero"] { position:absolute; inset:0; }',
+                                        }
+                                    ),
+                                },
+                            }
+                        ],
+                    },
+                }
+            else:
+                yield {"type": "assistant_message", "message": {"role": "assistant", "content": "done"}}
+
+    app_unleased = create_app(store=store, chat_provider=_ImgAndComposeChat())
+    with TestClient(app_unleased) as client:
+        resp_no_lease = client.post(
+            "/api/creation/motion/chat",
+            headers={"X-OpenDirector-Request": "1", "X-OpenDirector-Session": str(uuid4())},
+            json={"projectId": str(pid), "modelId": agent_cfg["id"], "messages": [{"role": "user", "content": "add badge"}]},
+        )
+        assert resp_no_lease.status_code == 200
+        assert "session_expired" in resp_no_lease.text
+        assert provider_calls == 0
+        assert len(projects.snapshot(pid).assets) == 0
+
+    app_leased = create_app(store=store, chat_provider=_ImgAndComposeChat())
+    with TestClient(app_leased) as client:
+        resp_ok = client.post(
+            "/api/creation/motion/chat",
+            headers={"X-OpenDirector-Request": "1", "X-OpenDirector-Session": owner_session},
+            json={"projectId": str(pid), "modelId": agent_cfg["id"], "messages": [{"role": "user", "content": "add badge"}]},
+        )
+        assert resp_ok.status_code == 200
+        sse_events = [json.loads(line[5:]) for line in resp_ok.text.splitlines() if line.startswith("data:")]
+        assert any(ev.get("type") == "asset_registered" for ev in sse_events)
+        web_ev = next(ev for ev in sse_events if ev.get("type") == "web_update")
+        assert 'data-media-slot="motion-asset-' in web_ev["web"]["html"]
+        assert provider_calls == 1
+        snap_after = projects.snapshot(pid)
+        assert len(snap_after.assets) == 1
+        assert snap_after.assets[0].provenance.source == "manual"
+
+        token = motion_web_render_manager.register_page("<!doctype html><html><body>ok</body></html>")
+        page_resp = client.get(f"/api/creation/motion/render-page/{token}", headers=HEADERS)
+        assert page_resp.status_code == 200
+        assert page_resp.headers["content-security-policy"].startswith("sandbox allow-scripts allow-same-origin;")
+        assert page_resp.headers["cache-control"] == "no-store"
+
+        bad_inspect = client.post(
+            "/api/creation/motion/inspect-frames",
+            headers={**HEADERS, "Accept-Language": "en-US"},
+            json={"web": {"baseWidth": "not-an-int", "html": "<div>x</div>"}},
+        )
+        assert bad_inspect.status_code == 200
+        assert bad_inspect.json()["ok"] is False
+        assert bad_inspect.json()["errorCode"] == "invalid_input"
+
+        bad_render = client.post(
+            "/api/creation/motion/render-jobs",
+            headers={**HEADERS, "Accept-Language": "en-US"},
+            json={"web": {"baseWidth": "not-an-int", "html": "<div>x</div>"}},
+        )
+        assert bad_render.status_code == 400
+
+    tmp_mp4_dir = tmp_path / "stage-conflict-job"
+    tmp_mp4_dir.mkdir(parents=True, exist_ok=True)
+    fake_mp4 = tmp_mp4_dir / "out.mp4"
+    fake_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+    with motion_web_render_manager._lock:
+        motion_web_render_manager._jobs["job-conflict-test"] = {
+            "jobId": "job-conflict-test",
+            "projectId": str(pid),
+            "status": "done",
+            "frame": 1,
+            "totalFrames": 1,
+            "percent": 100,
+            "error": None,
+            "errorCode": None,
+            "outputPath": str(fake_mp4),
+            "tmpDir": str(tmp_mp4_dir),
+        }
+    handle = uuid4()
+    writer = assets.uploads.begin(pid, handle, owner_session, "existing.png", expected_kind="image")
+    try:
+        writer.write(png_bytes)
+        writer.finish()
+    finally:
+        writer.abort()
+
+    with TestClient(create_app(store=store)) as client:
+        conflict_resp = client.post(
+            "/api/creation/motion/render-jobs/job-conflict-test/stage-upload",
+            headers={"X-OpenDirector-Request": "1", "X-OpenDirector-Session": owner_session},
+            json={"projectId": str(pid), "handle": str(handle), "name": "different.mp4"},
+        )
+        assert conflict_resp.status_code == 409
+
+    tools = AgentTools(projects, None, configs)
+    skills_res = asyncio.run(tools.execute(pid, uuid4(), owner_session, "c1", "motion_skills", {}, [], None, execution_directory=tmp_path))
+    assert isinstance(skills_res, dict)
+    assert any(s["name"] == "motion-director" for s in skills_res["skills"])
+
+
+def test_motion_director_search_language_and_honest_non_rollback_warning(tmp_path: Path, monkeypatch) -> None:
+    from opendirector.application import motion_director_agent as mda
+    from opendirector.application.motion_generation import MotionGeneration
+
+    store = LocalProjects(tmp_path)
+    configs = ModelConfigs(store.repository)
+    agent_cfg = configs.save("agent", "https://example.invalid/v1", "test-agent", "sk-agent")
+
+    seen_search_langs: list[str] = []
+
+    async def _fake_search(q: str, *, language: str = "zh-CN", **kwargs):
+        seen_search_langs.append(language)
+        return {"ok": True, "provider": "fixture", "results": [{"title": q, "url": "https://example.org", "snippet": "ok"}]}
+
+    monkeypatch.setattr(mda, "run_web_search", _fake_search)
+    monkeypatch.setattr(
+        mda,
+        "inspect_web_motion_frames",
+        lambda **kwargs: {
+            "ok": True,
+            "mode": "overview",
+            "frameCount": 1,
+            "frames": [{"time": 0.5, "activeClips": []}],
+            "runtimeErrors": ["ReferenceError: badVar is not defined"],
+        },
+    )
+
+    class _SearchAndBrokenScriptChat:
+        def __init__(self) -> None:
+            self.step = 0
+
+        async def stream(self, _cfg, _payload):
+            self.step += 1
+            if self.step == 1:
+                yield {
+                    "type": "assistant_message",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "ws-1",
+                                "type": "function",
+                                "function": {"name": "web_search", "arguments": json.dumps({"query": "水墨动画配色"})},
+                            },
+                            {
+                                "id": "rc-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "replace_composition",
+                                    "arguments": json.dumps(
+                                        {
+                                            "html": '<div data-clip-id="c1">水墨</div>',
+                                            "css": '[data-clip-id="c1"]{position:absolute;inset:0;}',
+                                            "script": "ctx.stage.dataset.v = String(ctx.t);",
+                                        }
+                                    ),
+                                },
+                            },
+                        ],
+                    },
+                }
+            elif self.step == 2:
+                yield {
+                    "type": "assistant_message",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "if-1",
+                                "type": "function",
+                                "function": {"name": "inspect_frames", "arguments": json.dumps({"mode": "overview"})},
+                            }
+                        ],
+                    },
+                }
+            elif self.step == 3:
+                yield {
+                    "type": "assistant_message",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "ps-1",
+                                "type": "function",
+                                "function": {"name": "patch_script", "arguments": json.dumps({"script": "ctx.stage.dataset.v = '2';"})},
+                            }
+                        ],
+                    },
+                }
+            else:
+                yield {"type": "delta", "text": "已完成水墨动效。"}
+                yield {"type": "assistant_message", "message": {"role": "assistant", "content": "已完成水墨动效。"}}
+
+    mg = MotionGeneration(configs, chat_provider=_SearchAndBrokenScriptChat())
+
+    async def _collect():
+        out = []
+        async for ev in mda.stream_motion_director_chat(
+            mg,
+            messages=[{"role": "user", "content": "请制作一段水墨动效"}],
+            model_id=agent_cfg["id"],
+            language="en-US",
+        ):
+            out.append(ev)
+        return out
+
+    events = asyncio.run(_collect())
+    assert seen_search_langs == ["zh-CN"]
+    deltas = "".join(ev["text"] for ev in events if ev.get("type") == "delta")
+    assert "当前没有可回滚的历史验收版本" in deltas
+    assert "已自动回滚到上一版" not in deltas
+    assert "Runtime script error detected" not in deltas

@@ -68,6 +68,7 @@ import {
   motionPersistSignature,
   motionRunKey,
   removeQueuedMotionTurn,
+  resetMotionConversation,
   runQueuedMotionTurn,
   startMotionAiTurn,
   startMotionExport,
@@ -1172,7 +1173,7 @@ export function MotionEditor({
     setStatus(t("motion.editor.presetApplied"));
   };
 
-  const hasActiveBackgroundTask = generating || exporting || queuedTurns.length > 0;
+  const hasActiveBackgroundTask = generating || exporting;
 
   const handleSave = async (closeAfter = true) => {
     if (editLocked) return false;
@@ -1193,6 +1194,7 @@ export function MotionEditor({
         }
         return true;
       }
+      setActionError(t("motion.editor.saveFailed"));
       return false;
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : String(reason));
@@ -1248,27 +1250,25 @@ export function MotionEditor({
     await startMotionExport(runKey, mode, savedDraft, buildExportEnv());
   };
 
-  const handleNewChat = () => {
+  const handleNewChat = async () => {
     if (editLocked) return;
-    userEditedPromptRef.current = false;
-    lastAutoPromptRef.current = connectedPromptText;
-    const cleared = buildPersistableMotion(draftRef.current, []);
-    const clearedSig = motionPersistSignature(cleared);
-    draftRef.current = cleared;
-    updateMotionRun(runKey, (state) => ({
-      ...state,
-      draft: cleared,
-      chatMessages: [],
-      queuedTurns: [],
-      aiPrompt: connectedPromptText,
-      actionError: null,
-      status: null,
-    }));
-    void onApply(copyMotion(cleared), { silent: true })
-      .then((ok) => {
-        if (ok !== false) markMotionRunSaved(runKey, clearedSig);
-      })
-      .catch(() => {});
+    setSaving(true);
+    try {
+      const ok = await resetMotionConversation(runKey, {
+        nextPrompt: connectedPromptText,
+        persistMotion: (motion) => onApply(motion, { silent: true }),
+        failureMessage: t("motion.editor.newChatSaveFailed"),
+      });
+      if (!mountedRef.current) return;
+      if (ok) {
+        userEditedPromptRef.current = false;
+        lastAutoPromptRef.current = connectedPromptText;
+        const nextSnap = getMotionRunSnapshot(projectId, node.id);
+        if (nextSnap) draftRef.current = nextSnap.draft;
+      }
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
   };
 
   const handleStopChat = () => {
@@ -1502,8 +1502,8 @@ export function MotionEditor({
                   type="button"
                   className="cw-md-new-chat-btn"
                   data-motion-new-chat="true"
-                  disabled={generating || chatMessages.length === 0}
-                  onClick={handleNewChat}
+                  disabled={editLocked || (chatMessages.length === 0 && queuedTurns.length === 0)}
+                  onClick={() => void handleNewChat()}
                 >
                   + {t("motion.chat.newChat")}
                 </button>
@@ -2287,6 +2287,7 @@ export function MotionEditor({
             <div className="cw-motion-confirm-card">
               <h3>{t("motion.editor.unsavedTitle")}</h3>
               <p>{t("motion.editor.unsavedBody")}</p>
+              {actionError && <div className="cw-motion-error">{actionError}</div>}
               <div className="cw-motion-confirm-actions">
                 <button
                   type="button"
