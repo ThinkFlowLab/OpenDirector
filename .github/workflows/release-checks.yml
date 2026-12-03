@@ -157,12 +157,23 @@ jobs:
           python scripts/ci/opencode_minimal_probe.py --binary "$binary" \
             --repeats 2 --timeout 60 --fixture-shape --skill-first \
             --report test-results/opencode-diagnostics/standalone-control.json
+      - id: clock-observer
+        name: Build OpenCode clock observer on diagnostic PR
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          shim="$RUNNER_TEMP/opencode-clock-probe.so"
+          gcc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC scripts/ci/opencode_clock_probe.c -ldl -o "$shim"
+          printf 'path=%s\n' "$shim" >> "$GITHUB_OUTPUT"
       - name: Bundled OpenCode model gateway regression
         if: always() && steps.install.outcome == 'success'
         timeout-minutes: 5
         env:
           OPENDIRECTOR_REAL_CLI: '1'
           OPENDIRECTOR_CI_TRACE_DIR: ${{ github.workspace }}/test-results/opencode-diagnostics
+          OPENDIRECTOR_CI_CLOCK_SHIM: ${{ steps.clock-observer.outputs.path }}
+          OD_CI_CLOCK_MODE: libc
         run: python -m pytest tests/test_native_runtime.py tests/test_agent_visual_gate.py -k real_opencode -m cpu -q -ra --durations=50 --junitxml=test-results/bundled-opencode.xml --ci-profile=test-results/bundled-opencode.json
       - name: Compare OpenCode monotonic clocks on diagnostic PR
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
@@ -171,6 +182,7 @@ jobs:
         env:
           OPENDIRECTOR_REAL_CLI: '1'
           OPENDIRECTOR_CI_SNAPSHOT: 'on'
+          OPENDIRECTOR_CI_CLOCK_SHIM: ${{ steps.clock-observer.outputs.path }}
           OPENCODE_DISABLE_MODELS_FETCH: '1'
         run: |
           evidence="$RUNNER_TEMP/opencode-clock-evidence"
@@ -185,9 +197,7 @@ jobs:
             python -m pytest tests/test_opencode_clock_probe.py --noconftest -q || status=$?
           printf 'clock_tests\t%s\n' "$status" >> "$evidence/preflight.tsv"
           if [[ "$status" != 0 ]]; then exit "$status"; fi
-          export OPENDIRECTOR_CI_CLOCK_SHIM="$RUNNER_TEMP/opencode-clock-probe.so"
-          gcc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC \
-            scripts/ci/opencode_clock_probe.c -ldl -o "$OPENDIRECTOR_CI_CLOCK_SHIM" || status=$?
+          [[ -f "$OPENDIRECTOR_CI_CLOCK_SHIM" ]] || status=$?
           printf 'clock_compile\t%s\n' "$status" >> "$evidence/preflight.tsv"
           if [[ "$status" != 0 ]]; then exit "$status"; fi
           export BUN_JSC_useJIT=1
