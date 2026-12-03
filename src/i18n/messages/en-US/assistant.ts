@@ -134,6 +134,12 @@ export const assistant = {
   "assistant.reply.task": "Task: ",
   "assistant.reply.plan": "Execution plan",
   "assistant.reply.empty": "This reply produced no content.",
+  "assistant.failure.login":
+    "The Agent CLI is not signed in, or its credential was rejected. Sign in with that CLI, or choose another runtime in the Agent panel.",
+  "assistant.failure.exit":
+    "The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn keeps its output in the trace.",
+  "assistant.failure.output":
+    "The Agent CLI returned output this app cannot read, so this turn has no reply. Check its version and this turn's trace, or choose another runtime.",
   "assistant.reply.copy": "Copy",
   "assistant.reply.suggestions": "Suggested replies",
   "assistant.reply.useSuggestion": "Use this suggestion as the draft text",

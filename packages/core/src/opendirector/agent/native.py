@@ -175,20 +175,23 @@ def native_line(line: bytes) -> tuple[dict | None, str | None]:
     return (raw, None) if isinstance(raw, dict) else (None, text)
 
 
-def cli_detail(lines: list[str], config) -> str:
-    """The first plain CLI line, redacted and trimmed, for a failure message."""
-    if not lines:
-        return ''
-    detail = lines[0][:200]
+def redacted(text: str, config, token: str = '') -> str:
+    """A CLI line without the turn token or the provider key."""
+    if token:
+        text = text.replace(token, '[redacted]')
     secret = (config or {}).get('apiKey')
-    if secret:
-        detail = detail.replace(secret, '[redacted]')
-    return f' CLI 输出：{detail}'
+    return text.replace(secret, '[redacted]') if secret else text
+
+
+def cli_detail(lines: list[str], config, token: str = '') -> str:
+    """The first plain CLI line, redacted and trimmed, for a failure message."""
+    return f' CLI 输出：{redacted(lines[0][:200], config, token)}' if lines else ''
 
 
 def text_events(runtime: str, raw: dict) -> list[dict]:
     if runtime == 'claude' and raw.get('error') == 'authentication_failed':
-        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401)
+        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401,
+                           code='agent_cli_login')
     if runtime == 'codex' and raw['type'] == 'error':
         # Codex also emits this event while reconnecting. Wait for turn.failed or process exit.
         return []
@@ -372,7 +375,8 @@ class NativeRuntime:
                                 raw, text = native_line(line)
                                 if text is not None:
                                     plain.append(text)
-                                    await queue.put({'native': {'type': 'diagnostic', 'stdout': text[:2000]}})
+                                    await queue.put({'native': {'type': 'diagnostic',
+                                        'stdout': redacted(text[:2000], config, token)}})
                                     continue
                                 if raw is None:
                                     continue
@@ -395,13 +399,13 @@ class NativeRuntime:
                         if await process.wait():
                             await record_exit()
                             raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
-                                               f'{cli_detail(plain, config)}', 502)
+                                               f'{cli_detail(plain, config, token)}', 502, code='agent_cli_exit')
                         if not parsed and plain:
                             # Nothing usable was streamed: report what the CLI
                             # printed instead of an empty reply.
                             await record_exit()
                             raise ProjectError(f'{runtime} 未返回可识别的输出，请检查 CLI 登录和配置。'
-                                               f'{cli_detail(plain, config)}', 502,
+                                               f'{cli_detail(plain, config, token)}', 502,
                                                code='agent_cli_output_invalid')
                         if reported_session:
                             run.save_native_session(reported_session, selection,

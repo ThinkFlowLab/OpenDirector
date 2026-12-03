@@ -133,6 +133,12 @@ export const assistant = {
   "assistant.reply.task": "任务：",
   "assistant.reply.plan": "执行计划",
   "assistant.reply.empty": "本次回复未生成内容。",
+  "assistant.failure.login":
+    "Agent 命令行未登录或凭据被拒绝：先用该命令行登录，或在助手面板改用其他运行时。",
+  "assistant.failure.exit":
+    "Agent 命令行在本轮结束前退出：请检查其登录与配置，原始输出见本轮轨迹。",
+  "assistant.failure.output":
+    "Agent 命令行返回了无法识别的内容，本轮没有回复：请检查其版本与本轮轨迹，或改用其他运行时。",
   "assistant.reply.copy": "复制",
   "assistant.reply.suggestions": "建议回复",
   "assistant.reply.useSuggestion": "用这条建议填写草稿",

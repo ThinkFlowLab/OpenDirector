@@ -84,6 +84,8 @@ export interface ChatMessage {
   text: string;
   content?: ReferenceContent | null;
   status: "complete" | "streaming" | "stopped" | "interrupted";
+  error?: string;
+  errorCode?: string;
   assets?: ChatAsset[];
   model?: string | null;
   modelIsCliDefault?: boolean;

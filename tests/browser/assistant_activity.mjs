@@ -230,6 +230,29 @@ try {
     await modal.getByRole('button', { name: locale === 'zh-CN' ? '关闭' : 'Close', exact: true }).click();
   }
 
+  const failed = {
+    id: "reply", role: "assistant", status: "interrupted", text: "",
+    error: "ignored when the code is known", errorCode: "agent_cli_login",
+  };
+  for (const [locale, expected] of [
+    ["zh-CN", "Agent 命令行未登录或凭据被拒绝"],
+    ["en-US", "The Agent CLI is not signed in"],
+  ]) {
+    await page.evaluate(({ value, locale }) => window.replyFixture.render(value, false, locale), { value: failed, locale });
+    const line = page.locator(".cw-chat-progress.is-failed");
+    await line.waitFor();
+    const shown = await line.innerText();
+    assert.ok(shown.includes(expected), shown);
+    assert.equal(shown.includes(locale === "zh-CN" ? "本次回复未生成内容" : "produced no content"), false);
+  }
+  await render({ ...failed, status: "complete", errorCode: "agent_cli_login" });
+  assert.ok((await page.locator(".cw-chat-progress.is-failed").innerText()).includes("The Agent CLI is not signed in"));
+  await render({ ...failed, status: "interrupted", error: "Agent 执行失败，请检查后端日志。", errorCode: undefined });
+  assert.equal(await page.locator(".cw-chat-progress.is-failed").innerText(), "Agent 执行失败，请检查后端日志。");
+  await render({ id: "reply", role: "assistant", status: "interrupted", text: "" });
+  assert.equal(await page.locator(".cw-chat-progress").innerText(), "This reply produced no content.");
+  await render(complete);
+
   // Long URLs, geometry and keyboard behavior in both theme presentations.
   const longSource = { ...sourceA, url: 'https://example.test/' + 'long-path-'.repeat(70) + '?q=full-address' };
   await page.setViewportSize({ width: 390, height: 800 });
@@ -284,7 +307,7 @@ try {
   await page.locator('.cw-chat-message-actions').click();
   await modal.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, checks: ["1000 collapsed calls", "lazy pagination", "stable disclosure state", "muted failure with expandable details", "public messages", "plan and thinking", "four citation groups", "copy and reopen", "partial streaming citation", "bilingual missing sources", "card border and top-right close", "dark and light long URLs", "keyboard and focus restoration", "copy errors and opening links"] }));
+  console.log(JSON.stringify({ passed: true, checks: ["1000 collapsed calls", "lazy pagination", "stable disclosure state", "muted failure with expandable details", "public messages", "plan and thinking", "four citation groups", "copy and reopen", "partial streaming citation", "bilingual missing sources", "card border and top-right close", "dark and light long URLs", "keyboard and focus restoration", "copy errors and opening links", "stored failure reason"] }));
 } finally {
   await page.evaluate(() => window.replyFixture?.unmount()).catch(() => {});
   await browser.close();

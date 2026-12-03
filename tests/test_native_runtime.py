@@ -901,3 +901,64 @@ def test_plain_cli_line_never_leaks_the_api_key(tmp_path, monkeypatch):
             config={'id': 'c1', 'modelId': 'm', 'apiKey': 'secret-key-value'})
     assert 'secret-key-value' not in str(caught.value)
     assert '[redacted]' in str(caught.value)
+
+
+EXITING_CLI = '''import sys
+sys.stdin.read()
+print('error: invalid provider configuration')
+sys.exit(1)
+'''
+
+QUIET_EXIT_CLI = '''import sys
+sys.stdin.read()
+print('error: missing ANTHROPIC_API_KEY')
+'''
+
+REJECTED_LOGIN = '''import json, sys
+sys.stdin.read()
+print(json.dumps({'type':'assistant','error':'authentication_failed',
+                  'message':{'content':[]}}))
+'''
+
+
+def broken_cli_turn(tmp_path, monkeypatch, script, runtime='opencode'):
+    local = LocalProjects(tmp_path)
+    source = tmp_path / 'broken_cli.py'
+    source.write_text(script)
+    monkeypatch.setattr(native, 'command',
+        lambda *args, **kwargs: ([sys.executable, str(source)], dict(os.environ)))
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': str(uuid4())}) as client:
+        path = project(client)
+        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+            'runtime': runtime, 'runtimeModel': 'test-model', 'text': 'hello'})
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        return path, client, events
+
+
+def test_a_cli_that_exits_stores_its_own_reason(tmp_path, monkeypatch):
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, EXITING_CLI)
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['errorCode'] == 'agent_cli_exit', reply
+    assert 'invalid provider configuration' in reply['error']
+    reloaded = client.get(path + '/assistant').json()['messages'][-1]
+    assert reloaded['error'] == reply['error']
+    assert reloaded['errorCode'] == 'agent_cli_exit'
+
+
+def test_a_cli_with_no_readable_event_stores_its_own_reason(tmp_path, monkeypatch):
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, QUIET_EXIT_CLI)
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['errorCode'] == 'agent_cli_output_invalid', reply
+    assert 'missing ANTHROPIC_API_KEY' in reply['error']
+
+
+def test_a_rejected_login_is_stored_with_its_cause(tmp_path, monkeypatch):
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, REJECTED_LOGIN, runtime='claude')
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['errorCode'] == 'agent_cli_login', reply
+    assert reply['text'] == ''
+    reloaded = client.get(path + '/assistant').json()['messages'][-1]
+    assert reloaded['errorCode'] == 'agent_cli_login'
+    assert reloaded['error'] == reply['error']
