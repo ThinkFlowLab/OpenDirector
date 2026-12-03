@@ -14,7 +14,7 @@ import time
 
 
 EVENT_TYPES = {"step_start", "step_finish", "text", "tool_use", "error"}
-TOOL_NAMES = {"bash", "skill"}
+TOOL_NAMES = {"bash", "shell", "skill"}
 TOOL_STATUSES = {"completed", "error", "running", "pending"}
 
 
@@ -35,16 +35,18 @@ class MockModel(BaseHTTPRequestHandler):
         results = sum(item["role"] == "tool" for item in messages)
         self.server.events.append({
             "event": "request", "tMs": received_ms - self.server.wall_started_ms,
-            "results": results, "bashEnabled": "bash" in tools,
+            "results": results, "bashEnabled": self.server.shell_tool in tools,
         })
-        if results < self.server.tool_steps and "bash" in tools:
+        if results < self.server.tool_steps and self.server.shell_tool in tools:
             command = f"printf 'probe-{results + 1}\\n'"
             if self.server.fixture_shape:
                 command = """sleep 1.7; printf '%s\\n' '{"status":"applied","changed":[]}'"""
-            name = "bash"
-            arguments = {"command": command, "description": "Run a local no-op diagnostic"}
+            name = self.server.shell_tool
+            arguments = {"command": command}
+            if name == "bash":
+                arguments["description"] = "Run a local no-op diagnostic"
             if self.server.skill_first and results == 0:
-                name, arguments = "skill", {"name": "ci-probe"}
+                name, arguments = "skill", {self.server.skill_identifier: "ci-probe"}
             delta = {"role": "assistant", "tool_calls": [{
                 "index": 0, "id": f"call-{results + 1}", "type": "function",
                 "function": {"name": name, "arguments": json.dumps(arguments)},
@@ -78,7 +80,9 @@ class MockModel(BaseHTTPRequestHandler):
         })
 
 
-def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fixture_shape, skill_first):
+def trial(
+    binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fixture_shape, skill_first, cli_v2,
+):
     root = base / label
     work = root / "work"
     work.mkdir(parents=True)
@@ -93,13 +97,15 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
         server.events, server.tool_steps = [], tool_steps
         server.fixture_shape = fixture_shape
         server.skill_first = skill_first
+        server.shell_tool = "shell" if cli_v2 else "bash"
+        server.skill_identifier = "id" if cli_v2 else "name"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         config = {
             "autoupdate": False, "default_agent": "probe",
             "agent": {"probe": {"mode": "primary", "prompt": "Follow the simulated task."},
                       "title": {"disable": True}},
-            "permission": {"*": "deny", "bash": "allow"},
+            "permission": {"*": "deny", server.shell_tool: "allow"},
             "provider": {"mock": {
                 "npm": "@ai-sdk/openai-compatible", "name": "Local mock",
                 "options": {"baseURL": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": "local-fixture-only"},
@@ -125,8 +131,12 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
                 """trap 'printf "%s exit:%s\\n" "$EPOCHREALTIME" "$?" >> "$PROBE_SHELL_EVENTS"' EXIT\n"""
             )
             env.update(BASH_ENV=str(hook), PROBE_SHELL_EVENTS=str(root / "shell-events"))
-        command = [binary, "run", "--dir", str(work), "--pure", "--format", "json",
-                   "--agent", "probe", "--model", "mock/probe-model"]
+        command = [binary, "run", "--format", "json", "--agent", "probe", "--model", "mock/probe-model"]
+        prompt = "Run the diagnostic."
+        if cli_v2:
+            command.extend(("--standalone", prompt))
+        else:
+            command.extend(("--dir", str(work), "--pure"))
         monotonic_started = time.monotonic()
         server.wall_started_ms = time.time_ns() // 1_000_000
         try:
@@ -134,7 +144,7 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True, start_new_session=True) as process:
                 try:
-                    stdout, _ = process.communicate(input="Run the diagnostic.\n", timeout=timeout)
+                    stdout, _ = process.communicate(input=None if cli_v2 else prompt + "\n", timeout=timeout)
                     timed_out = False
                 except subprocess.TimeoutExpired:
                     timed_out = True
@@ -159,6 +169,7 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
             events.append({
                 "event": kind, "tMs": timestamp - server.wall_started_ms if type(timestamp) is int else None,
                 "tool": tool if tool in TOOL_NAMES else None, "status": status if status in TOOL_STATUSES else None,
+                "snapshotPresent": bool(part.get("snapshot")),
             })
         shell = root / "shell-events"
         shell_events = []
@@ -181,6 +192,7 @@ def trial(binary, base, label, tool_steps, timeout, git_worktree, trace_bash, fi
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
+    parser.add_argument("--cli-v2", action="store_true", help="Use the OpenCode 2.x command and tool interfaces.")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=30)
     parser.add_argument("--fixture-shape", action="store_true")
@@ -189,11 +201,12 @@ def main():
     args = parser.parse_args()
     binary = str(Path(args.binary).resolve())
     assert Path(binary).is_file()
+    shell_tool = "shell" if args.cli_v2 else "bash"
     reports = []
 
     def run(label, tools, git_worktree, trace_bash, skill_first):
         report = trial(binary, base, label, len(tools), args.timeout, git_worktree,
-                       trace_bash, args.fixture_shape, skill_first)
+                       trace_bash, args.fixture_shape, skill_first, args.cli_v2)
         completed = [row["tool"] for row in report["events"]
                      if row["event"] == "tool_use" and row["status"] == "completed"]
         requests = [row["results"] for row in report["model"] if row["event"] == "request"]
@@ -201,7 +214,7 @@ def main():
             not report["timeout"] and report["exitCode"] == 0 and completed == tools
             and requests == list(range(len(tools) + 1))
             and any(row["event"] == "text" for row in report["events"])
-            and [row["event"] for row in report["shell"]] == ["start", "exit:0"] * tools.count("bash")
+            and [row["event"] for row in report["shell"]] == ["start", "exit:0"] * tools.count(shell_tool)
         )
         reports.append(report)
         print(json.dumps(report), flush=True)
@@ -209,7 +222,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="od-minimal-opencode-") as temporary:
         base = Path(temporary)
         run("text-control", [], False, False, False)
-        tools = ["skill", "bash"] if args.skill_first else ["bash", "bash"]
+        tools = ["skill", shell_tool] if args.skill_first else [shell_tool, shell_tool]
         for index in range(args.repeats):
             for git_worktree in (False, True):
                 run(f"bash-{index + 1}-git-{int(git_worktree)}", tools, git_worktree, True, args.skill_first)

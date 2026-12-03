@@ -144,19 +144,47 @@ jobs:
           rg --version
           gdb --version | head -1
           echo 'OPENDIRECTOR_CI_NATIVE_STACK=1' >> "$GITHUB_ENV"
-      - name: Standalone OpenCode control on diagnostic PR
+      - name: Compare bundled and stable OpenCode on diagnostic PR
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success'
-        timeout-minutes: 6
+        timeout-minutes: 14
         continue-on-error: true
         run: |
-          binary="$(python -c 'from opendirector.agent.native import executable; print(executable("default") or "")')"
-          if [ -z "$binary" ]; then
-            echo "::error::Bundled OpenCode is missing"
-            exit 1
-          fi
-          python scripts/ci/opencode_minimal_probe.py --binary "$binary" \
-            --repeats 2 --timeout 60 --fixture-shape --skill-first \
-            --report test-results/opencode-diagnostics/standalone-control.json
+          output="$RUNNER_TEMP/opencode-version-comparison"
+          prefix="$RUNNER_TEMP/opencode-stable"
+          mkdir -p "$output"
+          bundled="$(python -c 'from opendirector.agent.native import executable; print(executable("default") or "")')"
+          test -x "$bundled"
+          "$bundled" --version | tee "$output/bundled-version.txt"
+          npm install --prefix "$prefix" --no-audit --no-fund --ignore-scripts --no-package-lock @opencode/cli-linux-x64@2.4.4
+          stable="$prefix/node_modules/@opencode/cli-linux-x64/bin/opencode"
+          "$stable" --version | tee "$output/stable-version.txt"
+          index=0
+          failed=0
+          printf 'case\tlane\texit\n' > "$output/results.tsv"
+          for lane in bundled stable stable bundled; do
+            index=$((index + 1))
+            binary="$bundled"
+            options=()
+            if [ "$lane" = stable ]; then
+              binary="$stable"
+              options=(--cli-v2)
+            fi
+            status=0
+            python scripts/ci/opencode_minimal_probe.py --binary "$binary" "${options[@]}" \
+              --repeats 1 --timeout 60 --fixture-shape --skill-first \
+              --report "$output/$index-$lane.json" || status=$?
+            printf '%s\t%s\t%s\n' "$index" "$lane" "$status" >> "$output/results.tsv"
+            if [ "$status" -ne 0 ]; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Upload OpenCode version comparison on diagnostic PR
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: opencode-version-comparison-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/opencode-version-comparison/
       - id: clock-observer
         name: Build OpenCode clock observer on diagnostic PR
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
