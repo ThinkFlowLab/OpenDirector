@@ -1034,9 +1034,20 @@ class CreationCanvas:
         if query.type == 'asset.usage':
             assets = [a for a in snapshot.assets if query.objectId is None or a.id == query.objectId]
             return [history.usage(snapshot, a.id) for a in assets[query.offset:query.offset+query.limit]]
-        snapshots = [snapshot] if query.revision is None else [record.snapshot for record in self.projects.history(query.projectId)]
-        for state in snapshots:
+        def find(state):
             for (kind, object_id), value in object_index(state).items():
-                if object_id == query.objectId and (query.type != 'job.get' or kind == 'job') and (query.revision is None or value.revision == query.revision):
+                if (object_id == query.objectId
+                        and (query.type != 'job.get' or kind == 'job')
+                        and (query.revision is None or value.revision == query.revision)):
                     return value
+            return None
+
+        found = find(snapshot)
+        if found is not None:
+            return found
+        if query.revision is not None:
+            for record in self.projects.records(query.projectId):
+                found = find(record.snapshot)
+                if found is not None:
+                    return found.model_copy(deep=True)
         raise ContractError('missing_object', '未找到该对象或历史版本。', query.objectId)
