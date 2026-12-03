@@ -121,11 +121,9 @@ class ToolContext:
         return (await self._depth(DepthRequest(video=clip))).data
 
     async def camera(self, clip: bytes, frames: int) -> CameraTrack:
-        """Depth maps and one camera for frames of clip (of `frames` decoded frames), estimated jointly."""
         return await self._camera(CameraRequest(video=clip, frames=frames))
 
     async def bodies(self, clip: bytes, tracks: Tracks, intrinsics) -> BodyCapture:
-        """A metric 3D body for every tracked person on every frame, seen through each frame's intrinsics."""
         return await self._bodies(BodyRequest(video=clip, tracks=tracks, intrinsics=intrinsics))
 
     async def concepts(self, text: str, default: tuple[str, ...]) -> list[tuple[str, str]]:

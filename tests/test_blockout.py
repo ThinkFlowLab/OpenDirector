@@ -12,7 +12,6 @@ K = np.array([[40.0, 0, 20], [0, 40.0, 15], [0, 0, 1]])
 
 
 def reference(vertices, faces, intrinsics, width, height):
-    """Per-pixel brute force: every pixel center against every triangle, nearest depth wins."""
     depth = np.full((height, width), np.inf)
     owner = np.full((height, width), -1)
     ambiguous = np.zeros((height, width), dtype=bool)
@@ -52,7 +51,6 @@ def test_rasterizer_matches_a_per_pixel_reference_on_random_triangles():
 
 
 def test_rasterizer_interpolates_depth_in_perspective_and_keeps_the_nearest_surface():
-    """A card in front of a slanted plane z = x + 4: the card wins, and the plane's depth follows each pixel's ray."""
     plane = np.array([[-2.0, -2, 2], [2, -2, 6], [-2, 2, 2], [2, 2, 6]])
     near_card = np.array([[-0.2, -0.2, 1.5], [0.2, -0.2, 1.5], [0, 0.2, 1.5]])
     vertices = np.concatenate([plane, near_card])

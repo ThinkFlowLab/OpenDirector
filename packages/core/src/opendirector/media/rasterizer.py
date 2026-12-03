@@ -1,9 +1,3 @@
-"""A small z-buffer triangle rasterizer on numpy, for camera-space meshes.
-
-Triangles are grouped by the size of their pixel bounding box; every group is
-tested against its candidate pixel centers in one vectorized pass, and the
-nearest fragment per pixel wins (a tie keeps one of the tied triangles). Depth is interpolated perspective-correctly.
-"""
 from dataclasses import dataclass
 
 import numpy as np
@@ -14,20 +8,17 @@ CANDIDATES_PER_PASS = 1 << 20
 
 @dataclass(frozen=True)
 class Raster:
-    """Per pixel: camera z of the nearest surface (float32, inf where empty) and its triangle (-1 where empty)."""
     depth: np.ndarray
     triangle: np.ndarray
 
 
 def project(points: np.ndarray, intrinsics: np.ndarray) -> np.ndarray:
-    """Camera points [N, 3] to pixel coordinates [N, 2]; pixel (u, v) has its center at u + 0.5, v + 0.5."""
     z = points[:, 2]
     return np.stack([intrinsics[0, 0] * points[:, 0] / z + intrinsics[0, 2],
                      intrinsics[1, 1] * points[:, 1] / z + intrinsics[1, 2]], axis=1)
 
 
 def rasterize(vertices: np.ndarray, faces: np.ndarray, intrinsics: np.ndarray, width: int, height: int) -> Raster:
-    """Rasterize camera-space vertices [V, 3] with triangles [F, 3]; triangles touching the near plane are dropped."""
     vertices = np.asarray(vertices, dtype=np.float64)
     faces = np.asarray(faces, dtype=np.int64)
     depth = np.full(height * width, np.inf, dtype=np.float32)
@@ -87,8 +78,6 @@ def rasterize(vertices: np.ndarray, faces: np.ndarray, intrinsics: np.ndarray, w
 
 
 def _plane_coefficients(x, y, z, area, left, top):
-    """Per triangle, (a, b, c) such that a * dx + b * dy + c gives the three barycentric weights and
-    the inverse depth at pixel (left + dx, top + dy); float32 stays exact enough near the origin."""
     result = np.empty((len(x), 4, 3))
     for weight, (first, second) in enumerate(((1, 2), (2, 0), (0, 1))):
         ex, ey = x[:, second] - x[:, first], y[:, second] - y[:, first]
@@ -100,7 +89,6 @@ def _plane_coefficients(x, y, z, area, left, top):
 
 
 def _bucket(span: np.ndarray) -> np.ndarray:
-    """Spans rounded up to 1, 2, 3, 4, then steps of about a quarter, so similar triangles share one pass."""
     span = span.astype(np.int64)
     exponent = np.floor(np.log2(np.maximum(span, 1))).astype(np.int64)
     unit = np.maximum(1, (1 << exponent) // 4)
@@ -108,7 +96,6 @@ def _bucket(span: np.ndarray) -> np.ndarray:
 
 
 def face_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """Unit normals of camera-space triangles, turned to face the camera at the origin."""
     corners = np.asarray(vertices, dtype=np.float64)[faces]
     normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)

@@ -1003,7 +1003,6 @@ class VllmOmniDepth(ModelAdapter):
 
 
 def npz_shapes(data: bytes) -> dict[str, tuple[int, ...]]:
-    """The shape of every array in an NPZ archive, read from the member headers without loading the arrays."""
     shapes = {}
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -1027,9 +1026,6 @@ def _numbers(values, length=None) -> bool:
 
 
 def checked_bodies(value, requested: set[tuple[int, int]]) -> tuple[list[dict], bytes]:
-    """The bodies and mesh archive of a /videos/bodies answer, refused (ValueError) unless they cover exactly the
-    requested (frame, id) pairs, each record carries the fields the renderer and layout read, and the archive holds
-    one mesh row per body."""
     found = [dict(body, frame_index=int(frame['frame_index'])) for frame in value['frames'] for body in frame['bodies']]
     keys = [(body['frame_index'], int(body['id'])) for body in found]
     if len(keys) != len(set(keys)) or set(keys) != requested:
@@ -1053,17 +1049,11 @@ def checked_bodies(value, requested: set[tuple[int, int]]) -> tuple[list[dict], 
 
 
 def is_camera_model(config) -> bool:
-    """Depth Anything 3 checkpoints estimate a camera for every depth map; other depth models do not."""
     name = config['modelId'].rstrip('/').rsplit('/', 1)[-1].lower()
     return name.startswith('da3') or 'depth-anything-3' in name
 
 
 class VllmOmniCamera(ModelAdapter):
-    """vLLM-Omni Depth Anything 3: /videos/depth estimates depth and a camera per sampled frame, jointly.
-
-    Up to 128 frames are estimated per clip; the service picks the stride for longer clips. The
-    network works at 504 pixels on the longer side, so the maps are requested at that size.
-    """
 
     capabilities = frozenset({'video.camera'})
     MAP_EDGE = 504
@@ -1101,11 +1091,6 @@ class VllmOmniCamera(ModelAdapter):
 
 
 class VllmOmniBodies(ModelAdapter):
-    """vLLM-Omni SAM 3D Body: /videos/bodies reconstructs one metric body per given person box and frame.
-
-    Boxes, masks and track identities come from the tracker; requests are split so that each carries
-    at most MAX_BODIES people with their meshes.
-    """
 
     capabilities = frozenset({'video.body_capture'})
     MAX_BODIES = 512

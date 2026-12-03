@@ -1,9 +1,10 @@
 import asyncio
-import tracemalloc
 import base64
+import gc
 import io
 import json
 import subprocess
+import tracemalloc
 
 import httpx
 import numpy as np
@@ -22,7 +23,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.model_adapters import VllmOmniBodies, VllmOmniCamera, capabilities_of
-from test_tool_tasks import H3, SAM3, VDA, configure, project, run, sound_mp4, upload  # noqa: F401
+from test_tool_tasks import SAM3, VDA, configure, project, run, sound_mp4, upload  # noqa: F401
 
 pytestmark = pytest.mark.cpu
 
@@ -73,11 +74,6 @@ def box_mesh():
 
 
 def services(log, *, people=True, stride=2, overrun=False, tracked=FRAMES):
-    """SAM 3, Depth Anything 3 and SAM 3D Body doubles for a 96x64, 24-frame clip.
-
-    One person (id 7) stands 3 m in front of the camera as a 0.6 x 1.8 x 0.4 m box; the depth model
-    sees a wall at 4 units and the person's front at 1.4 units, so a body meter is 0.5 depth units.
-    """
     def handle(request):
         fields = fields_of(request)
         log.append((request.url.path, {key: value.decode() for key, value in fields.items() if key != 'video'}))
@@ -458,8 +454,6 @@ def test_body_adapter_refuses_answers_that_do_not_hold_every_requested_body_and_
 
 
 def crowd_services(log, frames, *, people=4, vertices=18439):
-    """Doubles for a clip 8 pixels wide per person and 24 high with people standing side by side on every frame,
-    answered with full-size meshes."""
     width, height, focal = 8 * people, 24, 40.0
     masks = []
     for person in range(people):
@@ -486,6 +480,7 @@ def crowd_services(log, frames, *, people=4, vertices=18439):
                 'metric': False, 'inverse': False, 'depth': base64.b64encode(archive.getvalue()).decode(),
                 'cameras': {'convention': 'opencv_world_to_camera', 'intrinsics': [[[focal, 0, width / 2], [0, focal, 12], [0, 0, 1]]] * len(indices),
                             'extrinsics': [[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]] * len(indices)}})
+        gc.collect()
         listed = json.loads(fields['frames'])
         corners, faces = box_mesh()
         mesh = np.zeros((vertices, 3), dtype=np.float16)
@@ -514,7 +509,6 @@ def crowd_clip(frames, *, people=4, rate=24):
 
 
 def test_blockout_memory_is_bounded_by_the_person_frame_cap(project):
-    """At the 8,192 person-frame cap the traced peak stays under a fixed ceiling and grows little per person-frame."""
     store, project_id, session = project
     configs = configure_blockout(store)
     peaks, cases = {}, {'short': (4, 120, 24, 2 + 2), 'cap': (8, 1020, 34, 4 + 32)}

@@ -93,11 +93,7 @@ class TrackRequest:
 
 @dataclass(frozen=True)
 class Tracks:
-    """Per decoded frame, the COCO uncompressed RLE counts of each visible instance (column-major).
-
-    When the tracker reports them, identities follow the same per-frame order and name the same object on
-    every frame; boxes ([x0, y0, x1, y1] in pixels, same order) are filled by the caller that needs them.
-    """
+    """Per decoded frame, the COCO uncompressed RLE counts of each visible instance (column-major)."""
     width: int
     height: int
     fps: float
@@ -114,20 +110,12 @@ class DepthRequest:
 
 @dataclass(frozen=True)
 class CameraRequest:
-    """Depth and a camera for frames of a clip of `frames` decoded frames, estimated jointly."""
     video: bytes
     frames: int
 
 
 @dataclass(frozen=True)
 class CameraTrack:
-    """Estimated frames of a clip: their depth maps and one pinhole camera each.
-
-    maps is an NPZ archive with float16 `depth` and `conf` arrays of shape [frames, height, width].
-    intrinsics are 3x3 in pixels of those maps; extrinsics are 3x4 world-to-camera matrices in OpenCV
-    axes (x right, y down, z forward) whose world is the first estimated frame's camera. Depth and
-    translations share one unit of arbitrary scale.
-    """
     model: str
     width: int
     height: int
@@ -139,7 +127,6 @@ class CameraTrack:
 
 @dataclass(frozen=True)
 class BodyRequest:
-    """3D bodies for the tracked people of a clip, seen through one 3x3 camera matrix per frame (clip pixels)."""
     video: bytes
     tracks: Tracks
     intrinsics: tuple[tuple[tuple[float, ...], ...], ...]
@@ -147,12 +134,6 @@ class BodyRequest:
 
 @dataclass(frozen=True)
 class BodyCapture:
-    """One metric body per tracked person and frame, and their meshes.
-
-    Each body is the service's record (camera translation, root-relative keypoints, rig parameters)
-    with its `frame_index` and track `id`. Every archive of meshes holds float16 root-relative
-    `vertices`, shared `faces`, and the `frame_index` and `id` of each mesh.
-    """
     model: str
     keypoint_names: tuple[str, ...]
     bodies: tuple[dict, ...]

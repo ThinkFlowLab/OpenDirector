@@ -1,10 +1,3 @@
-"""3D blockout frames: a gray scene proxy from estimated depth and cameras, and posed body meshes.
-
-Cameras follow the OpenCV convention (x right, y down, z forward) with
-world-to-camera extrinsics [R | t]. The scene keeps the depth model's unit;
-bodies arrive in meters in each frame's camera and are brought into that unit
-by a ratio measured against the depth of the person's own pixels.
-"""
 import io
 import json
 from array import array
@@ -40,14 +33,12 @@ EDGE_CREASE = 0.5
 
 @dataclass(frozen=True)
 class Camera:
-    """One frame's square-pixel pinhole camera: intrinsics 3x3 and world-to-camera rotation and translation."""
     intrinsics: np.ndarray
     rotation: np.ndarray
     translation: np.ndarray
 
 
 def square_intrinsics(intrinsics, source_size, target_size) -> np.ndarray:
-    """Intrinsics for target_size with the focal length of the longer side on both axes and a centered principal point."""
     (source_width, source_height), (width, height) = source_size, target_size
     focal = (intrinsics[0, 0] * width / source_width if width >= height else intrinsics[1, 1] * height / source_height)
     return np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]], dtype=np.float64)
@@ -89,8 +80,6 @@ def _slerp(a, b, weight):
 
 
 def frame_poses(frame_indices, extrinsics, count) -> list[tuple[np.ndarray, np.ndarray]]:
-    """World-to-camera (R, t) for every frame 0..count-1: estimated frames as given, others interpolated
-    spherically in rotation and linearly in camera center, and held beyond the first and last estimate."""
     extrinsics = np.asarray(extrinsics, dtype=np.float64)
     rotations = extrinsics[:, :, :3]
     centers = -np.einsum('nji,nj->ni', rotations, extrinsics[:, :, 3])
@@ -130,7 +119,6 @@ def _box(values, radius):
 
 
 def smooth_depth(depth, valid, radius=SCENE_SMOOTHING):
-    """Depth averaged in inverse depth over a box of valid pixels, twice; invalid pixels stay invalid."""
     inverse = np.where(valid, 1 / np.where(valid, depth, 1), 0)
     weight = valid.astype(np.float64)
     for _ in range(2):
@@ -140,8 +128,6 @@ def smooth_depth(depth, valid, radius=SCENE_SMOOTHING):
 
 
 def depth_mesh(depth, excluded, camera: Camera, step=SCENE_STEP, seam=SCENE_SEAM):
-    """World vertices and triangles of a depth map, smoothed and sampled every step pixels; excluded
-    pixels and cells whose corners differ in depth by more than the seam ratio stay open."""
     valid = np.isfinite(depth) & (depth > 0) & ~excluded
     grid = _block_mean(smooth_depth(depth.astype(np.float64), valid), valid, step)
     rows, cols = grid.shape
@@ -162,7 +148,6 @@ def depth_mesh(depth, excluded, camera: Camera, step=SCENE_STEP, seam=SCENE_SEAM
 
 
 def grow(mask: np.ndarray, pixels: int) -> np.ndarray:
-    """A boolean mask widened by about pixels in every direction."""
     if pixels <= 0 or not mask.any():
         return mask
     image = Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(2 * pixels + 1))
@@ -178,7 +163,6 @@ def resize_mask(mask: np.ndarray, width: int, height: int) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Scene:
-    """World-space gray proxy: vertices, triangles, unit normals and the keyframe each vertex comes from."""
     vertices: np.ndarray
     faces: np.ndarray
     normals: np.ndarray
@@ -186,8 +170,6 @@ class Scene:
 
 
 def scene_proxy(depths, people_masks, cameras: list[Camera], keyframes, confidences=None) -> Scene:
-    """Merge the depth meshes of the keyframes, with people (their masks and body silhouettes) and least-confident
-    pixels cut out, into one world-space proxy."""
     vertices, faces, normals, sources, offset = [], [], [], [], 0
     for index in keyframes:
         depth = np.asarray(depths[index], dtype=np.float32)
@@ -210,8 +192,6 @@ def scene_proxy(depths, people_masks, cameras: list[Camera], keyframes, confiden
 
 
 def held_objects(depth, mask, margin=HELD_MARGIN, depth_slack=HELD_DEPTH) -> np.ndarray:
-    """Pixels around a person (their box grown by margin of its size) no farther than the person's median depth
-    times depth_slack: what they hold or what glares in front of them, which moves with them."""
     depth = np.asarray(depth, dtype=np.float32)
     height, width = depth.shape
     mask = resize_mask(mask, width, height)
@@ -225,26 +205,22 @@ def held_objects(depth, mask, margin=HELD_MARGIN, depth_slack=HELD_DEPTH) -> np.
 
 
 def keyframes_of(count: int, limit=SCENE_KEYFRAMES) -> list[int]:
-    """Evenly spaced indices into count estimated frames, first and last included."""
     if count <= limit:
         return list(range(count))
     return sorted({round(item) for item in np.linspace(0, count - 1, limit)})
 
 
 def depth_ratio(depth, mask, body_depth) -> tuple[float, int] | None:
-    """Median of depth-model depth over body depth on the person's pixels the body also covers."""
     depth = np.asarray(depth, dtype=np.float64)
     height, width = depth.shape
     shared = resize_mask(mask, width, height) & np.isfinite(body_depth) & np.isfinite(depth) & (depth > 0)
     shared &= ~grow(~resize_mask(mask, width, height), 1)
-    if shared.sum() < 24:
+    if shared.sum() < MIN_SHARED_PIXELS:
         return None
     return float(np.median(depth[shared] / body_depth[shared])), int(shared.sum())
 
 
 def smooth_series(frames, values, count, window=2) -> np.ndarray:
-    """Values measured at some frames as a per-frame series: a running median over window
-    measurements on each side, interpolated between measurements and held beyond them."""
     if not len(frames):
         return np.full(count, np.nan)
     frames, values = np.asarray(frames), np.asarray(values, dtype=np.float64)
@@ -255,9 +231,6 @@ def smooth_series(frames, values, count, window=2) -> np.ndarray:
 
 
 def render_frame(scene: Scene, bodies, faces, camera: Camera, width: int, height: int, keyframe=None) -> np.ndarray:
-    """An RGB uint8 frame of the gray scene and the bodies, given as (camera-space vertices, color) pairs.
-
-    Where keyframe meshes overlap, the given keyframe's surface is drawn; the others fill its gaps."""
     rotation, translation, intrinsics = camera.rotation, camera.translation, camera.intrinsics
     local = scene.vertices @ rotation.T + translation
     if keyframe is not None:
@@ -281,7 +254,6 @@ def render_frame(scene: Scene, bodies, faces, camera: Camera, width: int, height
 
 
 def _edges(depth, normals, hit):
-    """Darkening factor for depth steps and creases, measured against the right and lower neighbors."""
     factor = np.ones(depth.shape)
     log = np.log(np.where(hit, depth, 1.0))
     for axis in (0, 1):
@@ -308,7 +280,6 @@ MIN_SHARED_PIXELS = 24
 
 
 def decode_mask(counts, width: int, height: int) -> np.ndarray:
-    """A COCO uncompressed RLE (column-major, starting with background) as a boolean [height, width] mask."""
     counts = np.asarray(counts, dtype=np.int64)
     if counts.sum() != width * height:
         raise ProjectError('分割结果与视频尺寸不一致。', 502)
@@ -317,7 +288,6 @@ def decode_mask(counts, width: int, height: int) -> np.ndarray:
 
 
 def component_box(counts, width: int, height: int) -> tuple[float, float, float, float] | None:
-    """The [x0, y0, x1, y1] box of the largest 4-connected part of an RLE mask, read from its runs."""
     ends = np.cumsum(counts)
     starts = ends - np.asarray(counts)
     segments = []
@@ -354,8 +324,6 @@ def component_box(counts, width: int, height: int) -> tuple[float, float, float,
 
 
 def people_tracks(tracks: Tracks) -> Tracks:
-    """Tracks with an identity for every instance (its slot when the tracker gives none), boxes around each
-    mask's largest part, so stray mask pixels do not stretch the person's crop, and runs stored as 4-byte integers."""
     identities = tracks.identities or tuple(tuple(range(len(frame))) for frame in tracks.frames)
     frames, kept_identities, boxes = [], [], []
     for counts, names in zip(tracks.frames, identities):
@@ -368,7 +336,6 @@ def people_tracks(tracks: Tracks) -> Tracks:
 
 
 def body_chunks(tracks: Tracks, frames, limit: int) -> list[list[int]]:
-    """Consecutive runs of the given frames holding at most limit people each (a frame with more stands alone)."""
     chunks, current, size = [], [], 0
     for frame in frames:
         people = len(tracks.frames[frame])
@@ -383,7 +350,6 @@ def body_chunks(tracks: Tracks, frames, limit: int) -> list[list[int]]:
 
 
 def only_frames(tracks: Tracks, frames) -> Tracks:
-    """Tracks keeping the people of the given frames only; every other frame is empty."""
     keep = set(frames)
     return replace(tracks, frames=tuple(item if index in keep else () for index, item in enumerate(tracks.frames)),
                    identities=tuple(item if index in keep else () for index, item in enumerate(tracks.identities)),
@@ -391,7 +357,6 @@ def only_frames(tracks: Tracks, frames) -> Tracks:
 
 
 def frame_cameras(capture: CameraTrack, width: int, height: int, count: int):
-    """Square-pixel cameras at the depth maps' size for the estimated frames, and at width x height for every frame."""
     intrinsics = np.asarray(capture.intrinsics, dtype=np.float64)
     extrinsics = np.asarray(capture.extrinsics, dtype=np.float64)
     maps = [Camera(square_intrinsics(matrix, (capture.width, capture.height), (capture.width, capture.height)),
@@ -405,7 +370,6 @@ def frame_cameras(capture: CameraTrack, width: int, height: int, count: int):
 
 
 class _Bodies:
-    """One body answer: records and float16 root-relative vertices per (frame, track id)."""
 
     def __init__(self, capture: BodyCapture | None):
         self.records = {(int(body['frame_index']), int(body['id'])): body for body in (capture.bodies if capture else ())}
@@ -421,7 +385,6 @@ class _Bodies:
         return key in self.vertices
 
     def placed(self, key) -> np.ndarray:
-        """Camera-space vertices of one body in float64."""
         return self.vertices[key].astype(np.float64) + np.asarray(self.records[key]['camera_translation'], dtype=np.float64)
 
 
@@ -434,17 +397,10 @@ def _compact(value) -> str:
 
 
 def _members(pairs) -> bytes:
-    """Compact JSON object members (without braces) for (key, value) pairs, in order."""
     return ','.join(f'{_compact(key)}:{_compact(value)}' for key, value in pairs).encode()
 
 
 class BlockoutRender:
-    """Renders a blockout from body answers that arrive in parts, holding one part at a time.
-
-    `measure` takes the bodies of estimated frames (scale and scene cut-outs), `settle` builds the scene,
-    `draw` renders frames with their bodies and keeps each body's layout entry as compact JSON, and
-    `layout` returns the layout file.
-    """
 
     def __init__(self, tracks: Tracks, capture: CameraTrack, folder: Path, *, fps: float):
         self.tracks, self.capture, self.folder, self.fps = tracks, capture, folder, fps
@@ -476,7 +432,6 @@ class BlockoutRender:
 
     @property
     def intrinsics(self):
-        """One 3x3 camera matrix per frame, in pixels of the tracked clip."""
         return tuple(camera.intrinsics.tolist() for camera in self.cameras)
 
     def _masks(self, frame):
@@ -488,7 +443,6 @@ class BlockoutRender:
             self.model, self.keypoint_names = capture.model, list(capture.keypoint_names)
 
     def measure(self, capture: BodyCapture | None) -> None:
-        """Depth ratios and body silhouettes of the bodies on estimated frames."""
         self._note(capture)
         bodies = _Bodies(capture)
         for frame in sorted({frame for frame, _ in bodies.vertices}):
@@ -507,7 +461,6 @@ class BlockoutRender:
                     self.samples.setdefault(identity, []).append((frame, found[0]))
 
     def settle(self) -> None:
-        """The scene proxy and every person's per-frame depth correction, once all estimated frames are measured."""
         self.scene = scene_proxy(self.depth, self.covered, self.map_cameras, self.keyframes, self.confidence)
         ratios = [ratio for values in self.samples.values() for _, ratio in values]
         self.ratios = ratios
@@ -520,7 +473,6 @@ class BlockoutRender:
         self.meters = 1 / self.overall if self.overall else None
 
     def draw(self, capture: BodyCapture | None, frames) -> None:
-        """Render the given frames with the bodies of capture, and keep those bodies' layout entries."""
         self._note(capture)
         bodies = _Bodies(capture)
         faces = bodies.faces if bodies.faces is not None else np.zeros((0, 3), dtype=np.int64)
@@ -552,7 +504,6 @@ class BlockoutRender:
                     'skeletonScale': _rounded(body['scale']), 'keypoints3d': _rounded(body['keypoints_3d'])}).encode()))
 
     def layout(self) -> bytes:
-        """The layout file: cameras, scale, scene facts and every drawn body's entry, as compact JSON."""
         meters, unit = self.meters, self.meters or 1.0
         camera_frames = [{'frame': frame, 'estimated': frame in self.slots, 'intrinsics': _rounded(camera.intrinsics, 3),
                           'extrinsics': _rounded(np.concatenate([camera.rotation, camera.translation[:, None] * unit], 1), 5)}

@@ -499,7 +499,6 @@ def video_compress(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()]
 
 
 def tool_task_command(ctx: typer.Context, name: str, tool: str, refusal: str, task_id: UUID, action: str):
-    """Query, cancel or publish one tool task through the live Agent tool or the tool-task HTTP endpoints."""
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
