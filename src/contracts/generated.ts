@@ -724,6 +724,11 @@ export interface GroupSavePlanCommandInput extends CommandBaseInput {
   readonly payload: GroupPlanDraftInput;
 }
 
+export interface H3SegmentInput extends ContractInput {
+  readonly guideReferenceId?: string | null;
+  readonly sourceFrames?: readonly [number, number] | null;
+}
+
 export interface HistoryRedoCommandInput extends CommandBaseInput {
   readonly type: "history.redo";
   readonly payload: HistoryReplayInput;
@@ -1807,6 +1812,7 @@ export interface VideoCapabilitiesInput {
   readonly defaultResolution?: string;
   readonly defaultDuration?: number;
   readonly dimensionStep?: 1 | 2 | 8 | 16 | 32 | 64;
+  readonly timelineGuides?: boolean;
 }
 
 export interface VideoExecutionInput extends ContractInput {
@@ -1836,6 +1842,8 @@ export interface VideoOutputInput {
 }
 
 export interface VideoParametersInput extends ContractInput {
+  readonly h3Segment?: H3SegmentInput | null;
+  readonly seed?: number | null;
   readonly generateAudio?: boolean;
   readonly videoMode?: "first_frame" | "reference" | "continuation" | "control";
   readonly durationSeconds?: number | null;
@@ -2645,6 +2653,11 @@ export interface GroupPublishRunCommand extends CommandBase {
 export interface GroupSavePlanCommand extends CommandBase {
   readonly type: "group.saveRunPlan";
   readonly payload: GroupPlanDraft;
+}
+
+export interface H3Segment extends Contract {
+  readonly guideReferenceId: string | null;
+  readonly sourceFrames: readonly [number, number] | null;
 }
 
 export interface HistoryRedoCommand extends CommandBase {
@@ -3729,6 +3742,7 @@ export interface VideoCapabilities {
   readonly defaultResolution: string;
   readonly defaultDuration: number;
   readonly dimensionStep: 1 | 2 | 8 | 16 | 32 | 64;
+  readonly timelineGuides?: boolean;
 }
 
 export interface VideoExecution extends Contract {
@@ -3758,6 +3772,8 @@ export interface VideoOutput {
 }
 
 export interface VideoParameters extends Contract {
+  readonly h3Segment?: H3Segment | null;
+  readonly seed?: number | null;
   readonly generateAudio: boolean;
   readonly videoMode: "first_frame" | "reference" | "continuation" | "control";
   readonly durationSeconds: number | null;

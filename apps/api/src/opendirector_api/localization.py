@@ -19,6 +19,11 @@ from opendirector.domain.capability_messages import english_capability_message, 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
+    "h3_timeline_guides_mixed": "Use either generated-video guides or standalone keyframes for this segment.",
+    "h3_timeline_guides_unsupported": "This deployment or video mode does not support H3 segment timeline guides.",
+    "h3_timeline_guides_deployment": "Native timeline guide settings require a compatible self-hosted FastH3 endpoint.",
+    "h3_timeline_guides_source_limit": "Use only one source video for an H3 segment.",
     **ASSET_DOWNLOAD_ENGLISH,
     'keyframe_unsupported': 'This model or mode does not support keyframes. Clear the keyframe times or choose another model.',
     'keyframe_mode': 'Keyframes work in Universal reference mode only, not with first/last frames, continuation or structure control.',
