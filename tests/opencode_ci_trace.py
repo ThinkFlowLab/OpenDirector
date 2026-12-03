@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 
-from opencode_ci_resources import read_resource_samples
+from opencode_ci_resources import SAMPLE_FILE, read_resource_samples
 
 
 MODEL_EVENTS = {
@@ -191,7 +191,7 @@ def _boundary_event(line, identities):
 
 
 def save_opencode_trace(worker: Path, destination: Path, case: str, outcome: str):
-    runner_samples = read_resource_samples(worker)
+    runner_samples = []
     events = []
     turns = {}
     identities = {}
@@ -200,6 +200,10 @@ def save_opencode_trace(worker: Path, destination: Path, case: str, outcome: str
         directories.sort()
         for name in sorted(files):
             path = Path(folder) / name
+            if name == SAMPLE_FILE:
+                if not runner_samples:
+                    runner_samples = read_resource_samples(path)
+                continue
             is_trace = name.endswith((".model.jsonl", ".opencode.jsonl"))
             if not is_trace and name not in {"opencode.log", "process-boundaries.log"}:
                 continue

@@ -70,8 +70,7 @@ def start_resource_probe(root, cli_pids):
     return stop.set
 
 
-def read_resource_samples(root):
-    path = root / SAMPLE_FILE
+def read_resource_samples(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 100_000:
         return []
     samples = []

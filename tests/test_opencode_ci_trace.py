@@ -61,11 +61,13 @@ def test_runner_resources_align_to_model_events_and_drop_raw_fields(tmp_path):
         "cpuSomeUs": 700, "ioSomeUs": 12, "ioFullUs": 8, "cpuTotalTicks": 220,
         "cpuStealTicks": 1, "memAvailableKiB": 800, "mainCpuNs": 1234, "mainRunQueueNs": 987,
     }
-    (tmp_path / SAMPLE_FILE).write_text(
+    worker_case = tmp_path / "worker" / "test_case0"
+    worker_case.mkdir(parents=True)
+    (worker_case / SAMPLE_FILE).write_text(
         json.dumps({"at": 9, **metrics, "cliIndex": 1, "raw": "private-test-value"}) + "\n{",
         encoding="utf-8",
     )
-    (tmp_path / "run.model.jsonl").write_text(
+    (worker_case / "run.model.jsonl").write_text(
         json.dumps({"event": "model.completed", "timestamp": 10}), encoding="utf-8",
     )
     reports = tmp_path / "reports"
