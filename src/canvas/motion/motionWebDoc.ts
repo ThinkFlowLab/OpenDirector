@@ -115,6 +115,7 @@ export interface MotionWebClipInfo {
   isTextEditable: boolean;
   isMedia: boolean;
   mediaKind?: "image" | "video";
+  mediaSlot?: string;
   mediaIndex?: number;
   mediaStartOffset: number;
   sourceOffset: number;
@@ -399,14 +400,22 @@ function parseFiniteAttr(raw: string | null): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function inferTrackKind(el: Element): MotionWebTrackKind {
+function inferTrackKind(el: {
+  tagName: string;
+  getAttribute(name: string): string | null;
+  querySelector(selectors: string): unknown;
+}): MotionWebTrackKind {
   const attr = (el.getAttribute("data-track") || "").trim().toLowerCase();
   if (attr === "text" || attr === "motion" || attr === "video") return attr;
   const tag = el.tagName.toLowerCase();
   if (
     tag === "video" ||
     tag === "img" ||
-    Boolean(el.querySelector("video[data-media-index], img[data-media-index]"))
+    Boolean(
+      el.querySelector(
+        "video[data-media-slot], video[data-media-index], img[data-media-slot], img[data-media-index]",
+      ),
+    )
   ) {
     return "video";
   }
@@ -416,7 +425,10 @@ function inferTrackKind(el: Element): MotionWebTrackKind {
   return "motion";
 }
 
-function extractDirectText(el: Element): string {
+function extractDirectText(el: {
+  textContent: string | null;
+  getAttribute(name: string): string | null;
+}): string {
   const rawAttr = el.getAttribute("data-raw-text");
   if (rawAttr !== null) return rawAttr;
   return (el.textContent || "").replace(/\s+/g, " ").trim();
@@ -461,6 +473,12 @@ function parseHtmlFragment(html: string): HTMLDivElement | null {
   return doc.getElementById("__od_parse_root__") as HTMLDivElement | null;
 }
 
+export interface ClipElementLike extends TextEditableElementLike {
+  tagName: string;
+  hasAttribute(name: string): boolean;
+  querySelector(selectors: string): ClipElementLike | null;
+}
+
 export interface MotionWebParsedClipBase {
   id: string;
   baseName: string;
@@ -477,12 +495,94 @@ export interface MotionWebParsedClipBase {
   isTextEditable: boolean;
   isMedia: boolean;
   mediaKind?: "image" | "video";
+  rawMediaSlot?: string;
   rawMediaIndex?: number;
   baseMediaOffset: number;
   baseSourceOffset: number;
   baseFit: "cover" | "contain";
   attrLocked: boolean;
   orderIndex: number;
+}
+
+export function parseClipElementBase(
+  el: ClipElementLike,
+  idx: number,
+): MotionWebParsedClipBase | null {
+  const id = (el.getAttribute("data-clip-id") || "").trim();
+  if (!id) return null;
+
+  const track = inferTrackKind(el);
+  const tagLower = el.tagName.toLowerCase();
+  const mediaNode =
+    tagLower === "video" || tagLower === "img"
+      ? el
+      : el.querySelector("video[data-media-slot], video[data-media-index]") ||
+        el.querySelector("img[data-media-slot], img[data-media-index]") ||
+        el.querySelector("video") ||
+        el.querySelector("img");
+  const isMedia =
+    track === "video" ||
+    Boolean(
+      mediaNode &&
+        (mediaNode.hasAttribute("data-media-index") ||
+          mediaNode.hasAttribute("data-media-slot") ||
+          mediaNode.tagName.toLowerCase() === "video" ||
+          mediaNode.tagName.toLowerCase() === "img"),
+    );
+  const mediaKind: "image" | "video" | undefined = isMedia
+    ? mediaNode?.tagName.toLowerCase() === "img" ||
+      el.getAttribute("data-media-kind") === "image"
+      ? "image"
+      : "video"
+    : undefined;
+  const rawMediaSlot =
+    (
+      mediaNode?.getAttribute("data-media-slot") ||
+      el.getAttribute("data-media-slot") ||
+      ""
+    ).trim() || undefined;
+  const rawMediaIdx =
+    parseFiniteAttr(mediaNode?.getAttribute("data-media-index") ?? null) ??
+    parseFiniteAttr(el.getAttribute("data-media-index"));
+
+  const rawEnter = (el.getAttribute("data-enter") || "fade").trim() as MotionWebEnterEffect;
+  const rawExitStr = (el.getAttribute("data-exit") || "").trim() as MotionWebExitEffect;
+  const rawLoop = (el.getAttribute("data-loop") || "none").trim() as MotionWebLoopEffect;
+  const baseText = extractDirectText(el);
+  const baseName =
+    (el.getAttribute("data-name") || "").trim() ||
+    (baseText ? baseText.slice(0, 28) : id);
+
+  const rawFit =
+    mediaNode?.getAttribute("data-fit") || el.getAttribute("data-fit") || "cover";
+
+  return {
+    id,
+    baseName,
+    track: isMedia ? "video" : track,
+    tag: tagLower,
+    attrStart: parseFiniteAttr(el.getAttribute("data-start")) ?? 0,
+    attrEnd: parseFiniteAttr(el.getAttribute("data-end")),
+    attrEnter: VALID_ENTER_SET.has(rawEnter) ? rawEnter : "fade",
+    attrEnterDuration:
+      parseFiniteAttr(el.getAttribute("data-enter-dur")) ?? DEFAULT_WEB_ENTER_DURATION,
+    attrExit: rawExitStr && VALID_EXIT_SET.has(rawExitStr) ? rawExitStr : undefined,
+    attrExitDuration:
+      parseFiniteAttr(el.getAttribute("data-exit-dur")) ?? DEFAULT_WEB_EXIT_DURATION,
+    attrLoop: VALID_LOOP_SET.has(rawLoop) ? rawLoop : "none",
+    baseText,
+    isTextEditable: canEditElementText(el, track),
+    isMedia,
+    mediaKind,
+    rawMediaSlot,
+    rawMediaIndex:
+      rawMediaIdx !== undefined ? Math.max(0, Math.floor(rawMediaIdx)) : undefined,
+    baseMediaOffset: parseFiniteAttr(el.getAttribute("data-media-offset")) ?? 0,
+    baseSourceOffset: parseFiniteAttr(el.getAttribute("data-source-offset")) ?? 0,
+    baseFit: rawFit === "contain" ? "contain" : "cover",
+    attrLocked: el.getAttribute("data-locked") === "true",
+    orderIndex: idx,
+  };
 }
 
 export function parseWebDocStructure(html: string | undefined | null): MotionWebParsedClipBase[] {
@@ -495,71 +595,10 @@ export function parseWebDocStructure(html: string | undefined | null): MotionWeb
   const seen = new Set<string>();
 
   nodes.forEach((el, idx) => {
-    const id = (el.getAttribute("data-clip-id") || "").trim();
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-
-    const track = inferTrackKind(el);
-    const mediaNode =
-      el.tagName.toLowerCase() === "video" || el.tagName.toLowerCase() === "img"
-        ? el
-        : el.querySelector("video[data-media-slot], video[data-media-index], img[data-media-slot], img[data-media-index], video, img");
-    const isMedia =
-      track === "video" ||
-      Boolean(
-        mediaNode &&
-          (mediaNode.hasAttribute("data-media-index") ||
-            mediaNode.hasAttribute("data-media-slot") ||
-            mediaNode.tagName.toLowerCase() === "video" ||
-            mediaNode.tagName.toLowerCase() === "img"),
-      );
-    const mediaKind: "image" | "video" | undefined = isMedia
-      ? mediaNode?.tagName.toLowerCase() === "img" ||
-        el.getAttribute("data-media-kind") === "image"
-        ? "image"
-        : "video"
-      : undefined;
-    const rawMediaIdx =
-      parseFiniteAttr(el.getAttribute("data-media-index")) ??
-      parseFiniteAttr(mediaNode?.getAttribute("data-media-index") ?? null);
-
-    const rawEnter = (el.getAttribute("data-enter") || "fade").trim() as MotionWebEnterEffect;
-    const rawExitStr = (el.getAttribute("data-exit") || "").trim() as MotionWebExitEffect;
-    const rawLoop = (el.getAttribute("data-loop") || "none").trim() as MotionWebLoopEffect;
-    const baseText = extractDirectText(el);
-    const baseName =
-      (el.getAttribute("data-name") || "").trim() ||
-      (baseText ? baseText.slice(0, 28) : id);
-
-    const rawFit =
-      mediaNode?.getAttribute("data-fit") || el.getAttribute("data-fit") || "cover";
-
-    clips.push({
-      id,
-      baseName,
-      track: isMedia ? "video" : track,
-      tag: el.tagName.toLowerCase(),
-      attrStart: parseFiniteAttr(el.getAttribute("data-start")) ?? 0,
-      attrEnd: parseFiniteAttr(el.getAttribute("data-end")),
-      attrEnter: VALID_ENTER_SET.has(rawEnter) ? rawEnter : "fade",
-      attrEnterDuration:
-        parseFiniteAttr(el.getAttribute("data-enter-dur")) ?? DEFAULT_WEB_ENTER_DURATION,
-      attrExit: rawExitStr && VALID_EXIT_SET.has(rawExitStr) ? rawExitStr : undefined,
-      attrExitDuration:
-        parseFiniteAttr(el.getAttribute("data-exit-dur")) ?? DEFAULT_WEB_EXIT_DURATION,
-      attrLoop: VALID_LOOP_SET.has(rawLoop) ? rawLoop : "none",
-      baseText,
-      isTextEditable: canEditElementText(el, track),
-      isMedia,
-      mediaKind,
-      rawMediaIndex:
-        rawMediaIdx !== undefined ? Math.max(0, Math.floor(rawMediaIdx)) : isMedia ? 0 : undefined,
-      baseMediaOffset: parseFiniteAttr(el.getAttribute("data-media-offset")) ?? 0,
-      baseSourceOffset: parseFiniteAttr(el.getAttribute("data-source-offset")) ?? 0,
-      baseFit: rawFit === "contain" ? "contain" : "cover",
-      attrLocked: el.getAttribute("data-locked") === "true",
-      orderIndex: idx,
-    });
+    const parsed = parseClipElementBase(el, idx);
+    if (!parsed || seen.has(parsed.id)) return;
+    seen.add(parsed.id);
+    clips.push(parsed);
   });
 
   return clips;
@@ -615,6 +654,7 @@ export function mergeWebDocOverrides(
       isTextEditable: base.isTextEditable,
       isMedia: base.isMedia,
       mediaKind: base.mediaKind,
+      mediaSlot: ov.mediaIndex !== undefined ? undefined : base.rawMediaSlot,
       mediaIndex: ov.mediaIndex !== undefined ? ov.mediaIndex : base.rawMediaIndex,
       mediaStartOffset: ov.mediaStartOffset ?? base.baseMediaOffset,
       sourceOffset: ov.sourceOffset ?? base.baseSourceOffset,
@@ -641,6 +681,21 @@ export function mergeWebDocOverrides(
       orderIndex: base.orderIndex,
     };
   });
+}
+
+export function resolveClipMediaChoiceIndex(
+  clip: Pick<MotionWebClipInfo, "mediaIndex" | "mediaSlot">,
+  choices: ReadonlyArray<{ id: string }>,
+): number | undefined {
+  if (clip.mediaSlot) {
+    const bySlot = choices.findIndex((item) => item.id === clip.mediaSlot);
+    return bySlot >= 0 ? bySlot : undefined;
+  }
+  if (typeof clip.mediaIndex === "number" && Number.isFinite(clip.mediaIndex)) {
+    const idx = Math.max(0, Math.floor(clip.mediaIndex));
+    return idx < choices.length ? idx : undefined;
+  }
+  return undefined;
 }
 
 export function parseWebDocClips(web: MotionWebDoc | undefined | null, duration: number): MotionWebClipInfo[] {

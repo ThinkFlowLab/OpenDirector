@@ -1,7 +1,10 @@
 import { parseAssetSource } from "../../backend/assetSource.ts";
 import { resolveMediaSource } from "../../backend/creationClient.ts";
 import type { MotionInputData } from "./motionPresets.ts";
-import type { MotionWebClipInfo } from "./motionWebDoc.ts";
+import {
+  resolveClipMediaChoiceIndex,
+  type MotionWebClipInfo,
+} from "./motionWebDoc.ts";
 
 export interface MotionAudioSpan {
   key: string;
@@ -55,10 +58,8 @@ export function compileMotionPreviewAudioPlan(params: {
       const spanStart = clamp(clip.start, 0, safeDur);
       const spanEnd = clamp(clip.end, 0, safeDur);
       if (spanEnd <= spanStart + 0.01) continue;
-      const idx =
-        typeof clip.mediaIndex === "number" && Number.isFinite(clip.mediaIndex)
-          ? Math.max(0, Math.floor(clip.mediaIndex))
-          : 0;
+      const idx = resolveClipMediaChoiceIndex(clip, params.connectedVideos);
+      if (idx === undefined) continue;
       const target = params.connectedVideos[idx];
       const src = target?.resource.src;
       if (!src) continue;

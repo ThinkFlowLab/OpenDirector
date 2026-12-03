@@ -2171,3 +2171,164 @@ def test_cli_motion_render_publishes_linked_result_to_source_motion_node(
             os.environ.update(saved_env)
 
     asyncio.run(_run_http() if transport == "http" else _run_agent_shell())
+
+
+def test_publish_rendered_motion_mp4_partial_retry_validates_asset_identity(tmp_path: Path):
+    from uuid import uuid5
+
+    from opendirector.application.creation_canvas import CreationCanvas
+    from opendirector.application.creation_media_publication import publish_rendered_motion_mp4
+
+    ffmpeg_bin = find_ffmpeg_binary()
+    if not ffmpeg_bin:
+        pytest.skip("FFmpeg is required for MP4 fixture generation")
+
+    mp4_a = tmp_path / "render-a.mp4"
+    mp4_b = tmp_path / "render-b.mp4"
+    for target, color in ((mp4_a, "0x1E40AF"), (mp4_b, "0x991B1B")):
+        subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c={color}:s=320x180:r=10:d=0.5",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(target),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+
+    store = LocalProjects(tmp_path / "store")
+    projects, _assets, pid, session = _create_project_and_session(store)
+    editor_id = uuid4()
+    motion_item_id = uuid4()
+    assert (
+        projects.execute(
+            parse_command(
+                {
+                    "commandId": uuid4(),
+                    "projectId": pid,
+                    "type": "editor.create",
+                    "payload": {
+                        "document": {
+                            "id": editor_id,
+                            "projectId": pid,
+                            "kind": "motion",
+                            "data": {
+                                "width": 640,
+                                "height": 360,
+                                "fps": 10,
+                                "duration": 0.5,
+                                "web": {
+                                    "version": 1,
+                                    "baseWidth": 640,
+                                    "baseHeight": 360,
+                                    "theme": {"background": "#0B1120", "accentColor": "#4C7DF5", "textColor": "#FFFFFF"},
+                                    "html": '<h1 data-clip-id="h1" data-track="text">Retry Check</h1>',
+                                    "css": "",
+                                },
+                            },
+                        }
+                    },
+                }
+            ),
+            session=session,
+        ).status
+        == "applied"
+    )
+    assert (
+        projects.execute(
+            parse_command(
+                {
+                    "commandId": uuid4(),
+                    "projectId": pid,
+                    "type": "canvas.show",
+                    "payload": {
+                        "item": {
+                            "id": motion_item_id,
+                            "projectId": pid,
+                            "kind": "motion",
+                            "title": "Retry Motion",
+                            "position": {"x": 40.0, "y": 40.0},
+                            "width": 352.0,
+                            "height": 198.0,
+                            "binding": {
+                                "role": "editor",
+                                "objectRef": {"objectType": "editor_document", "id": editor_id, "kind": "motion"},
+                            },
+                        }
+                    },
+                }
+            ),
+            session=session,
+        ).status
+        == "applied"
+    )
+
+    command_id = uuid4()
+    canvas = CreationCanvas(projects)
+    handle = uuid5(command_id, "motion-upload")
+    import_command_id = uuid5(command_id, "motion-import")
+    canvas.assets.stage_output(pid, handle, "Retry Motion.mp4", mp4_a, expected_kind="video")
+    imp_receipt = canvas.assets.register(
+        parse_command(
+            {
+                "commandId": import_command_id,
+                "projectId": pid,
+                "type": "asset.import",
+                "payload": {
+                    "uploadHandle": handle,
+                    "name": "Retry Motion.mp4",
+                    "expectedKind": "video",
+                },
+            }
+        ),
+        session=session,
+        trusted_upload=True,
+    )
+    assert imp_receipt.status == "applied"
+
+    with pytest.raises(ProjectError) as diff_file_err:
+        publish_rendered_motion_mp4(
+            projects,
+            pid,
+            item_id=motion_item_id,
+            mp4_path=mp4_b,
+            command_id=command_id,
+            title="Retry Motion.mp4",
+            session=session,
+        )
+    assert diff_file_err.value.code == "command_conflict"
+    assert diff_file_err.value.status == 409
+
+    with pytest.raises(ProjectError) as diff_title_err:
+        publish_rendered_motion_mp4(
+            projects,
+            pid,
+            item_id=motion_item_id,
+            mp4_path=mp4_a,
+            command_id=command_id,
+            title="Different Title.mp4",
+            session=session,
+        )
+    assert diff_title_err.value.code == "command_conflict"
+    assert diff_title_err.value.status == 409
+
+    completed_receipt, meta = publish_rendered_motion_mp4(
+        projects,
+        pid,
+        item_id=motion_item_id,
+        mp4_path=mp4_a,
+        command_id=command_id,
+        title="Retry Motion.mp4",
+        session=session,
+    )
+    assert completed_receipt.status == "applied"
+    assert meta["outputItemId"] == str(uuid5(command_id, "motion-output"))

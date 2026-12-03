@@ -9,10 +9,11 @@ import {
   type MotionStylePresetKey,
 } from "./motionPresets.ts";
 export { MOTION_STYLE_PRESETS, type MotionStylePresetKey };
-import type {
-  MotionWebClipComputedStyle,
-  MotionWebClipInfo,
-  MotionWebClipOverride,
+import {
+  resolveClipMediaChoiceIndex,
+  type MotionWebClipComputedStyle,
+  type MotionWebClipInfo,
+  type MotionWebClipOverride,
 } from "./motionWebDoc.ts";
 
 export interface MotionInspectorPanelProps {
@@ -119,6 +120,15 @@ export function MotionInspectorPanel({
   ];
 
   const mediaChoices = singleClip?.mediaKind === "image" ? connectedImages : connectedVideos;
+  const resolvedMediaIndex = singleClip?.isMedia
+    ? resolveClipMediaChoiceIndex(singleClip, mediaChoices)
+    : undefined;
+  const selectMediaValue =
+    resolvedMediaIndex !== undefined
+      ? String(resolvedMediaIndex)
+      : singleClip?.mediaSlot === undefined && typeof singleClip?.mediaIndex === "number"
+        ? String(singleClip.mediaIndex)
+        : "";
 
   const audioVolume =
     typeof draft.audioVolume === "number" && Number.isFinite(draft.audioVolume)
@@ -309,21 +319,27 @@ export function MotionInspectorPanel({
                       <span>{t("motion.el.mediaIndex")}</span>
                       <select
                         disabled={busy || singleClip.locked || mediaChoices.length === 0}
-                        value={singleClip.mediaIndex ?? 0}
-                        onChange={(e) =>
-                          applyClipPatch(singleClip.id, { mediaIndex: Number(e.target.value) })
-                        }
+                        value={selectMediaValue}
+                        onChange={(e) => {
+                          if (e.target.value === "") return;
+                          applyClipPatch(singleClip.id, { mediaIndex: Number(e.target.value) });
+                        }}
                       >
+                        {selectMediaValue === "" && (
+                          <option value="">{singleClip.mediaSlot ?? "—"}</option>
+                        )}
                         {mediaChoices.length > 0 ? (
                           mediaChoices.map((m, idx) => (
-                            <option key={m.id} value={idx}>
+                            <option key={m.id} value={String(idx)}>
                               #{idx} {m.resource.title}
                             </option>
                           ))
                         ) : (
-                          <option value={singleClip.mediaIndex ?? 0}>
-                            #{singleClip.mediaIndex ?? 0}
-                          </option>
+                          selectMediaValue !== "" && (
+                            <option value={selectMediaValue}>
+                              #{selectMediaValue}
+                            </option>
+                          )
                         )}
                       </select>
                     </label>

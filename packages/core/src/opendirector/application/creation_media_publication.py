@@ -234,7 +234,13 @@ def publish_rendered_motion_mp4(
             import_command_id = uuid5(command_id, 'motion-import')
             asset_id = gateway().upload_asset_id(project_id, handle)
             registered_asset = next((a for a in snapshot.assets if a.id == asset_id), None)
-            if registered_asset is None:
+            if registered_asset is not None:
+                if (
+                    gateway().file_identity(mp4_path) != (registered_asset.fingerprint, registered_asset.metadata.size)
+                    or registered_asset.name != resolved_title
+                ):
+                    raise ProjectError('该 commandId 已用于不同输入，请使用新的命令标识。', 409, code='command_conflict')
+            else:
                 canvas.assets.stage_output(project_id, handle, resolved_title, mp4_path, expected_kind='video')
                 import_cmd = parse_command(
                     {
