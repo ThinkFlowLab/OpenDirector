@@ -11,17 +11,18 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
 from uuid import uuid4
 
 if __package__:
-    from .deploy import (DeploymentError, capture, load_profile, profile_digest, read_json,
-                         readiness, request_bytes, request_json, write_json)
+    from .deploy import (DeploymentError, capture, load_profile, profile_digest, readiness,
+                         request_bytes, request_json, service_state, session_members, shutdown_result, write_json)
 else:
-    from deploy import (DeploymentError, capture, load_profile, profile_digest, read_json,
-                        readiness, request_bytes, request_json, write_json)
+    from deploy import (DeploymentError, capture, load_profile, profile_digest, readiness,
+                        request_bytes, request_json, service_state, session_members, shutdown_result, write_json)
 
 
 MAX_AUDIO_BYTES = 25 * 1024 ** 2
@@ -139,13 +140,19 @@ class GpuSampler:
 
 def verify(root, profile, *, infer=False, url=None, timeout=240, audio_file=None, expected_text=None):
     state_path = root / 'services' / profile['id'] / 'state.json'
-    if url is None and not state_path.is_file():
-        raise DeploymentError('service_not_started', profile=profile['id'])
-    state = read_json(state_path) if url is None else {}
-    url = (url or state['url']).rstrip('/')
+    state = None
+    if url is None:
+        state = service_state(state_path)
+        members = session_members(state)
+        if not members:
+            raise DeploymentError('service_not_started', profile=profile['id'])
+        if state.get('shutdownRequested') or state['pid'] not in members:
+            raise DeploymentError('shutdown_pending', **shutdown_result(state, members))
+        url = state['url']
+    url = url.rstrip('/')
     readiness(url, profile['modelId'])
     report = dict(schemaVersion=1, runId=str(uuid4()), status='service_ready', modelId=profile['modelId'],
-                  revision=profile['revision'], profileSha256=profile_digest(profile), url=url,
+                  revision=profile['revision'], revisionSource='profile', profileSha256=profile_digest(profile), url=url,
                   startedAt=datetime.now(timezone.utc).isoformat(), creativeReview='pending')
     if not infer:
         return report
@@ -192,7 +199,8 @@ def verify(root, profile, *, infer=False, url=None, timeout=240, audio_file=None
             if expected_text is not None:
                 report['textComparison'] = dict(referenceText=expected_text, **compare_text(text, expected_text))
         else:
-            facts = media_facts(path, kind, str(root / 'omni-env/bin/python'))
+            model_python = root / 'omni-env/bin/python'
+            facts = media_facts(path, kind, str(model_python) if model_python.is_file() else sys.executable)
         if kind == 'image':
             expected = profile['verification']['request']['size']
             if f"{facts['width']}x{facts['height']}" != expected:

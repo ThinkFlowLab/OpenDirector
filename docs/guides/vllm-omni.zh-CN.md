@@ -17,6 +17,7 @@
 通过 `opendirector vllm-omni deploy --help` 和 `opendirector vllm-omni verify --help` 查看参数。数据目录应能容纳权重、CUDA 环境、下载缓存、临时文件和输出。
 `doctor`、`plan`、`status` 不创建目录，也不调用生成模型。索引对应 `nvidia-smi` 的物理设备，
 后续操作建议使用返回的 UUID。遵守共享服务器的资源分配和已有 `CUDA_VISIBLE_DEVICES`，空闲显存不等于已分配资源。
+若继承的是数字掩码，请让管理员提供基于 UUID 的掩码。CUDA 序号可能与 `nvidia-smi` 索引不同。
 模型虚拟环境默认使用运行 OpenDirector 的 Python；若不是 3.12，使用 `--python /path/to/python3.12` 指定模型环境解释器。
 
 ```sh
@@ -59,7 +60,11 @@ opendirector vllm-omni deploy --root "$OMNI_ROOT" status
 服务默认绑定 `127.0.0.1:8091`，记录本次启动的进程，并等待健康检查与目标 Model ID。
 `startup_pending` 表示原进程可能仍在加载，应查询 `status` 和回执中的日志，不要重复启动。
 再次执行 `start` 时必须指定相同配方、端口和当前可见范围内的同一张 GPU。
-通过 `--port` 指定其他空闲端口。停止前会核对进程所有者和启动身份，只向记录的进程组发送停止信号。
+通过 `--port` 指定其他空闲端口。
+`stop` 向已核实归属的 Linux 会话成员发送 SIGTERM，等待全部存活进程退出。仍有进程时，
+`stop` 和再次 `start` 均返回 `shutdown_pending`。用 `status` 查看剩余 PID，服务记录会保留，
+待旧会话退出后，同一配方才可重启。部署需要支持 pidfd 的 Linux 内核（5.3 或更新版本），
+部署目录应由自己的账号控制，worker 应保留在服务的 Linux 会话内。
 `status` 只描述模型服务；返回 `stopped` 不代表另一个安装或下载进程已经结束。
 vLLM、TorchInductor、Triton 和 FlashInfer 的编译缓存也保存在所选数据目录下。
 
@@ -84,7 +89,7 @@ opendirector vllm-omni verify --root "$OMNI_ROOT" --profile qwen3-tts-06b --infe
 ```
 
 请查看 PNG、试听 MP3。技术校验通过后，创作品质仍标为待审。
-回执保留实际请求参数、模型 revision、文件哈希、耗时和整卡显存采样。
+回执保留实际请求参数、配方中的模型 revision、文件哈希、耗时和整卡显存采样。
 整卡数据包含其他负载，不能当作本服务的分配器峰值。推理超时会保留提交结果未知的回执，不自动重发。
 
 在设置 → 模型接入中选择 vLLM-Omni 图片或语音接口、自部署服务、无需鉴权，填写配方里的准确 Model ID 和可访问的 `/v1` 地址。
@@ -166,6 +171,8 @@ OpenDirector 当前没有语音转文字模型预设或自动 ASR 工具。不�
 | `cuda_linker_conflict` | 检查回执中的私有运行库链接，保留冲突文件，再纠正链接目标。 |
 | `served_model_mismatch` | 核对地址与模型身份；健康检查不能证明模型匹配。 |
 | `service_not_started` | 先运行 `status`/`start`，或为现有服务指定 `opendirector vllm-omni verify --url`。 |
+| `shutdown_pending` | 通过 `status` 检查剩余 PID，再决定何时重试 `stop` 或 `start`。 |
+| `invalid_service_state`、`pidfd_unavailable`、`process_inspection_failed`、`process_signal_failed` | 保留服务记录，检查内核、权限和进程状态后再操作。 |
 | `audio_input_required`、`audio_input_unreadable`、`unsupported_audio_format`、`invalid_audio_input_size` | 提供可读、格式受支持、非空且不超过 25 MiB 的 ASR 输入。 |
 | `invalid_comparison_text`、`comparison_requires_transcription` | 对照文本仅用于转录，应非空，规范化后不超过 4096 字符。 |
 | `inference_result_unknown` | 查阅保存的回执和服务端情况，再决定是否发起新尝试。 |

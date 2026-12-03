@@ -12,7 +12,6 @@ from tools.vllm_omni import verify
 
 @pytest.fixture(autouse=True)
 def source_mapping(monkeypatch):
-    # Editable source tests use the same files that are mapped into the wheel.
     monkeypatch.setitem(sys.modules, 'opendirector.vllm_omni', vllm_omni)
 
 

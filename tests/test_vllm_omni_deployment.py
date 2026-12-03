@@ -1,4 +1,9 @@
 """Deployment decisions and failure boundaries need neither a GPU nor model downloads."""
+import os
+import signal
+import subprocess
+import sys
+import time
 from types import SimpleNamespace
 
 from PIL import Image
@@ -67,6 +72,8 @@ def test_selection_respects_assigned_devices(profile):
     assert deploy.plan(profile, facts, '1')['blockers'] == ['gpu_selection_required']
     with pytest.raises(deploy.DeploymentError, match='gpu_visibility_unresolved'):
         deploy.visible_gpus(facts['gpus'], 'GPU-unknown')
+    with pytest.raises(deploy.DeploymentError, match='gpu_visibility_unresolved'):
+        deploy.visible_gpus(facts['gpus'], '1')
     assert deploy.visible_gpus(facts['gpus'], '-1') == []
     assert deploy.visible_gpus(facts['gpus'], 'GPU-assign') == facts['gpus']
 
@@ -79,7 +86,6 @@ def test_vram_is_not_summed_across_cards(profile):
 
 
 def test_architecture_is_checked_before_install(profile, tmp_path, monkeypatch):
-    # The existing FastH3 NVFP4 recipe requires SM120, independent of VRAM.
     profile = dict(profile, computeCapabilities=['12.0'])
     facts = host(profile)
     facts['gpus'][0]['computeCapability'] = '8.6'
@@ -154,17 +160,19 @@ def test_wrong_model_is_not_readiness(monkeypatch):
 
 def test_recycled_pid_never_stops_another_process(tmp_path, profile, monkeypatch):
     state = tmp_path / 'services' / profile['id'] / 'state.json'
-    deploy.write_json(state, dict(pid=123, processStart='original'))
-    monkeypatch.setattr(deploy, 'process_identity', lambda pid: 'recycled')
-    monkeypatch.setattr(deploy.os, 'killpg', lambda *a: pytest.fail('unrelated process was signalled'))
+    deploy.write_json(state, dict(pid=123, processStart='100', modelId=profile['modelId'],
+                                  url='http://localhost/v1', log='server.log',
+                                  profileSha256=deploy.profile_digest(profile), gpuUuid='GPU-fixture'))
+    monkeypatch.setattr(deploy, 'process_stat', lambda _: deploy.Process(123, '101', True))
+    monkeypatch.setattr(deploy, 'pidfd_signal', lambda *a: pytest.fail('unrelated process was signalled'))
     assert deploy.stop(SimpleNamespace(root=tmp_path), profile)['status'] == 'stopped'
 
 
 def test_repeat_start_does_not_spawn_while_original_is_starting(tmp_path, profile, monkeypatch):
-    record = dict(pid=123, processStart='same', profileSha256=deploy.profile_digest(profile),
-                  url='http://127.0.0.1:8091/v1', modelId=profile['modelId'], gpuUuid='GPU-assigned')
+    record = dict(pid=123, processStart='100', profileSha256=deploy.profile_digest(profile),
+                  url='http://127.0.0.1:8091/v1', modelId=profile['modelId'], gpuUuid='GPU-assigned', log='server.log')
     deploy.write_json(tmp_path / 'services' / profile['id'] / 'state.json', record)
-    monkeypatch.setattr(deploy, 'owned', lambda _: True)
+    monkeypatch.setattr(deploy, 'session_members', lambda _: {123: None})
     monkeypatch.setattr(deploy, 'gpu_facts', lambda: host(profile)['gpus'])
     monkeypatch.delenv('CUDA_VISIBLE_DEVICES', raising=False)
     monkeypatch.setattr(deploy, 'readiness', lambda *a: (_ for _ in ()).throw(deploy.DeploymentError('service_unreachable')))
@@ -178,16 +186,16 @@ def test_repeat_start_does_not_spawn_while_original_is_starting(tmp_path, profil
     ('GPU-assigned', None, 'ready'),
     ('2', None, 'running_configuration_conflict'),
     ('GPU-other', None, 'running_configuration_conflict'),
-    ('GPU-assigned', '2', 'running_configuration_conflict'),
+    ('GPU-assigned', 'GPU-other', 'running_configuration_conflict'),
     ('', None, 'running_configuration_conflict'),
 ])
 def test_repeat_start_respects_selected_and_visible_gpu(tmp_path, profile, monkeypatch, selector, mask, expected):
-    record = dict(pid=123, processStart='same', profileSha256=deploy.profile_digest(profile),
-                  url='http://127.0.0.1:8091/v1', modelId=profile['modelId'], gpuUuid='GPU-assigned')
+    record = dict(pid=123, processStart='100', profileSha256=deploy.profile_digest(profile),
+                  url='http://127.0.0.1:8091/v1', modelId=profile['modelId'], gpuUuid='GPU-assigned', log='server.log')
     deploy.write_json(tmp_path / 'services' / profile['id'] / 'state.json', record)
     assigned = host(profile)['gpus'][0]
     monkeypatch.setattr(deploy, 'gpu_facts', lambda: [assigned, dict(assigned, index=2, uuid='GPU-other')])
-    monkeypatch.setattr(deploy, 'owned', lambda _: True)
+    monkeypatch.setattr(deploy, 'session_members', lambda _: {123: None})
     monkeypatch.setattr(deploy, 'status', lambda *args: {'status': 'ready', **record})
     monkeypatch.setattr(deploy.subprocess, 'Popen', lambda *a, **k: pytest.fail('duplicate server'))
     if mask is None:
@@ -259,7 +267,7 @@ def test_png_with_valid_checksums_still_requires_decodable_pixels(tmp_path):
         offset += size + 12
     path.write_bytes(b''.join(chunks))
     with Image.open(path) as image:
-        image.verify()  # Header/chunk validation alone accepts this invalid PNG.
+        image.verify()
     with pytest.raises(deploy.DeploymentError, match='invalid_image_output'):
         verify.media_facts(path, 'image', sys.executable)
 
@@ -270,12 +278,12 @@ def test_start_uses_the_models_upstream_engine(tmp_path, name, omni, monkeypatch
     deploy.write_json(tmp_path / 'models' / (name + '.json'),
                       dict(profileSha256=deploy.profile_digest(profile), path='/verified-snapshot'))
     monkeypatch.setattr(deploy, 'require_plan', lambda *a: {'gpu': {'uuid': 'GPU-assigned'}})
-    monkeypatch.setattr(deploy, 'process_identity', lambda *a: 'owned')
+    monkeypatch.setattr(deploy, 'process_stat', lambda pid: deploy.Process(pid, '100', True))
     commands = []
-    def spawn(command, **kwargs):
+    def spawn(command, env, state_path, record):
         commands.append(command)
         return SimpleNamespace(pid=123)
-    monkeypatch.setattr(deploy.subprocess, 'Popen', spawn)
+    monkeypatch.setattr(deploy, 'launch_service', spawn)
     with pytest.raises(deploy.DeploymentError, match='startup_pending'):
         deploy.start(SimpleNamespace(root=tmp_path, port=0, hf_endpoint=None, timeout=0), profile)
     assert ('--omni' in commands[0]) is omni
@@ -351,7 +359,11 @@ def test_asr_unknown_submission_is_not_retried(tmp_path, monkeypatch):
 
 def test_invalid_asr_audio_fails_before_sampling_or_submission(tmp_path, monkeypatch):
     profile = deploy.load_profile('qwen3-asr-06b')
-    deploy.write_json(tmp_path / 'services' / profile['id'] / 'state.json', dict(url='http://localhost/v1', gpuUuid='GPU-assigned'))
+    deploy.write_json(tmp_path / 'services' / profile['id'] / 'state.json',
+                      dict(pid=123, processStart='100', modelId=profile['modelId'],
+                           url='http://localhost/v1', log='server.log',
+                           profileSha256=deploy.profile_digest(profile), gpuUuid='GPU-assigned'))
+    monkeypatch.setattr(verify, 'session_members', lambda _: {123: None})
     source = tmp_path / 'source.wav'
     source.write_bytes(b'corrupt')
     monkeypatch.setattr(verify, 'readiness', lambda *a: None)
@@ -380,14 +392,126 @@ def test_port_preflight_allows_time_wait_but_preserves_live_listener(tmp_path, p
         if not live_listener:
             with socket.create_connection(('127.0.0.1', port)) as client:
                 accepted, _ = listener.accept()
-                accepted.close()  # Active close puts the server address in TIME_WAIT.
+                accepted.close()
                 assert client.recv(1) == b''
             listener.close()
         deploy.write_json(tmp_path / 'models' / (profile['id'] + '.json'),
                           dict(profileSha256=deploy.profile_digest(profile), path='/verified-snapshot'))
         monkeypatch.setattr(deploy, 'require_plan', lambda *a: {'gpu': {'uuid': 'GPU-assigned'}})
-        monkeypatch.setattr(deploy, 'process_identity', lambda *a: 'owned')
-        monkeypatch.setattr(deploy.subprocess, 'Popen', lambda *a, **k: SimpleNamespace(pid=123))
+        monkeypatch.setattr(deploy, 'launch_service', lambda *a: SimpleNamespace(pid=123))
         expected = 'port_in_use' if live_listener else 'startup_pending'
         with pytest.raises(deploy.DeploymentError, match=expected):
             deploy.start(SimpleNamespace(root=tmp_path, port=port, hf_endpoint=None, timeout=0), profile)
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Requires Linux session and pidfd semantics')
+def test_stop_waits_for_workers_before_allowing_restart(tmp_path, monkeypatch):
+    import socket
+
+    profile = deploy.load_profile('qwen3-asr-06b')
+    state = tmp_path / 'services' / profile['id'] / 'state.json'
+    pid_file = tmp_path / 'worker.pid'
+    program = '''import os, signal, subprocess, sys
+from pathlib import Path
+if '--worker' in sys.argv:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    Path(sys.argv[2]).write_text(str(os.getpid()))
+    signal.pause()
+else:
+    subprocess.Popen([sys.executable, __file__, '--worker', os.environ['WORKER_PID_FILE']], process_group=0)
+    signal.pause()
+'''
+    entry = tmp_path / 'omni-env/bin/vllm'
+    entry.parent.mkdir(parents=True)
+    entry.write_text(f'#!{sys.executable}\n' + program)
+    entry.chmod(0o755)
+    deploy.write_json(tmp_path / 'models' / (profile['id'] + '.json'),
+                      dict(profileSha256=deploy.profile_digest(profile), path='/fixture'))
+    monkeypatch.setattr(deploy, 'require_plan', lambda *a: {'gpu': {'uuid': 'GPU-fixture'}})
+    monkeypatch.setattr(deploy, 'SHUTDOWN_TIMEOUT', 0.5, raising=False)
+    monkeypatch.setenv('WORKER_PID_FILE', str(pid_file))
+    children = []
+    spawn = subprocess.Popen
+
+    def track(*args, **kwargs):
+        child = spawn(*args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(deploy.subprocess, 'Popen', track)
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    args = SimpleNamespace(root=tmp_path, port=port, hf_endpoint=None, timeout=0)
+    workers = []
+
+    def wait_worker():
+        deadline = time.monotonic() + 5
+        while (not pid_file.exists() or not pid_file.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        pid = int(pid_file.read_text())
+        workers.append(deploy.pidfd_open(pid))
+        return pid
+
+    try:
+        with pytest.raises(deploy.DeploymentError, match='startup_pending'):
+            deploy.start(args, profile)
+        worker = wait_worker()
+        leader = children[0]
+        with pytest.raises(deploy.DeploymentError, match='shutdown_pending') as result:
+            deploy.stop(args, profile)
+        assert leader.wait(timeout=5) == -signal.SIGTERM
+        assert result.value.facts['remainingPids'] == [worker]
+        assert deploy.status(args, profile)['status'] == 'shutdown_pending'
+        original = state.read_bytes()
+        with pytest.raises(deploy.DeploymentError, match='shutdown_pending'):
+            deploy.start(args, profile)
+        with pytest.raises(deploy.DeploymentError, match='shutdown_pending'):
+            verify.verify(tmp_path, profile)
+        assert state.read_bytes() == original
+        assert children == [leader]
+        deploy.pidfd_signal(workers[0], signal.SIGKILL)
+        deadline = time.monotonic() + 5
+        while deploy.status(args, profile)['status'] != 'stopped' and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert deploy.stop(args, profile)['status'] == 'stopped'
+        pid_file.unlink()
+        with pytest.raises(deploy.DeploymentError, match='startup_pending'):
+            deploy.start(args, profile)
+        wait_worker()
+        assert len(children) == 2
+        assert children[1].pid != leader.pid
+    finally:
+        for worker in workers:
+            try:
+                deploy.pidfd_signal(worker, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.close(worker)
+        for child in children:
+            child.kill()
+            child.wait(timeout=5)
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux deployment process')
+def test_failed_state_write_prevents_model_launch(tmp_path, monkeypatch):
+    marker = tmp_path / 'model-ran'
+    child_processes = []
+    spawn = subprocess.Popen
+
+    def track(*args, **kwargs):
+        process = spawn(*args, **kwargs)
+        child_processes.append(process)
+        return process
+
+    def fail_write(*args):
+        raise OSError('test state write failure')
+
+    monkeypatch.setattr(deploy.subprocess, 'Popen', track)
+    monkeypatch.setattr(deploy, 'write_json', fail_write)
+    with pytest.raises(OSError, match='test state write failure'):
+        deploy.launch_service([sys.executable, '-c', 'import pathlib,sys; pathlib.Path(sys.argv[1]).touch()',
+                               str(marker)], os.environ.copy(), tmp_path / 'state.json',
+                              {'log': str(tmp_path / 'server.log')})
+    assert child_processes[0].wait(timeout=5) == 1
+    assert not marker.exists()

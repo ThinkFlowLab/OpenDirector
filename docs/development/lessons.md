@@ -95,6 +95,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## A process exit and ownership of its descendants are separate facts
 
+- **Linux deployment follow-up:** PR #259 reproduced a vLLM-style service leader exiting while a worker in its session stayed alive. Exercise stop, status and the next start against the same record. Keep the record and block replacement until live session members have exited.
+
 - **Trigger:** Adapting browser fixture cleanup or sampled process memory to Windows.
 - **Lesson:** [PR #193](https://github.com/ThinkFlowLab/OpenDirector/pull/193) observed a Microsoft Store Python launcher's grandchild surviving private-job termination; the same native test passed with unpackaged Python.org. Separate tests also observed `exit` before inherited stdio closed. A root PID or a stream event alone did not prove tree cleanup.
 - **Check:** Create controlled Win32 children suspended in a private job, check actual descendants and an unrelated live sentinel, and reject unsupported packaged Python before launching the application. Distinguish Node's [exit and close events](https://nodejs.org/api/child_process.html#event-close); close only owned pipe endpoints after verified process/job termination. Sample actual kernel working sets for bounded CDP PIDs and report unsupported access as an error, not a fabricated measurement.

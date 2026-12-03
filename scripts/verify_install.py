@@ -44,7 +44,6 @@ with tempfile.TemporaryDirectory(prefix='opendirector-installed-') as temporary:
                                 capture_output=True, text=True, check=True)
         assert json.loads(result.stdout)['status'] == 'stopped'
     assert not model_root.exists()
-    # Exercise the packaged downloader in its standalone, model-environment form.
     subprocess.run([str(python), '-c',
         "import json, subprocess, sys; from pathlib import Path; "
         "from opendirector.vllm_omni.deploy import load_profile; "

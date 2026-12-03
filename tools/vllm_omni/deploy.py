@@ -20,6 +20,7 @@ import socket
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
@@ -27,7 +28,11 @@ from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 GIB = 1024 ** 3
-# Keep the compiler/CRT/NVVM aligned with the cu130 runtime selected below.
+PROC = Path('/proc')
+SHUTDOWN_TIMEOUT = 30
+SESSION_ENV = 'OPENDIRECTOR_OMNI_SESSION'
+LINUX_X86_64_PIDFD_OPEN = 434
+LINUX_X86_64_PIDFD_SEND_SIGNAL = 424
 CUDA_COMPILER_PACKAGES = ['nvidia-cuda-nvcc==13.0.88', 'nvidia-cuda-crt==13.0.88', 'nvidia-nvvm==13.0.88']
 
 
@@ -91,8 +96,8 @@ def visible_gpus(gpus, mask):
     tokens = mask.split(',') if mask.strip() and mask != '-1' else []
     selected = []
     for token in tokens:
-        matches = [gpu for gpu in gpus if token.strip() == str(gpu['index']) or
-                   (token.strip().startswith('GPU-') and gpu['uuid'].startswith(token.strip()))]
+        identity = token.strip()
+        matches = [gpu for gpu in gpus if identity.startswith('GPU-') and gpu['uuid'].startswith(identity)]
         if len(matches) != 1:
             raise DeploymentError('gpu_visibility_unresolved')
         if matches[0] not in selected:
@@ -162,8 +167,6 @@ def remaining_disk(profile, root=None):
         if record.is_file() and (root / 'omni-env/bin/python').is_file():
             installed = read_json(record)
             if installed.get('packages') == profile['packages']:
-                # Keep room for outputs and temporary files even when the exact
-                # recorded package combination and cached model already exist.
                 environment_budget = 5 * GIB
     return remaining + environment_budget
 
@@ -244,8 +247,6 @@ def exclusive(path):
 
 def prepare(root):
     (root / 'cache/tmp').mkdir(parents=True, exist_ok=True)
-    # The runtime wheel provides the versioned library, while JIT linkers ask
-    # for libcudart.so. Keep this development alias outside installed packages.
     runtime = root / 'omni-env/lib/python3.12/site-packages/nvidia/cu13/lib/libcudart.so.13'
     if runtime.is_file():
         alias = root / 'cache/cuda-linker/libcudart.so'
@@ -323,7 +324,6 @@ def download(args, profile):
                  '--manifest', str(manifest_path), '--root', str(directory)], env=env)
         snapshot = directory / profile['modelId'].split('/')[-1]
         return register_snapshot(args.root, profile, snapshot)
-    # The SDK owns caching, locking, partial downloads and revision resolution.
     script = '''import json,sys
 from huggingface_hub import snapshot_download
 p=json.loads(sys.argv[1])
@@ -337,7 +337,6 @@ except Exception as error:
     output = subprocess.run([str(args.root / 'omni-env/bin/python'), '-c', script, json.dumps(profile)],
                             env=env, capture_output=True, text=True)
     if output.returncode:
-        # Do not put signed download URLs or raw provider errors in receipts.
         try:
             facts = json.loads(output.stdout)
         except ValueError:
@@ -362,20 +361,115 @@ def register_snapshot(root, profile, snapshot):
     return dict(status='download_verified', **record)
 
 
-def process_identity(pid):
+class Process(NamedTuple):
+    session: int
+    started: str
+    live: bool
+
+
+def process_stat(pid):
     try:
-        path = Path('/proc') / str(pid)
+        path = PROC / str(pid)
         fields = (path / 'stat').read_text().rsplit(') ', 1)[1].split()
-        if path.stat().st_uid != os.getuid() or fields[0] == 'Z':
-            return None
-        return fields[19]
-    except (OSError, IndexError):
+        return Process(int(fields[3]), fields[19], fields[0] not in {'Z', 'X'})
+    except (FileNotFoundError, ProcessLookupError):
         return None
+    except PermissionError:
+        raise DeploymentError('process_inspection_failed', pid=pid) from None
 
 
-def owned(record):
-    return bool(record and process_identity(record['pid']) == record['processStart'] and
-                record.get('processStart') is not None)
+def boot_id():
+    return (PROC / 'sys/kernel/random/boot_id').read_text().strip()
+
+
+def service_state(path):
+    try:
+        state = read_json(path)
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError):
+        raise DeploymentError('invalid_service_state', path=str(path)) from None
+    fields = ('processStart', 'url', 'modelId', 'log', 'profileSha256', 'gpuUuid')
+    if (not isinstance(state, dict) or type(state.get('pid')) is not int or state['pid'] <= 1
+            or not all(isinstance(state.get(key), str) and state[key] for key in fields)
+            or not state['processStart'].isdigit()):
+        raise DeploymentError('invalid_service_state', path=str(path))
+    return state
+
+
+def session_members(record):
+    if record is None or ('bootId' in record and record['bootId'] != boot_id()):
+        return {}
+    session = record['pid']
+    leader = process_stat(session)
+    if leader and not is_original_leader(record, leader):
+        return {}
+    members = {}
+    for entry in PROC.iterdir():
+        if entry.name.isdecimal():
+            pid = int(entry.name)
+            process = process_stat(pid)
+            if process and process.live and process.session == session:
+                members[pid] = process
+    leader = process_stat(session)
+    if leader and not is_original_leader(record, leader):
+        return {}
+    return members
+
+
+def is_original_leader(record, process):
+    return process.session == record['pid'] and process.started == record['processStart']
+
+
+def pidfd_syscall(number, *arguments):
+    import ctypes
+
+    if platform.system() != 'Linux' or platform.machine() != 'x86_64':
+        raise DeploymentError('pidfd_unavailable')
+    result = ctypes.CDLL(None, use_errno=True).syscall(number, *arguments)
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return result
+
+
+def pidfd_open(pid):
+    if hasattr(os, 'pidfd_open'):
+        return os.pidfd_open(pid)
+    return pidfd_syscall(LINUX_X86_64_PIDFD_OPEN, pid, 0)
+
+
+def pidfd_signal(fd, sig):
+    if hasattr(signal, 'pidfd_send_signal'):
+        signal.pidfd_send_signal(fd, sig)
+    else:
+        pidfd_syscall(LINUX_X86_64_PIDFD_SEND_SIGNAL, fd, sig, 0, 0)
+
+
+def signal_session(record, members):
+    leader = process_stat(record['pid'])
+    original = leader and is_original_leader(record, leader)
+    for pid, process in members.items():
+        try:
+            fd = pidfd_open(pid)
+            try:
+                if process_stat(pid) != process or (PROC / str(pid)).stat().st_uid != os.getuid():
+                    continue
+                if not original:
+                    token = record.get('sessionToken')
+                    if not token or f'{SESSION_ENV}={token}'.encode() not in (PROC / str(pid) / 'environ').read_bytes().split(b'\0'):
+                        continue
+                pidfd_signal(fd, signal.SIGTERM)
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        except OSError as error:
+            raise DeploymentError('process_signal_failed', pid=pid, errno=error.errno) from None
+
+
+def shutdown_result(record, members):
+    return dict(pid=record['pid'], remainingPids=sorted(members))
 
 
 def request_json(url, payload=None, timeout=10):
@@ -384,7 +478,6 @@ def request_json(url, payload=None, timeout=10):
 
 
 def request_bytes(url, data=None, content_type='application/json', timeout=10):
-    # These are explicit local service probes. Never inherit a proxy for loopback.
     request = Request(url, data=data, headers={'Content-Type': content_type})
     try:
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
@@ -429,12 +522,43 @@ pathlib.Path(sys.argv[2]).write_text(yaml.safe_dump(config,sort_keys=False))
     return ['--deploy-config', str(target)]
 
 
+def launch_service(command, env, state_path, record):
+    gate = '''import os, sys
+fd = int(sys.argv[1])
+ready = os.read(fd, 1)
+os.close(fd)
+if ready != b'1':
+    sys.exit(1)
+os.execv(sys.argv[2], sys.argv[2:])
+'''
+    reader, writer = os.pipe()
+    with os.fdopen(reader, 'rb') as gate_read, os.fdopen(writer, 'wb', buffering=0) as gate_write:
+        with Path(record['log']).open('ab') as log:
+            child = subprocess.Popen([sys.executable, '-c', gate, str(reader), *command], env=env,
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                     start_new_session=True, pass_fds=(reader,))
+        gate_read.close()
+        process = process_stat(child.pid)
+        if process is None or not process.live:
+            raise DeploymentError('server_exited', exitCode=child.poll(), log=record['log'])
+        record.update(pid=child.pid, processStart=process.started)
+        write_json(state_path, record)
+        try:
+            gate_write.write(b'1')
+        except BrokenPipeError:
+            raise DeploymentError('server_exited', exitCode=child.poll(), log=record['log']) from None
+    return child
+
+
 def start(args, profile):
     service = args.root / 'services' / profile['id']
     with exclusive(service / 'operation.lock'):
         state_path = service / 'state.json'
-        record = read_json(state_path) if state_path.exists() else None
-        if owned(record):
+        record = service_state(state_path)
+        members = session_members(record)
+        if members:
+            if record.get('shutdownRequested') or record['pid'] not in members:
+                raise DeploymentError('shutdown_pending', **shutdown_result(record, members))
             if (record['profileSha256'] != profile_digest(profile) or
                     record['url'] != f'http://127.0.0.1:{args.port}/v1'):
                 raise DeploymentError('running_configuration_conflict')
@@ -444,7 +568,7 @@ def start(args, profile):
                 raise DeploymentError('running_configuration_conflict')
             existing = status(args, profile)
             if existing['status'] != 'ready':
-                raise DeploymentError('startup_pending', **record)
+                raise DeploymentError('startup_pending', **service_receipt(record))
             return existing
         preflight = require_plan(args, profile)
         model_path = args.root / 'models' / (profile['id'] + '.json')
@@ -453,53 +577,63 @@ def start(args, profile):
         model = read_json(model_path)
         if model['profileSha256'] != profile_digest(profile):
             raise DeploymentError('profile_changed_verify_download')
-        # Binding is also attempted by the child; a race cannot turn somebody else's
-        # listener into successful startup because the owned child must remain alive.
         with socket.socket() as probe:
-            # Match the HTTP server: TIME_WAIT after an owned shutdown is not a listener.
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(('127.0.0.1', args.port))
             except OSError:
                 raise DeploymentError('port_in_use', port=args.port) from None
         env = environment(args.root, preflight['gpu'], args.hf_endpoint)
+        token = uuid4().hex
+        boot = boot_id()
         env.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
+        env[SESSION_ENV] = token
         engine_args = [] if profile.get('engine') == 'vllm' else ['--omni']
         command = [str(args.root / 'omni-env/bin/vllm'), 'serve', model['path'], *engine_args,
                    '--served-model-name', profile['modelId'], '--host', '127.0.0.1', '--port', str(args.port),
                    *deployment_config(args.root, profile), *profile.get('serveArgs', [])]
         prepare(args.root)
-        with (service / 'server.log').open('ab') as log:
-            child = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=log,
-                                     stderr=subprocess.STDOUT, start_new_session=True)
-        record = dict(pid=child.pid, processStart=process_identity(child.pid), gpuUuid=preflight['gpu']['uuid'],
+        record = dict(bootId=boot, sessionToken=token, gpuUuid=preflight['gpu']['uuid'],
                       profileSha256=profile_digest(profile), url=f'http://127.0.0.1:{args.port}/v1',
                       modelId=profile['modelId'], log=str(service / 'server.log'))
-        write_json(state_path, record)
+        child = launch_service(command, env, state_path, record)
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
+        current = service_state(state_path)
+        if current and current.get('shutdownRequested') and current.get('sessionToken') == token:
+            raise DeploymentError('shutdown_pending', **shutdown_result(current, session_members(current)))
         if child.poll() is not None:
             raise DeploymentError('server_exited', exitCode=child.returncode, log=record['log'])
         try:
             readiness(record['url'], profile['modelId'])
-            if child.poll() is None:
-                return dict(status='ready', **record)
         except DeploymentError:
             pass
+        else:
+            with exclusive(service / 'operation.lock'):
+                current = service_state(state_path)
+                if current == record and child.poll() is None:
+                    return dict(status='ready', **service_receipt(record))
         time.sleep(1)
-    raise DeploymentError('startup_pending', **record)
+    raise DeploymentError('startup_pending', **service_receipt(record))
 
 
 def status(args, profile):
     path = args.root / 'services' / profile['id'] / 'state.json'
-    record = read_json(path) if path.is_file() else None
-    if not owned(record):
+    record = service_state(path)
+    members = session_members(record)
+    if not members:
         return dict(status='stopped', scope='model_service')
+    if record.get('shutdownRequested') or record['pid'] not in members:
+        return dict(status='shutdown_pending', scope='model_service', **shutdown_result(record, members))
     try:
         readiness(record['url'], record['modelId'])
-        return dict(status='ready', scope='model_service', **record)
+        return dict(status='ready', scope='model_service', **service_receipt(record))
     except DeploymentError as error:
-        return dict(status='starting_or_unhealthy', scope='model_service', reason=error.code, **record)
+        return dict(status='starting_or_unhealthy', scope='model_service', reason=error.code, **service_receipt(record))
+
+
+def service_receipt(record):
+    return {key: value for key, value in record.items() if key not in {'bootId', 'sessionToken', 'shutdownRequested'}}
 
 
 def stop(args, profile):
@@ -508,17 +642,19 @@ def stop(args, profile):
         return dict(status='stopped')
     with exclusive(service / 'operation.lock'):
         path = service / 'state.json'
-        record = read_json(path) if path.is_file() else None
-        if not owned(record):
+        record = service_state(path)
+        members = session_members(record)
+        if not members:
             return dict(status='stopped')
-        if os.getpgid(record['pid']) != record['pid']:
-            raise DeploymentError('process_ownership_unresolved')
-        os.killpg(record['pid'], signal.SIGTERM)
-        deadline = time.monotonic() + 30
-        while owned(record) and time.monotonic() < deadline:
-            time.sleep(0.2)
-        if owned(record):
-            raise DeploymentError('shutdown_pending', pid=record['pid'])
+        if not record.get('shutdownRequested'):
+            record['shutdownRequested'] = True
+            write_json(path, record)
+        signal_session(record, members)
+    deadline = time.monotonic() + SHUTDOWN_TIMEOUT
+    while (members := session_members(record)) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if members:
+        raise DeploymentError('shutdown_pending', **shutdown_result(record, members))
     return dict(status='stopped')
 
 

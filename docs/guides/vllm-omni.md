@@ -22,7 +22,9 @@ to discover the commands. Choose a data disk with room for weights, the CUDA env
 caches and outputs. `doctor`, `plan` and `status` do not create directories or submit
 inference. An index refers to a physical device in `nvidia-smi`; use the returned
 UUID for subsequent operations. Respect the server's resource allocation and inherited
-`CUDA_VISIBLE_DEVICES`. Free memory alone does not allocate a shared GPU to you.
+`CUDA_VISIBLE_DEVICES`. Ask the operator for a UUID-based visibility mask if a
+numeric mask is inherited. CUDA ordinals can differ from `nvidia-smi` indices.
+Free memory alone does not allocate a shared GPU to you.
 The model environment defaults to the interpreter running OpenDirector. If it is
 not Python 3.12, pass `--python /path/to/python3.12` to deployment commands.
 
@@ -82,8 +84,13 @@ and the exact Model ID. `startup_pending` means the original process may still b
 loading: query `status` and inspect the reported log before taking another action.
 Repeated `start` does not launch another live instance; it requires the same
 profile, port and explicitly selected GPU within the current device visibility.
-Use `--port` before `start` to select a free port. `stop` only signals the recorded process group after checking
-its owner and process start identity.
+Use `--port` before `start` to select a free port. `stop` sends SIGTERM to
+verified members of the recorded Linux session and waits for all live members to
+exit. If any remain, `stop` and a repeat `start` fail with `shutdown_pending`.
+Run `status` to inspect the remaining PIDs. The service record is retained and
+the same profile can restart once the old session has drained.
+Use a Linux kernel with pidfd support (5.3 or later). Keep the deployment root
+under your account's control. Workers must remain in the service's Linux session.
 `status` describes only the model service; `stopped` does not mean that a separate
 installation or download process has finished.
 Compilation caches for vLLM, TorchInductor, Triton and FlashInfer also stay under
@@ -108,13 +115,13 @@ original process before another action.
 ```sh
 # Health and model identity only; no inference or output files.
 opendirector vllm-omni verify --root "$OMNI_ROOT"
-# One real request, saved output, decoding and a verification receipt.
+# One real request, saved output and a verification receipt.
 opendirector vllm-omni verify --root "$OMNI_ROOT" --infer
 opendirector vllm-omni verify --root "$OMNI_ROOT" --profile qwen3-tts-06b --infer
 ```
 
 Inspect the PNG and listen to the MP3. Technical validation leaves creative review
-pending. Receipts include fixed request parameters, model revision, file hash,
+pending. Receipts include fixed request parameters, the revision from the profile, file hash,
 elapsed time and sampled whole-device memory. Those samples include other workloads
 and are not process allocator peaks. A timeout preserves an unknown-submission
 receipt and never automatically resubmits inference.
@@ -215,6 +222,8 @@ Commands emit JSON and exit 1 on a blocked plan or failure; argument errors exit
 | `insufficient_free_vram`, `insufficient_host_memory`, `insufficient_disk_space` | Use allocated resources with sufficient headroom; budgets are not minimum-hardware claims. |
 | `model_download_failed`, `model_file_invalid` | Check the fixed snapshot, mirror and available space; preserve partial files and inspect invalid files. |
 | `port_in_use`, `running_configuration_conflict` | Preserve the listener; select a different port or stop the owned deployment before changing it. |
+| `shutdown_pending` | Check `status` and the remaining PIDs before retrying `stop` or `start`. |
+| `invalid_service_state`, `pidfd_unavailable`, `process_inspection_failed`, `process_signal_failed` | Preserve the service record and check the host kernel, permissions and process state before taking further action. |
 | `server_exited`, `startup_pending` | Inspect the reported log and original process; do not start duplicate model loads. |
 | `cuda_linker_conflict` | Inspect the reported private runtime-library alias; preserve the conflicting file before correcting its target. |
 | `served_model_mismatch` | Correct the endpoint or served model identity; health alone does not establish compatibility. |
