@@ -526,7 +526,7 @@ export const errors = {
   "errors.generationFailure.authentication": "生成服务鉴权失败。",
   "errors.generationFailure.permission": "生成服务拒绝了访问请求。请检查 API Key 是否正确及有效、模型调用权限和服务安全策略。",
   "errors.generationFailure.quota": "模型账户余额或套餐额度不足。",
-  "errors.generationFailure.rateLimit": "模型服务繁忙或请求受限，请稍后再试。若持续发生，请检查服务状态、调用频率和账户额度。",
+  "errors.generationFailure.rateLimit": "模型服务繁忙或请求受限，请稍后再试。批量提交时降低并发或调用频率，并逐步拉长重试间隔。",
   "errors.generationFailure.temporary": "生成服务暂时不可用。",
   "errors.generationFailure.provider": "生成服务未能完成当前操作。",
   "errors.generationFailure.submissionUnknown": "生成请求的提交结果不明。",

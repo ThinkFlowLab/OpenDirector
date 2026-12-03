@@ -83,6 +83,7 @@ const workflows = [
   { name: "first-run setup", script: "tests/browser/first_run.mjs" },
   { name: "selection toolbar hover", script: "tests/browser/selection_toolbar_hover.mjs" },
   { name: "model editor hosts", script: "tests/browser/model_editor_hosts.mjs" },
+  { name: "motion studio", script: "tests/browser/motion_studio.mjs" },
 ];
 
 const failures = [];

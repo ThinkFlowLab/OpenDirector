@@ -1,13 +1,17 @@
 """Shared HTTP/Agent command and query schemas. No operation is executed here."""
+import json
+import shlex
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
+from pydantic_core import PydanticCustomError
 
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, NonNegative, ObjectVersion, Point, Positive, Revision, digest, unique
 from .segment_run import SegmentRunPlan
 from .canvas import GroupAssembly, CanvasItem
+from .contract_messages import contract_error, contract_text, kebab
 from .editors import EditorDocument
 from .pipeline import PipelineCachePolicy, PipelineScope
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
@@ -175,6 +179,31 @@ class CanvasPresentationUpdate(CanvasPlacement):
 
     @model_validator(mode='after')
     def validate_placement(self):
+        if self.position is not None and not self.preserveCanvasPosition and 'parentId' not in self.model_fields_set:
+            def document(kind, payload, revision):
+                body = json.dumps({'type': kind, 'payload': payload}, separators=(',', ':'), ensure_ascii=False)
+                return (f'{body[:-1]},"expectedVersions":[{{"objectType":"canvas_item",'
+                        f'"id":"{self.itemId}","revision":{revision}}}]}}')
+            entry = {'itemId': str(self.itemId), 'position': self.position.model_dump(mode='json'),
+                     **({'positionSpace': self.positionSpace} if self.positionSpace else {})}
+            items = json.dumps([entry], separators=(',', ':'))
+            rest = [name for name in type(self).model_fields if name in self.model_fields_set
+                    and name not in {'itemId', 'position', 'positionSpace'}]
+            unlock = bool(rest) and self.locked is False
+            move_revision, update_revision = ('NEXT_REVISION', 'REVISION') if unlock else ('REVISION', 'NEXT_REVISION')
+            command = document('canvas.move', {'items': [entry]}, move_revision)
+            cli = f"opendirector canvas move --items '{items}' --expected-version canvas_item:{self.itemId}:{move_revision}"
+            if not rest:
+                raise contract_error('use_canvas_move', command=command, cli=cli)
+            payload = self.model_dump(mode='json', include={'itemId', *rest})
+            update = document('canvas.update', payload, update_revision)
+            options = ' '.join(f'--{kebab(name)} {shlex.quote(value if isinstance(value, str) else json.dumps(value))}'
+                               for name, value in payload.items() if name != 'itemId')
+            update_cli = (f'opendirector canvas update --item-id {self.itemId} {options} '
+                          f'--expected-version canvas_item:{self.itemId}:{update_revision}')
+            steps = ((update, update_cli), (command, cli)) if unlock else ((command, cli), (update, update_cli))
+            raise contract_error('split_canvas_update', fields=', '.join(rest), first=steps[0][0], first_cli=steps[0][1],
+                                 second=steps[1][0], second_cli=steps[1][1])
         if (self.position is not None or self.preserveCanvasPosition) and 'parentId' not in self.model_fields_set:
             raise ValueError('An explicit reparent placement requires parentId')
         if self.preserveCanvasPosition and self.position is not None:
@@ -277,8 +306,8 @@ class CanvasPublishMedia(Contract):
     def distinct_outputs(self):
         unique([output.itemId for output in self.outputs], 'output item IDs')
         unique([output.asset.assetId for output in self.outputs], 'output asset IDs')
-        if self.document.kind not in {'media_edit', 'director'}:
-            raise ValueError('Local publication requires a media edit or director snapshot')
+        if self.document.kind not in {'media_edit', 'director', 'motion'}:
+            raise ValueError('Local publication requires a media edit, director, or motion snapshot')
         return self
 
 
@@ -393,9 +422,9 @@ class CommandBase(Contract):
         if self.type == 'asset.delete' and self.expectedPreview is None:
             raise ValueError('Asset deletion requires an impact preview fingerprint')
         versions = {(version.objectType, version.id): version.revision for version in self.expectedVersions}
-        missing = [f'{kind}:{identity}' for kind, identity in required if (kind, identity) not in versions]
-        if missing:
-            raise ValueError('expectedVersions missing current versions for ' + ', '.join(missing))
+        if any(key not in versions for key in self.parse_required_versions()):
+            raise PydanticCustomError('version_required', '{message}',
+                                      {'message': self.missing_versions_message(versions)})
         if self.type == 'generation.submit' and versions[('generation_spec', payload.specId)] != payload.expectedSpecRevision:
             raise ValueError('Submission version differs from expected spec version')
         if self.type == 'timeline.publishRender' and payload.expectedOutputRevision is not None and versions[('canvas_item', payload.outputId)] != payload.expectedOutputRevision:
@@ -443,11 +472,31 @@ class CommandBase(Contract):
             required = [('generation_spec', payload.reference.targetSpecId)]
         elif self.type == 'generation.submit':
             required = [('generation_spec', payload.specId)]
+            if payload.originItemId is not None:
+                required.append(('canvas_item', payload.originItemId))
         elif self.type == 'result.select':
             required = [('generation_spec', payload.specId)]
         elif self.type == 'editor.save':
             required = [('editor_document', payload.document.id)]
         return required
+
+    def parse_required_versions(self) -> list[tuple[str, UUID]]:
+        required = self.required_versions()
+        if self.type == 'generation.submit':
+            return [key for key in required if key[0] != 'canvas_item']
+        return required
+
+    def missing_versions_message(self, supplied) -> str:
+        known = ({('generation_spec', self.payload.specId): self.payload.expectedSpecRevision}
+                 if self.type == 'generation.submit' else {})
+        entries, options = [], []
+        for kind, identity in dict.fromkeys(self.required_versions()):
+            if (kind, identity) in supplied:
+                continue
+            revision = known.get((kind, identity))
+            entries.append(f'{{"objectType":"{kind}","id":"{identity}","revision":{revision or "REVISION"}}}')
+            options.append(f'--expected-version {kind}:{identity}:{revision or "REVISION"}')
+        return contract_text('version_required', entries=', '.join(entries), options=' '.join(options))
 
 
 # HTTP/application contracts; Agent tool registration is a separate boundary.
@@ -545,7 +594,7 @@ def command_fingerprint(command: Command) -> str:
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
-IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
+IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
                     'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',

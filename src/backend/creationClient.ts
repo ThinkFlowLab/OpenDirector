@@ -798,6 +798,21 @@ export class CreationClient {
       throw error;
     }
   }
+  async stageMotionRender(
+    jobId: string,
+    name: string,
+    handle: string = crypto.randomUUID(),
+  ) {
+    const info = await storageRequest<{ name: string; kind: Asset["kind"] }>(
+      `/creation/motion/render-jobs/${encodeURIComponent(jobId)}/stage-upload`,
+      json("POST", {
+        projectId: this.id,
+        handle,
+        name,
+      }),
+    );
+    return this.registerUpload(handle, info.name || name, info.kind || "video");
+  }
   private async registerUpload(
     handle: string,
     name: string,

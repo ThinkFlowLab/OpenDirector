@@ -113,6 +113,7 @@ import { imagePresetsFromFields } from "../promptSkill.ts";
 
 import { translateToolText } from "../toolText.ts";
 import { ToolEditor } from "../ToolEditor";
+import { MotionEditor } from "../motion/MotionEditor";
 import { TooltipButton } from "../TooltipButton";
 
 import { VideoActionEditor } from "../VideoActionEditor";
@@ -170,6 +171,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     command,
     commitCanvasCommand,
     commitEditorData,
+    commitNodeMotion,
+    publishNodeMotionResult,
     composerElement,
     composerExpanded,
     composerIncoming,
@@ -1063,6 +1066,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 setTextEditingId(node.id);
                 return;
               }
+              if (node.type === "motion" && !lockedIds.has(node.id)) {
+                void openEditor(node);
+                return;
+              }
               focusSelection(node.id);
             }}
             onNodeContextMenu={(event, node) =>
@@ -1933,7 +1940,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           blocked={timelineOutput.busy && timelineOutput.state?.itemId !== single.id || !!(timelineOutput.blockedItemId && timelineOutput.blockedItemId !== single.id)}
           onRun={() => void timelineOutput.run(single, () => persist(doc, false))} />
       )}
-      {hasComposer && composerNode && composerNode.type !== "timeline" && (
+      {hasComposer && composerNode && composerNode.type !== "timeline" && composerNode.type !== "motion" && (
         <>
           {composerExpanded && (
             <div
@@ -2271,7 +2278,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 single.data.src &&
                 menuButton(t("canvas.workspace.menu.editImage"), "crop", () => openEditor(single))}
               {single &&
-                ["timeline", "stack", "tool", "external"].includes(
+                ["timeline", "stack", "tool", "external", "motion"].includes(
                   single.type,
                 ) &&
                 menuButton(t("canvas.workspace.menu.openEditor"), single.type, () => openEditor(single))}
@@ -3023,6 +3030,52 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onClose={closeEditor}
         />
       )}
+      {editing && editorMode === "default" && editing.type === "motion" && (() => {
+        const motionProjectId = doc.id;
+        const motionNodeId = editing.id;
+        return (
+        <MotionEditor
+          key={`${motionProjectId}:${motionNodeId}`}
+          node={editing}
+          projectId={motionProjectId}
+          liveTextOverrides={Object.fromEntries(
+            doc.edges
+              .filter(
+                (edge) =>
+                  edge.target === editing.id &&
+                  edge.intent === "assembly_input" &&
+                  edge.assemblySlotId,
+              )
+              .map((edge) => {
+                const srcNode = doc.nodes.find((n) => n.id === edge.source);
+                return srcNode?.type === "text" && srcNode.data.text !== undefined
+                  ? [
+                      edge.assemblySlotId!,
+                      { title: srcNode.data.title, content: srcNode.data.text },
+                    ]
+                  : null;
+              })
+              .filter(
+                (entry): entry is [string, { title: string; content: string }] =>
+                  entry !== null,
+              ),
+          )}
+          onApply={(motion, opts) =>
+            commitNodeMotion(motionProjectId, motionNodeId, motion, opts)
+          }
+          onPrepareRender={async (motion) => {
+            if ((await commitNodeMotion(motionProjectId, motionNodeId, motion, { silent: true })) === false)
+              throw new Error(t("motion.editor.saveFailed"));
+            return async (result) =>
+              publishNodeMotionResult(
+                { documentId: motionProjectId, nodeId: motionNodeId, kind: "motion" },
+                result,
+              );
+          }}
+          onClose={closeEditor}
+        />
+        );
+      })()}
       {editing && editorMode === "default" && editing.type === "external" && (
         <Suspense
           fallback={

@@ -901,7 +901,9 @@ class OpenAIChat(ModelAdapter):
     THINKING = re.compile(r'<think>.*?</think>', re.S)
 
     async def chat(self, config, request: ChatRequest) -> str:
-        payload = {'model': config['modelId'], 'messages': list(request.messages), 'max_tokens': request.max_tokens, 'stream': False}
+        from opendirector.integrations.chat_completions import token_limit_field
+
+        payload = {'model': config['modelId'], 'messages': list(request.messages), token_limit_field(config): request.max_tokens, 'stream': False}
 
         async def work():
             async with _client(self, config, timeout=120) as client:

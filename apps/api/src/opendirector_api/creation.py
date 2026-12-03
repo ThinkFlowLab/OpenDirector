@@ -34,6 +34,7 @@ from opendirector.application.prompt_optimization import PromptOptimizationInput
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.media.fonts import MAX_FONT_BYTES, inspect_font
+from opendirector.media.system_fonts import list_local_system_fonts
 from opendirector_api.models import AssetSource, Session, UrlSource
 from opendirector_api.localization import localized_receipt
 
@@ -103,6 +104,11 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 code=task.errorCode,
             ),
         })
+
+    @router.get('/fonts/local')
+    def local_system_fonts(response: Response):
+        response.headers['Cache-Control'] = 'private, max-age=300'
+        return {'fonts': list(list_local_system_fonts())}
 
     @router.post('/fonts/inspect', response_model=FontCoverageResponse)
     async def inspect_preview_font(request: Request, response: Response,
