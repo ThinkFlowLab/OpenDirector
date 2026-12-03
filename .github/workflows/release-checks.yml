@@ -209,7 +209,7 @@ jobs:
             result=0
             timeout --kill-after=5s 85s python -m pytest -q --tb=short \
               --basetemp "$basetemp" \
-              'tests/test_agent_visual_gate.py::test_real_opencode_native_visual_input[text-only-model]' || result=$?
+              'tests/test_native_runtime.py::test_real_opencode_default_hello_saves_direct_reply[thinking]' || result=$?
             elapsed=$((SECONDS - started))
             counts="$(find "$basetemp" -name process-boundaries.log -type f -exec cat {} + |
               awk '$2 == "git.start" { git++; if ($4 == "write-tree") snapshots++ } END { printf "%d\t%d", git, snapshots }')"
