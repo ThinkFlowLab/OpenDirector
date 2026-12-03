@@ -237,9 +237,19 @@ jobs:
         env:
           OPENDIRECTOR_REAL_CLI: '1'
           OPENDIRECTOR_CI_TRACE_DIR: ${{ github.workspace }}/test-results/opencode-diagnostics
+          OPENDIRECTOR_CI_RUNNER_PRESSURE: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 633 && '1' || '0' }}
           OPENDIRECTOR_CI_CLOCK_SHIM: ${{ steps.clock-observer.outputs.path }}
           OD_CI_CLOCK_MODE: libc
         run: python -m pytest tests/test_native_runtime.py tests/test_agent_visual_gate.py -k real_opencode -m cpu -q -ra --durations=50 --junitxml=test-results/bundled-opencode.xml --ci-profile=test-results/bundled-opencode.json
+      - name: Upload OpenCode runner pressure on diagnostic PR
+        if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: opencode-runner-pressure-${{ github.run_attempt }}
+          path: test-results/opencode-diagnostics/
+          retention-days: 14
+          if-no-files-found: warn
       - name: Compare OpenCode snapshots with libc observation on diagnostic PR
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 633 && steps.diagnostic-ripgrep.outcome == 'success' }}
         timeout-minutes: 6

@@ -7,7 +7,8 @@ import sys
 import pytest
 
 from opencode_ci_probe import process_environment, record_gateway_event, watchdog_probe
-from opencode_ci_trace import LIMIT, save_failure_trace
+from opencode_ci_resources import SAMPLE_FILE, sample_resources
+from opencode_ci_trace import LIMIT, save_opencode_trace
 
 
 @pytest.mark.cpu
@@ -32,7 +33,7 @@ def test_failed_opencode_export_keeps_timeline_and_drops_raw_content(tmp_path):
         encoding="utf-8",
     )
     destination = tmp_path / "reports"
-    save_failure_trace(worker, destination, "test_example[image-model]", "watchdog")
+    save_opencode_trace(worker, destination, "test_example[image-model]", "watchdog")
     report, = destination.glob("*.json")
     contents = report.read_text(encoding="utf-8")
     assert canary not in contents
@@ -42,6 +43,36 @@ def test_failed_opencode_export_keeps_timeline_and_drops_raw_content(tmp_path):
          "status": "completed", "elapsedMs": 5, "tMs": 10},
         {"source": "opencode", "event": "loop", "tMs": 15},
     ]
+
+
+@pytest.mark.cpu
+@pytest.mark.merge
+def test_runner_resources_align_to_model_events_and_drop_raw_fields(tmp_path):
+    proc = tmp_path / "proc"
+    (proc / "pressure").mkdir(parents=True)
+    (proc / "pressure" / "cpu").write_text("some avg10=0.02 avg60=0.00 avg300=0.00 total=700\n")
+    (proc / "pressure" / "io").write_text("some total=12\nfull total=8\n")
+    (proc / "stat").write_text("cpu 100 10 30 70 4 3 2 1 50\n")
+    (proc / "meminfo").write_text("MemFree: 300 kB\nMemAvailable: 800 kB\n")
+    (proc / "41").mkdir()
+    (proc / "41" / "schedstat").write_text("1234 987 20\n")
+    metrics = sample_resources(proc, 41)
+    assert metrics == {
+        "cpuSomeUs": 700, "ioSomeUs": 12, "ioFullUs": 8, "cpuTotalTicks": 220,
+        "cpuStealTicks": 1, "memAvailableKiB": 800, "mainCpuNs": 1234, "mainRunQueueNs": 987,
+    }
+    (tmp_path / SAMPLE_FILE).write_text(
+        json.dumps({"at": 9, **metrics, "cliIndex": 1, "raw": "private-test-value"}) + "\n{",
+        encoding="utf-8",
+    )
+    (tmp_path / "run.model.jsonl").write_text(
+        json.dumps({"event": "model.completed", "timestamp": 10}), encoding="utf-8",
+    )
+    reports = tmp_path / "reports"
+    save_opencode_trace(tmp_path, reports, "passed", "worker-exit-zero")
+    report = json.loads((reports / "passed.json").read_text())
+    assert report["runnerSamples"] == [{**metrics, "cliIndex": 1, "tMs": 0}]
+    assert report["events"][0]["tMs"] == 1000
 
 
 @pytest.mark.cpu
@@ -59,7 +90,7 @@ def test_process_probes_preserve_command_exit_and_do_not_record_arguments(tmp_pa
     record_gateway_event(tmp_path, "gateway.start", 98765)
     record_gateway_event(tmp_path, "gateway.return", 98765, "success")
     destination = tmp_path / "reports"
-    save_failure_trace(tmp_path, destination, "probe", "watchdog")
+    save_opencode_trace(tmp_path, destination, "probe", "watchdog")
     raw = (destination / "probe.json").read_text()
     assert canary not in raw and "98765" not in raw
     events = json.loads(raw)["events"]
@@ -91,7 +122,7 @@ def test_watchdog_probe_distinguishes_exited_bash_from_open_pipe(tmp_path):
     finally:
         os.close(read_fd)
     destination = tmp_path / "reports"
-    save_failure_trace(tmp_path, destination, "probe", "watchdog")
+    save_opencode_trace(tmp_path, destination, "probe", "watchdog")
     events = json.loads((destination / "probe.json").read_text())["events"]
     start, exit_, zombie_cli, zombie, first_cli, held, second_cli, closed = events
     assert start["event"] == "bash.start" and exit_["event"] == "bash.exit"
@@ -121,7 +152,7 @@ def test_trace_cap_keeps_latest_events_across_files(tmp_path):
         json.dumps({"event": "model.request", "timestamp": timestamp}) + "\n"
         for timestamp in range(LIMIT)
     ), encoding="utf-8")
-    save_failure_trace(tmp_path, tmp_path / "reports", "capped", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "capped", "watchdog")
     report = json.loads((tmp_path / "reports/capped.json").read_text())
     assert report["droppedEvents"] == 1
     assert report["events"][-1]["event"] == "model.completed"
@@ -141,7 +172,7 @@ def test_git_watchdog_exports_recent_process_relationships_without_raw_ids(tmp_p
     monkeypatch.setattr(opencode_ci_probe, "_process_status",
                         lambda path: statuses.get(path.name, ("gone", None)))
     watchdog_probe(tmp_path, (200,))
-    save_failure_trace(tmp_path, tmp_path / "reports", "git", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "git", "watchdog")
     events = json.loads((tmp_path / "reports/git.json").read_text())["events"]
     samples = [event for event in events if event["event"] == "git.watchdog"]
     assert len(samples) == 8
@@ -164,7 +195,7 @@ def test_git_watchdog_observes_wrapper_exit_before_parent_reaps_it(tmp_path):
         watchdog_probe(tmp_path, (os.getpid(),))
         assert child.wait(timeout=5) == 0
         watchdog_probe(tmp_path, (os.getpid(),))
-    save_failure_trace(tmp_path, tmp_path / "reports", "git", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "git", "watchdog")
     events = json.loads((tmp_path / "reports/git.json").read_text())["events"]
     samples = [event for event in events if event["event"] == "git.watchdog"]
     assert [event["state"] for event in samples] == ["Z", "gone"]
@@ -187,7 +218,7 @@ def test_cpu_probe_exports_tick_deltas_and_omits_reused_processes(tmp_path, monk
     monkeypatch.setattr(probe.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(probe.os, "sysconf", lambda key: 100, raising=False)
     probe.cpu_probe(tmp_path, (123456, 234567))
-    save_failure_trace(tmp_path, tmp_path / "reports", "cpu", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "cpu", "watchdog")
     raw = (tmp_path / "reports/cpu.json").read_text()
     assert "123456" not in raw and "234567" not in raw
     assert json.loads(raw)["events"] == [{
@@ -228,7 +259,7 @@ def test_cpu_probe_observes_live_main_thread_work(tmp_path, monkeypatch):
 
     monkeypatch.setattr(probe.time, "sleep", work)
     probe.cpu_probe(tmp_path, (os.getpid(),))
-    save_failure_trace(tmp_path, tmp_path / "reports", "cpu", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "cpu", "watchdog")
     event, = json.loads((tmp_path / "reports/cpu.json").read_text())["events"]
     assert event["mainTicks"] > 0 and event["totalTicks"] > 0
     assert event["sampleMs"] >= 100 and event["ticksPerSecond"] == os.sysconf("SC_CLK_TCK")
@@ -256,7 +287,7 @@ def test_native_stack_probe_bounds_and_sanitizes_debugger_output(tmp_path, monke
 
     monkeypatch.setattr(probe.subprocess, "run", run)
     probe.native_stack_probe(tmp_path, (123456,))
-    save_failure_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
     raw = (tmp_path / "reports/stack.json").read_text()
     assert all(value not in raw for value in ("private", "123abc", "123456", "ShouldNotExport"))
     events = json.loads(raw)["events"]
@@ -282,7 +313,7 @@ def test_native_stack_probe_is_opt_in_and_handles_missing_tools_and_timeout(tmp_
 
     monkeypatch.setattr(probe.subprocess, "run", timeout)
     probe.native_stack_probe(tmp_path, (123,))
-    save_failure_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
     raw = (tmp_path / "reports/stack.json").read_text()
     assert "private_canary" not in raw
     assert [event["status"] for event in json.loads(raw)["events"]] == ["missing", "timeout"]
@@ -303,6 +334,6 @@ def test_native_stack_probe_detaches_from_live_process(tmp_path, monkeypatch):
         finally:
             child.terminate()
             child.wait(timeout=5)
-    save_failure_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "stack", "watchdog")
     events = json.loads((tmp_path / "reports/stack.json").read_text())["events"]
     assert events[0]["status"] == "ok" and len(events) <= 21

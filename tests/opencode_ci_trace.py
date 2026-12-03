@@ -1,4 +1,4 @@
-"""Allowlisted timing evidence for failed bundled OpenCode test workers."""
+"""Allowlisted timing evidence for bundled OpenCode test workers."""
 
 from datetime import datetime
 from heapq import heappush, heapreplace
@@ -7,6 +7,8 @@ from math import isfinite
 import os
 from pathlib import Path
 import re
+
+from opencode_ci_resources import read_resource_samples
 
 
 MODEL_EVENTS = {
@@ -188,7 +190,8 @@ def _boundary_event(line, identities):
     return result
 
 
-def save_failure_trace(worker: Path, destination: Path, case: str, outcome: str):
+def save_opencode_trace(worker: Path, destination: Path, case: str, outcome: str):
+    runner_samples = read_resource_samples(worker)
     events = []
     turns = {}
     identities = {}
@@ -221,13 +224,16 @@ def save_failure_trace(worker: Path, destination: Path, case: str, outcome: str)
                         elif entry > events[0]:
                             heapreplace(events, entry)
     ordered = [row for _, _, row in sorted(events)]
-    start = ordered[0]["at"] if ordered else 0
-    for row in ordered:
-        row["tMs"] = round((row.pop("at") - start) * 1000)
+    start = min((row["at"] for row in (*ordered, *runner_samples)), default=0)
+    for rows in (ordered, runner_samples):
+        for row in rows:
+            row["tMs"] = round((row.pop("at") - start) * 1000)
+    report = {"case": case, "outcome": outcome, "droppedEvents": total - len(ordered), "events": ordered}
+    if runner_samples:
+        report["runnerSamples"] = runner_samples
     destination.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^a-zA-Z0-9_-]", "_", case)
     (destination / f"{name}.json").write_text(
-        json.dumps({"case": case, "outcome": outcome, "droppedEvents": total - len(ordered),
-                    "events": ordered}, indent=2) + "\n",
+        json.dumps(report, indent=2) + "\n",
         encoding="utf-8",
     )

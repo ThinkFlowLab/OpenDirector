@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from opencode_ci_trace import save_failure_trace
+from opencode_ci_trace import save_opencode_trace
 
 
 @pytest.mark.cpu
@@ -68,7 +68,7 @@ int main(void) {
         ahead = int(result.stdout)
         progress(mode + "_value", aheadMs=ahead)
         assert ahead >= 1900 if mode == "libc" else abs(ahead) < 100
-        save_failure_trace(root, root / "reports", "clock", "probe")
+        save_opencode_trace(root, root / "reports", "clock", "probe")
         events = json.loads((root / "reports/clock.json").read_text())["events"]
         progress(mode + "_events", events=events)
         assert [event["event"] for event in events] == ["opencode.clockAhead", "opencode.clock"]
@@ -93,7 +93,7 @@ def test_clock_events_drop_raw_identity_and_invalid_values(tmp_path):
     (tmp_path / "process-boundaries.log").write_text(
         "10 opencode.clock 987654 libc\n11 opencode.clockAhead 987654 2500\n"
         "12 opencode.clock 987654 private_canary\n13 opencode.clockAhead 987654 private_canary\n")
-    save_failure_trace(tmp_path, tmp_path / "reports", "clock", "probe")
+    save_opencode_trace(tmp_path, tmp_path / "reports", "clock", "probe")
     raw = (tmp_path / "reports/clock.json").read_text()
     assert "987654" not in raw and "private_canary" not in raw
     events = json.loads(raw)["events"]

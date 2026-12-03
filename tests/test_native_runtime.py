@@ -17,7 +17,8 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 from opencode_ci_probe import cpu_probe, gateway_probe, native_stack_probe, process_environment, watchdog_probe
-from opencode_ci_trace import save_failure_trace
+from opencode_ci_resources import start_resource_probe
+from opencode_ci_trace import save_opencode_trace
 from process_helpers import assert_process_exited, python_cli
 
 from opendirector.application.creation_assets import CreationAssets
@@ -367,6 +368,7 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
         pytest.skip('Set OPENDIRECTOR_REAL_CLI=1 to run the bundled CLI integration')
     assert native.executable('default') is not None, 'Bundled OpenCode is not installed'
     timeout = 105 if 'windows_unicode_pipeline' in request.node.name else 60
+    sample_runner = sys.platform == 'linux' and os.environ.get('OPENDIRECTOR_CI_RUNNER_PRESSURE') == '1'
     if os.environ.get('OPENDIRECTOR_REAL_CLI_WORKER') != '1':
         trace_dir = os.environ.get('OPENDIRECTOR_CI_TRACE_DIR')
         worker = tmp_path / 'worker'
@@ -377,7 +379,7 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
         def collect(outcome):
             if trace_dir:
                 try:
-                    save_failure_trace(worker, Path(trace_dir), request.node.name, outcome)
+                    save_opencode_trace(worker, Path(trace_dir), request.node.name, outcome)
                 except OSError:
                     print('Could not save OpenCode CI trace', file=sys.stderr, flush=True)
 
@@ -390,6 +392,8 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
             raise
         if result.returncode:
             collect('watchdog' if 'Real OpenCode integration timed out;' in result.stdout else 'worker-failed')
+        elif sample_runner:
+            collect('worker-exit-zero')
         assert result.returncode == 0, result.stdout
         return False
 
@@ -401,6 +405,8 @@ def real_opencode_worker(tmp_path, monkeypatch, request):
         monkeypatch.setattr(ToolGateway, 'call', gateway_probe(tmp_path, ToolGateway.call))
     processes = []
     cli_pids = []
+    if probe_enabled and sample_runner:
+        request.addfinalizer(start_resource_probe(tmp_path, cli_pids))
     spawn = asyncio.create_subprocess_exec
     async def tracked_spawn(*args, **kwargs):
         probe_cli = probe_enabled and args[0] == native.executable('default') and args[1] == 'run'
