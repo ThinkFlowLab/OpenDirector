@@ -24,6 +24,9 @@ def prepare_resources():
         shutil.rmtree(bundled)
     shutil.copytree(ROOT / 'dist', bundled / 'web')
     shutil.copytree(ROOT / 'packages/agent/skills', bundled / 'skills')
+    motion_skills_dir = ROOT / 'packages/agent/motion-skills'
+    if motion_skills_dir.is_dir():
+        shutil.copytree(motion_skills_dir, bundled / 'motion-skills')
     npm_package = ROOT / 'node_modules/opencode-ai'
     metadata = json.loads((npm_package / 'package.json').read_text())
     if os.name == 'nt':

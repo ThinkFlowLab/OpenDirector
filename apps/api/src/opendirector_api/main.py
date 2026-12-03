@@ -21,6 +21,8 @@ from opendirector.application.model_catalog import ModelCatalog
 from opendirector.application.model_availability import ModelAvailability
 from opendirector.application.preferences import Preferences
 from opendirector.application.prompt_optimization import PromptOptimization
+from opendirector.application.motion_generation import MotionGeneration
+from opendirector.application.motion_web_render import motion_web_render_manager
 from opendirector.application.tool_tasks import ToolTasks
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -29,6 +31,7 @@ from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector_api.creation import creation_routes, preview_until_disconnect
 from opendirector_api.agent import agent_routes
+from opendirector_api.motion import motion_routes
 from opendirector_api.library import library_routes
 from opendirector_api.voices import voice_routes
 from opendirector_api.examples import router as example_routes
@@ -67,6 +70,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     creation_tools = ToolTasks(store, model_configs, CreationToolAssets(creation_projects), projects=creation_projects, availability=availability)
     creation_generation.tool_tasks = creation_tools
     catalog = ModelCatalog(model_configs, chat_provider or ChatCompletions(), availability)
+    motion_generation = MotionGeneration(model_configs, chat_provider or ChatCompletions())
 
     active_agents = {}
 
@@ -94,12 +98,13 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         PromptOptimization(creation_projects, model_configs, chat_provider or ChatCompletions(),
             cli_rewrite=_cli_prompt_rewrite)))
     app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents))
+    app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
     app.include_router(voice_routes(creation_generation.voices))
     app.include_router(example_routes)
     app.state.desktop_activity = lambda: dict(
         agents=len(active_agents), generations=sum(not job.future.done() for job in creation_generation.jobs.values()),
-        tools=sum(not job.done() for job in creation_tools.jobs.values()))
+        tools=sum(not job.done() for job in creation_tools.jobs.values()) + motion_web_render_manager.active_job_count())
 
 
     @app.exception_handler(RequestValidationError)
@@ -348,7 +353,13 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         # StaticFiles confines reads to this directory and rejects escaping symlinks.
         font_root = dist / "fonts"
         if font_root.is_dir() and not font_root.is_symlink() and font_root.resolve().is_relative_to(dist.resolve()):
-            app.mount("/fonts", StaticFiles(directory=font_root), name="fonts")
+            class _CorsFontStaticFiles(StaticFiles):
+                async def get_response(self, path: str, scope):
+                    response = await super().get_response(path, scope)
+                    response.headers["Access-Control-Allow-Origin"] = "*"
+                    return response
+
+            app.mount("/fonts", _CorsFontStaticFiles(directory=font_root), name="fonts")
 
         @app.get("/")
         def index():

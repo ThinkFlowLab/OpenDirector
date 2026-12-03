@@ -65,6 +65,7 @@ GROUP_HELP = {
     "result": "Select a generated result for adoption.",
     "editor": "Create and save editable media documents.",
     "timeline": "Discover resources for editable timelines.",
+    "motion": "Inspect skills, preview frames and render Web Motion documents.",
     "pipeline": "Plan, run, pause, resume, cancel and retry canvas Pipelines.",
     "group": "Save and publish segment run plans.",
     "history": "Undo or redo reversible project operations.",
@@ -152,6 +153,165 @@ def timeline_export(ctx: typer.Context, editor_id: Annotated[UUID, typer.Option(
             if not isinstance(sys.exc_info()[1], FileExistsError): output.unlink(missing_ok=True)
             raise
     emit(dict(path=str(output), editorId=str(editor_id), revision=revision))
+
+
+def _cli_motion_msg(zh: str, en: str) -> str:
+    return zh if os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US").lower().startswith("zh") else en
+
+
+def _motion_api_request(client, method: str, path: str, **kwargs):
+    try:
+        return client.request(method, path, **kwargs)
+    except httpx.RequestError as error:
+        message = _cli_motion_msg(
+            "motion 子命令需要正在运行的 API，请启动 API 并检查 OPENDIRECTOR_API_URL。",
+            "motion commands require a running API. Start the API and check OPENDIRECTOR_API_URL.",
+        )
+        raise ProjectError(f"{message} {error.request.url}", status=503, code="motion_api_unavailable") from error
+
+
+def _motion_editor_payload(client, editor_id: UUID) -> dict:
+    snap = client.snapshot()
+    project_id = str((snap.get("project") or {}).get("id") or (client.project if client.project is not None else "")).strip()
+    if not project_id:
+        raise ProjectError(
+            _cli_motion_msg("缺少目标项目 ID，请通过 --project 指定。", "Target project ID is required; pass --project UUID."),
+            status=400,
+            code="invalid_project",
+        )
+    doc = next(
+        (d for d in snap.get("editorDocuments", []) if str(d.get("id")) == str(editor_id) and d.get("kind") == "motion"),
+        None,
+    )
+    if doc is None:
+        raise ProjectError(
+            _cli_motion_msg("未找到对应的动效编辑文档。", "Motion editor document not found."),
+            status=404,
+            code="missing_object",
+        )
+    data = doc.get("data") or {}
+    web = data.get("web")
+    if not isinstance(web, dict) or not str(web.get("html") or "").strip():
+        raise ProjectError(
+            _cli_motion_msg("动效编辑文档尚未包含可渲染的 Web 画面内容。", "Motion editor document does not contain renderable Web content."),
+            status=422,
+            code="invalid_input",
+        )
+    bindings = []
+    for item in data.get("inputs") or []:
+        asset = item.get("asset") or {}
+        kind = asset.get("kind")
+        if kind not in {"image", "video", "audio"}:
+            continue
+        bindings.append(
+            {
+                "id": str(item.get("id") or ""),
+                "assetId": str(asset.get("assetId") or ""),
+                "kind": kind,
+                "title": str(item.get("title") or ""),
+                "src": "",
+            }
+        )
+    return {
+        "projectId": project_id,
+        "web": web,
+        "width": int(data.get("width") or 1920),
+        "height": int(data.get("height") or 1080),
+        "fps": int(data.get("fps") or 30),
+        "duration": float(data.get("duration") or 8.0),
+        "mediaBindings": bindings,
+        "audioVolume": float(data.get("audioVolume") if data.get("audioVolume") is not None else 1.0),
+        "videoAudioVolume": float(data.get("videoAudioVolume") if data.get("videoAudioVolume") is not None else 1.0),
+    }
+
+
+@group("motion").command("skills", help="List built-in Web Motion Director skills.")
+def motion_skills(ctx: typer.Context):
+    client = ctx.obj
+    client.command = ctx.command_path
+    emit(_motion_api_request(client, "GET", "/api/creation/motion/skills"))
+
+
+@group("motion").command("inspect", help="Inspect rendered frames and layout diagnostics for a saved Motion document.")
+def motion_inspect(
+    ctx: typer.Context,
+    editor_id: Annotated[UUID, typer.Option()],
+    mode: Annotated[Literal["overview", "range", "seam", "mobile"] | None, typer.Option()] = "overview",
+    include_image: Annotated[bool, typer.Option()] = False,
+):
+    client = ctx.obj
+    client.command = ctx.command_path
+    body = _motion_editor_payload(client, editor_id)
+    body.pop("audioVolume", None)
+    body.pop("videoAudioVolume", None)
+    if mode is not None:
+        body["mode"] = mode
+    body["includeImage"] = include_image
+    emit(_motion_api_request(client, "POST", "/api/creation/motion/inspect-frames", json=body))
+
+
+@group("motion").command("render", help="Render a saved Motion document to a local MP4 video file.")
+def motion_render(
+    ctx: typer.Context,
+    editor_id: Annotated[UUID, typer.Option()],
+    output: Annotated[Path, typer.Option()],
+    timeout: Annotated[float, typer.Option(min=5.0, max=600.0)] = 300.0,
+):
+    client = ctx.obj
+    client.command = ctx.command_path
+    body = _motion_editor_payload(client, editor_id)
+    started = _motion_api_request(client, "POST", "/api/creation/motion/render-jobs", json=body)
+    job_id = str(started["jobId"])
+    deadline = time.monotonic() + timeout
+    status = started
+    while status.get("status") not in {"done", "failed", "cancelled"}:
+        if time.monotonic() >= deadline:
+            try:
+                client.http.delete(f"/api/creation/motion/render-jobs/{job_id}")
+            except Exception:
+                pass
+            raise ProjectError(
+                _cli_motion_msg("动效导出等待超时。", "Timed out waiting for Web Motion MP4 render."),
+                status=504,
+                code="motion_render_failed",
+            )
+        time.sleep(0.5)
+        status = _motion_api_request(client, "GET", f"/api/creation/motion/render-jobs/{job_id}")
+    if status.get("status") != "done":
+        err_code = str(
+            status.get("errorCode")
+            or ("motion_render_cancelled" if status.get("status") == "cancelled" else "motion_render_failed")
+        )
+        raise ProjectError(
+            str(status.get("error") or _cli_motion_msg("Web 动效导出失败。", "Web Motion MP4 render failed.")),
+            status=500,
+            code=err_code,
+        )
+    try:
+        with client.http.stream("GET", f"/api/creation/motion/render-jobs/{job_id}/video") as response:
+            if not response.is_success:
+                response.read()
+                raise client.response_error(response)
+            with output.open("xb") as stream:
+                for chunk in response.iter_bytes():
+                    stream.write(chunk)
+    except httpx.RequestError as error:
+        message = _cli_motion_msg(
+            "下载动效导出视频需要正在运行的 API，请检查 OPENDIRECTOR_API_URL。",
+            "Downloading the rendered Motion MP4 requires a running API. Check OPENDIRECTOR_API_URL.",
+        )
+        raise ProjectError(f"{message} {error.request.url}", status=503, code="motion_api_unavailable") from error
+    emit(
+        dict(
+            jobId=job_id,
+            editorId=str(editor_id),
+            path=str(output),
+            width=body["width"],
+            height=body["height"],
+            fps=body["fps"],
+            duration=body["duration"],
+        )
+    )
 
 
 @group("timeline").command("import", help="Import an editable bundle; default creates a new timeline.")

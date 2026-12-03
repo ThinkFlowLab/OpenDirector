@@ -31,8 +31,8 @@ DELIVERY_GUIDANCE = ('Inspect this existing asset directly. Local copies and ext
 COLLECTIONS = {'canvas_item': 'canvasItems', 'generation_spec': 'generationSpecs',
                'reference': 'references', 'editor_document': 'editorDocuments',
                'asset': 'assets', 'job': 'jobs', 'result': 'results'}
-DOWNSTREAM = {'text': {'text', 'image', 'video'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject'},
-              'video': {'text', 'video', 'timeline', 'subject'}, 'audio': {'text', 'video', 'audio', 'timeline'},
+DOWNSTREAM = {'text': {'text', 'image', 'video', 'motion'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject', 'motion'},
+              'video': {'text', 'video', 'timeline', 'subject', 'motion'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
               'subject': {'image', 'video', 'audio'}}
 
 

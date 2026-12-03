@@ -277,8 +277,8 @@ class CanvasPublishMedia(Contract):
     def distinct_outputs(self):
         unique([output.itemId for output in self.outputs], 'output item IDs')
         unique([output.asset.assetId for output in self.outputs], 'output asset IDs')
-        if self.document.kind not in {'media_edit', 'director'}:
-            raise ValueError('Local publication requires a media edit or director snapshot')
+        if self.document.kind not in {'media_edit', 'director', 'motion'}:
+            raise ValueError('Local publication requires a media edit, director, or motion snapshot')
         return self
 
 

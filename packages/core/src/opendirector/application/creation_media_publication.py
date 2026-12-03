@@ -30,6 +30,13 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         if original.kind != 'director' or original.data != doc.data or payload.source is not None:
             raise ContractError('revision_conflict', '预演输出与已确认的舞台版本不一致。', owner.id)
         allowed, sources = {'video'}, []
+    elif doc.kind == 'motion':
+        if owner.kind != 'motion' or owner.binding.role != 'editor' or owner.binding.objectRef.id != payload.sourceEditorId:
+            raise ContractError('reference_invalid', '动效来源已变化。', owner.id)
+        original = next(d for d in snapshot.editorDocuments if d.id == payload.sourceEditorId)
+        if original.kind != 'motion' or original.data != doc.data or payload.source is not None:
+            raise ContractError('revision_conflict', '动效输出与已保存的版本不一致。', owner.id)
+        allowed, sources = {'video'}, [entry.asset for entry in doc.data.inputs]
     else:
         actual = media_edit_source(snapshot, owner, payload.source)
         if doc.data.sourceItems != (owner.id,) or doc.data.sources != (payload.source,):
@@ -67,10 +74,12 @@ def publish_media(service, data, payload, *, staged=frozenset()):
             service._available(asset)
         if doc.kind == 'director' and (asset.metadata.durationSeconds is None or abs(asset.metadata.durationSeconds - doc.data.duration) > .15):
             raise ContractError('invalid_input', '预演视频实际时长与执行快照不一致。', asset.id)
+        if doc.kind == 'motion' and (asset.metadata.durationSeconds is None or abs(asset.metadata.durationSeconds - doc.data.duration) > max(.25, 2 / doc.data.fps)):
+            raise ContractError('invalid_input', '动效视频实际时长与执行快照不一致。', asset.id)
         if any(i['id'] == str(output.itemId) for i in data['canvasItems']):
             raise ContractError('invalid_input', '输出节点身份已存在。', output.itemId)
         record = service._get(data, 'asset', asset.id)
-        record['provenance'] = dict(source='rendered' if doc.kind == 'director' else 'edited', sourceItemId=str(owner.id),
+        record['provenance'] = dict(source='rendered' if doc.kind in {'director', 'motion'} else 'edited', sourceItemId=str(owner.id),
             editorDocumentId=str(doc.id), editorRevision=1, sources=[r.model_dump(mode='json') for r in dict((r.assetId, r) for r in sources).values()])
         result = TypeAdapter(CanvasItem).validate_python(dict(id=output.itemId, projectId=snapshot.project.id, kind=asset.kind,
             title=output.title, position=output.position, width=output.width, height=output.height, binding=dict(role='material', objectRef=output.asset)))

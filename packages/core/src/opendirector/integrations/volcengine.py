@@ -88,8 +88,13 @@ class VolcengineGeneration:
         content = prepared['content']
         messages = [{"role": "system", "content": "你是 OpenDirector 创作助手。根据要求输出可直接保存的文本正文；不要声称调用了媒体工具。"},
                     {"role": "user", "content": content}]
-        payload = chat_payload(config, messages, task["parameters"]["thinking"])
-        payload["max_tokens"] = task["parameters"]["max_tokens"]
+        payload = chat_payload(
+            config,
+            messages,
+            task["parameters"]["thinking"],
+            max_tokens=task["parameters"]["max_tokens"],
+            reserve_reasoning=True,
+        )
         parts, size = [], 0
         async for chunk in ChatCompletions(self.transport).stream(config, payload):
             if chunk["type"] == "delta":

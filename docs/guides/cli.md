@@ -240,3 +240,19 @@ opendirector video compress --asset-id ASSET_ID --operation-id TASK_ID --preset 
 opendirector video compression-task TASK_ID
 opendirector video compression-task TASK_ID --action publish
 ```
+
+## Web Motion documents and rendering / 动效编辑文档与渲染
+
+Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, `canvas attach-editor`, and `asset import` / `canvas add-material` for rendered MP4s. Use the `motion` command group to inspect skills, rendered frame diagnostics, and export MP4 files through the same server-side headless Chrome + FFmpeg pipeline used by Motion Studio:
+
+动效节点以 `kind: "motion"` 的编辑文档保存，可通过 `editor create`、`editor save`、`canvas show`、`canvas attach-editor` 管理，导出的 MP4 可通过 `asset import` 与 `canvas add-material` 导入画布，并通过 `motion` 子命令组查询技能、审看帧布局以及导出 MP4：
+
+```bash
+opendirector motion skills
+opendirector --project PROJECT_UUID motion inspect --editor-id EDITOR_UUID --mode overview
+opendirector --project PROJECT_UUID motion render --editor-id EDITOR_UUID --output ./motion-out.mp4
+```
+
+`motion render` waits for `/api/creation/motion/render-jobs` and writes the MP4 with exclusive file creation (`xb`) so an interrupted download never overwrites an existing file. Local Chrome/Chromium/Edge and FFmpeg are required for frame inspection and MP4 export (`OPENDIRECTOR_CHROME_BIN` and `OPENDIRECTOR_FFMPEG_BIN` override binary discovery).
+
+`motion render` 会等待 `/api/creation/motion/render-jobs` 完成并以独占方式写入 MP4，避免失败时覆盖已有文件。帧审看与 MP4 导出依赖本机 Chrome/Chromium/Edge 和 FFmpeg（可通过 `OPENDIRECTOR_CHROME_BIN` 与 `OPENDIRECTOR_FFMPEG_BIN` 指定路径）。

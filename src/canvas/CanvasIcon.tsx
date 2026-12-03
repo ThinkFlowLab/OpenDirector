@@ -116,6 +116,14 @@ const icons: Record<string, ReactNode> = {
       <path d="M3 5h18v15H3ZM3 9h18M5 5l3 4M11 5l3 4M17 5l3 4M9 13l6 3-6 3Z" />
     </>
   ),
+  motion: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M6 15c2.2-5 4.2-5 6 0s3.8 5 6-5" />
+      <circle cx="9" cy="10" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="14" r="1.2" fill="currentColor" stroke="none" />
+    </>
+  ),
   plus: <path d="M12 5v14M5 12h14" />,
   cube: <path d="m12 3 9 5v8l-9 5-9-5V8Zm-9 5 9 5 9-5M12 13v8" />,
   collapse: <path d="m21 3-6 6m0-5v5h5M3 21l6-6m-5 0h5v5" />,
