@@ -62,13 +62,13 @@ function MentionVideoPreview({
   useEffect(() => {
     const asset = parseAssetSource(source);
     if (!visible || !asset) return;
-    let mounted = true;
-    void creationClient(asset.projectId).thumbnailUrl(asset.assetId, "video")
+    const abort = new AbortController();
+    void creationClient(asset.projectId).thumbnailUrl(asset.assetId, abort.signal, "video")
       .then((url) => {
-        if (mounted) setSrc(url);
+        if (!abort.signal.aborted) setSrc(url);
       })
       .catch(() => {});
-    return () => { mounted = false; };
+    return () => abort.abort();
   }, [source, visible]);
   return (
     <span ref={observe} className="cw-reference-mention-thumbnail">

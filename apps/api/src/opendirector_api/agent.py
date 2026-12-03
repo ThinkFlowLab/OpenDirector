@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.context import RunContext, RuntimeId
+from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status
 from opendirector.agent.skills import skills
@@ -53,7 +54,7 @@ class Draft(BaseModel):
     assets: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=MAX_REFERENCES)
     runtime: Runtime = 'default'
     runtimeModel: str | None = Field(default=None, max_length=200)
-    harnessModels: dict[Literal["opencode", "codex", "claude", "jiuwenswarm", "deepseek", "pi"], Annotated[str, Field(max_length=200)] | None] = Field(default_factory=dict)
+    harnessModels: dict[Literal["opencode", "codex", "claude", "jiuwenswarm", "deepseek", "pi", "antigravity"], Annotated[str, Field(max_length=200)] | None] = Field(default_factory=dict)
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     builtinModelThinking: dict[str, Literal['auto', 'low', 'medium', 'high']] = Field(default_factory=dict)
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
@@ -545,7 +546,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
 
     @router.get('/traces/{turn_id}/{source}')
     def trace(project_id: UUID, turn_id: UUID,
-              source: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'model'],
+              source: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'antigravity', 'model'],
               cursor: Annotated[str | None, Query(pattern=r'^(?:[0-9]+:[0-9]+:[0-9]+)?$', max_length=64)] = None):
         folder = child(conversations.path(project_id), 'agent-runs')
         filename = normpath(join(folder, f'{turn_id}.{source}.jsonl'))
@@ -646,7 +647,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         return {**item, 'status': await runtime_status(runtime)}
 
     @router.get('/runtimes/{runtime}/models')
-    async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi'], selected: str | None = None):
+    async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'antigravity'], selected: str | None = None):
         await asyncio.to_thread(conversations.path, project_id)
         if runtime == 'deepseek':
             from opendirector.agent.deepseek import model_choices as deepseek_models
@@ -706,9 +707,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             raise ProjectError('技能已失效，请重新选择。', 409)
         snapshot = await asyncio.to_thread(projects.snapshot, project_id)
         assets = {str(asset.id): asset for asset in snapshot.assets}
-        for asset_id in value.assets:
-            if str(asset_id) not in assets:
-                raise ProjectError('引用素材不属于当前工程。', 409)
+        turn_refs = resolve_turn_references(snapshot, value.id, value.content or (), value.assets)
+        attachment_ids = dict.fromkeys(str(ref.asset.assetId) for ref in turn_refs)
         model = config['modelId'] if config else value.runtimeModel
         model_is_cli_default = spec.modelSource == 'cli' and not model
         model_selections = dict(value.modelSelections)
@@ -722,7 +722,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 'message': {'id': str(value.id), 'role': 'user', 'text': value.text, 'content': value.content,
                     'assets': [{'id': str(asset.id), 'name': asset.name, 'type': asset.metadata.mimeType,
                         'size': asset.metadata.size, 'fingerprint': asset.fingerprint}
-                        for asset in (assets[str(key)] for key in value.assets)],
+                        for asset in (assets[key] for key in attachment_ids)],
+                    'turnReferences': [ref.model_dump(mode='json', exclude_none=True) for ref in turn_refs],
                     'skills': value.skills, 'runtime': value.runtime, 'runtimeModel': value.runtimeModel,
                     'modelSelections': dict(value.modelSelections), 'model': model,
                     'modelIsCliDefault': model_is_cli_default,
@@ -791,6 +792,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             context = []
             for reply in saved['messages'][:-1]:
                 content = reply['text'] or '(empty reply)'
+                bound = [TurnReference.model_validate(ref).observation() for ref in reply.get('turnReferences', [])]
+                if bound:
+                    content += '\nProject references in chat order: ' + json.dumps(bound, ensure_ascii=False)
                 references = []
                 for attachment in reply.get('assets', []):
                     asset = assets.get(attachment['id'])
@@ -809,7 +813,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 session=run_session, directory=plan['directory'], config=plan['config'], messages=context,
                 selected_skills=message.get('skills') or [], thinking=plan['thinking'],
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
-                skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents)
+                skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,
+                turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
+                earlier_references=tuple(TurnReference.model_validate(ref) for reply in saved['messages'][:-2]
+                    for ref in reply.get('turnReferences', [])))
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
                     if event['type'] == 'delta':
@@ -820,6 +827,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                         if inherited:
                             sources.update({source['id']: source for source in inherited})
                             chain.events.put({'type': 'sources', 'sources': inherited})
+                    if event['type'] == 'replace':
+                        text = event['text']
                     if event['type'] == 'sources':
                         for source in event['sources']:
                             sources.setdefault(source['id'], source)

@@ -7,8 +7,11 @@
 On first launch, select **Get started** and connect a language model or a ready local assistant. Choose **Create with chat** to start with an idea. You can open model settings during the conversation to add image, video, or audio models as needed. Choose **Create on canvas** to see the canvas starting options. Your first canvas requires one image or video generation model. An existing compatible model counts. You can then enter an empty canvas, start selected tasks, import media, or open an example. If you start in chat, you can complete this setup the first time you switch to the canvas.
 
 - In **Create with chat**, use the composer to describe a goal or attach a reference. Open **Conversation history** from the chat header to search and switch conversations in this project. Desktop chat also uses the full workspace. Switch projects from the top bar. Select **Float on canvas** to keep chatting while you edit. Press `Shift` twice to focus the composer.
-- **Create on canvas** opens with chat on the left and the canvas on the right in a 1:2 split. Hover over the docking icon in the chat header or focus it with Tab to see which side it moves chat to. Select it to swap sides. On a wide screen, drag the chat title or select **Float chat** to position it over the canvas. Select either docking icon to return to split view on that side.
+- In **Create on canvas**, chat starts docked on the right of a wide workspace, taking up about a third of its width. The browser restores any saved dock side and width. Hover over a docking icon in the chat header or focus it with `Tab` to see its destination, then activate it to switch sides.
+- To float chat over the canvas, drag the chat title or select **Float chat**. Drag the floating title until the pointer reaches the left or right edge of the workspace. A preview shows where chat will dock when you release. Move away from the edge before releasing to keep chat floating, or press `Esc` to cancel the drag. You can also dock on either side using the icons in the chat header.
 - In a narrow window, **Canvas** shows one area at a time. Use **Show canvas** and **Chat with AI** to switch between them.
+
+[Watch how to dock chat, create nodes, and reopen the project (MP4)](assets/canvas-chat-docking.mp4)
 
 Both modes share the same project, conversation, draft and attachments. Switching modes preserves the canvas view and keeps replies and generation tasks running without submitting them again.
 
@@ -26,7 +29,9 @@ Select **Edit in this window** to request edit access. In the editing window, se
 
 On the welcome screen, select **Get started**. Set up a language model for the built-in assistant or choose an existing harness. Then check one or more tasks. Each checked task shows its saved models or opens its setup form if you have none. **Start creating** places a node for each checked task on the same canvas. **Import media** opens the file picker. **Open an example canvas** opens an editable example project directly, with download progress in step two. Cancelling keeps your task selections. You can add more models in Settings anytime.
 
-For external agent harnesses (Codex, OpenCode, Claude Code, DeepSeek Harness, JiuwenSwarm and Pi), OpenDirector checks the backend's `PATH` first, then common CLI installation directories. These include user bins, npm/nvm, Bun, Volta, Windows Scoop and Python Scripts, and macOS Homebrew and user Python bins. It also checks Codex desktop installs, OpenCode's `.opencode/bin`, Claude's `.claude/local`, Pi's `~/.pi/agent/bin`, and configured npm, pipx and uv bin directories. It checks known directories without scanning the whole disk. Finding a CLI does not establish authentication or configuration readiness. For other locations, add the CLI directory to the backend's `PATH` and restart the backend. The Default agent continues to use the bundled OpenCode.
+For external agent harnesses (Codex, OpenCode, Claude Code, DeepSeek Harness, JiuwenSwarm, Pi and Antigravity), OpenDirector checks the backend's `PATH` first, then common CLI installation directories. These include user bins, npm/nvm, Bun, Volta, Windows Scoop and Python Scripts, and macOS Homebrew and user Python bins. It also checks Codex desktop installs, OpenCode's `.opencode/bin`, Claude's `.claude/local`, Pi's `~/.pi/agent/bin`, Antigravity's `~/.gemini/bin`, and configured npm, pipx and uv bin directories. It checks known directories without scanning the whole disk. Finding a CLI does not establish authentication or configuration readiness. For other locations, add the CLI directory to the backend's `PATH` and restart the backend. The Default agent continues to use the bundled OpenCode.
+
+Antigravity has been verified on macOS only. On Linux and Windows, whether `agy` applies OpenDirector's sandbox policy is unverified. Antigravity keeps its conversations in the global `agy` history under `~/.gemini/antigravity-cli/`.
 
 Open **Settings → Model connections**. Add models for chat, image, video, or audio generation as needed.
 
@@ -103,7 +108,7 @@ The first launch creates an untitled canvas. Later launches can restore the most
 
 - Click the project name at the top left to rename it. Press `Enter` or click elsewhere to save, or press `Esc` to cancel.
 - Click the arrow next to the name to switch projects. Choose **New canvas project** to create one.
-- Choose **Add node** in the left toolbar, then pick text, image, video, audio, timeline, or subject. To place the node at a particular spot, double-click that spot on the empty canvas and choose its type. With the canvas focused, press `T` to add a text node directly.
+- In the canvas toolbar, select **Text**, **Image**, **Video**, **Audio**, **Timeline**, or **Subject** to create that type of node in one step. To place it at a particular spot, double-click that spot on the empty canvas and choose its type. With the canvas focused, press `T` to add a text node directly.
 - To explore a complete project, select **Browse example canvases** on an empty canvas or **Example canvases** in the project menu. The list shows sample sizes and download progress, and offers manual download links where available. Importing a sample opens a new project. A ZIP containing one `.canvas` file is unpacked automatically. If a download returns a webpage, the picker reports the error.
 - To connect a generation model, open **Settings → Model connections**.
 - Right-click empty canvas space to create a node, paste, undo, or redo.
@@ -213,11 +218,21 @@ Select a node, then choose an action from its toolbar.
 
 - **Images**: Crop, rotate, flip, adjust colors, work with layers, add text, shapes, or annotations, and edit selections.
 - **Video and audio**: Extract frames, trim, extract audio tracks, and process clips.
+  To compare video results, open the node history and hover over a video to reveal playback controls and when generation started. Video versions are listed newest first. Use **Download** on the preview to save the original video. **Export to canvas** creates a video generation node with the recorded settings and reference connections, pinned to the media used for that version. Select a version to **Show prompt and settings** or **Apply to current node**. Additional results from the same batch appear in the node history.
   Use the version button at the top right of a node to apply an earlier version. If a generation job blocks the change, choose **Stop blocking jobs** in the history panel, then apply the version. Previously generated results remain available.
   When trimming a video, choose WebM (the default) or MP4 under **Output format**. Choose MP4 if your model requires MP4 reference video.
 - **AI tools**: Extend images, erase content, remove backgrounds, edit images with AI, upscale, and more. Availability depends on the connected models.
 
 For a local edit, mark an area or create a selection first, then enter your instructions and confirm the action. If a required model capability is missing, follow the tool's instructions to configure it. Hover over a disabled control for an explanation.
+
+### Import a video from a link
+
+Right-click the canvas, choose **New node → Import video from link**, and paste the page of a single video. OpenDirector downloads it on the computer that runs the app, registers it as a video asset and adds it as a video node, ready for references, trimming or other video tools.
+
+- One video page on a supported site, up to 15 minutes and 512 MB. Playlists, live streams and videos offered only as segmented streams (HLS/DASH) are not supported. Every connection the download makes, including redirects and media servers, must go to a public internet address; this computer and the local network are refused. Link import connects directly, without the system proxy.
+- Cancel stops the download and registers nothing. If the video was already registered when you cancelled, Cancel only stops it from being placed: the asset stays in the asset library and is not removed.
+- Which sites work depends on the yt-dlp downloader. Some sites block downloads from servers or data centres, and some (such as YouTube) may need extra yt-dlp components. If the import fails, download the file yourself and use **Upload**.
+- Import only videos you have the right to use. The asset is named after the page title; the link itself is not stored in the project.
 
 ## Arrange and export videos
 

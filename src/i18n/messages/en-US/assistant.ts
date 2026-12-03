@@ -77,9 +77,11 @@ export const assistant = {
   "assistant.panel.pendingHint": "Click the message to insert; click outside or press Esc to cancel",
   "assistant.panel.resize": "Resize AI chat",
   "assistant.panel.float": "Float chat",
+  "assistant.panel.releaseDockLeft": "Release to dock on the left",
+  "assistant.panel.releaseDockRight": "Release to dock on the right",
   "assistant.panel.dockRight": "Dock chat to the right",
   "assistant.panel.dock": "Dock chat to the left",
-  "assistant.panel.moveHint": "Drag to move chat, or use the arrow keys. Hold Shift to move farther.",
+  "assistant.panel.moveHint": "Drag the title to move chat. Release at the left or right edge to dock. Arrow keys move chat, and Shift increases the step.",
   "assistant.panel.resizeValue": "{width} pixels; shrink to 200 pixels to collapse",
   "assistant.panel.resizeHint": "Drag to resize; double-click to restore the default width",
 
@@ -215,6 +217,8 @@ export const assistant = {
   "assistant.agent.configureHint": "Finish the setup on the machine running OpenDirector, then check again.",
   "assistant.agent.jiuwenswarmHint":
     "Configure the JiuwenSwarm conversation model, then read the model catalog again.",
+  "assistant.agent.antigravityHint":
+    "Antigravity uses the sign-in, models, global skills, plugins and MCP servers of the local agy installation. The installer puts agy in ~/.gemini/bin. Run agy once in a terminal to sign in, then check again.",
   "assistant.agent.piHint":
     "Pi uses the providers, sign-in, extensions and MCP servers of the local pi installation in ~/.pi/agent. Sign in with pi auth login, then check again.",
   "assistant.agent.configureModel": "Configure conversation model",

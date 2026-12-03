@@ -76,9 +76,11 @@ export const assistant = {
   "assistant.panel.pendingHint": "点击正文插入，点击外部或 Esc 取消",
   "assistant.panel.resize": "调整 AI 对话宽度",
   "assistant.panel.float": "浮动聊天",
+  "assistant.panel.releaseDockLeft": "松开以停靠到左侧",
+  "assistant.panel.releaseDockRight": "松开以停靠到右侧",
   "assistant.panel.dockRight": "停靠到右侧",
   "assistant.panel.dock": "停靠到左侧",
-  "assistant.panel.moveHint": "拖动标题或按方向键移动聊天，按住 Shift 可加大移动距离。",
+  "assistant.panel.moveHint": "拖动标题移动聊天，拖到左侧或右侧边缘松开即可停靠。方向键也可移动，按住 Shift 可加大步幅。",
   "assistant.panel.resizeValue": "{width} 像素；缩至 200 像素收起",
   "assistant.panel.resizeHint": "拖动调整宽度，双击恢复默认宽度",
 
@@ -208,6 +210,8 @@ export const assistant = {
   "assistant.agent.configureHint": "在启动 OpenDirector 的机器上完成配置，再重新检查。",
   "assistant.agent.jiuwenswarmHint":
     "配置 JiuwenSwarm 的对话模型，然后重新检查模型目录。",
+  "assistant.agent.antigravityHint":
+    "Antigravity 使用本机 agy 安装中的登录状态、模型、全局 Skill、插件与 MCP 服务。安装器会把 agy 放在 ~/.gemini/bin。在终端运行一次 agy 完成登录后重新检查。",
   "assistant.agent.piHint":
     "Pi 使用本机 pi 安装（~/.pi/agent）中的服务商、登录状态、扩展与 MCP 服务。执行 pi auth login 登录后重新检查。",
   "assistant.agent.configureModel": "配置对话模型",

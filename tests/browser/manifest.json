@@ -708,6 +708,15 @@
       ],
       "previewSafe": false,
       "note": "Empty-canvas example picker: a wrapped .canvas download imports through the shared archive path, and an HTML page is reported without creating a project. The catalog and the sample are routed in-page, so no external host is needed."
+    },
+    {
+      "file": "motion_studio.mjs",
+      "lanes": [
+        "gate",
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Motion Studio create, template load, duration edit, authoritative save, reload persistence, and zh-CN/en-US UI labels."
     }
   ]
 }
