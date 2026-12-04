@@ -57,6 +57,10 @@ opendirector --project PROJECT_UUID job wait --all --timeout 300
 
 业务命令按对象分组，参数名使用短横线。复杂参数可使用 JSON 参数，或通过 `--file command.json` 读取含 `payload`、`expectedVersions` 和可选 `expectedPreview` 的对象。`--file -` 从标准输入读取。命令帮助包含从 Pydantic 业务契约派生的参数说明与示例。`--help-field PATH` 展开帮助中返回的结构化字段路径，例如 `opendirector canvas show --help-field payload.item@image.binding`。
 
+`capabilities` 的 `expectedVersions`、命令帮助示例和服务端校验使用同一份版本规则；例如 `generation submit` 需要配置和来源节点两个版本。`generation submit` 的 `--expected-spec-revision` 会自动作为配置的 `expectedVersions`，来源节点版本仍须用 `--expected-version` 明确提供。缺少版本时一次列出全部缺失对象，错误码为 `version_required`，并给出可补充的 `--expected-version` 参数；只有已提供的版本已经变化时才返回 `revision_conflict`，并附上当前版本。`--help-field` 路径无效时返回最近的合法路径、当前层字段和可运行的示例。`canvas update` 只改位置时请使用 `canvas move`（`use_canvas_move`）；同时改位置和其他字段时返回 `split_canvas_update`，按顺序给出 `canvas move` 和提交其余字段的 `canvas update` 两条命令，第 2 步使用第 1 步回执中的新版本；同时解锁时先解锁再移动。
+
+`capabilities` lists `expectedVersions` from the same version rule as command help examples and server validation; for example, `generation submit` needs both the configuration and origin node versions. For `generation submit`, `--expected-spec-revision` also supplies the configuration entry in `expectedVersions`; the origin node version still needs an explicit `--expected-version`. A missing version is reported with every missing object at once, code `version_required`, and the `--expected-version` options to add. `revision_conflict` is returned only when a supplied version has changed, with the current revision. An invalid `--help-field` path returns the nearest valid path, the fields at that level and a runnable example. Use `canvas move` for position-only changes rather than `canvas update` (`use_canvas_move`). An update that changes the position together with other fields returns `split_canvas_update` with the `canvas move` and `canvas update` commands in the order to send them; step 2 uses the revision from the step 1 receipt, and an update that also unlocks the node unlocks first.
+
 CLI 输出 JSON。修改回执附带对应的 assetId、itemId、specId 及其列表，视频节点创建回执同时返回包含当前版本的下一步提交命令。参数解析错误直接显示该子命令的完整用法。成功退出码为 0，拒绝或执行失败为 1，参数解析错误及等待任务超时为 2。生成接受回执会在 `next.commands` 返回一条覆盖本次全部任务的 `job wait` 命令，带入服务地址、工程和任务身份。建议按回执等待；等待窗口超时后可以再次执行同一命令。`job wait` 超时结束等待，任务继续由后台执行。
 
 修改命令可在子命令前传 `--operation-id UUID`。相同身份及输入重试复用原回执，输入不同则拒绝。文件导入重放也核对登记文件的内容指纹。需要跨进程恢复暂存上传时，预先通过 `--session UUID` 保持相同会话身份。结果未知时先查询回执，再决定后续操作。
@@ -224,3 +228,36 @@ opendirector --project PROJECT_UUID asset download --id ASSET_UUID --revision 1 
 ### Download original assets
 
 Use `project show` to get the asset ID and revision. `asset download` copies the original bytes of that revision to a new file. This read requires no editing lease or asset registration. In Agent Shell the active project is already selected, and the output path must stay inside the current execution directory.
+
+## Video compression / 视频压缩
+
+Open **Compress Video** on a video node, choose a preset, and start compression. The local FFmpeg task keeps the original and places a compressed H.264 MP4 on a new canvas node when it succeeds. The presets are original resolution, 1080p, 720p and 480p. Resolution presets cap the short edge and do not upscale the video. Audio is encoded as AAC when present.
+
+选中视频节点后打开**视频压缩**，选择档位并开始压缩。本地 FFmpeg 任务保留原片，成功后将压缩后的 H.264 MP4 放在新画布节点上。档位有原分辨率、1080p、720p 和 480p。分辨率档位限制短边，低于该分辨率的素材不会放大。有音轨时使用 AAC 编码。
+
+From the CLI, supply the source asset ID and a stable operation ID. The operation ID is also the task ID. Query the task, request cancellation with `--action cancel`, or publish a successful result with `--action publish`.
+
+在 CLI 中传入源素材 ID 和固定的操作 ID。操作 ID 同时也是任务 ID。可以查询任务，用 `--action cancel` 请求取消，或用 `--action publish` 将成功结果发布到画布。
+
+```sh
+opendirector video compress --asset-id ASSET_ID --operation-id TASK_ID --preset balanced
+opendirector video compression-task TASK_ID
+opendirector video compression-task TASK_ID --action publish
+```
+
+## Web Motion documents and rendering / 动效编辑文档与渲染
+
+Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, and `canvas attach-editor`. Use the `motion` command group to inspect skills, run rendered frame diagnostics, export local MP4 files, or atomically publish the rendered MP4 as a video node linked to its source Motion node (`provenance.source: "rendered"` and `provenance.sourceItemId`) through the same server-side headless Chrome + FFmpeg pipeline used by Motion Studio:
+
+动效节点以 `kind: "motion"` 的编辑文档保存，可通过 `editor create`、`editor save`、`canvas show`、`canvas attach-editor` 管理。通过 `motion` 子命令组可查询技能、审看帧布局、导出本地 MP4，或将渲染后的 MP4 作为关联到源动效节点的视频结果节点（`provenance.source: "rendered"` 与 `provenance.sourceItemId`）原子发布到画布，与 Motion Studio 界面流程保持一致：
+
+```bash
+opendirector motion skills
+opendirector --project PROJECT_UUID motion inspect --editor-id EDITOR_UUID --mode overview
+opendirector --project PROJECT_UUID motion render --editor-id EDITOR_UUID --output ./motion-out.mp4
+opendirector --project PROJECT_UUID --operation-id OP_UUID motion render --publish-item-id MOTION_ITEM_UUID --title "Intro.mp4"
+```
+
+`motion render` waits for `/api/creation/motion/render-jobs`; `--output` writes a local MP4 with exclusive file creation (`xb`), and `--publish-item-id` commits `canvas.publishMedia` with a frozen execution snapshot so the canvas projects the linked result edge from the source Motion node. Reuse the same `--operation-id` to safely replay a published render without re-rendering. Local Chrome/Chromium/Edge and FFmpeg are required (`OPENDIRECTOR_CHROME_BIN` and `OPENDIRECTOR_FFMPEG_BIN` override binary discovery).
+
+`motion render` 会等待 `/api/creation/motion/render-jobs` 完成；`--output` 以独占方式（`xb`）写入本地 MP4，`--publish-item-id` 则提交包含冻结执行快照的 `canvas.publishMedia`，使画布自动投影源动效节点到结果视频节点的关联连线。重试时复用同一 `--operation-id` 可幂等回放已发布结果而无需重复渲染。帧审看与 MP4 导出依赖本机 Chrome/Chromium/Edge 和 FFmpeg（可通过 `OPENDIRECTOR_CHROME_BIN` 与 `OPENDIRECTOR_FFMPEG_BIN` 指定路径）。

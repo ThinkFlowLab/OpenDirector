@@ -56,6 +56,8 @@ Antigravity 目前只在 macOS 上验证过；在 Linux 与 Windows 上，agy �
 
 服务地址和 Model ID 应与自己的模型服务一致。自部署服务的地址通常包含 `/v1`，Model ID 使用服务实际公开的模型名称；第三方服务按其提供的信息填写。
 
+使用 MiniMax 对话模型时，打开**设置 → 模型接入 → 对话 → 添加服务**，选择 **MiniMax（中国站）**或 **MiniMax（国际站）**。预设会选中 `MiniMax-M4` 和 `MiniMax-M3.1-Flash`，并填入对应的 `https://api.minimax.cn/v1` 或 `https://api.minimax.io/v1`。填写对应平台的 API Key，测试并保存需要的模型，然后在内置助手中选择使用。思考强度选**自动**时使用 MiniMax 的默认档位。[MiniMax OpenAI SDK 指南](https://platform.minimax.cn/docs/api-reference/text-openai-api)
+
 Kimi 对话助手有两种计费方式，各自使用独立的 Key 和服务地址，按自己的账号选择对应预设。**月之暗面 Kimi 开放平台**按量计费：填写月之暗面开放平台的主大陆 API Key，预设会填入 `https://api.moonshot.cn/v1`。**月之暗面 Kimi Code 订阅**走 Kimi Code Plan 的套餐额度：填写该订阅发放的 Key，预设会填入 `https://api.kimi.com/coding/v1`。两种 Key 不能互换使用。两者都可点击“获取模型”列出该 Key 可用的模型，例如 `kimi-k3`、`kimi-k3.1-pro`。国际站端点不在这两个预设的覆盖范围内，请按自定义 OpenAI 兼容服务填写自己的地址。[月之暗面平台文档](https://platform.kimi.com/docs)、[Kimi Code 服务配置文档](https://moonshotai.github.io/kimi-cli/zh/configuration/providers.html)
 
 使用千问对话助手时，选择 **阿里云百炼（北京）** 并填写北京地域的 API Key。预设会选中 `qwen3.8-max`。服务地址可保留默认的北京通用地址，也可填写以 `/compatible-mode/v1` 结尾的北京业务空间专属地址。[百炼 OpenAI 兼容接口指南](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
@@ -216,6 +218,7 @@ Codex 网页检索引用在具有匹配来源时显示为编号链接；复制�
 
 - **图片**：裁剪、旋转、翻转、调色、图层、文字、形状、标注和选区编辑。
 - **视频与音频**：取帧、裁剪、音轨提取和片段处理。
+  对比视频时，打开节点历史。视频版本按生成时间从新到旧排列。将鼠标放到画面上即可预览，左上角会显示发起生成的时间，并可拖动进度条、切换声音或全屏。点击画面右上角的「下载」可保存原视频。「导出到画布」将已生成版本放入新的视频生成节点，保留生成配置及其参考连线，并固定使用该版本生成时的参考素材。选中版本后，可点击「显示提示词与生成参数」查看详情，或点击「应用到当前节点」替换当前结果。批量生成的其余候选保存在该节点的历史版本中。
   从节点右上角的历史版本按钮可以应用旧版本。如果生成任务阻塞切换，请先在历史版本面板点击「停止阻塞任务」，再应用版本。之前生成的结果仍可使用。
   使用「时长修剪」时，可在「保存格式」中选择 WebM（默认）或 MP4。如果模型要求参考视频为 MP4，请选择 MP4。
 - **AI 工具**：扩图、消除、抠图、智能改图、超清等，是否可用取决于已接入模型。

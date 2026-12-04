@@ -692,7 +692,7 @@ export const errors = {
   "errors.generationFailure.quota":
     "The model account balance or plan quota is insufficient.",
   "errors.generationFailure.rateLimit":
-    "The model service is busy or limiting requests. Try again later. If this persists, check service status, request limits, and account quota.",
+    "The model service is busy or limiting requests. Try again later. For batches, lower concurrency or request rate and wait longer between retries.",
   "errors.generationFailure.temporary":
     "The generation service is temporarily unavailable.",
   "errors.generationFailure.provider":

@@ -11,12 +11,12 @@ STARTED = time.monotonic()
 
 from contextlib import redirect_stdout
 from enum import Enum
+import errno
 from hashlib import sha256
 import inspect
 import json
 import os
 from pathlib import Path
-import re
 import socket
 import shlex
 import subprocess
@@ -37,6 +37,7 @@ from opendirector.domain.creation.assets import (
     ASSET_DOWNLOAD_ENGLISH, ASSET_REVISION_HEADER, AssetDownloadFile, AssetDownloadReceipt,
 )
 from opendirector.domain.creation.commands import COMMAND_MODELS, command_fingerprint, parse_command
+from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message, kebab
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.domain.url_import import url_import_error, url_import_message
@@ -65,16 +66,13 @@ GROUP_HELP = {
     "result": "Select a generated result for adoption.",
     "editor": "Create and save editable media documents.",
     "timeline": "Discover resources for editable timelines.",
+    "motion": "Inspect skills, preview frames and render Web Motion documents.",
     "pipeline": "Plan, run, pause, resume, cancel and retry canvas Pipelines.",
     "group": "Save and publish segment run plans.",
     "history": "Undo or redo reversible project operations.",
     "creation": "Apply multiple project operations atomically.",
 }
 groups: dict[str, typer.Typer] = {}
-
-
-def kebab(name: str) -> str:
-    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
 def group(name: str) -> typer.Typer:
@@ -154,6 +152,305 @@ def timeline_export(ctx: typer.Context, editor_id: Annotated[UUID, typer.Option(
     emit(dict(path=str(output), editorId=str(editor_id), revision=revision))
 
 
+def _cli_motion_msg(zh: str, en: str) -> str:
+    return zh if os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US").lower().startswith("zh") else en
+
+
+def _motion_api_request(client, method: str, path: str, **kwargs):
+    try:
+        return client.request(method, path, **kwargs)
+    except httpx.RequestError as error:
+        message = _cli_motion_msg(
+            "motion 子命令需要正在运行的 API，请启动 API 并检查 OPENDIRECTOR_API_URL。",
+            "motion commands require a running API. Start the API and check OPENDIRECTOR_API_URL.",
+        )
+        raise ProjectError(f"{message} {error.request.url}", status=503, code="motion_api_unavailable") from error
+
+
+def _motion_editor_payload(client, editor_id: UUID) -> dict:
+    snap = client.snapshot()
+    project_id = str((snap.get("project") or {}).get("id") or (client.project if client.project is not None else "")).strip()
+    if not project_id:
+        raise ProjectError(
+            _cli_motion_msg("缺少目标项目 ID，请通过 --project 指定。", "Target project ID is required; pass --project UUID."),
+            status=400,
+            code="invalid_project",
+        )
+    doc = next(
+        (d for d in snap.get("editorDocuments", []) if str(d.get("id")) == str(editor_id) and d.get("kind") == "motion"),
+        None,
+    )
+    if doc is None:
+        raise ProjectError(
+            _cli_motion_msg("未找到对应的动效编辑文档。", "Motion editor document not found."),
+            status=404,
+            code="missing_object",
+        )
+    data = doc.get("data") or {}
+    web = data.get("web")
+    if not isinstance(web, dict) or not str(web.get("html") or "").strip():
+        raise ProjectError(
+            _cli_motion_msg("动效编辑文档尚未包含可渲染的 Web 画面内容。", "Motion editor document does not contain renderable Web content."),
+            status=422,
+            code="invalid_input",
+        )
+    bindings = []
+    for item in data.get("inputs") or []:
+        asset = item.get("asset") or {}
+        kind = asset.get("kind")
+        if kind not in {"image", "video", "audio"}:
+            continue
+        bindings.append(
+            {
+                "id": str(item.get("id") or ""),
+                "assetId": str(asset.get("assetId") or ""),
+                "kind": kind,
+                "title": str(item.get("title") or ""),
+                "src": "",
+            }
+        )
+    return {
+        "projectId": project_id,
+        "web": web,
+        "width": int(data.get("width") or 1920),
+        "height": int(data.get("height") or 1080),
+        "fps": int(data.get("fps") or 30),
+        "duration": float(data.get("duration") or 8.0),
+        "mediaBindings": bindings,
+        "audioVolume": float(data.get("audioVolume") if data.get("audioVolume") is not None else 1.0),
+        "videoAudioVolume": float(data.get("videoAudioVolume") if data.get("videoAudioVolume") is not None else 1.0),
+    }
+
+
+@group("motion").command("skills", help="List built-in Web Motion Director skills.")
+def motion_skills(ctx: typer.Context):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        emit(client.call("motion_skills", {}))
+        return
+    emit(_motion_api_request(client, "GET", "/api/creation/motion/skills"))
+
+
+@group("motion").command("inspect", help="Inspect rendered frames and layout diagnostics for a saved Motion document.")
+def motion_inspect(
+    ctx: typer.Context,
+    editor_id: Annotated[UUID, typer.Option()],
+    mode: Annotated[Literal["overview", "range", "seam", "mobile"] | None, typer.Option()] = "overview",
+    include_image: Annotated[bool, typer.Option()] = False,
+):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        emit(client.call("motion_inspect", dict(editorId=str(editor_id), mode=mode, includeImage=include_image)))
+        return
+    body = _motion_editor_payload(client, editor_id)
+    body.pop("audioVolume", None)
+    body.pop("videoAudioVolume", None)
+    if mode is not None:
+        body["mode"] = mode
+    body["includeImage"] = include_image
+    emit(_motion_api_request(client, "POST", "/api/creation/motion/inspect-frames", json=body))
+
+
+def _enrich_motion_publish_receipt(client, value: dict) -> dict:
+    if value.get("status") == "rejected":
+        emit(value)
+        raise typer.Exit(1)
+    canvas_versions = {
+        item["id"]: item["revision"]
+        for item in value.get("changed", [])
+        if item.get("objectType") == "canvas_item"
+    }
+    if not canvas_versions:
+        return value
+    enriched = {**value, "canvasItems": []}
+    try:
+        for item_id, revision in canvas_versions.items():
+            item = client.query("object.get", objectId=item_id, revision=revision)
+            enriched["canvasItems"].append(
+                {
+                    **{
+                        field: item[field]
+                        for field in ("id", "kind", "revision", "parentId", "position", "width", "height", "visible")
+                    },
+                    **({"autoLayout": item["autoLayout"]} if item.get("autoLayout") else {}),
+                    "coordinateSpace": "canvas" if item["parentId"] is None else "parent",
+                }
+            )
+    except (ProjectError, OSError, httpx.HTTPError) as error:
+        enriched["geometryReadError"] = str(error)
+    return enriched
+
+
+def _stream_motion_download(client, url_path: str, output: Path) -> None:
+    try:
+        with client.http.stream("GET", url_path) as response:
+            if not response.is_success:
+                response.read()
+                raise client.response_error(response)
+            try:
+                with output.open("xb") as stream:
+                    for chunk in response.iter_bytes():
+                        stream.write(chunk)
+            except BaseException:
+                if not isinstance(sys.exc_info()[1], FileExistsError):
+                    output.unlink(missing_ok=True)
+                raise
+    except httpx.RequestError as error:
+        message = _cli_motion_msg(
+            "下载动效导出视频需要正在运行的 API，请检查 OPENDIRECTOR_API_URL。",
+            "Downloading the rendered Motion MP4 requires a running API. Check OPENDIRECTOR_API_URL.",
+        )
+        raise ProjectError(f"{message} {error.request.url}", status=503, code="motion_api_unavailable") from error
+
+
+@group("motion").command(
+    "render",
+    help="Render a saved Motion document to a local MP4 file, publish it as a linked video result on the canvas, or both.",
+)
+def motion_render(
+    ctx: typer.Context,
+    editor_id: Annotated[
+        UUID | None,
+        typer.Option(help="Motion editor document UUID; inferred from --publish-item-id when omitted."),
+    ] = None,
+    output: Annotated[Path | None, typer.Option(help="New local MP4 output path.")] = None,
+    publish_item_id: Annotated[
+        UUID | None,
+        typer.Option(help="Source Motion canvas item UUID; publishes the rendered MP4 as a linked video node."),
+    ] = None,
+    title: Annotated[
+        str | None,
+        typer.Option(help="Published video node and asset title; defaults to <Motion title>.mp4."),
+    ] = None,
+    timeout: Annotated[float, typer.Option(min=5.0, max=600.0)] = 300.0,
+):
+    if output is None and publish_item_id is None:
+        raise typer.BadParameter("Pass --output, --publish-item-id, or both.")
+    if editor_id is None and publish_item_id is None:
+        raise typer.BadParameter("Pass --editor-id or --publish-item-id.")
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        arguments: dict[str, object] = {"timeout": timeout}
+        if editor_id is not None:
+            arguments["editorId"] = str(editor_id)
+        if output is not None:
+            arguments["path"] = str(output)
+        if publish_item_id is not None:
+            arguments["publishItemId"] = str(publish_item_id)
+        if title is not None:
+            arguments["title"] = title
+        if client.operation_id is not None:
+            arguments["operationId"] = str(client.operation_id)
+        value = client.call("motion_render", arguments, identity=client.operation_id)
+        if publish_item_id is not None:
+            value = _enrich_motion_publish_receipt(client, value)
+        emit(value)
+        return
+    operation = client.operation_id or uuid4()
+    resolved_editor_id = editor_id
+    if publish_item_id is not None:
+        if client.project is None:
+            raise ProjectError("Select a project with --project UUID.")
+        client.open()
+        prep = _motion_api_request(
+            client,
+            "POST",
+            "/api/creation/motion/publish-prepare",
+            json={
+                "projectId": str(client.project),
+                "itemId": str(publish_item_id),
+                "editorId": str(editor_id) if editor_id is not None else None,
+                "commandId": str(operation),
+                "title": title,
+            },
+        )
+        if prep.get("replayed"):
+            if output is not None:
+                if prep.get("status") == "applied" and prep.get("assetId"):
+                    if os.path.lexists(output):
+                        asset = client.request("GET", client.path(f"/assets/{prep['assetId']}"))
+                        digest = sha256()
+                        with output.open("rb") as stream:
+                            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                                digest.update(chunk)
+                        if asset["fingerprint"] != "sha256:" + digest.hexdigest():
+                            raise ProjectError(
+                                "Operation ID was already used with different file content.",
+                                409,
+                                code="command_conflict",
+                            )
+                    else:
+                        _stream_motion_download(client, client.path(f"/assets/{prep['assetId']}/content"), output)
+                prep = {**prep, "path": str(output)}
+            emit(_enrich_motion_publish_receipt(client, prep))
+            return
+        resolved_editor_id = UUID(str(prep["editorId"]))
+    assert resolved_editor_id is not None
+    if output is not None and os.path.lexists(output):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(output))
+    body = _motion_editor_payload(client, resolved_editor_id)
+    started = _motion_api_request(client, "POST", "/api/creation/motion/render-jobs", json=body)
+    job_id = str(started["jobId"])
+    deadline = time.monotonic() + timeout
+    status = started
+    while status.get("status") not in {"done", "failed", "cancelled"}:
+        if time.monotonic() >= deadline:
+            try:
+                client.http.delete(f"/api/creation/motion/render-jobs/{job_id}")
+            except Exception:
+                pass
+            raise ProjectError(
+                _cli_motion_msg("动效导出等待超时。", "Timed out waiting for Web Motion MP4 render."),
+                status=504,
+                code="motion_render_failed",
+            )
+        time.sleep(0.5)
+        status = _motion_api_request(client, "GET", f"/api/creation/motion/render-jobs/{job_id}")
+    if status.get("status") != "done":
+        err_code = str(
+            status.get("errorCode")
+            or ("motion_render_cancelled" if status.get("status") == "cancelled" else "motion_render_failed")
+        )
+        raise ProjectError(
+            str(status.get("error") or _cli_motion_msg("Web 动效导出失败。", "Web Motion MP4 render failed.")),
+            status=500,
+            code=err_code,
+        )
+    if output is not None:
+        _stream_motion_download(client, f"/api/creation/motion/render-jobs/{job_id}/video", output)
+    if publish_item_id is not None:
+        published = _motion_api_request(
+            client,
+            "POST",
+            f"/api/creation/motion/render-jobs/{job_id}/publish",
+            json={
+                "projectId": str(client.project),
+                "itemId": str(publish_item_id),
+                "editorId": str(resolved_editor_id),
+                "commandId": str(operation),
+                "title": title,
+            },
+        )
+        if output is not None:
+            published = {**published, "path": str(output)}
+        emit(_enrich_motion_publish_receipt(client, published))
+        return
+    emit(
+        dict(
+            jobId=job_id,
+            editorId=str(resolved_editor_id),
+            path=str(output),
+            width=body["width"],
+            height=body["height"],
+            fps=body["fps"],
+            duration=body["duration"],
+        )
+    )
+
+
 @group("timeline").command("import", help="Import an editable bundle; default creates a new timeline.")
 def timeline_import(ctx: typer.Context, file: Path, operation_id: Annotated[UUID, typer.Option()],
                     replace_editor: Annotated[UUID | None, typer.Option()] = None,
@@ -184,6 +481,40 @@ def timeline_import(ctx: typer.Context, file: Path, operation_id: Annotated[UUID
         value = client.request("POST", client.path("/timeline-package-imports"), json=request.model_dump(mode='json'))
     emit(value)
     if value['status'] != 'applied': raise typer.Exit(1)
+
+
+@group("video").command("compress", help="Compress one asset in the background; keeps the original. Query the returned task ID.")
+def video_compress(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                   operation_id: Annotated[UUID, typer.Option()],
+                   preset: Annotated[Literal['quality', 'balanced', 'small', 'preview'], typer.Option()] = 'balanced'):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('video_compress', dict(taskId=str(operation_id), sourceAssetId=str(asset_id), preset=preset), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='video-compress', sourceAssetIds=[str(asset_id)], parameters={'preset': preset}))
+    emit(value)
+
+
+@group("video").command("compression-task", help="Query a compression task, request cancellation or publish its successful output.")
+def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                     action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('compression_task', dict(taskId=str(task_id), action=action))
+    else:
+        value = client.request('GET', client.path(f'/tool-tasks/{task_id}'))
+        if value['tool'] != 'video-compress':
+            raise ProjectError('Select a video compression task.', 422)
+        if action != 'get':
+            client.open()
+            suffix = 'cancel' if action == 'cancel' else 'placement'
+            value = client.request('POST', client.path(f'/tool-tasks/{task_id}/{suffix}'),
+                json={'state': 'placed', 'policy': 'explicit'} if action == 'publish' else {})
+    emit(value)
 
 
 TAKE_OVER_HINT = {
@@ -1033,6 +1364,10 @@ def capabilities(compact: Annotated[bool, typer.Option("--compact", help="Only n
                                      for field in branch.get("required", ())})}
         if branches:
             entry["branches"] = [branch.get("description", branch.get("title", "variant")) for branch in branches]
+        versions = [version["objectType"] for version in
+                    command_help(model.model_json_schema(), "", UUID(int=0))["example"].get("expectedVersions", [])]
+        if versions:
+            entry["expectedVersions"] = versions
         if not compact:
             entry["fields"] = list(schema.get("properties", {}))
         commands.append(entry)
@@ -1145,6 +1480,11 @@ def register_command(kind, model):
         for value in expected_version or []:
             object_type, identity, revision = value.split(":")
             versions.append({"objectType": object_type, "id": str(UUID(identity)), "revision": int(revision)})
+        if kind == "generation.submit" and arguments.get("specId") and arguments.get("expectedSpecRevision") is not None:
+            spec = {"objectType": "generation_spec", "id": str(UUID(str(arguments["specId"]))),
+                    "revision": int(arguments["expectedSpecRevision"])}
+            if not any(version["objectType"] == spec["objectType"] and str(version["id"]) == spec["id"] for version in versions):
+                versions.append(spec)
         operation = ctx.obj.operation_id or uuid4()
         if kind == "canvas.createGeneration" and turn_reference:
             spec = arguments.get("spec")
@@ -1192,8 +1532,12 @@ def main():
                 typer.echo(error.ctx.get_help(), err=True)
         raise SystemExit(error.exit_code)
     except ValidationError as error:
-        emit({"error": [{"field": ".".join(str(part) for part in item["loc"]), "reason": item["msg"]}
-                       for item in error.errors(include_input=False, include_url=False, include_context=False)]})
+        language = os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')
+        emit({"error": [{"field": ".".join(str(part) for part in item["loc"]),
+                         "reason": contract_message(item["type"], language, item["msg"],
+                                                    item.get("ctx", {}).get("fields")) or item["msg"],
+                         **({"code": item["type"]} if item["type"] in CONTRACT_MESSAGES else {})}
+                        for item in error.errors(include_input=False, include_url=False)]})
         raise SystemExit(1)
     except (ProjectError, OSError, ValueError, httpx.HTTPError) as error:
         value = {"error": str(error)}
@@ -1203,7 +1547,8 @@ def main():
             translated = timeline_error_message(error.code, language)
             if not language.lower().startswith('zh'):
                 translated = translated or ASSET_DOWNLOAD_ENGLISH.get(error.code)
-            value['error'] = translated or url_import_message(error.code, language, str(error)) or str(error)
+            value['error'] = (translated or url_import_message(error.code, language, str(error))
+                              or contract_message(error.code, language, str(error)) or str(error))
         emit(value)
         raise SystemExit(1)
 
