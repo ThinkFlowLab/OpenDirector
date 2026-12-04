@@ -246,8 +246,6 @@ class GenerationRuntime(ABC):
                 if task.get('externalTaskId'):
                     details = details.model_copy(update={'message': task['error']})
             else:
-                # A 422 ProjectError is a local input refusal (for example an
-                # audited SRT outside the video), not a provider failure.
                 refused_input = stage not in {'save', 'adopt'} and getattr(failure, 'status', None) == 422
                 details = GenerationFailure(
                     category='local' if stage in {'save', 'adopt'} else 'input' if refused_input else 'provider',

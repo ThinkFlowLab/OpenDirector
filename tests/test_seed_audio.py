@@ -19,8 +19,8 @@ from opendirector.integrations.seed_audio import (audio_artifacts, dubbing_artif
     request_body, video_type)
 from opendirector.integrations.volcengine import VolcengineGeneration
 from test_creation_contracts import entity, model as public_model
-from test_creation_canvas_service import project  # noqa: F401  (pytest fixture)
-from test_creation_generation_service import anyio_backend  # noqa: F401  (pytest fixture)
+from test_creation_canvas_service import project  # noqa: F401
+from test_creation_generation_service import anyio_backend  # noqa: F401
 from test_creation_parameters import done, setup, submit
 
 

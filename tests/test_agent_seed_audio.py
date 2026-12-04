@@ -17,8 +17,8 @@ from opendirector.application.creation_canvas import asset_ref
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.integrations import volcengine as module
 from opendirector.infrastructure.model_configs import ModelConfigs
-from test_creation_canvas_service import project, send, ver  # noqa: F401  (pytest fixtures)
-from test_creation_generation_service import anyio_backend  # noqa: F401  (pytest fixture)
+from test_creation_canvas_service import project, send, ver  # noqa: F401
+from test_creation_generation_service import anyio_backend  # noqa: F401
 from test_creation_parameters import done, setup
 from test_seed_audio import CONTENT_BASE, MODEL
 
