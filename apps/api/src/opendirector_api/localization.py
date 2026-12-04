@@ -20,6 +20,8 @@ from opendirector.domain.capability_messages import english_capability_message, 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    'model_storage_invalid': 'The object storage settings are not valid. Check the access key, secret key, bucket and region.',
+    'model_storage_incomplete': 'Object storage needs an access key, secret key, bucket and region. Fill in all four or leave them empty.',
     'video_compression_preset': 'Choose a valid compression preset.',
     'video_compression_source': 'Select one video to compress.',
     **ASSET_DOWNLOAD_ENGLISH,

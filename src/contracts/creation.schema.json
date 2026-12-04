@@ -4829,7 +4829,9 @@
               "voice_provider_timeout",
               "voice_model_unsupported",
               "voice_name_taken",
-              "voice_provider_quota"
+              "voice_provider_quota",
+              "model_storage_invalid",
+              "model_storage_incomplete"
             ],
             "title": "Code",
             "type": "string"
@@ -10976,6 +10978,82 @@
           "connectionType"
         ],
         "title": "ModelSnapshot",
+        "type": "object"
+      },
+      "ModelStorage": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKey": {
+            "default": "",
+            "description": "Object-storage access key ID; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Accesskey",
+            "type": "string"
+          },
+          "secretKey": {
+            "default": "",
+            "description": "Object-storage secret access key; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Secretkey",
+            "type": "string"
+          },
+          "bucket": {
+            "default": "",
+            "description": "Bucket the provider may read generated media from.",
+            "maxLength": 200,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "region": {
+            "default": "",
+            "description": "Object-storage region of that bucket.",
+            "maxLength": 100,
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "title": "ModelStorage",
+        "type": "object"
+      },
+      "ModelStoragePublic": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored bucket, or null when no account is configured.",
+            "title": "Bucket"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored region, or null when no account is configured.",
+            "title": "Region"
+          },
+          "configured": {
+            "description": "Whether the provider account can publish media for remote fetch.",
+            "title": "Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "ModelStoragePublic",
         "type": "object"
       },
       "MotionCanvasItem": {
@@ -25151,7 +25229,9 @@
               "voice_provider_timeout",
               "voice_model_unsupported",
               "voice_name_taken",
-              "voice_provider_quota"
+              "voice_provider_quota",
+              "model_storage_invalid",
+              "model_storage_incomplete"
             ],
             "title": "Code",
             "type": "string"
@@ -31515,6 +31595,90 @@
           "inputRules"
         ],
         "title": "ModelSnapshot",
+        "type": "object"
+      },
+      "ModelStorage": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKey": {
+            "default": "",
+            "description": "Object-storage access key ID; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Accesskey",
+            "type": "string"
+          },
+          "secretKey": {
+            "default": "",
+            "description": "Object-storage secret access key; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Secretkey",
+            "type": "string"
+          },
+          "bucket": {
+            "default": "",
+            "description": "Bucket the provider may read generated media from.",
+            "maxLength": 200,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "region": {
+            "default": "",
+            "description": "Object-storage region of that bucket.",
+            "maxLength": 100,
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessKey",
+          "secretKey",
+          "bucket",
+          "region"
+        ],
+        "title": "ModelStorage",
+        "type": "object"
+      },
+      "ModelStoragePublic": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored bucket, or null when no account is configured.",
+            "title": "Bucket"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored region, or null when no account is configured.",
+            "title": "Region"
+          },
+          "configured": {
+            "description": "Whether the provider account can publish media for remote fetch.",
+            "title": "Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bucket",
+          "region",
+          "configured"
+        ],
+        "title": "ModelStoragePublic",
         "type": "object"
       },
       "MotionCanvasItem": {
