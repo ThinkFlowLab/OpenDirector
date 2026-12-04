@@ -114,17 +114,22 @@ def seed_audio_references(store, task, rules, result, overrides):
                 raise ProjectError(f'参考音频最多 {rules["maxAudios"]} 段、合计不超过 {budget_ms // 1000} 秒。', 422, code='audio_reference_count')
             result['audios'].append(data_uri(data, 'audio/wav' if meta['type'] == 'audio/x-wav' else meta['type']))
             result['manifest'].append({**entry, 'role': result['audio_role']})
-        elif source_kind == 'video' and dubbing:
+        elif source_kind == 'video':
+            if separating:
+                raise ProjectError('分轨只接收一段音频，不支持视频。', 422, code='audio_separation_video')
             duration = meta.get('durationMs')
             low, high = SEED_AUDIO_DUBBING_MS
-            if meta.get('type') not in {'video/mp4'} or duration is None or not low <= duration <= high:
-                raise ProjectError('翻配视频需为 MP4，时长 4 秒至 6 分钟。', 422, code='audio_reference_video')
-            if result['videos']:
-                raise ProjectError('翻配一次只能引用一段视频。', 422, code='audio_reference_count')
+            accepted = {'video/mp4'} if dubbing else {'video/mp4', 'video/quicktime'}
+            if meta.get('type') not in accepted or duration is None or not low <= duration <= high:
+                if dubbing:
+                    raise ProjectError('翻配视频需为 MP4，时长 4 秒至 6 分钟。', 422, code='audio_dubbing_video')
+                raise ProjectError('参考视频需为 MP4 或 MOV，时长 4 秒至 6 分钟。', 422, code='audio_reference_video')
+            if len(result['videos']) >= rules['maxVideos']:
+                raise ProjectError('Seed Audio 1.5 一次只能引用一段视频。', 422, code='audio_reference_count')
             result['videos'].append(data)
-            result['manifest'].append({**entry, 'role': 'dubbing_video'})
+            result['manifest'].append({**entry, 'role': 'dubbing_video' if dubbing else 'reference_video'})
         else:
-            raise ProjectError(f'“{meta["name"]}”：Seed Audio 1.5 暂不接受视频参考。', 422, code='audio_reference_video')
+            raise ProjectError(f'“{meta["name"]}”：Seed Audio 1.5 不接受这个素材。', 422, code='audio_reference_mix')
     subtitle_id = (task.get('parameters') or {}).get('subtitleAssetId')
     if subtitle_id:
         if not dubbing or not result['videos']:
@@ -137,8 +142,10 @@ def seed_audio_references(store, task, rules, result, overrides):
         result['subtitle'] = data
         result['manifest'].append({'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': 'text',
                                    'transmission': 'content', 'role': 'custom_subtitle'})
-    if result['videos'] and (result['images'] or result['audios']):
-        raise ProjectError('翻配视频不能与图片或音频参考同时使用。', 422, code='audio_reference_mix')
+    if result['videos'] and result['images']:
+        raise ProjectError('Seed Audio 1.5 的视频参考与图片参考不能同时使用。', 422, code='audio_reference_mix')
+    if dubbing and result['audios']:
+        raise ProjectError('翻配视频不能再搭配音频参考，请改用普通音频参考生成。', 422, code='audio_reference_mix')
     if result['images'] and result['audios']:
         raise ProjectError('Seed Audio 1.5 的图片参考与音频参考不能同时使用。', 422, code='audio_reference_mix')
     return result
