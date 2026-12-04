@@ -245,6 +245,8 @@ def render_frame(scene: Scene, bodies, faces, camera: Camera, width: int, height
     offsets = np.cumsum([0] + [len(layer[0]) for layer in layers])
     triangles = np.concatenate([layer[1] + offsets[index] for index, layer in enumerate(layers)])
     normals = np.concatenate([layer[2] for layer in layers])
+    if not len(triangles):
+        return np.full((height, width, 3), (BACKGROUND * 255 + 0.5).astype(np.uint8))
     albedo = np.concatenate([np.broadcast_to(layer[3], (len(layer[1]), 3)) for layer in layers])
     raster = rasterize(vertices, triangles, intrinsics, width, height)
     hit = raster.triangle >= 0

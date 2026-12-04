@@ -74,7 +74,7 @@ def box_mesh():
     return corners, faces
 
 
-def services(log, *, people=True, stride=2, overrun=False, tracked=FRAMES):
+def services(log, *, people=True, stride=2, overrun=False, tracked=FRAMES, confidence=3.0):
     def handle(request):
         fields = fields_of(request)
         log.append((request.url.path, {key: value.decode() for key, value in fields.items() if key != 'video'}))
@@ -89,7 +89,7 @@ def services(log, *, people=True, stride=2, overrun=False, tracked=FRAMES):
             depth = np.full((len(indices), HEIGHT, WIDTH), 4.0, dtype=np.float16)
             depth[:, PERSON_ROWS[0]:PERSON_ROWS[1], PERSON_COLUMNS[0]:PERSON_COLUMNS[1]] = 1.4
             archive = io.BytesIO()
-            np.savez(archive, depth=depth, conf=np.full_like(depth, 3.0))
+            np.savez(archive, depth=depth, conf=np.full_like(depth, confidence))
             intrinsics = [[[FOCAL, 0, WIDTH / 2], [0, FOCAL * 0.9, HEIGHT / 2], [0, 0, 1]]] * len(indices)
             extrinsics = [[[1, 0, 0, -0.01 * index], [0, 1, 0, 0], [0, 0, 1, 0]] for index in range(len(indices))]
             return httpx.Response(200, json={
@@ -234,6 +234,18 @@ def test_blockout_without_people_renders_the_scene_and_skips_body_reconstruction
     assert record['camera']['unit'] == 'depth_model_unit' and record['people']['tracks'] == []
     pixel = frame_of(output_bytes(store, project_id, task, 0), tmp_path, 3).getpixel((48, 40))
     assert max(pixel) - min(pixel) < 16
+
+
+def test_blockout_of_a_clip_with_no_people_and_no_confident_depth_is_the_background_alone(project, tmp_path):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1, size=f'{WIDTH}x{HEIGHT}'))
+    task = run(store, configure_blockout(store), httpx.MockTransport(services([], people=False, confidence=1.0)), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    data = output_bytes(store, project_id, task, 0)
+    assert video_facts(data, tmp_path) == (WIDTH, HEIGHT, '24/1', FRAMES, False)
+    assert all(abs(value - 238) < 6 for value in frame_of(data, tmp_path, 12).getpixel((48, 32)))
+    assert json.loads(output_bytes(store, project_id, task, 1))['scene']['triangles'] == 0
 
 
 @pytest.mark.parametrize(('seconds', 'rate', 'code'), [(31, 24, 'tool_blockout_duration'), (30, 72, 'tool_blockout_frames')])
