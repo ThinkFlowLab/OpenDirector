@@ -299,6 +299,23 @@ def test_blockout_records_a_resampled_timeline_when_the_frame_count_is_unchanged
     assert shown.count(11) == 2 and 12 not in shown
 
 
+@pytest.mark.parametrize('rate', [24, 30, 60])
+@pytest.mark.parametrize(('name', 'container'), [('clip.mkv', []), ('clip.mp4', ['-video_track_timescale', '1000'])],
+                         ids=['matroska', 'mp4-milliseconds'])
+def test_blockout_keeps_a_constant_rate_clip_with_millisecond_timestamps_frame_for_frame(project, tmp_path, rate, name, container):
+    store, project_id, session = project
+    path = tmp_path / name
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={WIDTH}x{HEIGHT}:rate={rate}', '-frames:v', str(FRAMES),
+                    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', *container, str(path)], check=True, capture_output=True)
+    source = upload(store, project_id, session, name, path.read_bytes())
+    task = run(store, configure_blockout(store), httpx.MockTransport(services([])), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    assert video_facts(output_bytes(store, project_id, task, 0), tmp_path)[2:4] == (f'{rate}/1', FRAMES)
+    record = json.loads(output_bytes(store, project_id, task, 1))
+    assert (record['frames'], record['fps'], record['timeline']['resampled']) == (FRAMES, rate, False)
+
+
 @pytest.mark.parametrize(('last', 'refused'), [(2047, False), (2048, True)], ids=['2048-frames', '2049-frames'])
 def test_blockout_bounds_the_frames_it_sends_when_the_container_understates_its_length(project, tmp_path, monkeypatch, last, refused):
     store, project_id, session = project

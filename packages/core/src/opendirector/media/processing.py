@@ -276,10 +276,12 @@ def nominal_rate(path: Path, probed: float) -> float:
     gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
     if not gaps:
         return probed
-    measured = 1 / gaps[len(gaps) // 4]
-    for rate in (probed, *COMMON_RATES):
-        if abs(rate - measured) <= 0.01 * measured:
-            return rate
+    gap = gaps[len(gaps) // 4]
+    steady = [g for g in gaps if abs(g - gap) <= 0.15 * gap]
+    measured = len(steady) / sum(steady)
+    matches = [rate for rate in (probed, *COMMON_RATES) if abs(rate - measured) <= 0.01 * measured]
+    if matches:
+        return probed if probed in matches else min(matches, key=lambda rate: abs(rate - measured))
     return round(measured, 3)
 
 
