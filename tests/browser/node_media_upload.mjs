@@ -1,4 +1,3 @@
-/** Isolated fixture only: media uploaded into an existing node is saved, not a page-local preview. */
 import assert from "node:assert/strict";
 import { launchBrowser } from "./engine.mjs";
 
@@ -17,7 +16,6 @@ const picture = {
 };
 
 const browser = await launchBrowser();
-const created = [];
 try {
   const page = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 900 } });
   await page.addInitScript(() => {
@@ -27,8 +25,6 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
-  // Seed one empty image node: the state a drop leaves when its media upload
-  // never finishes.
   const seed = await browser.newPage({ locale: "en-US" });
   await seed.route((url) => url.pathname === "/", (route) =>
     route.fulfill({ contentType: "text/html", body: "<html><body></body></html>" }));
@@ -81,7 +77,6 @@ try {
   assert.ok(asset, "the replaced media must be registered as an asset");
   assert.equal(asset.name, picture.name);
 
-  // The saved media survives a reload; a page-local blob URL would not.
   await page.reload();
   await page.waitForFunction(() => {
     const workspace = document.querySelector(".cw-workspace");
@@ -96,7 +91,4 @@ try {
   console.log("Replacing node media uploads and keeps the saved asset");
 } finally {
   await browser.close();
-  for (const id of created) {
-    await fetch(`${base}/api/creation/projects/${id}`, { method: "DELETE", headers }).catch(() => undefined);
-  }
 }
