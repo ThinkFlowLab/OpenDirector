@@ -23,6 +23,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.model_adapters import VllmOmniBodies, VllmOmniCamera, capabilities_of
+from opendirector.media import processing
 from test_tool_tasks import SAM3, VDA, configure, project, run, sound_mp4, upload  # noqa: F401
 
 pytestmark = pytest.mark.cpu
@@ -192,8 +193,8 @@ def test_blockout_renders_the_person_over_the_scene_on_the_source_timeline_and_s
     assert log[3][1]['return_vertices'] == 'true' and log[3][1]['use_masks'] == 'true'
 
     video, layout = task['outputs']
-    assert (video['kind'], video['type'], video['title']) == ('video', 'video/mp4', '视频脱模')
-    assert layout['kind'] == 'file' and layout['name'] == '视频脱模布局.json'
+    assert (video['kind'], video['type'], video['title']) == ('video', 'video/mp4', 'clip-blockout')
+    assert layout['kind'] == 'file' and layout['name'] == 'clip-blockout-layout.json'
     data = output_bytes(store, project_id, task, 0)
     assert video_facts(data, tmp_path) == (WIDTH, HEIGHT, '24/1', FRAMES, False)
     for index in (0, 5, 23):
@@ -205,6 +206,7 @@ def test_blockout_renders_the_person_over_the_scene_on_the_source_timeline_and_s
 
     record = json.loads(output_bytes(store, project_id, task, 1))
     assert record['format'] == 'opendirector.video-blockout.layout' and record['frames'] == FRAMES and record['fps'] == 24.0
+    assert record['timeline'] == {'frameSeconds': 'frame / fps', 'sourceFrames': FRAMES, 'resampled': False}
     camera = record['camera']
     assert camera['model'] == DA3[2] and camera['unit'] == 'meter' and camera['estimatedFrames'] == list(range(0, FRAMES, 2))
     assert camera['metersPerDepthUnit'] == pytest.approx(2.0, rel=0.02)
@@ -246,6 +248,49 @@ def test_blockout_refuses_long_clips_before_any_model_call(project, seconds, rat
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
     assert task['status'] == 'failed' and task['errorDetails']['code'] == code
     assert log == [] and task['modelCalls'] == []
+
+
+def test_blockout_puts_a_variable_frame_rate_source_on_a_constant_timeline_and_records_that_it_was_resampled(project, tmp_path):
+    store, project_id, session = project
+    path = tmp_path / 'variable.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={WIDTH}x{HEIGHT}:rate=12:duration=2',
+                    '-vf', "select='lt(n,3)+eq(n,9)+eq(n,14)+eq(n,23)'", processing._frame_sync_option(), 'passthrough',
+                    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True)
+    source = upload(store, project_id, session, 'variable.mp4', path.read_bytes())
+    task = run(store, configure_blockout(store), httpx.MockTransport(services([])), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    assert video_facts(output_bytes(store, project_id, task, 0), tmp_path) == (WIDTH, HEIGHT, '12/1', FRAMES, False)
+    record = json.loads(output_bytes(store, project_id, task, 1))
+    assert (record['frames'], record['fps']) == (FRAMES, 12.0)
+    assert record['timeline'] == {'frameSeconds': 'frame / fps', 'sourceFrames': 6, 'resampled': True}
+
+
+@pytest.mark.parametrize(('last', 'refused'), [(2047, False), (2048, True)], ids=['2048-frames', '2049-frames'])
+def test_blockout_bounds_the_frames_it_sends_when_the_container_understates_its_length(project, tmp_path, monkeypatch, last, refused):
+    store, project_id, session = project
+    path = tmp_path / 'variable.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=gray:size=32x24:rate=100:duration={(last + 1) / 100}',
+                    '-vf', f"select='lt(n,8)+eq(n,{last})'", processing._frame_sync_option(), 'passthrough',
+                    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True)
+    source = upload(store, project_id, session, 'variable.mp4', path.read_bytes())
+    stated = processing.video_info
+    monkeypatch.setattr(processing, 'video_info', lambda clip: {**stated(clip), 'duration': 10.0})
+    requests = []
+
+    def server(request):
+        clip = tmp_path / 'sent.mp4'
+        clip.write_bytes(fields_of(request)['video'])
+        requests.append((request.url.path, processing.frame_count(clip)))
+        return httpx.Response(500)
+
+    task = run(store, configure_blockout(store), httpx.MockTransport(server), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'failed' and task['outputs'] == []
+    if refused:
+        assert task['errorDetails']['code'] == 'tool_blockout_frames' and requests == []
+    else:
+        assert requests == [('/v1/videos/segmentations', 2048)]
 
 
 def test_blockout_fails_on_a_camera_answer_for_frames_the_clip_does_not_have(project):

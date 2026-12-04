@@ -521,6 +521,29 @@ def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument
     tool_task_command(ctx, 'compression_task', 'video-compress', 'Select a video compression task.', task_id, action)
 
 
+@group("video").command("structure-reference", help="Render one video as a structure reference in the background; keeps the original. Query the returned task ID.")
+def video_structure_reference(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                              operation_id: Annotated[UUID, typer.Option()],
+                              resolution: Annotated[Literal['480P', '720P'], typer.Option()] = '480P',
+                              subjects: Annotated[str, typer.Option(help='Comma-separated subjects to color; people when omitted.')] = ''):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('video_structure_reference', dict(taskId=str(operation_id), sourceAssetId=str(asset_id),
+                                                              resolution=resolution, subjects=subjects), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='video-structure-reference', sourceAssetIds=[str(asset_id)], parameters={'resolution': resolution, 'prompt': subjects}))
+    emit(value)
+
+
+@group("video").command("structure-reference-task", help="Query a structure reference task, request cancellation or publish its successful output.")
+def structure_reference_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                             action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'structure_reference_task', 'video-structure-reference', 'Select a structure reference task.', task_id, action)
+
+
 @group("video").command("blockout", help="Rebuild one video as a 3D blockout in the background; keeps the original. Query the returned task ID.")
 def video_blockout(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
                    operation_id: Annotated[UUID, typer.Option()]):

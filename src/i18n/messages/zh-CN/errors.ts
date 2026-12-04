@@ -252,6 +252,7 @@ export const errors = {
   "errors.tools.phase.track": "正在识别并跟踪「{labels}」",
   "errors.tools.phase.matteVideo": "正在合成抠像视频",
   "errors.tools.phase.depth": "正在估计每一帧的深度",
+  "errors.tools.phase.structureReference": "正在渲染结构参考",
   "errors.tools.phase.trackPeople": "正在跟踪人物",
   "errors.tools.phase.camera": "正在估计相机和场景",
   "errors.tools.phase.bodies": "正在重建三维人体",
@@ -263,6 +264,12 @@ export const errors = {
   "errors.tools.phase.generic": "正在处理素材…",
   "errors.tools.error.interrupted": "服务重启，任务已中断，请重新提交。",
   "errors.tools.error.cancelled": "已取消。",
+  "errors.tools.error.structureReferenceDuration":
+    "结构参考需要不超过 30 秒的素材，请先裁剪视频。",
+  "errors.tools.error.structureReferenceFrames":
+    "结构参考单次最多处理 2048 帧，请先裁剪视频或降低帧率。",
+  "errors.tools.error.structureReferenceMisaligned":
+    "跟踪或深度结果的帧数与视频不一致，无法逐帧对齐，请重试。",
   "errors.tools.error.blockoutDuration":
     "视频脱模需要不超过 30 秒的素材，请先裁剪视频。",
   "errors.tools.error.blockoutFrames":
@@ -367,6 +374,8 @@ export const errors = {
   "errors.videoAction.minDuration": "视频编辑需要 4–30 秒的素材。",
   "errors.videoAction.maskSource": "请选择画布上的遮罩视频。",
   "errors.videoAction.depthDuration": "深度动作捕捉需要不超过 30 秒的素材。",
+  "errors.videoAction.structureReferenceDuration":
+    "结构参考需要不超过 30 秒的素材。",
   "errors.videoAction.blockoutDuration": "视频脱模需要不超过 30 秒的素材。",
   "errors.videoAction.audioDescription": "请描述要分离的声音。",
   "errors.videoAction.confirmSubtitles": "请确认擦除字幕。",

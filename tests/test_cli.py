@@ -719,7 +719,8 @@ def test_capabilities_names_commands_that_have_no_command_model(help_color):
     listed = {entry["command"]: entry for entry in json.loads(result.output)["commands"]}
     assert {"job wait", "job show", "project show", "query", "model list", "model show",
             "model availability", "asset import", "video create", "video compress",
-            "video compression-task", "video blockout", "video blockout-task", "canvas add-material",
+            "video compression-task", "video structure-reference", "video structure-reference-task",
+            "video blockout", "video blockout-task", "canvas add-material",
             "canvas text create", "timeline import", "timeline export", "timeline default-font",
             "voice list", "voice create", "voice delete"} <= set(listed)
     assert listed["canvas add-material"]["required"] == ["asset", "x", "y"]
@@ -727,6 +728,8 @@ def test_capabilities_names_commands_that_have_no_command_model(help_color):
     assert "options" not in listed["job show"]
     assert set(listed["video compress"]["required"]) == {"asset_id", "operation_id"}
     assert listed["video compression-task"]["required"] == ["task_id"]
+    assert set(listed["video structure-reference"]["required"]) == {"asset_id", "operation_id"}
+    assert listed["video structure-reference-task"]["required"] == ["task_id"]
     assert set(listed["video blockout"]["required"]) == {"asset_id", "operation_id"}
     assert listed["video blockout-task"]["required"] == ["task_id"]
     result = CliRunner().invoke(cli.app, ["capabilities"])
@@ -737,6 +740,8 @@ def test_capabilities_names_commands_that_have_no_command_model(help_color):
     assert "--object-id" in query_options
     assert {"--asset-id", "--operation-id", "--preset"} <= set(detailed["video compress"]["options"])
     assert "--action" in detailed["video compression-task"]["options"]
+    assert {"--asset-id", "--operation-id", "--resolution", "--subjects"} <= set(detailed["video structure-reference"]["options"])
+    assert "--action" in detailed["video structure-reference-task"]["options"]
     assert {"--asset-id", "--operation-id"} <= set(detailed["video blockout"]["options"])
     assert "--action" in detailed["video blockout-task"]["options"]
 

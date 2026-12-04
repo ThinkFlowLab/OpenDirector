@@ -400,8 +400,9 @@ def _members(pairs) -> bytes:
 
 class BlockoutRender:
 
-    def __init__(self, tracks: Tracks, capture: CameraTrack, folder: Path, *, fps: float):
+    def __init__(self, tracks: Tracks, capture: CameraTrack, folder: Path, *, fps: float, source_frames: int):
         self.tracks, self.capture, self.folder, self.fps = tracks, replace(capture, maps=b''), folder, fps
+        self.source_frames = source_frames
         self.width, self.height, self.count = tracks.width, tracks.height, len(tracks.frames)
         with np.load(io.BytesIO(capture.maps), allow_pickle=False) as values:
             self.depth, self.confidence = values['depth'], values['conf']
@@ -509,6 +510,8 @@ class BlockoutRender:
         spread = np.percentile(np.asarray(self.ratios) * meters, [10, 50, 90]).round(4).tolist() if meters else None
         head = [('format', LAYOUT_FORMAT), ('version', 1), ('frames', self.count), ('fps', self.fps), ('width', self.width),
                 ('height', self.height),
+                ('timeline', {'frameSeconds': 'frame / fps', 'sourceFrames': self.source_frames,
+                              'resampled': self.source_frames != self.count}),
                 ('camera', {'model': self.capture.model, 'axes': 'opencv', 'extrinsics': 'world_to_camera', 'world': 'first_frame_camera',
                             'unit': 'meter' if meters else 'depth_model_unit',
                             'metersPerDepthUnit': round(meters, 6) if meters else None,
