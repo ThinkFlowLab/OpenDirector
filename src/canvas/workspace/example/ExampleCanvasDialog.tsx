@@ -36,9 +36,11 @@ export function ExampleCanvasDialog({
   }, []);
 
   const busy = entries.some((entry) => isRunning(entry.id));
-  // A finished import already opened the example, so the dialog leaves on its
-  // own: keeping it up asked for a second click to reach what was just made.
-  const done = entries.some((entry) => statuses[entry.id]?.phase === "done");
+  const settled = entries.every((entry) => {
+    const phase = statuses[entry.id]?.phase;
+    return phase === undefined || phase === "done";
+  });
+  const done = settled && entries.some((entry) => statuses[entry.id]?.phase === "done");
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
