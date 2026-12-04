@@ -134,8 +134,8 @@ async function start() {
   });
   await host.ready;
   const ownedSession = session.fromPartition('persist:opendirector');
-  ownedSession.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(permissionGranted(permission, details.requestingUrl ?? contents.getURL())));
+  ownedSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(permissionGranted(permission, details.requestingUrl)));
   ownedSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
     permissionGranted(permission, requestingOrigin));
   let projectSubscription;
