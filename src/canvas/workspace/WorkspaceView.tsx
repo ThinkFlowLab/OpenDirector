@@ -607,10 +607,18 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     }
   };
   const [projectPickerRequest, setProjectPickerRequest] = useState(0);
+  const [desktopSearchRequest, setDesktopSearchRequest] = useState(0);
   useAppShortcuts({
     enabled: ready && !switching && !help && !settingsOpen,
     onNewProject: createDesktopProject,
-    onSwitchProject: () => setProjectPickerRequest((n) => n + 1),
+    onSwitchProject: () => {
+      if (desktop) {
+        setDesktopSidebarOpen(true);
+        setDesktopSearchRequest((n) => n + 1);
+        return;
+      }
+      setProjectPickerRequest((n) => n + 1);
+    },
     onSettings: () => {
       setSettingsCategory("general");
       setSettingsOpen(true);
@@ -957,6 +965,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         </div>
       </header>
       {desktop && <DesktopSidebar open={desktopSidebarOpen} currentId={doc.id}
+        searchRequest={desktopSearchRequest}
         switchingStatus={switchingStatus}
         disabled={!ready || switching || projectRenaming}
         onToggle={() => setDesktopSidebarOpen(value => !value)}

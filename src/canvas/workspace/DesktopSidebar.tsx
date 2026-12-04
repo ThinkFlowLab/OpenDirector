@@ -9,8 +9,8 @@ import { ProjectDeleteDialog } from "../ProjectDeleteDialog";
 import { shortcutAriaKeys, shortcutKeys } from "../shortcuts";
 import logo from "../../assets/open_director_logo.png";
 
-export function DesktopSidebar({ open, currentId, switchingStatus, disabled, onToggle, onCreate, onSelect, onDelete, onSettings }: {
-  open: boolean; currentId: string; switchingStatus: string; disabled: boolean; onToggle: () => void;
+export function DesktopSidebar({ open, currentId, switchingStatus, disabled, searchRequest, onToggle, onCreate, onSelect, onDelete, onSettings }: {
+  open: boolean; currentId: string; switchingStatus: string; disabled: boolean; searchRequest: number; onToggle: () => void;
   onDelete: (project: WorkspaceProject) => Promise<void>;
   onCreate: () => void; onSelect: (project: WorkspaceProject) => Promise<boolean>; onSettings: () => void;
 }) {
@@ -32,6 +32,9 @@ export function DesktopSidebar({ open, currentId, switchingStatus, disabled, onT
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    if (searchRequest) setSearching(true);
+  }, [searchRequest]);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchRoot = useRef<HTMLDivElement>(null);
