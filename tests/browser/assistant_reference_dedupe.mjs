@@ -21,20 +21,6 @@ try {
     type: "project.create", payload: { name: `Reference dedupe ${projectId.slice(0, 8)}` } });
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page.getByLabel("Choose local asset files", { exact: true }).setInputFiles({
-    name: "reference.png", mimeType: "image/png",
-    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGNsYGhgIAUwkaR6VMOohiGlAQBCPQEgiSD+iQAAAABJRU5ErkJggg==", "base64"),
-  });
-  let source;
-  for (let attempt = 0; attempt < 150; attempt++) {
-    const snapshot = await call(`/api/creation/projects/${projectId}`);
-    source = snapshot.canvasItems[0];
-    if (source && snapshot.assets.length) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.ok(source, "the uploaded node exists");
-  const node = page.locator(`.react-flow__node[data-id="${source.id}"]`);
-  await node.waitFor();
   await page.locator(".cw-chat-button").click();
   const panel = page.locator(".cw-assistant-panel:not([hidden])");
   await panel.waitFor();
@@ -44,20 +30,68 @@ try {
   const editor = panel.locator(".cw-chat-reference-editor");
   const chips = panel.locator(".cw-chat-reference-editor [data-reference]");
 
+  await page.getByLabel("Choose local asset files", { exact: true }).setInputFiles({
+    name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("Body text"),
+  });
+  let textItem;
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const snapshot = await call(`/api/creation/projects/${projectId}`);
+    textItem = snapshot.canvasItems.find((item) => item.kind === "text");
+    if (textItem && snapshot.assets.some((asset) => asset.kind === "text")) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(textItem, "the uploaded text node exists");
+  const textNode = page.locator(`.react-flow__node[data-id="${textItem.id}"]`);
+  await textNode.waitFor();
+  await page.waitForTimeout(1000);
+  await page.mouse.click(400, 800);
+  await page.waitForTimeout(500);
+  await textNode.click();
+  await tray.waitFor();
+  assert.equal(await trayItems.count(), 1, "a text node is staged once");
+  await editor.click();
+  await chips.first().waitFor();
+  await tray.waitFor({ state: "detached" });
+  assert.equal(await chips.count(), 1, "the text node is inserted as a single chip");
+  await page.waitForTimeout(400);
+  await textNode.click();
+  await page.waitForTimeout(800);
+  assert.equal(await trayItems.count(), 0, "re-selecting a referenced text node must not restage it");
+  assert.equal(await chips.count(), 1, "the composer keeps the single text reference");
+  await page.screenshot({ path: "/tmp/assistant-reference-dedupe-text.png" });
+
+  await page.getByLabel("Choose local asset files", { exact: true }).setInputFiles({
+    name: "reference.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGNsYGhgIAUwkaR6VMOohiGlAQBCPQEgiSD+iQAAAABJRU5ErkJggg==", "base64"),
+  });
+  let source;
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const snapshot = await call(`/api/creation/projects/${projectId}`);
+    source = snapshot.canvasItems.find((item) => item.kind === "image");
+    if (source && snapshot.assets.length) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(source, "the uploaded node exists");
+  const node = page.locator(`.react-flow__node[data-id="${source.id}"]`);
+  await node.waitFor();
+  await page.waitForTimeout(1000);
+  await page.mouse.click(400, 800);
+  await page.waitForTimeout(500);
+
   await node.click();
   await tray.waitFor();
   assert.equal(await trayItems.count(), 1, "an unreferenced node is staged once");
 
   await editor.click();
-  await chips.first().waitFor();
+  await chips.nth(1).waitFor();
   await tray.waitFor({ state: "detached" });
-  assert.equal(await chips.count(), 1, "the staged node is inserted as a single chip");
+  assert.equal(await chips.count(), 2, "the staged node is inserted as a single chip");
 
   await page.waitForTimeout(400);
   await node.click();
   await page.waitForTimeout(800);
   assert.equal(await trayItems.count(), 0, "re-selecting a referenced node must not restage it");
-  assert.equal(await chips.count(), 1, "the composer keeps the single inserted reference");
+  assert.equal(await chips.count(), 2, "the composer keeps the single inserted reference");
 
   await page.getByLabel("Choose local asset files", { exact: true }).setInputFiles({
     name: "reference-2.png", mimeType: "image/png",
@@ -66,30 +100,31 @@ try {
   let second;
   for (let attempt = 0; attempt < 150; attempt++) {
     const snapshot = await call(`/api/creation/projects/${projectId}`);
-    second = snapshot.canvasItems.find((item) => item.id !== source.id);
+    second = snapshot.canvasItems.find((item) => item.kind === "image" && item.id !== source.id);
     if (second && snapshot.assets.length >= 2) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.ok(second, "the second uploaded node exists");
   const other = page.locator(`.react-flow__node[data-id="${second.id}"]`);
   await other.waitFor();
+  await page.waitForTimeout(1000);
   await node.click();
   await page.waitForTimeout(600);
   await other.click({ modifiers: ["Shift"] });
   await page.waitForTimeout(800);
   assert.equal(await trayItems.count(), 1, "a mixed selection stages only the unreferenced node");
   await editor.click();
-  await chips.nth(1).waitFor();
-  assert.equal(await chips.count(), 2, "the mixed selection inserts one more chip");
+  await chips.nth(2).waitFor();
+  assert.equal(await chips.count(), 3, "the mixed selection inserts one more chip");
   await page.waitForTimeout(400);
   await other.click();
   await page.waitForTimeout(800);
   assert.equal(await trayItems.count(), 0, "the second node is filtered once it is referenced");
-  assert.equal(await chips.count(), 2);
+  assert.equal(await chips.count(), 3);
   assert.equal((await call(`/api/creation/projects/${projectId}`)).jobs.length, 0);
 
   await page.screenshot({ path: "/tmp/assistant-reference-dedupe.png" });
-  console.log(JSON.stringify({ passed: true, checks: ["stage once", "insert once", "re-select stays filtered", "mixed selection filtered", "no duplicate chip", "no paid job"] }));
+  console.log(JSON.stringify({ passed: true, checks: ["text node staged once", "text node inserted once", "text node re-select stays filtered", "stage once", "insert once", "re-select stays filtered", "mixed selection filtered", "no duplicate chip", "no paid job"] }));
 } finally {
   await browser.close();
 }
