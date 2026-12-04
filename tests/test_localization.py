@@ -55,6 +55,17 @@ def test_a_video_reference_is_refused_in_the_interface_language():
         assert localized_error(request('zh-CN'), chinese=chinese, status=422, code=code) == chinese
 
 
+def test_seed_audio_storage_errors_have_english_copy():
+    for code, expected in [
+        ('seed_audio_storage', 'Configure the model account object storage'),
+        ('seed_audio_storage_rejected', 'Object storage rejected the upload'),
+        ('seed_audio_storage_timeout', 'upload timed out'),
+        ('seed_audio_storage_unreachable', 'could not be reached'),
+    ]:
+        assert expected in localized_error(request('en-US'), chinese='更新后的中文', status=502, code=code)
+        assert localized_error(request('zh-CN'), chinese='更新后的中文', status=502, code=code) == '更新后的中文'
+
+
 def test_accept_language_uses_the_primary_language() -> None:
     assert wants_english(request("zh-CN,zh;q=0.9")) is False
     assert wants_english(request("zh-Hant")) is False

@@ -9,7 +9,7 @@ It accompanies the adapter probe in
 
 | Step | User goal | Canvas behaviour | Failure and recovery |
 | --- | --- | --- | --- |
-| Input | Choose the picture and voice material | Add an audio node; connect at most one video, one image or one to four audio references; type the spoken lines in quotes; pick an audited SRT when dubbing by script | Mixed reference kinds are refused with a bilingual message before a job is created |
+| Input | Choose the picture and voice material | Add an audio node; connect at most one video, one image or up to six audio references; type the spoken lines in quotes; pick an audited SRT when dubbing by script | The combinations the service rejects (image with audio or video, dubbing with extra audio) are refused with a bilingual message before a job is created |
 | Decide | Pick the operation and language | Audio operation select: 语音生成 / 视频重配音 / 分轨; dubbing shows target and source language plus an SRT picker; text/voice generation shows a preset editor and "可播放配音成片" when a video is referenced | A missing target language, a subtitle without a video, or a voice on dubbing is refused at the spec boundary |
 | Generate | Start one job | `generation.submit` stores the concrete input snapshot (operation, languages, subtitle, voice, output video) with the job | A rejected submission leaves a readable issue in the node; the draft stays editable |
 | Review | See every result in one place | The node shows the playable video when the result is video; the version badge opens the history dialog; side artifacts (target/source SRT and JSONL) are listed under "附件产物" with per-file preview | A failed download keeps the job in recovery/review instead of inventing a result |
