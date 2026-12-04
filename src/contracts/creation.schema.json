@@ -1377,6 +1377,23 @@
             "title": "Creationtype",
             "type": "string"
           },
+          "outputKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "audio",
+                  "video"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Media the provider delivers when it differs from the model kind, as a re-voiced video does.",
+            "title": "Outputkind"
+          },
           "instrumental": {
             "default": false,
             "description": "Legacy explicit instrumental choice retained for stored records.",
@@ -21693,6 +21710,23 @@
             ],
             "title": "Creationtype",
             "type": "string"
+          },
+          "outputKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "audio",
+                  "video"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Media the provider delivers when it differs from the model kind, as a re-voiced video does.",
+            "title": "Outputkind"
           },
           "instrumental": {
             "default": false,

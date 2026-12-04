@@ -139,6 +139,7 @@ export interface AudioExecutionInput extends ContractInput {
   readonly sourceLanguage?: string | null;
   readonly subtitleAssetId?: string | null;
   readonly creationType?: "audio" | "music";
+  readonly outputKind?: "audio" | "video" | null;
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full" | null;
@@ -2212,6 +2213,7 @@ export interface AudioExecution extends Contract {
   readonly sourceLanguage?: string | null;
   readonly subtitleAssetId?: string | null;
   readonly creationType?: "audio" | "music";
+  readonly outputKind?: "audio" | "video" | null;
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full" | null;
