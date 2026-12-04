@@ -608,6 +608,8 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 've
                     'audio_reference_image', 'audio_reference_audio', 'audio_reference_count', 'audio_reference_mix',
                     'audio_reference_video', 'audio_dubbing_video', 'audio_dubbing_source', 'audio_separation_video',
                     'audio_subtitle_scope', 'audio_subtitle_asset', 'audio_subtitle_transport',
+                    'audio_subtitle_encoding', 'audio_subtitle_format', 'audio_subtitle_order', 'audio_subtitle_range',
+                    'audio_voice_scope', 'audio_output_video_scope',
                     'seed_audio_storage', 'seed_audio_storage_rejected', 'seed_audio_storage_timeout',
                     'seed_audio_storage_unreachable',
                     'moss_speech_text', 'moss_speech_voice', 'moss_speech_reference', 'moss_prompt_limit',

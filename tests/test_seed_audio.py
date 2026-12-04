@@ -525,6 +525,15 @@ def test_a_playable_revoice_video_needs_a_video_reference(tmp_path):
     assert failure.value.code == 'audio_output_video_scope'
 
 
+def test_input_refusals_keep_their_specific_code_at_the_command_boundary():
+    from opendirector.domain.creation.commands import ContractIssue
+    from opendirector.domain.creation.validation import ContractError
+    for code in ('audio_subtitle_encoding', 'audio_subtitle_format', 'audio_subtitle_order',
+                 'audio_subtitle_range', 'audio_voice_scope', 'audio_output_video_scope'):
+        assert ContractIssue(code=code, message='refused').code == code
+        assert ContractError.from_error(ProjectError('refused', 422, code=code)).issue.code == code
+
+
 def test_a_playable_revoice_video_accepts_one_video_reference(tmp_path):
     store, owner, video = dubbing_store(tmp_path, 6000)
     task = {'kind': 'audio', 'projectId': owner, 'prompt': '“照着台词重新配音。”',
@@ -646,8 +655,8 @@ def test_a_voice_reference_uses_the_registered_scheme():
         'type': 'audio_url', 'role': 'reference_audio',
         'audio_url': {'url': 'speaker://zh_female_vv_uranus_bigtts'}}
     assert request_body(config(), '台词', {'output_format': 'mp3'},
-                        voice='file-v-20260825114827-6zgrb')['content'][1]['audio_url'] == {
-        'url': 'file://file-v-20260825114827-6zgrb'}
+                        voice='file-v-fixture-voice')['content'][1]['audio_url'] == {
+        'url': 'file://file-v-fixture-voice'}
 
 
 @pytest.mark.anyio
