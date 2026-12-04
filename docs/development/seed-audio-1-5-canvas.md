@@ -28,10 +28,11 @@ It accompanies the adapter probe in
 2. **Result card** — an audio node whose current asset is a video renders a
    playable video card instead of a waveform, with a duration reported back to
    the node metadata.
-3. **Version history** — the dialog lists adoptable versions (primary results
-   and matching-kind tracks), the current result first; each row is labelled by
-   role, track or subtitle scope and target language. A footer button opens the
-   non-adoptable side artifacts, each expanding to its SRT/JSONL text.
+3. **Version history** — the dialog lists versions (the primary result and
+   matching-kind tracks), the current result first; only the primary result can
+   be applied. Each row is labelled by role, track or subtitle scope and target
+   language. A footer button opens the non-adoptable side artifacts, each
+   expanding to its SRT/JSONL text.
 4. **Timeline** — the independent track or dubbed video can be placed and
    reused like any other canvas result.
 
