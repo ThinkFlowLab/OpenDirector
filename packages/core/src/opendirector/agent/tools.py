@@ -370,6 +370,19 @@ def tools() -> list[dict]:
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
          'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
+    result.append(tool_schema('video_blockout',
+        'Start a 3D blockout of a video (gray scene and one colored body model per person, rendered from the source camera, '
+        'plus a layout file) without overwriting the source. Needs video tracking, Depth Anything 3 and SAM 3D Body models; '
+        'clips up to 30 seconds. Returns a durable task; inspect with blockout_task and publish explicitly after success.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'sourceAssetId': {'type': 'string', 'format': 'uuid'}},
+         'required': ['taskId', 'sourceAssetId'], 'additionalProperties': False}))
+    result.append(tool_schema('blockout_task',
+        'Inspect, request cancellation, or publish a successful video blockout (its video and layout file) as new canvas nodes. '
+        'Reuse the original task ID.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('prompt_optimize',
         'Rewrite an image or video draft with its saved references and the configured text model. '
         'Return a draft only; does not edit the node or generate media. Use [[OD_REF_n]] and inlineReferences to retain inline reference positions.',
@@ -419,7 +432,8 @@ async def cli_prompt_rewrite(runtime, model, thinking, messages):
 
 
 TASK_TOOLS = {'compression_task': ('video-compress', 'Select a video compression task.'),
-              'structure_reference_task': ('video-structure-reference', 'Select a structure reference task.')}
+              'structure_reference_task': ('video-structure-reference', 'Select a structure reference task.'),
+              'blockout_task': ('video-blockout', 'Select a video blockout task.')}
 
 
 class AgentTools:
@@ -436,7 +450,7 @@ class AgentTools:
     async def execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto') -> JsonValue:
-        if name in {'video_compress', 'video_structure_reference', *TASK_TOOLS}:
+        if name in {'video_compress', 'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             service = self.generation.tool_tasks
             task_id = str(UUID(arguments['taskId']))
             pid = str(project_id)
@@ -448,6 +462,9 @@ class AgentTools:
                 return await service.submit(pid, dict(id=task_id, tool='video-structure-reference',
                     sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
                     parameters={'resolution': arguments['resolution'], 'prompt': arguments.get('subjects', '')}), session)
+            if name == 'video_blockout':
+                return await service.submit(pid, dict(id=task_id, tool='video-blockout',
+                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))], parameters={}), session)
             tool, refusal = TASK_TOOLS[name]
             task = await asyncio.to_thread(service.get, pid, task_id)
             if task['tool'] != tool:

@@ -57,6 +57,17 @@ def test_structure_reference_error_codes_have_english_copy() -> None:
         assert localized_error(request('zh-CN'), chinese='更新后的中文', status=422, code=code) == '更新后的中文'
 
 
+def test_blockout_error_codes_have_english_copy() -> None:
+    for code, expected in [
+        ('tool_blockout_duration', 'no longer than 30 seconds'),
+        ('tool_blockout_frames', 'at most 2048 frames'),
+        ('tool_blockout_misaligned', 'cannot be aligned'),
+        ('tool_blockout_people', 'at most 8,192 person-frames'),
+    ]:
+        assert expected in localized_error(request('en-US'), chinese='更新后的中文', status=422, code=code)
+        assert localized_error(request('zh-CN'), chinese='更新后的中文', status=422, code=code) == '更新后的中文'
+
+
 def test_chinese_and_english_messages_do_not_mix() -> None:
     assert (
         localized_error(
