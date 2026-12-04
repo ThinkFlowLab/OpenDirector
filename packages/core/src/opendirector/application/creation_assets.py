@@ -142,10 +142,7 @@ class CreationAssets:
 
         HTTP never accepts these extra arguments. trusted_upload selects a server-owned
         staged file while commit still validates the caller's editing session. Generated/edited outputs
-        must have real job/document evidence validated by ProjectSnapshot. staged lists further
-        server-owned outputs, already staged under their own handles, that belong to the same
-        commit: one produced file must never be registered while its siblings are lost. Those
-        siblings are already present in the snapshot handed to apply.
+        must have real job/document evidence validated by ProjectSnapshot.
         """
         replay = self.projects.replay(command)
         if replay is not None:

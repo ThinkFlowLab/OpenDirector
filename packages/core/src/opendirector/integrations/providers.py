@@ -31,7 +31,6 @@ from opendirector.media.probe import require_ffprobe
 
 
 class GeneratedArtifact(NamedTuple):
-    """One produced file. Index 0 of a generation result is the adopted output."""
 
     suffix: str
     data: bytes

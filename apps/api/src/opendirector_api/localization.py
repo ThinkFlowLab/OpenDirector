@@ -192,6 +192,7 @@ ENGLISH_BY_CODE = {
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
     "role_restricted": "This item does not allow that operation.",
+    "result_not_adoptable": "A side artifact such as an audio track or subtitle cannot replace the adopted result. Generate again or adopt the primary output.",
     "canvas_run_layout_extent": "Canvas positions or dimensions are too large to arrange. Resize the affected items.",
     "canvas_run_layout_group": "Run layout is only available for top-level groups.",
     "canvas_run_layout_conflict": "Locked Run areas overlap. Unlock one of the groups and try again.",
