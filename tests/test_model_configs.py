@@ -484,3 +484,25 @@ def test_batch_video_cards_keep_distinct_adapter_and_output_settings(api):
     first, second = response.json()
     assert first['videoCapabilities']['outputs'][0]['resolution'] == '540P'
     assert second['videoCapabilities'] is None and second['inputRules']['profile'] == 'vllm-omni-h3'
+
+
+def test_object_storage_belongs_to_the_provider_account(tmp_path):
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save_many('audio', 'https://ark.example/api/v3', ['doubao-seed-audio-1-5-261128', 'seed-tts-2.0'],
+                              'test-secret', protocol='volcengine', auth_mode='bearer')
+    first = saved[0]['id']
+    account = {'accessKey': 'ak-probe', 'secretKey': 'sk-probe', 'bucket': 'bucket-a', 'region': 'cn-beijing'}
+    assert configs.storage(first) == {'bucket': None, 'region': None, 'configured': False}
+    assert configs.save_storage(first, account) == {'bucket': 'bucket-a', 'region': 'cn-beijing', 'configured': True}
+    assert configs.resolve(saved[1]['id'], 'audio')['storage'] == account
+    assert 'ak-probe' not in json.dumps(configs.storage(first))
+    configs.save('audio', 'https://ark.example/api/v3', 'doubao-seed-audio-1-5-261128', 'new-secret', first,
+                 protocol='volcengine', auth_mode='bearer')
+    assert ModelConfigs(tmp_path).resolve(first, 'audio')['storage'] == account
+    assert configs.save_storage(first, {'secretKey': '', 'bucket': 'bucket-b'})['bucket'] == 'bucket-b'
+    assert configs.resolve(first, 'audio')['storage']['secretKey'] == 'sk-probe'
+    other = configs.save('image', 'https://image.example/v1', 'demo', 'test-secret')
+    with pytest.raises(ProjectError, match='同时填写'):
+        configs.save_storage(other['id'], {'bucket': 'bucket-a'})
+    with pytest.raises(ProjectError, match='对象存储设置无效'):
+        configs.save_storage(other['id'], {'bucket': 'bucket-a', 'token': 'x'})

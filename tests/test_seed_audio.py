@@ -475,3 +475,72 @@ def test_separation_refuses_more_than_six_minutes_in_one_clip(tmp_path):
     with pytest.raises(ProjectError) as failure:
         generation_references(store, task, config())
     assert failure.value.code == 'audio_reference_audio'
+
+
+def seed_dubbing_ready():
+    return {'prompt': '', 'images': [], 'audios': [], 'videos': [b'\0\0\0\x18ftypmp42'], 'manifest': [],
+            'subtitle': None, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [],
+            'audio_role': 'reference_audio', 'rules': input_rules({**config(), 'kind': 'audio'})}
+
+
+def seed_dubbing_task():
+    return {'kind': 'audio', 'projectId': 'p', 'id': 'job', 'prompt': '',
+            'parameters': {'taskType': 'dubbing', 'target_language': 'en', 'output_format': 'mp4'}}
+
+
+def configured_storage(tmp_path, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.integrations import volcengine as module
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('audio', CONTENT_BASE, MODEL, 'fixture-key', protocol='volcengine', auth_mode='bearer')
+    configs.save_storage(saved['id'], {'accessKey': 'ak', 'secretKey': 'sk', 'bucket': 'bucket-a',
+                                       'region': 'cn-beijing'})
+    uploaded = []
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: seed_dubbing_ready())
+    monkeypatch.setattr(module.tos_transfer, 'put', lambda configuration, bucket, region, key, path,
+                        access_key, secret_key, **kwargs: uploaded.append((bucket, key)))
+    monkeypatch.setattr(module.tos_transfer, 'presign',
+                        lambda bucket, region, key, access_key, secret_key, expires=0: f'https://tos.example/{key}')
+    return configs.resolve(saved['id'], 'audio'), uploaded
+
+
+@pytest.mark.anyio
+async def test_a_configured_account_lets_the_service_fetch_the_video(tmp_path, monkeypatch):
+    dubbed = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                             'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                             '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                            capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=dubbed, headers={'content-type': 'video/mp4'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'content': {'video_url': 'http://fixture.invalid/api/v3/dubbed.mp4',
+            'audios': [{'url': 'http://fixture.invalid/api/v3/mix.mp3', 'type': 'composite'}]}})
+
+    account, uploaded = configured_storage(tmp_path, monkeypatch)
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    suffix, _ = await provider.generate(account, seed_dubbing_task(), lambda external_id: None)
+    assert suffix == 'mp4'
+    (bucket, key), = uploaded
+    assert bucket == 'bucket-a' and key.startswith('od/job/') and key.endswith('.mp4')
+    assert posted[0]['content'][0] == {'type': 'video_url', 'role': 'dubbing_video',
+                                       'video_url': {'url': f'https://tos.example/{key}'}}
+    assert posted[0]['dubbing_config'] == {'target_language': 'en'}
+
+
+@pytest.mark.anyio
+async def test_dubbing_refuses_before_any_request_without_an_account(tmp_path, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.integrations import volcengine as module
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('audio', CONTENT_BASE, MODEL, 'fixture-key', protocol='volcengine', auth_mode='bearer')
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: seed_dubbing_ready())
+    posted = []
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(
+        lambda request: posted.append(request)), poll_interval=0)
+    with pytest.raises(ProjectError) as failure:
+        await provider.generate(configs.resolve(saved['id'], 'audio'), seed_dubbing_task(), lambda external_id: None)
+    assert failure.value.code == 'seed_audio_storage'
+    assert posted == []
