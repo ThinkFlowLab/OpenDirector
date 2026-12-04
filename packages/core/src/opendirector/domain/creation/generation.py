@@ -119,14 +119,6 @@ class AudioParameters(Contract):
     subtitleAssetId: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description='Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.')
-    targetLanguage: Literal['zh', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'it', 'pt', 'ru',
-                            'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
-        default=None, exclude_if=lambda value: value is None,
-        description='Dubbing: language of the replacement speech track.')
-    sourceLanguage: Literal['zh', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'it', 'pt', 'ru',
-                            'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
-        default=None, exclude_if=lambda value: value is None,
-        description='Dubbing: language of the original speech track, detected when unset.')
 
     @model_validator(mode='after')
     def dubbing_language(self):
