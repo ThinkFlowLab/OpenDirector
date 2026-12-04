@@ -242,9 +242,9 @@ export function ProjectSelector({
     else setQuery("");
   }, [open]);
   useEffect(() => {
-    if (!openSignal || disabled) return;
+    if (!openSignal) return;
     setOpen(true);
-  }, [openSignal, disabled]);
+  }, [openSignal]);
   return (
     <div
       className="cw-project-selector"
