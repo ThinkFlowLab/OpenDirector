@@ -10,6 +10,7 @@ import pytest
 
 from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_canvas import CreationCanvas
+from opendirector.application.creation_history import CreationHistory
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.domain.assets import MAX_ASSET_BYTES
 from opendirector.domain.creation.commands import JobStatusQuery, parse_command
@@ -244,3 +245,38 @@ async def test_a_subtitle_sidecar_lands_as_a_readable_text_asset(project):
     with stream:
         assert stream.read().decode() == subtitle
     assert (asset.kind, asset.name) == ('text', 'Use the source-subtitle-target_srt.srt')
+
+
+class Tracks(Provider):
+
+    async def generate_all(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
+        self.calls.append(task)
+        return (GeneratedArtifact('wav', wav()), *self.extras)
+
+
+@pytest.mark.anyio
+async def test_a_track_is_offered_as_a_version_but_a_subtitle_is_not(project):
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    config = configs.save('audio', 'http://127.0.0.1:12345/v1', 'test-audio', '',
+        connection_type='self_hosted', protocol='openai', auth_mode='none')
+    provider = Tracks()
+    provider.extras = (GeneratedArtifact('wav', wav(0.3), role='audio_track', track='speaker:0'),
+                       GeneratedArtifact('srt', b'1\n00:00:00,000 --> 00:00:01,000\nHallo\n',
+                                         role='subtitle', variant='target_srt'))
+    runner = CreationGeneration(store, configs, provider)
+    target, spec = media(project, 'audio')
+    changed = spec.model_copy(update={'prompt': 'Say hello', 'modelConfigId': UUID(config['id'])})
+    assert send(store, pid, 'generationSpec.update', session=session,
+                versions=[ver('generation_spec', spec)], spec=changed).status == 'applied'
+    spec = store.snapshot(pid).generationSpecs[-1]
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('generation_spec', spec), ver('canvas_item', target)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id,
+                     adoptionPolicy='if_current')))
+    assert (await runner.execute(command, session=session)).status == 'accepted'
+    await settle(runner)
+    assert [result.role for result in store.snapshot(pid).results] == ['primary', 'audio_track', 'subtitle']
+    listing = CreationHistory(store).node_versions(pid, target.id)
+    assert sorted(row['asset'].name for row in listing['versions']) == [
+        'Say hello-audio_track-speaker-0.wav', 'Say hello.wav']

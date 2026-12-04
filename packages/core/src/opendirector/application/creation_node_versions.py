@@ -128,6 +128,9 @@ def node_versions(projects, project_id, item_id, *, assets):
         evidence = family.get(asset.id)
         if evidence is None:
             continue
+        parent = evidence.get('result')
+        if parent is not None and parent.role != 'primary' and asset.kind != item.kind:
+            continue
         asset_id = asset.id
         available = True
         try:
