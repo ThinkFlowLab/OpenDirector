@@ -9,12 +9,7 @@ const APP_SHORTCUTS: ShortcutId[] = [
   "assistant",
 ];
 
-function blocked(target: Element | null): boolean {
-  if (
-    target instanceof HTMLElement &&
-    target.closest("input,textarea,select,[contenteditable=true]")
-  )
-    return true;
+function blocked(): boolean {
   return (
     document.querySelector("dialog[open],[role=dialog],.cw-modal-backdrop") !==
     null
@@ -25,8 +20,9 @@ function blocked(target: Element | null): boolean {
  * App-wide shortcuts that must reach the workspace from any panel.
  *
  * Canvas keys (undo, copy, nudge, …) live in `canvasKeyAction`; these four open
- * or create things and were previously desktop-only or mouse-only. Text fields,
- * open dialogs and IME composition keep their own keys.
+ * or create things and were previously desktop-only or mouse-only. An open
+ * dialog and IME composition keep their own keys; a focused text field does
+ * not, because every combo here carries a modifier and has no typed meaning.
  *
  * A browser keeps `Ctrl+N`, `Ctrl+K` and `Ctrl+J` for itself and runs its own
  * action instead; the page only wins the keys no browser claims (`Ctrl+,`).
@@ -44,7 +40,7 @@ export function useAppShortcuts(input: {
   latest.current = input;
   const run = useCallback((id: ShortcutId) => {
     const handlers = latest.current;
-    if (!handlers.enabled || blocked(document.activeElement)) return;
+    if (!handlers.enabled || blocked()) return;
     if (id === "new-project") handlers.onNewProject();
     else if (id === "switch-project") handlers.onSwitchProject();
     else if (id === "settings") handlers.onSettings();
@@ -59,7 +55,7 @@ export function useAppShortcuts(input: {
         matchesShortcut(event, candidate),
       );
       if (!id) return;
-      if (blocked(event.target as Element | null)) return;
+      if (blocked()) return;
       event.preventDefault();
       run(id);
     };

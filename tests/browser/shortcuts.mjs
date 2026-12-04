@@ -1,7 +1,7 @@
 /**
  * Isolated UI regression: one shortcut registry drives the tooltips, the help
- * dialog and the handlers, and the app-wide keys stay out of text fields and
- * open dialogs.
+ * dialog and the handlers; the app-wide keys fire from a focused text field and
+ * stay out of open dialogs.
  *
  * The fixture is a plain project; nothing here generates media.
  */
@@ -85,8 +85,8 @@ try {
   await page.keyboard.press("Escape");
   await settingsDialog.waitFor({ state: "hidden" });
 
-  // 4. Control+K opens the project menu with the search field focused, and
-  //    typing in that field does not toggle the menu closed again.
+  // 4. Control+K opens the project menu with the search field focused; typed
+  //    text reaches that field, and the app-wide key does not close the menu.
   await page.keyboard.press("Control+k");
   const dropdown = page.locator(".cw-project-dropdown");
   await dropdown.waitFor();
@@ -96,9 +96,12 @@ try {
     await page.evaluate(() => document.activeElement?.getAttribute("type")),
     "search",
   );
+  await page.keyboard.type("Short");
+  assert.equal(await search.inputValue(), "Short");
   await page.keyboard.press("Control+k");
   await page.waitForTimeout(300);
   assert.ok(await dropdown.isVisible());
+  assert.equal(await search.inputValue(), "Short");
   await page.keyboard.press("Escape");
   await dropdown.waitFor({ state: "hidden" });
 
@@ -159,6 +162,50 @@ try {
   assert.equal(findEnglishRow("Chat with AI"), "Ctrl+J");
   assert.equal(findEnglishRow("Undo"), "Ctrl+Z");
   assert.equal(findEnglishRow("Pan canvas"), "Scroll / Space + drag");
+  await page.keyboard.press("Escape");
+  await englishHelp.waitFor({ state: "hidden" });
+
+  // 8. The app opens with the assistant composer focused; the new-project key
+  //    still fires from that text field and creates the project.
+  const composer = page
+    .locator("#canvas-assistant .cw-chat-reference-editor[contenteditable=true]")
+    .first();
+  await composer.waitFor();
+  const appShortcut = (key) =>
+    page.evaluate((pressed) => {
+      const event = new KeyboardEvent("keydown", {
+        key: pressed,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, key);
+  await composer.evaluate((element) => element.focus());
+  assert.equal(
+    await page.evaluate(() =>
+      document.activeElement?.classList.contains("cw-chat-reference-editor"),
+    ),
+    true,
+  );
+  const projectCount = async () => (await call("/api/creation/projects")).projects.length;
+  const projectsBefore = await projectCount();
+  assert.equal(await appShortcut("n"), true);
+  const nameEditor = page.locator(".cw-project-name-editor input");
+  await nameEditor.waitFor();
+  assert.equal(await projectCount(), projectsBefore + 1);
+  await nameEditor.press("Enter");
+  await page.locator(".cw-save-status i.saved").waitFor();
+
+  // 9. The assistant key toggles the panel from the same focused composer.
+  const assistant = page.locator("#canvas-assistant");
+  await composer.waitFor();
+  await composer.evaluate((element) => element.focus());
+  assert.equal(await appShortcut("j"), true);
+  await assistant.waitFor({ state: "hidden" });
+  assert.equal(await appShortcut("j"), true);
+  await assistant.waitFor({ state: "visible" });
 
   assert.deepEqual(errors, []);
 
