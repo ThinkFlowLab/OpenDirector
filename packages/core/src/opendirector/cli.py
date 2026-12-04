@@ -1349,10 +1349,12 @@ def audio_create_speech(ctx: typer.Context,
         original = saved if saved["revision"] == 1 else client.query("object.get", objectId=spec_id, revision=1)
         model_id = original["modelConfigId"]
     else:
+        from opendirector.integrations.model_adapters import capabilities_of
+
         models = context["models"] if context is not None else client.models()
         config = select_model([m for m in models if m["kind"] == "audio"], model)
         rules = config.get("inputRules") or {}
-        if rules.get("profile") != "tts":
+        if "audio.speech" not in capabilities_of(config):
             raise ProjectError(cli_text("Select a text-to-speech model. See opendirector model list --kind audio.",
                                         "请选择文本转语音模型。可运行 opendirector model list --kind audio 查看。"))
         if selection and selection.connectionId != (rules.get("voiceLibrary") or {}).get("connectionId"):

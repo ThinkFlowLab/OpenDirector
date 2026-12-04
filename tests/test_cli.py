@@ -202,12 +202,38 @@ def test_create_speech_with_a_temporary_session(speech_cli, monkeypatch):
     assert retry.exit_code == 0 and json.loads(retry.output) == json.loads(first.output)
 
 
+@pytest.mark.parametrize(("url", "model", "voice"), [
+    ("https://api.mosi.cn/v1", "moss-tts-1.5-flash", "voice_1.demo-name"),
+    ("https://api.minimax.cn/v1", "speech-2.8-hd", "Chinese (Mandarin)_Reliable_Executive"),
+    ("https://open.bigmodel.cn/api/paas/v4", "glm-tts", "tongtong"),
+], ids=["moss", "minimax", "glm-tts"])
+def test_create_speech_with_provider_tts(speech_cli, tmp_path, url, model, voice):
+    invoke, _, configs, _ = speech_cli
+    config = configs.save("audio", url, model, "test-key", protocol="openai", capability_auto_check=False)
+    selection = {"connectionId": config["inputRules"]["voiceLibrary"]["connectionId"], "voiceId": voice,
+                 "name": "Narrator", "source": "builtin", "hasReferenceAudio": False}
+    voice_file = tmp_path / "voice.json"
+    voice_file.write_text(json.dumps(selection))
+    receipt = invoke(["audio", "create-speech", "--model", config["id"], "--text", "Read this.",
+                      "--voice-selection", str(voice_file), "--x", "10", "--y", "20"])
+    state = invoke(["project", "show"])
+    spec, = state["generationSpecs"]
+    item, = state["canvasItems"]
+    assert item["id"] == receipt["itemId"] and item["kind"] == "audio"
+    assert item["binding"]["objectRef"]["id"] == spec["id"] == receipt["specId"]
+    assert spec["modelConfigId"] == config["id"] and spec["prompt"] == "Read this."
+    assert spec["parameters"]["mode"] == "tts" and spec["parameters"]["voice"] == voice
+    assert spec["parameters"]["voiceSelection"]["connectionId"] == selection["connectionId"]
+    assert not state["jobs"]
+
+
 def test_create_speech_validates_voice_selection(speech_cli, tmp_path, monkeypatch):
     invoke, _, configs, speech = speech_cli
     music = configs.save("audio", "http://127.0.0.1:9092/v1", "YuE2", "",
                          connection_type="self_hosted", protocol="vllm_omni_music", auth_mode="none", capability_auto_check=False)
     command = ["audio", "create-speech", "--text", "Read this.", "--x", "10", "--y", "20"]
-    invoke(command + ["--model", music["id"]], ok=False)
+    rejected = invoke(command + ["--model", music["id"]], ok=False)
+    assert "text-to-speech model" in str(rejected.exception)
     args = command + ["--model", speech["id"]]
     monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", "zh-CN")
     blank = invoke([*args[:3], " ", *args[4:]], ok=False)
@@ -252,7 +278,8 @@ def test_create_speech_uses_scoped_agent_gateway(monkeypatch):
         calls.append(name)
         if name == "read_project":
             return {"project": {"project": {"id": project}, "generationSpecs": [], "canvasItems": []},
-                    "models": [{"id": model, "modelId": "TTS", "kind": "audio", "inputRules": {"profile": "tts"}}]}
+                    "models": [{"id": model, "modelId": "TTS", "kind": "audio", "url": "http://127.0.0.1:9091/v1",
+                                "protocol": "openai", "connectionType": "self_hosted", "inputRules": {"profile": "tts"}}]}
         if name == "query":
             assert arguments["type"] == "object.get"
             return {"id": arguments["objectId"], "kind": "audio", "revision": 1, "parentId": None,
