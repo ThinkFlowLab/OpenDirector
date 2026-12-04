@@ -21,7 +21,6 @@ ARTIFACT_SUFFIXES = frozenset({'mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'mov',
 
 
 def _artifact_key(role, variant, track):
-    """Identity is the vendor-independent triple, never a position in a list."""
     parts = [role, variant or '', track or '']
     for part in parts:
         if not isinstance(part, str) or not re.fullmatch(r'[a-z0-9_:]*', part):
@@ -92,11 +91,9 @@ class GenerationResults:
         return metadata['suffix'], path.read_bytes()
 
     def artifact_file(self, record):
-        """Private path of one extra file of this task; never exposed in receipts."""
         return child(self.directory, f"artifact-{_artifact_key(record['role'], record.get('variant'), record.get('track'))}")
 
     def artifacts(self):
-        """Extra files produced beside the adopted output, in provider order."""
         path = child(self.directory, 'artifacts.json')
         if not path.exists():
             return ()
@@ -115,7 +112,6 @@ class GenerationResults:
             raise ProjectError('生成恢复缓存无效，请保留原文件并核对任务。', 409) from None
 
     def save_artifacts(self, records):
-        """Persist the files, then the index that names them."""
         prepared = []
         for record in records:
             data = record['data']

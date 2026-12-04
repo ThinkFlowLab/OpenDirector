@@ -148,7 +148,6 @@ class VolcengineGeneration:
             raise protocol_failure(stage) from None
 
     async def generate_all(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
-        """Collect the files beside the primary one instead of dropping them."""
         from opendirector.integrations.providers import GeneratedArtifact
 
         extras = []

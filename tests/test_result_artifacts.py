@@ -37,7 +37,6 @@ def wav(seconds=0.2, rate=8000):
 
 
 class Fanout(Provider):
-    """A provider whose adapter returns the output and the files beside it."""
 
     def __init__(self, extras=()):
         super().__init__()

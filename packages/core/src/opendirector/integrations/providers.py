@@ -46,7 +46,6 @@ ARTIFACT_KINDS = {'mp4': 'video', 'mov': 'video', 'webm': 'video',
 
 
 def artifact_kind(suffix):
-    """Kind is declared per produced suffix, never guessed from the request."""
     return ARTIFACT_KINDS.get(suffix)
 
 
@@ -154,7 +153,6 @@ class GenerationProviders(VolcengineGeneration):
             raise protocol_failure('download') from None
 
     async def generate_all(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
-        """Only the Volcengine family can return more than one file per call."""
         if not config or config.get('protocol') in {None, 'volcengine'}:
             return await super().generate_all(config, task, submitted, result_ready=result_ready,
                                               recovery_cache=recovery_cache)

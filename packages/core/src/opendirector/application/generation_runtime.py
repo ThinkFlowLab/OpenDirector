@@ -103,7 +103,6 @@ class GenerationRuntime(ABC):
 
 
     async def _produce(self, config, task, submitted, result_ready, cache):
-        """One provider call. Adapters that produce several files answer through generate_all."""
         if hasattr(self.provider, 'generate_all'):
             return tuple(await self.provider.generate_all(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache))

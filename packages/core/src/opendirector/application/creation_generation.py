@@ -622,7 +622,6 @@ class CreationGeneration(GenerationRuntime):
 
     @staticmethod
     def _artifact_name(name, record):
-        """Asset names stay readable and still distinguish same-role siblings."""
         parts = [part for part in (record['role'], record.get('variant'), (record.get('track') or '').replace(':', '-'))
                  if part and part != 'primary']
         return f"{name}-{'-'.join(parts)}" if parts else name

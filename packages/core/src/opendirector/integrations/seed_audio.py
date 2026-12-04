@@ -12,7 +12,6 @@ def is_seed_audio(model_id):
 
 
 def request_body(config, prompt, parameters, images=(), audios=()):
-    """The whole outgoing request, derived from the accepted adapter parameters."""
     content = [{'type': 'text', 'text': prompt}]
     content.extend({'type': 'image_url', 'role': 'reference_image', 'image_url': {'url': image}} for image in images)
     content.extend({'type': 'audio_url', 'role': 'reference_audio', 'audio_url': {'url': audio}} for audio in audios)
@@ -27,7 +26,6 @@ def request_body(config, prompt, parameters, images=(), audios=()):
 
 
 def dubbing_body(config, video_url, parameters, subtitle_url=None):
-    """Dubbing replaces the audio track, so the request carries no text."""
     config_body = {'target_language': parameters['target_language']}
     if parameters.get('source_language'):
         config_body['source_language'] = parameters['source_language']
@@ -43,7 +41,6 @@ def dubbing_body(config, video_url, parameters, subtitle_url=None):
 
 
 def artifact_suffix(url, allowed, default):
-    """The suffix a produced file carries, read from the URL the vendor returned."""
     suffix = urlsplit(url).path.rsplit('.', 1)[-1].lower()
     return suffix if suffix in allowed else default
 
@@ -62,7 +59,6 @@ def _tracks(entries, artifacts):
 
 
 def dubbing_artifacts(value):
-    """The dubbed video, then every track and subtitle the same call produced."""
     content = value.get('content') or {}
     video = content.get('video_url')
     if not isinstance(video, str) or not video:
@@ -80,7 +76,6 @@ def dubbing_artifacts(value):
 
 
 def audio_artifacts(value):
-    """Every generated track; the first one is the adopted output."""
     audios = (value.get('content') or {}).get('audios')
     if not isinstance(audios, list) or not audios:
         raise ValueError('Seed Audio returned no audio artifact')

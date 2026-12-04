@@ -84,7 +84,6 @@ def reference_content(store, owner, message, *, manifest=None, overrides=None):
 
 
 def seed_audio_references(store, task, rules, result, overrides):
-    """Seed Audio takes one image, one video for dubbing, or voice samples, never a mix."""
     total_ms = 0
     dubbing = (task.get('parameters') or {}).get('taskType') == 'dubbing'
     for data, meta, source_kind in references(store, task['projectId'], task['referenceIds'], overrides):
