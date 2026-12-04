@@ -610,6 +610,37 @@ def _require_chrome() -> None:
         pytest.skip("Local Chrome not available")
 
 
+def test_chrome_inspect_visible_clip_under_hidden_ancestor():
+    _require_chrome()
+    web = {
+        "version": 1,
+        "baseWidth": 640,
+        "baseHeight": 360,
+        "html": (
+            '<div style="visibility:hidden"><div data-clip-id="visible" data-track="text" '
+            'data-enter="none" style="visibility:visible;font-size:32px">Visible title</div></div>'
+            '<div style="display:none"><div data-clip-id="no-box" data-track="text" '
+            'data-enter="none">No box</div></div>'
+            '<div style="opacity:0"><div data-clip-id="transparent" data-track="text" '
+            'data-enter="none">Transparent</div></div>'
+            '<div style="visibility:hidden"><div data-clip-id="inherited" data-track="text" '
+            'data-enter="none">Inherited hidden title</div></div>'
+            '<div data-clip-id="collapsed" data-track="text" data-enter="none" '
+            '>Collapsed title</div>'
+        ),
+        "css": (
+            '[data-clip-id="inherited"] { visibility: inherit !important; }'
+            '[data-clip-id="collapsed"] { visibility: collapse !important; }'
+        ),
+        "script": "",
+    }
+    result = inspect_web_motion_frames(web=web, width=640, height=360, duration=2, times=[1])
+    assert result["ok"]
+    active, = result["frames"][0]["activeClips"]
+    assert (active["id"], active["status"]) == ("visible", "ok")
+    assert result["legibility"]["minStageFontPx"] == pytest.approx(32, abs=0.5)
+
+
 def test_chrome_range_burst_moving_vs_static_and_canvas_guard():
     _require_chrome()
 

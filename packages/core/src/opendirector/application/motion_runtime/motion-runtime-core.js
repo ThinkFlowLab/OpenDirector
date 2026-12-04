@@ -1490,7 +1490,7 @@
     const cs = getComputedStyle(el);
     let effOpacity = Number(cs.opacity);
     if (!Number.isFinite(effOpacity)) effOpacity = 1;
-    let hiddenByAncestor = cs.display === "none" || cs.visibility === "hidden";
+    let hiddenByAncestor = cs.display === "none" || cs.visibility !== "visible";
 
     let visL = r.left,
       visT = r.top,
@@ -1502,7 +1502,7 @@
       const pcs = getComputedStyle(cur);
       const pop = Number(pcs.opacity);
       if (Number.isFinite(pop)) effOpacity *= pop;
-      if (pcs.display === "none" || pcs.visibility === "hidden") hiddenByAncestor = true;
+      if (pcs.display === "none") hiddenByAncestor = true;
       const ov = (pcs.overflow || "") + " " + (pcs.overflowX || "") + " " + (pcs.overflowY || "");
       const clips = cur === stage || /(?:hidden|clip|scroll|auto)/.test(ov);
       if (clips) {
