@@ -88,6 +88,47 @@ try {
   }, nodeId, { timeout: 20000 });
   assert.equal(await node.locator(".cw-placeholder-upload").count(), 0);
   assert.deepEqual(errors, []);
+
+  const failing = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 900 } });
+  await failing.addInitScript(() => {
+    try { localStorage.setItem("opendirector.modelSetup.v1", "dismissed"); } catch {}
+  });
+  failing.setDefaultTimeout(20000);
+  const seedFailure = await browser.newPage({ locale: "en-US" });
+  await seedFailure.route((url) => url.pathname === "/", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<html><body></body></html>" }));
+  await seedFailure.goto(`${base}/`);
+  const failureProject = await seedFailure.evaluate(async () => {
+    const { createDocument, createNode } = await import("/src/canvas/model.ts");
+    const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
+    const { releaseBackendProject } = await import("/src/backend/projects.ts");
+    const document = createDocument(`Media failure ${crypto.randomUUID().slice(0, 8)}`);
+    const node = createNode("image", { x: 120, y: 120 }, { title: "Empty image" });
+    document.nodes = [node];
+    const saved = await importWorkspaceDocument(document);
+    await releaseBackendProject();
+    return { id: saved.id, node: node.id };
+  });
+  await seedFailure.close();
+  await failing.goto(`${base}/ai-tool/ai-canvas/${failureProject.id}`);
+  await failing.waitForFunction(() => {
+    const workspace = document.querySelector(".cw-workspace");
+    return workspace?.getAttribute("aria-busy") === "false" && !workspace.inert;
+  });
+  const failingNode = failing.locator(`.react-flow__node[data-id="${failureProject.node}"]`);
+  await failingNode.waitFor();
+  await failingNode.hover();
+  await failing.route("**/uploads/**", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "fixture upload failure" }) }));
+  const failingChooser = failing.waitForEvent("filechooser");
+  await failingNode.getByRole("button", { name: /Upload image/i }).click();
+  await (await failingChooser).setFiles(picture);
+  await failing.locator(".cw-toast [role=status], .cw-toast [role=alert]")
+    .filter({ hasText: "fixture upload failure" }).waitFor();
+  const failedSnapshot = await (await fetch(`${base}/api/creation/projects/${failureProject.id}`, { headers })).json();
+  const failedItem = failedSnapshot.canvasItems.find((entry) => entry.id === failureProject.node);
+  assert.ok(!failedItem.binding?.objectRef?.assetId, "a failed upload must not bind an asset");
+  await failing.close();
   console.log("Replacing node media uploads and keeps the saved asset");
 } finally {
   await browser.close();
