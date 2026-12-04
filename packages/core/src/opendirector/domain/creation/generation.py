@@ -335,6 +335,8 @@ class AudioExecution(Contract):
     subtitleAssetId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.')
     creationType: Literal['audio', 'music'] = Field(default='audio', exclude_if=lambda value: value == 'audio', description='Speech or music creation mode.')
+    outputKind: Literal['audio', 'video'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Media the provider delivers when it differs from the model kind, as a re-voiced video does.')
     # Legacy, see AudioParameters.instrumental.
     instrumental: bool = Field(default=False, exclude_if=lambda value: value is False, description='Legacy explicit instrumental choice retained for stored records.')
     # A music model may end the piece earlier than this cap.
@@ -390,7 +392,8 @@ class Job(ProjectEntity):
             raise ValueError('Job and generation snapshot belong to different projects')
         if self.inputFingerprint != self.inputSnapshot.fingerprint():
             raise ValueError('Job input fingerprint differs from its snapshot')
-        if self.execution.kind != self.inputSnapshot.spec.kind or self.asset and self.asset.kind != self.execution.kind:
+        output = getattr(self.execution, 'outputKind', None) or self.execution.kind
+        if self.execution.kind != self.inputSnapshot.spec.kind or self.asset and self.asset.kind != output:
             raise ValueError('Job execution/output kind differs from its inputs')
         if self.status == 'succeeded' and self.asset is None:
             raise ValueError('Successful jobs require an actual output asset')

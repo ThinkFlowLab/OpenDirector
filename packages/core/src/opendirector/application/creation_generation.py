@@ -214,7 +214,7 @@ class CreationGeneration(GenerationRuntime):
                 if intent.get('durationFromReference', True) and recording['durationMs']:
                     params['duration'] = reference_music_seconds(recording['durationMs'] / 1000)
         elif spec.kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
-            params = {'task': intent.get('taskType', 'text2audio'),
+            params = {'taskType': intent.get('taskType', 'text2audio'),
                       'output_format': intent.get('outputFormat', 'mp3')}
             for key, name in (('speech_rate', 'speechRate'), ('loudness_rate', 'loudnessRate'),
                               ('pitch_rate', 'pitchRate')):
@@ -312,7 +312,8 @@ class CreationGeneration(GenerationRuntime):
             return dict(kind=kind, creationType='music', format='mp3', maxDurationSeconds=parameters['duration'],
                         scoreMode=parameters.get('score_mode'), seed=parameters.get('seed'))
         if kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
-            return dict(kind=kind, taskType=parameters.get('task', 'text2audio'),
+            return dict(kind=kind, taskType=parameters['taskType'],
+                        outputKind='video' if parameters['taskType'] == 'dubbing' else None,
                         format=parameters.get('output_format', 'mp3'), sampleRate=parameters.get('sample_rate'),
                         speechRate=parameters.get('speech_rate'), loudnessRate=parameters.get('loudness_rate'),
                         pitchRate=parameters.get('pitch_rate'),
@@ -599,9 +600,10 @@ class CreationGeneration(GenerationRuntime):
         job = self.get_job(task['projectId'], task['id'])
         handle = uuid5(job.id, 'output-upload')
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', task['title']).strip(' .')[:180] or job.execution.kind
+        primary_kind = getattr(job.execution, 'outputKind', None) or artifact_kind(suffix) or job.execution.kind
         if not existing:
             self.assets.stage_output(job.projectId, handle, with_extension(name, suffix),
-                cache.directory / 'output', expected_kind=job.execution.kind)
+                cache.directory / 'output', expected_kind=primary_kind)
         staged = [(uuid5(job.id, f"output-upload:{record['role']}:{record.get('variant') or ''}:{record.get('track') or ''}"),
                    with_extension(self._artifact_name(name, record), record['suffix']),
                    artifact_kind(record['suffix']), record)
@@ -615,7 +617,7 @@ class CreationGeneration(GenerationRuntime):
         # the provider request or reusing an obsolete adoption decision.
         for attempt in range(16):
             try:
-                return self._register_output(task, pinned, suffix, handle, name, staged)
+                return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
             except ProjectError as error:
                 if error.code != 'revision_conflict' or attempt == 15:
                     raise
@@ -626,7 +628,7 @@ class CreationGeneration(GenerationRuntime):
                  if part and part != 'primary']
         return f"{name}-{'-'.join(parts)}" if parts else name
 
-    def _register_output(self, task, pinned, suffix, handle, name, staged=()):
+    def _register_output(self, task, pinned, suffix, handle, name, staged=(), kind=None):
         before = self.projects.snapshot(task['projectId'])
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
@@ -639,7 +641,7 @@ class CreationGeneration(GenerationRuntime):
         origin = next((i for i in before.canvasItems if i.id == job.originItemId), None)
         command = parse_command(dict(commandId=uuid5(job.id, f'register-result:{job.revision}:{spec.revision}:{origin.revision if origin else 0}'), projectId=job.projectId, type='asset.import',
             expectedVersions=[version('job', job), version('generation_spec', spec), *([version('canvas_item', origin)] if origin else [])],
-            payload=dict(uploadHandle=handle, name=with_extension(name, suffix), expectedKind=job.execution.kind)))
+            payload=dict(uploadHandle=handle, name=with_extension(name, suffix), expectedKind=kind or job.execution.kind)))
         extras = [(gateway().upload_asset_id(job.projectId, extra_handle), record) for extra_handle, _, _, record in staged]
         def apply(current, asset):
             current_job = next(j for j in current.jobs if j.id == job.id)
