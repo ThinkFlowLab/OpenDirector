@@ -9,7 +9,7 @@ from PIL import Image
 import pytest
 
 from opendirector.application.creation_assets import CreationAssets
-from opendirector.application.creation_canvas import CreationCanvas
+from opendirector.application.creation_canvas import CreationCanvas, asset_ref
 from opendirector.application.creation_history import CreationHistory
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.domain.assets import MAX_ASSET_BYTES
@@ -277,6 +277,17 @@ async def test_a_track_is_offered_as_a_version_but_a_subtitle_is_not(project):
     assert (await runner.execute(command, session=session)).status == 'accepted'
     await settle(runner)
     assert [result.role for result in store.snapshot(pid).results] == ['primary', 'audio_track', 'subtitle']
+    snapshot_results = store.snapshot(pid).results
     listing = CreationHistory(store).node_versions(pid, target.id)
     assert sorted(row['asset'].name for row in listing['versions']) == [
         'Say hello-audio_track-speaker-0.wav', 'Say hello.wav']
+    assert {row['asset'].name: (row['role'], row['track']) for row in listing['versions']} == {
+        'Say hello.wav': ('primary', None),
+        'Say hello-audio_track-speaker-0.wav': ('audio_track', 'speaker:0')}
+    track = next(row for row in listing['versions'] if row['role'] == 'audio_track')
+    refused = send(store, pid, 'canvas.applyVersion', session=session,
+                   versions=listing['expectedVersions'], itemId=target.id,
+                   asset=asset_ref(track['asset']),
+                   referencePolicy='follow_current')
+    assert refused.status == 'rejected' and refused.issues[0].code == 'result_not_adoptable'
+    assert store.snapshot(pid).results == snapshot_results

@@ -148,6 +148,9 @@ def node_versions(projects, project_id, item_id, *, assets):
             if key not in models:
                 models[key] = available_model(projects, job.inputSnapshot.model) is not None
         rows.append(dict(asset=asset, source='generated' if job else asset.provenance.source,
+            role=getattr(parent, 'role', 'primary') if job else None,
+            variant=getattr(parent, 'variant', None) if job else None,
+            track=getattr(parent, 'track', None) if job else None,
             available=available, commandId=evidence['commandId'], resultId=evidence['result'].id if job else None,
             jobId=job.id if job else None, createdAt=job.createdAt if job else None, inputSnapshot=job.inputSnapshot if job else None,
             modelAvailable=models[key] if job else None,
@@ -187,6 +190,9 @@ def apply_node_version(history, before, command, records):
     if blocking_version_jobs(before, item):
         raise ContractError('revision_conflict', '节点有未结束或待确认任务，请先处理任务。', item.id)
     job = evidence.get('job')
+    role = getattr(evidence.get('result'), 'role', 'primary')
+    if job is not None and role != 'primary':
+        raise ContractError('result_not_adoptable', '附加产物（音轨、字幕）不能替代主结果采用。', payload.asset.assetId)
     if job is None:
         if item.binding.role == 'generation':
             if item.kind != 'text' and not (item.kind == 'image' and asset.provenance.source == 'edited'):

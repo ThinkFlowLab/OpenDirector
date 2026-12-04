@@ -22,6 +22,7 @@ import "./generation-composer.css";
 import "./node-editors.css";
 import "./node-version-history.css";
 import { useT } from "../i18n/I18nProvider.tsx";
+import { adoptableVersion, artifactDetail, artifactRoleKey } from "./artifactLabel.ts";
 
 export interface NodeVersion {
   asset: Asset;
@@ -32,6 +33,9 @@ export interface NodeVersion {
   currentReferencesDiffer: boolean;
   jobId: string | null;
   createdAt?: string | null;
+  role?: string | null;
+  variant?: string | null;
+  track?: string | null;
 }
 interface VersionListing {
   item: CanvasItem;
@@ -483,10 +487,13 @@ export function NodeVersionHistory({
           const label = t("canvasNodes.version.item", { index: index + 1 });
           const select = () => { if (!busy) setSelected(version.asset.id); };
           const isCurrent = version.asset.id === listing.currentAssetId;
+          const artifactRole = artifactRoleKey(version);
+          const artifactNote = artifactDetail(version);
           return (
             <article
               key={version.asset.id}
               className={`cw-version-entry${chosen ? " is-selected" : ""}`}
+              data-artifact-role={version.role ?? "primary"}
               data-version-asset-id={version.asset.id}
               data-current-version={isCurrent}
               {...(!video && {
@@ -525,10 +532,21 @@ export function NodeVersionHistory({
               ) : (
                 <VersionDetails projectId={projectId} version={version} />
               )}
+              {artifactRole && (
+                <p className="cw-version-artifact">
+                  {t(artifactRole)}
+                  {artifactNote ? ` · ${artifactNote}` : ""}
+                </p>
+              )}
             </article>
           );
         })}
       </div>
+      {current && !adoptableVersion(current) && (
+        <p className="cw-version-error" role="status">
+          {t("canvasNodes.version.sideArtifact")}
+        </p>
+      )}
       {(error || blockingJobIds.length > 0) && (
         <p className="cw-version-error" role="alert">
           {error || t("canvasNodes.version.blockingJobs")}
@@ -570,7 +588,8 @@ export function NodeVersionHistory({
             title={video ? t("canvasNodes.version.hint") : undefined}
             disabled={
               readOnly || busy || stale || blockingJobIds.length > 0 ||
-              !current?.available || listing?.item.locked
+              !current?.available || listing?.item.locked ||
+              !adoptableVersion(current ?? {})
             }
             onClick={() => void apply()}
           >
