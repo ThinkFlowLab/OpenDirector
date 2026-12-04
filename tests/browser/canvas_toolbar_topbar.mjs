@@ -116,6 +116,9 @@ async function verify(browser, locale, zoom) {
   // 1. Drag an unselected node near the top; release; touch nothing else.
   const box = await node(fixture.top).boundingBox();
   const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const dragTarget = await page.evaluate(({ x, y }) =>
+    document.elementFromPoint(x, y)?.closest(".react-flow__node")?.getAttribute("data-id"), start);
+  assert.equal(dragTarget, fixture.top, "The drag starts on the intended node");
   const beforeDrag = await transform();
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
