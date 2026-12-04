@@ -985,7 +985,7 @@ class CreationCanvas:
                     key = (str(spec.modelConfigId), spec.kind)
                     if key not in public_models:
                         config = models.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
-                        public_models[key] = ModelConfigPublic.model_validate({k: v for k, v in config.items() if k != 'apiKey'} | {'inputRules': input_rules(config)})
+                        public_models[key] = ModelConfigPublic.from_service(config, input_rules(config))
                     model = public_models[key]
                     spec, references = current_generation_inputs(snapshot, spec, model.inputRules, visible)
                     for reference in references:
