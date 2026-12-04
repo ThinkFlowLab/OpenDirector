@@ -84,7 +84,7 @@ ENGLISH_BY_CODE = {
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
     'tool_structure_reference_duration': 'Structure reference needs a clip no longer than 30 seconds. Trim the video first.',
     'tool_structure_reference_frames': 'Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
-    'tool_structure_reference_misaligned': 'Tracking and depth returned different frame counts, so the frames cannot be aligned. Try again.',
+    'tool_structure_reference_misaligned': 'Tracking or depth returned a different number of frames than the video, so the frames cannot be aligned. Try again.',
     'voice_upload_type': 'Upload the voice recording using multipart/form-data.',
     'voice_upload_form': 'Check the recording, form fields and text lengths, then try the upload again.',
     'voice_model_unsupported': 'This checkpoint does not accept uploaded voices. Choose a Base model for voice cloning or a compatible built-in voice.',

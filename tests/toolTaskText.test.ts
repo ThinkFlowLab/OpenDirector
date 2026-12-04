@@ -54,8 +54,8 @@ test("tool task errors never leak persisted Chinese", () => {
     ],
     [
       "tool_structure_reference_misaligned",
-      /different frame counts/,
-      /帧数不一致/,
+      /different number of frames than the video/,
+      /帧数与视频不一致/,
     ],
   ] as const) {
     assert.match(toolTaskError("后端文案已更新", undefined, { code })!, english);

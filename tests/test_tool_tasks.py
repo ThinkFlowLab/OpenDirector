@@ -5,12 +5,14 @@ import json
 import random
 import subprocess
 import time
-from uuid import uuid4
+from types import SimpleNamespace
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from PIL import Image
 
+from opendirector.agent.tools import AgentTools
 from opendirector.application.tool_tasks import ToolTasks
 from opendirector.domain.capabilities import TrackRequest
 from opendirector.domain.projects import ProjectError
@@ -880,7 +882,7 @@ def configure_depth(store):
     return configs
 
 
-def depth_server(log, tmp_path, *, metric=False, shade=40, meters=(0.0, 1.0)):
+def depth_server(log, tmp_path, *, metric=False, shade=40, meters=(0.0, 1.0), extra_frames=0):
     """Answers /videos/depth with a flat gray clip of the uploaded clip's size and frame count."""
     def handle(request):
         assert request.url.path == '/v1/videos/depth'
@@ -902,7 +904,7 @@ def depth_server(log, tmp_path, *, metric=False, shade=40, meters=(0.0, 1.0)):
         log.append({**fields, 'width': info['width'], 'height': info['height'], 'frames': int(info['nb_read_frames'])})
         color = f'0x{shade:02x}{shade:02x}{shade:02x}'
         video = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f"color=c={color}:size={info['width']}x{info['height']}:rate=24",
-                                '-frames:v', str(info['nb_read_frames']), '-pix_fmt', 'yuv420p', '-f', 'mp4',
+                                '-frames:v', str(int(info['nb_read_frames']) + extra_frames), '-pix_fmt', 'yuv420p', '-f', 'mp4',
                                 '-movflags', 'frag_keyframe+empty_moov', 'pipe:1'], capture_output=True, check=True).stdout
         return httpx.Response(200, json={'width': info['width'], 'height': info['height'], 'num_frames': int(info['nb_read_frames']),
                                          'fps': 24.0, 'metric': metric, 'depth_min': meters[0], 'depth_max': meters[1],
@@ -992,8 +994,8 @@ def uploaded_frames(request, tmp_path, name):
     return int(probe(path, 'stream=nb_read_frames', '-count_frames')['nb_read_frames'])
 
 
-def structure_reference_server(prompts, depths, tmp_path, *, empty=False, extra_tracked_frames=0):
-    depth = depth_server(depths, tmp_path)
+def structure_reference_server(prompts, depths, tmp_path, *, empty=False, extra_tracked_frames=0, extra_depth_frames=0):
+    depth = depth_server(depths, tmp_path, extra_frames=extra_depth_frames)
 
     def track(request):
         prompt = request.read().split(b'name="prompt"\r\n\r\n', 1)[1].split(b'\r\n', 1)[0].decode()
@@ -1124,18 +1126,85 @@ def test_structure_reference_rejects_unusable_input_before_calling_any_model(pro
     assert requests == [] and task['outputs'] == []
 
 
-@pytest.mark.parametrize(('extra', 'status'), [(1, 'succeeded'), (-1, 'succeeded'), (2, 'failed')])
-def test_structure_reference_tolerates_one_frame_of_difference_and_refuses_more(project, tmp_path, extra, status):
+@pytest.mark.parametrize(('service', 'extra'), [('tracked', 1), ('tracked', -1), ('depth', 1), ('depth', -1)])
+def test_structure_reference_refuses_a_tracking_or_depth_answer_with_another_frame_count_than_the_clip(project, tmp_path, service, extra):
     store, project_id, session = project
     source = upload(store, project_id, session, 'clip.mp4', mp4(1))
     depths = []
-    server = structure_reference_server([], depths, tmp_path, extra_tracked_frames=extra)
+    server = structure_reference_server([], depths, tmp_path, **{f'extra_{service}_frames': extra})
     task = structure_reference(store, configure_structure_reference(store), server, project_id, session, source)
-    assert task['status'] == status, task['error']
-    if status == 'failed':
-        assert task['errorDetails']['code'] == 'tool_structure_reference_misaligned' and task['outputs'] == []
+    assert task['status'] == 'failed' and task['errorDetails']['code'] == 'tool_structure_reference_misaligned' and task['outputs'] == []
+    assert len(depths) == (1 if service == 'depth' else 0)
+
+
+@pytest.mark.parametrize(('last', 'refused'), [(2047, False), (2048, True)], ids=['2048-frames', '2049-frames'])
+def test_structure_reference_bounds_the_frames_it_sends_when_the_container_understates_its_length(project, tmp_path, monkeypatch, last, refused):
+    store, project_id, session = project
+    path = tmp_path / 'variable.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=gray:size=64x36:rate=100:duration={(last + 1) / 100}',
+                    '-vf', f"select='lt(n,8)+eq(n,{last})'", processing._frame_sync_option(), 'passthrough',
+                    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True)
+    source = upload(store, project_id, session, 'variable.mp4', path.read_bytes())
+    stated = processing.video_info
+    monkeypatch.setattr(processing, 'video_info', lambda clip: {**stated(clip), 'duration': 10.0})
+    requests = []
+
+    def server(request):
+        requests.append((request.url.path, uploaded_frames(request, tmp_path, 'sent.mp4')))
+        return httpx.Response(500)
+
+    configs = configure_structure_reference(store)
+    configs.save(*CHAT, '', connection_type='self_hosted', protocol='openai')
+    task = structure_reference(store, configs, server, project_id, session, source, **({'prompt': '三花猫'} if refused else {}))
+    assert task['status'] == 'failed' and task['outputs'] == []
+    if refused:
+        assert task['errorDetails']['code'] == 'tool_structure_reference_frames' and requests == []
     else:
-        assert len(output_frames(store, project_id, task, tmp_path)[0]) == depths[0]['frames'] == 24
+        assert requests == [('/v1/videos/segmentations', 2048)]
+
+
+def test_structure_reference_runs_from_the_agent_tools_and_publishes_a_video_node(project, tmp_path):
+    store, project_id, session = project
+    source = upload(store, project_id, session, 'clip.mp4', sound_mp4(1))
+    configs = configure_structure_reference(store)
+    assets = CreationToolAssets(store)
+    transport = httpx.MockTransport(structure_reference_server([], [], tmp_path))
+
+    async def go():
+        service = ToolTasks(store.local, configs, assets, transport=transport, poll_interval=0, projects=store)
+        agent = AgentTools(store, SimpleNamespace(tool_tasks=service), configs)
+
+        async def call(name, **arguments):
+            return await agent.execute(UUID(project_id), uuid4(), session, str(uuid4()), name, arguments, [], None)
+        try:
+            task_id = str(uuid4())
+            arguments = dict(taskId=task_id, sourceAssetId=source, resolution='480P', subjects='person, dog')
+            assert (await call('video_structure_reference', **arguments))['status'] in {'queued', 'running'}
+            await asyncio.gather(*service.jobs.values())
+            done = await call('structure_reference_task', taskId=task_id, action='get')
+            assert done['status'] == 'succeeded', done
+            assert done['tool'] == 'video-structure-reference' and done['parameters'] == {'resolution': '480P', 'prompt': 'person, dog'}
+            assert (await call('video_structure_reference', **arguments))['outputs'] == done['outputs'] and len(service.list(project_id)) == 1
+            output = done['outputs'][0]
+            assert output['type'] == 'video/mp4' and (output['width'], output['height']) == (64, 36)
+            assert (await call('structure_reference_task', taskId=task_id, action='publish'))['placement'] == 'placed'
+            placed = [item for item in store.snapshot(project_id).canvasItems if item.kind == 'video']
+            assert [str(item.binding.objectRef.assetId) for item in placed] == [output['id']]
+            with pytest.raises(ProjectError, match='Select a video compression task.'):
+                await call('compression_task', taskId=task_id, action='get')
+            compression = str(uuid4())
+            await call('video_compress', taskId=compression, sourceAssetId=source, preset='preview')
+            await asyncio.gather(*service.jobs.values())
+            with pytest.raises(ProjectError, match='Select a structure reference task.'):
+                await call('structure_reference_task', taskId=compression, action='publish')
+            waiting = str(uuid4())
+            await call('video_structure_reference', taskId=waiting, sourceAssetId=source, resolution='720P')
+            await call('structure_reference_task', taskId=waiting, action='cancel')
+            await asyncio.gather(*service.jobs.values(), return_exceptions=True)
+            assert (await call('structure_reference_task', taskId=waiting, action='get'))['status'] == 'cancelled'
+        finally:
+            await service.close()
+    asyncio.run(go())
 
 
 def test_a_bitrate_ceiling_bounds_the_size_of_an_encoded_frame_sequence(tmp_path):

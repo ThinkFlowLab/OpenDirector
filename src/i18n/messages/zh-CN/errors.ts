@@ -264,7 +264,7 @@ export const errors = {
   "errors.tools.error.structureReferenceFrames":
     "结构参考单次最多处理 2048 帧，请先裁剪视频或降低帧率。",
   "errors.tools.error.structureReferenceMisaligned":
-    "跟踪结果与深度结果的帧数不一致，无法逐帧对齐，请重试。",
+    "跟踪或深度结果的帧数与视频不一致，无法逐帧对齐，请重试。",
   "errors.tools.error.failed": "工具执行出错，请检查素材和参数后重试。",
   "errors.tools.error.resultProcessing":
     "生成结果处理失败，请检查服务协议；不会自动重新提交。",

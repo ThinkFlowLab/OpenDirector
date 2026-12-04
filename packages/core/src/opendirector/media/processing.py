@@ -260,6 +260,12 @@ def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, f
     return out
 
 
+def frame_count(path: Path) -> int:
+    output = _run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_frames', '-show_entries', 'stream=nb_read_frames',
+                   '-of', 'csv=p=0', str(path)], timeout=300)
+    return int(output.decode().strip().split(',')[0])
+
+
 def frames_of(source: Path, folder: Path, *, gray=False) -> list[Path]:
     """Every decoded frame of source as a PNG, in order (grayscale when gray)."""
     folder.mkdir()

@@ -342,7 +342,7 @@ export const errors = {
   "errors.tools.error.structureReferenceFrames":
     "Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.",
   "errors.tools.error.structureReferenceMisaligned":
-    "Tracking and depth returned different frame counts, so the frames cannot be aligned. Try again.",
+    "Tracking or depth returned a different number of frames than the video, so the frames cannot be aligned. Try again.",
   "errors.tools.error.failed":
     "The tool failed. Check the media and parameters and try again.",
   "errors.tools.error.resultProcessing":
