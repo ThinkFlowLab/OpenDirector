@@ -57,6 +57,34 @@
             "maxItems": 100,
             "title": "Sources",
             "type": "array"
+          },
+          "sourceItemId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canvas node holding the source asset, when the derivation should appear on the canvas.",
+            "title": "Sourceitemid"
+          },
+          "sourceAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Asset read from the source canvas node when preparing the artifact.",
+            "title": "Sourceassetid"
           }
         },
         "required": [
@@ -283,6 +311,90 @@
           "payload"
         ],
         "title": "AssetDeleteCommand",
+        "type": "object"
+      },
+      "AssetDownloadFile": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "description": "Registered asset ID in the active project.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Exact saved asset revision to read.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "path": {
+            "description": "New output file under the active execution directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assetId",
+          "revision",
+          "path"
+        ],
+        "title": "AssetDownloadFile",
+        "type": "object"
+      },
+      "AssetDownloadReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "description": "Registered asset ID in the active project.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Exact saved asset revision to read.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "path": {
+            "description": "New output file under the active execution directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "Verified SHA-256 of the downloaded original.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "mimeType": {
+            "description": "MIME type of the original asset.",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Mimetype",
+            "type": "string"
+          },
+          "size": {
+            "description": "Verified size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assetId",
+          "revision",
+          "path",
+          "fingerprint",
+          "mimeType",
+          "size"
+        ],
+        "title": "AssetDownloadReceipt",
         "type": "object"
       },
       "AssetImport": {
@@ -1992,6 +2104,7 @@
                 "file": "#/$defs/FileCanvasItem",
                 "group": "#/$defs/GroupCanvasItem",
                 "image": "#/$defs/ImageCanvasItem",
+                "motion": "#/$defs/MotionCanvasItem",
                 "stack": "#/$defs/StackCanvasItem",
                 "subject": "#/$defs/SubjectCanvasItem",
                 "text": "#/$defs/TextCanvasItem",
@@ -2031,6 +2144,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCanvasItem"
+              },
+              {
+                "$ref": "#/$defs/MotionCanvasItem"
               },
               {
                 "$ref": "#/$defs/GroupCanvasItem"
@@ -2468,7 +2584,8 @@
               "subject",
               "stack",
               "tool",
-              "external"
+              "external",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -3284,6 +3401,7 @@
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
+                "motion": "#/$defs/MotionDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -3315,6 +3433,9 @@
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
+              },
+              {
+                "$ref": "#/$defs/MotionDocument"
               }
             ],
             "title": "Document"
@@ -3445,6 +3566,7 @@
                 "file": "#/$defs/FileCanvasItem",
                 "group": "#/$defs/GroupCanvasItem",
                 "image": "#/$defs/ImageCanvasItem",
+                "motion": "#/$defs/MotionCanvasItem",
                 "stack": "#/$defs/StackCanvasItem",
                 "subject": "#/$defs/SubjectCanvasItem",
                 "text": "#/$defs/TextCanvasItem",
@@ -3484,6 +3606,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCanvasItem"
+              },
+              {
+                "$ref": "#/$defs/MotionCanvasItem"
               },
               {
                 "$ref": "#/$defs/GroupCanvasItem"
@@ -4354,6 +4479,7 @@
               "timeline_bundled_font_unavailable",
               "invalid_input",
               "revision_conflict",
+              "version_required",
               "role_restricted",
               "canvas_run_layout_group",
               "canvas_run_layout_conflict",
@@ -4522,6 +4648,7 @@
                 "file": "#/$defs/FileCanvasItem",
                 "group": "#/$defs/GroupCanvasItem",
                 "image": "#/$defs/ImageCanvasItem",
+                "motion": "#/$defs/MotionCanvasItem",
                 "stack": "#/$defs/StackCanvasItem",
                 "subject": "#/$defs/SubjectCanvasItem",
                 "text": "#/$defs/TextCanvasItem",
@@ -4561,6 +4688,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCanvasItem"
+              },
+              {
+                "$ref": "#/$defs/MotionCanvasItem"
               },
               {
                 "$ref": "#/$defs/GroupCanvasItem"
@@ -4622,6 +4752,7 @@
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
+                "motion": "#/$defs/MotionDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -4653,6 +4784,9 @@
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
+              },
+              {
+                "$ref": "#/$defs/MotionDocument"
               }
             ],
             "title": "Editordocument"
@@ -4672,6 +4806,7 @@
                 "canvas.configure": "#/$defs/CanvasConfigureCommand",
                 "canvas.createGeneration": "#/$defs/CanvasCreateGenerationCommand",
                 "canvas.detachEditor": "#/$defs/CanvasEditorDetachCommand",
+                "canvas.exportVersion": "#/$defs/NodeVersionExportCommand",
                 "canvas.hide": "#/$defs/CanvasHideCommand",
                 "canvas.layoutPipelines": "#/$defs/CanvasLayoutPipelinesCommand",
                 "canvas.layoutRuns": "#/$defs/CanvasLayoutRunsCommand",
@@ -4710,7 +4845,8 @@
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
-                "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand"
+                "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+                "video.trim": "#/$defs/VideoTrimCommand"
               },
               "propertyName": "type"
             },
@@ -4776,6 +4912,9 @@
                 "$ref": "#/$defs/CanvasApplyEditCommand"
               },
               {
+                "$ref": "#/$defs/VideoTrimCommand"
+              },
+              {
                 "$ref": "#/$defs/CanvasPublishMediaCommand"
               },
               {
@@ -4801,6 +4940,9 @@
               },
               {
                 "$ref": "#/$defs/NodeVersionApplyCommand"
+              },
+              {
+                "$ref": "#/$defs/NodeVersionExportCommand"
               },
               {
                 "$ref": "#/$defs/CanvasConfigureCommand"
@@ -4888,7 +5030,8 @@
                 "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
-                "project.get": "#/$defs/ProjectQuery"
+                "project.get": "#/$defs/ProjectQuery",
+                "receipt.get": "#/$defs/ReceiptQuery"
               },
               "propertyName": "type"
             },
@@ -4916,6 +5059,9 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/ReceiptQuery"
               },
               {
                 "$ref": "#/$defs/PipelinePlanQuery"
@@ -5379,7 +5525,8 @@
               "subject",
               "stack",
               "tool",
-              "external"
+              "external",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -5672,7 +5819,8 @@
               "director",
               "layers",
               "image_crop",
-              "media_edit"
+              "media_edit",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -5777,6 +5925,7 @@
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
+                "motion": "#/$defs/MotionDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -5808,6 +5957,9 @@
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
+              },
+              {
+                "$ref": "#/$defs/MotionDocument"
               }
             ],
             "title": "Document"
@@ -9318,7 +9470,8 @@
               "subject",
               "stack",
               "tool",
-              "external"
+              "external",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -9484,6 +9637,8 @@
               "video-crop",
               "video-translation",
               "video-mask-composite",
+              "video-compress",
+              "video-structure-reference",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -10532,6 +10687,318 @@
         "title": "ModelSnapshot",
         "type": "object"
       },
+      "MotionCanvasItem": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "motion",
+            "description": "Business object or media type.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "description": "User-visible title.",
+            "maxLength": 255,
+            "title": "Title",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Point",
+            "description": "Position in the owning canvas or stage."
+          },
+          "width": {
+            "default": 352,
+            "description": "Width in pixels.",
+            "exclusiveMinimum": 0,
+            "title": "Width",
+            "type": "number"
+          },
+          "height": {
+            "default": 198,
+            "description": "Height in pixels.",
+            "exclusiveMinimum": 0,
+            "title": "Height",
+            "type": "number"
+          },
+          "zIndex": {
+            "default": 0,
+            "description": "Canvas stacking order.",
+            "title": "Zindex",
+            "type": "integer"
+          },
+          "locked": {
+            "default": false,
+            "description": "Whether edits to this object are blocked.",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^(#[0-9a-fA-F]{6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Group background color in #RRGGBB format.",
+            "title": "Color"
+          },
+          "visible": {
+            "default": true,
+            "description": "Whether this object is displayed.",
+            "title": "Visible",
+            "type": "boolean"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Parent canvas group ID, or null for the root.",
+            "title": "Parentid"
+          },
+          "tags": {
+            "default": [],
+            "description": "User-defined search tags.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "binding": {
+            "$ref": "#/$defs/EditorBinding",
+            "description": "Business object displayed by this canvas item."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "kind",
+          "binding"
+        ],
+        "title": "MotionCanvasItem",
+        "type": "object"
+      },
+      "MotionChatMessageRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable chat message identifier.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "description": "Chat participant role.",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "Message markdown or plain text content.",
+            "maxLength": 16000,
+            "title": "Text",
+            "type": "string"
+          },
+          "contextLabel": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Selected clip scope badge label.",
+            "title": "Contextlabel"
+          },
+          "styleLabel": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Active style preset badge label.",
+            "title": "Stylelabel"
+          },
+          "referenceName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Attached visual reference filename.",
+            "title": "Referencename"
+          },
+          "tools": {
+            "default": [],
+            "description": "Ordered tool calls executed during this assistant turn.",
+            "items": {
+              "$ref": "#/$defs/MotionChatToolRecord"
+            },
+            "maxItems": 24,
+            "title": "Tools",
+            "type": "array"
+          },
+          "modelName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Model display name that produced this reply.",
+            "title": "Modelname"
+          },
+          "sceneUpdated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether this turn updated the motion composition.",
+            "title": "Sceneupdated"
+          },
+          "status": {
+            "default": "complete",
+            "description": "Final persisted message status.",
+            "enum": [
+              "complete",
+              "error",
+              "aborted"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role"
+        ],
+        "title": "MotionChatMessageRecord",
+        "type": "object"
+      },
+      "MotionChatToolRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Tool invocation identifier.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Motion Director tool name.",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "default": "complete",
+            "description": "Final persisted execution status of the tool call.",
+            "enum": [
+              "complete",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Compact user-facing summary of the tool result.",
+            "title": "Summary"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional truncated JSON or text tool output for inspection.",
+            "title": "Result"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MotionChatToolRecord",
+        "type": "object"
+      },
       "MotionClip": {
         "additionalProperties": false,
         "properties": {
@@ -10567,6 +11034,833 @@
           "motion"
         ],
         "title": "MotionClip",
+        "type": "object"
+      },
+      "MotionData": {
+        "additionalProperties": false,
+        "properties": {
+          "width": {
+            "default": 1920,
+            "description": "Output width in pixels (even).",
+            "maximum": 3840,
+            "minimum": 128,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 1080,
+            "description": "Output height in pixels (even).",
+            "maximum": 2160,
+            "minimum": 128,
+            "title": "Height",
+            "type": "integer"
+          },
+          "fps": {
+            "default": 30,
+            "description": "Frames per second.",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Fps",
+            "type": "integer"
+          },
+          "duration": {
+            "default": 8.0,
+            "description": "Duration in seconds.",
+            "exclusiveMinimum": 0,
+            "maximum": 300,
+            "title": "Duration",
+            "type": "number"
+          },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional built-in preset identifier.",
+            "title": "Presetid"
+          },
+          "web": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MotionWebDoc"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declarative HTML+CSS+SVG editable Web Motion composition."
+          },
+          "inputs": {
+            "default": [],
+            "description": "Connected reference text, image, video, or audio assets; omitted when empty.",
+            "items": {
+              "$ref": "#/$defs/MotionInputRef"
+            },
+            "maxItems": 16,
+            "title": "Inputs",
+            "type": "array"
+          },
+          "audioVolume": {
+            "default": 1.0,
+            "description": "Gain multiplier for connected audio inputs during preview and export; omitted when default 1.0.",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Audiovolume",
+            "type": "number"
+          },
+          "videoAudioVolume": {
+            "default": 1.0,
+            "description": "Gain multiplier for audio tracks embedded in connected video inputs during preview and export; omitted when default 1.0.",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Videoaudiovolume",
+            "type": "number"
+          },
+          "chatHistory": {
+            "default": [],
+            "description": "Persisted Motion Director conversation history for this motion node; omitted when empty.",
+            "items": {
+              "$ref": "#/$defs/MotionChatMessageRecord"
+            },
+            "maxItems": 80,
+            "title": "Chathistory",
+            "type": "array"
+          }
+        },
+        "title": "MotionData",
+        "type": "object"
+      },
+      "MotionDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "description": "Record schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "inputConnections": {
+            "default": [],
+            "description": "Persisted connections to source assets.",
+            "items": {
+              "$ref": "#/$defs/EditorInputConnection"
+            },
+            "title": "Inputconnections",
+            "type": "array"
+          },
+          "kind": {
+            "const": "motion",
+            "description": "Business object or media type.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/$defs/MotionData",
+            "description": "Typed editable document contents."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "kind",
+          "data"
+        ],
+        "title": "MotionDocument",
+        "type": "object"
+      },
+      "MotionInputRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable motion input slot ID.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "description": "User-visible reference title.",
+            "maxLength": 255,
+            "title": "Title",
+            "type": "string"
+          },
+          "asset": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Immutable referenced text, image, video, or audio asset."
+          }
+        },
+        "required": [
+          "id",
+          "asset"
+        ],
+        "title": "MotionInputRef",
+        "type": "object"
+      },
+      "MotionWebClipOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "User-visible clip display name override.",
+            "title": "Name"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Editable text override for text clips.",
+            "title": "Text"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Foreground text color override in #RRGGBB format.",
+            "title": "Color"
+          },
+          "bgColor": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Background color override in #RRGGBB format.",
+            "title": "Bgcolor"
+          },
+          "fontSize": {
+            "anyOf": [
+              {
+                "maximum": 320.0,
+                "minimum": 8.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Font size override in logical stage pixels.",
+            "title": "Fontsize"
+          },
+          "fontWeight": {
+            "anyOf": [
+              {
+                "maximum": 900,
+                "minimum": 100,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Font weight override (100..900).",
+            "title": "Fontweight"
+          },
+          "fontFamily": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Font family preset or local system font name.",
+            "title": "Fontfamily"
+          },
+          "align": {
+            "anyOf": [
+              {
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Horizontal text alignment override.",
+            "title": "Align"
+          },
+          "lineHeight": {
+            "anyOf": [
+              {
+                "maximum": 2.8,
+                "minimum": 0.8,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Line height multiplier override.",
+            "title": "Lineheight"
+          },
+          "dx": {
+            "anyOf": [
+              {
+                "maximum": 3840.0,
+                "minimum": -3840.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Horizontal offset in logical stage pixels.",
+            "title": "Dx"
+          },
+          "dy": {
+            "anyOf": [
+              {
+                "maximum": 2160.0,
+                "minimum": -2160.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Vertical offset in logical stage pixels.",
+            "title": "Dy"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "maximum": 3840.0,
+                "minimum": 24.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit logical width override in stage pixels.",
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "maximum": 2160.0,
+                "minimum": 16.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit logical height override in stage pixels.",
+            "title": "Height"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 0.05,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Uniform scale multiplier composed independently of animations.",
+            "title": "Scale"
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "maximum": 360.0,
+                "minimum": -360.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rotation angle override in degrees.",
+            "title": "Rotation"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Opacity multiplier (0..1).",
+            "title": "Opacity"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Clip start time override in seconds.",
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 300.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Clip end time override in seconds; omitted stays until duration.",
+            "title": "End"
+          },
+          "enterEffect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "fade",
+                  "slide-up",
+                  "slide-down",
+                  "slide-left",
+                  "slide-right",
+                  "scale",
+                  "pop",
+                  "typewriter",
+                  "wipe-up",
+                  "wipe-left",
+                  "blur-in",
+                  "word-pop",
+                  "flip-3d",
+                  "zoom-in"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built-in deterministic entrance animation override.",
+            "title": "Entereffect"
+          },
+          "enterDuration": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 30.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Entrance duration override in seconds.",
+            "title": "Enterduration"
+          },
+          "exitEffect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "fade",
+                  "slide-up",
+                  "slide-down",
+                  "slide-left",
+                  "slide-right",
+                  "scale",
+                  "wipe",
+                  "blur-out"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built-in deterministic exit animation override.",
+            "title": "Exiteffect"
+          },
+          "exitDuration": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 30.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exit duration override in seconds.",
+            "title": "Exitduration"
+          },
+          "loopEffect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "float",
+                  "pulse",
+                  "breathe",
+                  "sway",
+                  "shimmer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built-in deterministic ambient loop effect override.",
+            "title": "Loopeffect"
+          },
+          "mediaIndex": {
+            "anyOf": [
+              {
+                "maximum": 15,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connected image or video index override.",
+            "title": "Mediaindex"
+          },
+          "mediaStartOffset": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Video start trim offset in seconds.",
+            "title": "Mediastartoffset"
+          },
+          "sourceOffset": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Clip source animation phase offset in seconds preserved across timeline splits.",
+            "title": "Sourceoffset"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cover",
+                  "contain"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Media object-fit override.",
+            "title": "Fit"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether this clip is hidden.",
+            "title": "Hidden"
+          },
+          "locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether stage drag/edit is locked.",
+            "title": "Locked"
+          },
+          "zIndex": {
+            "anyOf": [
+              {
+                "maximum": 1000,
+                "minimum": -100,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CSS z-index override.",
+            "title": "Zindex"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "maximum": 200,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional explicit timeline track row index (0 = topmost row).",
+            "title": "Lane"
+          }
+        },
+        "title": "MotionWebClipOverride",
+        "type": "object"
+      },
+      "MotionWebDoc": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 1,
+            "default": 1,
+            "description": "Web motion document schema version.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "baseWidth": {
+            "default": 1920,
+            "description": "Logical stage width in pixels.",
+            "maximum": 3840,
+            "minimum": 320,
+            "title": "Basewidth",
+            "type": "integer"
+          },
+          "baseHeight": {
+            "default": 1080,
+            "description": "Logical stage height in pixels.",
+            "maximum": 2160,
+            "minimum": 240,
+            "title": "Baseheight",
+            "type": "integer"
+          },
+          "theme": {
+            "$ref": "#/$defs/MotionWebTheme",
+            "description": "Global CSS theme variables for the composition."
+          },
+          "html": {
+            "default": "",
+            "description": "Declarative HTML+SVG stage markup with data-clip-id annotations.",
+            "maxLength": 131072,
+            "title": "Html",
+            "type": "string"
+          },
+          "css": {
+            "default": "",
+            "description": "Scoped CSS3 stylesheet using theme and time custom properties.",
+            "maxLength": 131072,
+            "title": "Css",
+            "type": "string"
+          },
+          "script": {
+            "default": "",
+            "description": "Optional deterministic per-frame JS body receiving (ctx).",
+            "maxLength": 65536,
+            "title": "Script",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "$ref": "#/$defs/MotionWebClipOverride"
+            },
+            "description": "Non-destructive per-clip editable overrides keyed by data-clip-id.",
+            "maxProperties": 128,
+            "propertyNames": {
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "title": "Overrides",
+            "type": "object"
+          }
+        },
+        "title": "MotionWebDoc",
+        "type": "object"
+      },
+      "MotionWebTheme": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "default": "#0B1120",
+            "description": "Primary stage background color in #RRGGBB format.",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Background",
+            "type": "string"
+          },
+          "backgroundGradientTo": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional secondary background gradient color in #RRGGBB format.",
+            "title": "Backgroundgradientto"
+          },
+          "accentColor": {
+            "default": "#D6A85A",
+            "description": "Primary brand accent color in #RRGGBB format.",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Accentcolor",
+            "type": "string"
+          },
+          "textColor": {
+            "default": "#F2F5FA",
+            "description": "Primary text ink color in #RRGGBB format.",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Textcolor",
+            "type": "string"
+          },
+          "surfaceColor": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional glass or card surface tint color in #RRGGBB format.",
+            "title": "Surfacecolor"
+          },
+          "borderColor": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional hairline border color in #RRGGBB format.",
+            "title": "Bordercolor"
+          }
+        },
+        "title": "MotionWebTheme",
         "type": "object"
       },
       "NodeCapabilities": {
@@ -10714,6 +12008,98 @@
           "payload"
         ],
         "title": "NodeVersionApplyCommand",
+        "type": "object"
+      },
+      "NodeVersionExport": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "description": "Canvas item owning the historical generated video.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "asset": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Historical generated video asset."
+          },
+          "outputId": {
+            "description": "New video generation item ID.",
+            "format": "uuid",
+            "title": "Outputid",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Point",
+            "description": "Canvas position for the exported item."
+          }
+        },
+        "required": [
+          "itemId",
+          "asset",
+          "outputId",
+          "position"
+        ],
+        "title": "NodeVersionExport",
+        "type": "object"
+      },
+      "NodeVersionExportCommand": {
+        "additionalProperties": false,
+        "description": "Export a generated video version to a new generation node with its reference assets and source links.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "canvas.exportVersion",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/NodeVersionExport",
+            "description": "Export a generated video version to a new generation node with its reference assets and source links."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "NodeVersionExportCommand",
         "type": "object"
       },
       "ObjectQuery": {
@@ -12375,6 +13761,7 @@
                   "file": "#/$defs/FileCanvasItem",
                   "group": "#/$defs/GroupCanvasItem",
                   "image": "#/$defs/ImageCanvasItem",
+                  "motion": "#/$defs/MotionCanvasItem",
                   "stack": "#/$defs/StackCanvasItem",
                   "subject": "#/$defs/SubjectCanvasItem",
                   "text": "#/$defs/TextCanvasItem",
@@ -12416,6 +13803,9 @@
                   "$ref": "#/$defs/DirectorCanvasItem"
                 },
                 {
+                  "$ref": "#/$defs/MotionCanvasItem"
+                },
+                {
                   "$ref": "#/$defs/GroupCanvasItem"
                 }
               ]
@@ -12433,6 +13823,7 @@
                   "image_crop": "#/$defs/ImageCropDocument",
                   "layers": "#/$defs/LayerDocument",
                   "media_edit": "#/$defs/MediaEditDocument",
+                  "motion": "#/$defs/MotionDocument",
                   "stack": "#/$defs/StackDocument",
                   "subject": "#/$defs/SubjectDocument",
                   "timeline": "#/$defs/TimelineDocument",
@@ -12464,6 +13855,9 @@
                 },
                 {
                   "$ref": "#/$defs/MediaEditDocument"
+                },
+                {
+                  "$ref": "#/$defs/MotionDocument"
                 }
               ]
             },
@@ -12635,6 +14029,43 @@
           "projectId"
         ],
         "title": "QueryBase",
+        "type": "object"
+      },
+      "ReceiptQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "receipt.get",
+            "description": "Read the persisted receipt for a command ID or current-turn operation ID.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Command ID or operation ID to inspect.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "ReceiptQuery",
         "type": "object"
       },
       "RectangleLayerContent": {
@@ -17451,6 +18882,117 @@
         "title": "VideoParameters",
         "type": "object"
       },
+      "VideoTrim": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceItemId": {
+            "description": "Stable canvas video node ID from the plan or project snapshot.",
+            "format": "uuid",
+            "title": "Sourceitemid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Exact video asset version observed on the source node when planning the trim.",
+            "examples": [
+              {
+                "assetId": "00000000-0000-0000-0000-000000000000",
+                "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "kind": "video",
+                "revision": 1
+              }
+            ]
+          },
+          "startSeconds": {
+            "description": "Start of the retained range in the source video, in seconds.",
+            "minimum": 0,
+            "title": "Startseconds",
+            "type": "number"
+          },
+          "endSeconds": {
+            "description": "End of the retained range in the source video, in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Endseconds",
+            "type": "number"
+          },
+          "name": {
+            "description": "User-visible name of the new video asset and node.",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceItemId",
+          "source",
+          "startSeconds",
+          "endSeconds",
+          "name"
+        ],
+        "title": "VideoTrim",
+        "type": "object"
+      },
+      "VideoTrimCommand": {
+        "additionalProperties": false,
+        "description": "Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "video.trim",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/VideoTrim",
+            "description": "Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "VideoTrimCommand",
+        "type": "object"
+      },
       "ViewState": {
         "additionalProperties": false,
         "properties": {
@@ -17815,6 +19357,7 @@
             "file": "#/$defs/FileCanvasItem",
             "group": "#/$defs/GroupCanvasItem",
             "image": "#/$defs/ImageCanvasItem",
+            "motion": "#/$defs/MotionCanvasItem",
             "stack": "#/$defs/StackCanvasItem",
             "subject": "#/$defs/SubjectCanvasItem",
             "text": "#/$defs/TextCanvasItem",
@@ -17854,6 +19397,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCanvasItem"
+          },
+          {
+            "$ref": "#/$defs/MotionCanvasItem"
           },
           {
             "$ref": "#/$defs/GroupCanvasItem"
@@ -17915,6 +19461,7 @@
             "image_crop": "#/$defs/ImageCropDocument",
             "layers": "#/$defs/LayerDocument",
             "media_edit": "#/$defs/MediaEditDocument",
+            "motion": "#/$defs/MotionDocument",
             "stack": "#/$defs/StackDocument",
             "subject": "#/$defs/SubjectDocument",
             "timeline": "#/$defs/TimelineDocument",
@@ -17946,6 +19493,9 @@
           },
           {
             "$ref": "#/$defs/MediaEditDocument"
+          },
+          {
+            "$ref": "#/$defs/MotionDocument"
           }
         ],
         "title": "Editordocument"
@@ -17965,6 +19515,7 @@
             "canvas.configure": "#/$defs/CanvasConfigureCommand",
             "canvas.createGeneration": "#/$defs/CanvasCreateGenerationCommand",
             "canvas.detachEditor": "#/$defs/CanvasEditorDetachCommand",
+            "canvas.exportVersion": "#/$defs/NodeVersionExportCommand",
             "canvas.hide": "#/$defs/CanvasHideCommand",
             "canvas.layoutPipelines": "#/$defs/CanvasLayoutPipelinesCommand",
             "canvas.layoutRuns": "#/$defs/CanvasLayoutRunsCommand",
@@ -18003,7 +19554,8 @@
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
             "result.select": "#/$defs/ResultSelectCommand",
-            "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand"
+            "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+            "video.trim": "#/$defs/VideoTrimCommand"
           },
           "propertyName": "type"
         },
@@ -18069,6 +19621,9 @@
             "$ref": "#/$defs/CanvasApplyEditCommand"
           },
           {
+            "$ref": "#/$defs/VideoTrimCommand"
+          },
+          {
             "$ref": "#/$defs/CanvasPublishMediaCommand"
           },
           {
@@ -18094,6 +19649,9 @@
           },
           {
             "$ref": "#/$defs/NodeVersionApplyCommand"
+          },
+          {
+            "$ref": "#/$defs/NodeVersionExportCommand"
           },
           {
             "$ref": "#/$defs/CanvasConfigureCommand"
@@ -18181,7 +19739,8 @@
             "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
-            "project.get": "#/$defs/ProjectQuery"
+            "project.get": "#/$defs/ProjectQuery",
+            "receipt.get": "#/$defs/ReceiptQuery"
           },
           "propertyName": "type"
         },
@@ -18209,6 +19768,9 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/ReceiptQuery"
           },
           {
             "$ref": "#/$defs/PipelinePlanQuery"
@@ -18399,6 +19961,34 @@
             "maxItems": 100,
             "title": "Sources",
             "type": "array"
+          },
+          "sourceItemId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canvas node holding the source asset, when the derivation should appear on the canvas.",
+            "title": "Sourceitemid"
+          },
+          "sourceAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Asset read from the source canvas node when preparing the artifact.",
+            "title": "Sourceassetid"
           }
         },
         "required": [
@@ -18633,6 +20223,90 @@
           "payload"
         ],
         "title": "AssetDeleteCommand",
+        "type": "object"
+      },
+      "AssetDownloadFile": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "description": "Registered asset ID in the active project.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Exact saved asset revision to read.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "path": {
+            "description": "New output file under the active execution directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assetId",
+          "revision",
+          "path"
+        ],
+        "title": "AssetDownloadFile",
+        "type": "object"
+      },
+      "AssetDownloadReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "description": "Registered asset ID in the active project.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Exact saved asset revision to read.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "path": {
+            "description": "New output file under the active execution directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "Verified SHA-256 of the downloaded original.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "mimeType": {
+            "description": "MIME type of the original asset.",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Mimetype",
+            "type": "string"
+          },
+          "size": {
+            "description": "Verified size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assetId",
+          "revision",
+          "path",
+          "fingerprint",
+          "mimeType",
+          "size"
+        ],
+        "title": "AssetDownloadReceipt",
         "type": "object"
       },
       "AssetImport": {
@@ -20401,6 +22075,7 @@
                 "file": "#/$defs/FileCanvasItem",
                 "group": "#/$defs/GroupCanvasItem",
                 "image": "#/$defs/ImageCanvasItem",
+                "motion": "#/$defs/MotionCanvasItem",
                 "stack": "#/$defs/StackCanvasItem",
                 "subject": "#/$defs/SubjectCanvasItem",
                 "text": "#/$defs/TextCanvasItem",
@@ -20440,6 +22115,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCanvasItem"
+              },
+              {
+                "$ref": "#/$defs/MotionCanvasItem"
               },
               {
                 "$ref": "#/$defs/GroupCanvasItem"
@@ -20886,7 +22564,8 @@
               "subject",
               "stack",
               "tool",
-              "external"
+              "external",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -21727,6 +23406,7 @@
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
+                "motion": "#/$defs/MotionDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -21758,6 +23438,9 @@
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
+              },
+              {
+                "$ref": "#/$defs/MotionDocument"
               }
             ],
             "title": "Document"
@@ -21892,6 +23575,7 @@
                 "file": "#/$defs/FileCanvasItem",
                 "group": "#/$defs/GroupCanvasItem",
                 "image": "#/$defs/ImageCanvasItem",
+                "motion": "#/$defs/MotionCanvasItem",
                 "stack": "#/$defs/StackCanvasItem",
                 "subject": "#/$defs/SubjectCanvasItem",
                 "text": "#/$defs/TextCanvasItem",
@@ -21931,6 +23615,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCanvasItem"
+              },
+              {
+                "$ref": "#/$defs/MotionCanvasItem"
               },
               {
                 "$ref": "#/$defs/GroupCanvasItem"
@@ -22826,6 +24513,7 @@
               "timeline_bundled_font_unavailable",
               "invalid_input",
               "revision_conflict",
+              "version_required",
               "role_restricted",
               "canvas_run_layout_group",
               "canvas_run_layout_conflict",
@@ -22996,6 +24684,7 @@
                 "file": "#/$defs/FileCanvasItem",
                 "group": "#/$defs/GroupCanvasItem",
                 "image": "#/$defs/ImageCanvasItem",
+                "motion": "#/$defs/MotionCanvasItem",
                 "stack": "#/$defs/StackCanvasItem",
                 "subject": "#/$defs/SubjectCanvasItem",
                 "text": "#/$defs/TextCanvasItem",
@@ -23035,6 +24724,9 @@
               },
               {
                 "$ref": "#/$defs/DirectorCanvasItem"
+              },
+              {
+                "$ref": "#/$defs/MotionCanvasItem"
               },
               {
                 "$ref": "#/$defs/GroupCanvasItem"
@@ -23096,6 +24788,7 @@
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
+                "motion": "#/$defs/MotionDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -23127,6 +24820,9 @@
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
+              },
+              {
+                "$ref": "#/$defs/MotionDocument"
               }
             ],
             "title": "Editordocument"
@@ -23146,6 +24842,7 @@
                 "canvas.configure": "#/$defs/CanvasConfigureCommand",
                 "canvas.createGeneration": "#/$defs/CanvasCreateGenerationCommand",
                 "canvas.detachEditor": "#/$defs/CanvasEditorDetachCommand",
+                "canvas.exportVersion": "#/$defs/NodeVersionExportCommand",
                 "canvas.hide": "#/$defs/CanvasHideCommand",
                 "canvas.layoutPipelines": "#/$defs/CanvasLayoutPipelinesCommand",
                 "canvas.layoutRuns": "#/$defs/CanvasLayoutRunsCommand",
@@ -23184,7 +24881,8 @@
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
-                "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand"
+                "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+                "video.trim": "#/$defs/VideoTrimCommand"
               },
               "propertyName": "type"
             },
@@ -23250,6 +24948,9 @@
                 "$ref": "#/$defs/CanvasApplyEditCommand"
               },
               {
+                "$ref": "#/$defs/VideoTrimCommand"
+              },
+              {
                 "$ref": "#/$defs/CanvasPublishMediaCommand"
               },
               {
@@ -23275,6 +24976,9 @@
               },
               {
                 "$ref": "#/$defs/NodeVersionApplyCommand"
+              },
+              {
+                "$ref": "#/$defs/NodeVersionExportCommand"
               },
               {
                 "$ref": "#/$defs/CanvasConfigureCommand"
@@ -23362,7 +25066,8 @@
                 "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
-                "project.get": "#/$defs/ProjectQuery"
+                "project.get": "#/$defs/ProjectQuery",
+                "receipt.get": "#/$defs/ReceiptQuery"
               },
               "propertyName": "type"
             },
@@ -23390,6 +25095,9 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/ReceiptQuery"
               },
               {
                 "$ref": "#/$defs/PipelinePlanQuery"
@@ -23871,7 +25579,8 @@
               "subject",
               "stack",
               "tool",
-              "external"
+              "external",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -24179,7 +25888,8 @@
               "director",
               "layers",
               "image_crop",
-              "media_edit"
+              "media_edit",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -24287,6 +25997,7 @@
                 "image_crop": "#/$defs/ImageCropDocument",
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
+                "motion": "#/$defs/MotionDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -24318,6 +26029,9 @@
               },
               {
                 "$ref": "#/$defs/MediaEditDocument"
+              },
+              {
+                "$ref": "#/$defs/MotionDocument"
               }
             ],
             "title": "Document"
@@ -27978,7 +29692,8 @@
               "subject",
               "stack",
               "tool",
-              "external"
+              "external",
+              "motion"
             ],
             "title": "Kind",
             "type": "string"
@@ -28155,6 +29870,8 @@
               "video-crop",
               "video-translation",
               "video-mask-composite",
+              "video-compress",
+              "video-structure-reference",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -29221,6 +30938,331 @@
         "title": "ModelSnapshot",
         "type": "object"
       },
+      "MotionCanvasItem": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "motion",
+            "description": "Business object or media type.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "description": "User-visible title.",
+            "maxLength": 255,
+            "title": "Title",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Point",
+            "description": "Position in the owning canvas or stage."
+          },
+          "width": {
+            "default": 352,
+            "description": "Width in pixels.",
+            "exclusiveMinimum": 0,
+            "title": "Width",
+            "type": "number"
+          },
+          "height": {
+            "default": 198,
+            "description": "Height in pixels.",
+            "exclusiveMinimum": 0,
+            "title": "Height",
+            "type": "number"
+          },
+          "zIndex": {
+            "default": 0,
+            "description": "Canvas stacking order.",
+            "title": "Zindex",
+            "type": "integer"
+          },
+          "locked": {
+            "default": false,
+            "description": "Whether edits to this object are blocked.",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^(#[0-9a-fA-F]{6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Group background color in #RRGGBB format.",
+            "title": "Color"
+          },
+          "visible": {
+            "default": true,
+            "description": "Whether this object is displayed.",
+            "title": "Visible",
+            "type": "boolean"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Parent canvas group ID, or null for the root.",
+            "title": "Parentid"
+          },
+          "tags": {
+            "default": [],
+            "description": "User-defined search tags.",
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "binding": {
+            "$ref": "#/$defs/EditorBinding",
+            "description": "Business object displayed by this canvas item."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "revision",
+          "kind",
+          "title",
+          "position",
+          "width",
+          "height",
+          "zIndex",
+          "locked",
+          "visible",
+          "parentId",
+          "tags",
+          "binding"
+        ],
+        "title": "MotionCanvasItem",
+        "type": "object"
+      },
+      "MotionChatMessageRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable chat message identifier.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "description": "Chat participant role.",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "Message markdown or plain text content.",
+            "maxLength": 16000,
+            "title": "Text",
+            "type": "string"
+          },
+          "contextLabel": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Selected clip scope badge label.",
+            "title": "Contextlabel"
+          },
+          "styleLabel": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Active style preset badge label.",
+            "title": "Stylelabel"
+          },
+          "referenceName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Attached visual reference filename.",
+            "title": "Referencename"
+          },
+          "tools": {
+            "default": [],
+            "description": "Ordered tool calls executed during this assistant turn.",
+            "items": {
+              "$ref": "#/$defs/MotionChatToolRecord"
+            },
+            "maxItems": 24,
+            "title": "Tools",
+            "type": "array"
+          },
+          "modelName": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Model display name that produced this reply.",
+            "title": "Modelname"
+          },
+          "sceneUpdated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether this turn updated the motion composition.",
+            "title": "Sceneupdated"
+          },
+          "status": {
+            "default": "complete",
+            "description": "Final persisted message status.",
+            "enum": [
+              "complete",
+              "error",
+              "aborted"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "text",
+          "status"
+        ],
+        "title": "MotionChatMessageRecord",
+        "type": "object"
+      },
+      "MotionChatToolRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Tool invocation identifier.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Motion Director tool name.",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "default": "complete",
+            "description": "Final persisted execution status of the tool call.",
+            "enum": [
+              "complete",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Compact user-facing summary of the tool result.",
+            "title": "Summary"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional truncated JSON or text tool output for inspection.",
+            "title": "Result"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "MotionChatToolRecord",
+        "type": "object"
+      },
       "MotionClip": {
         "additionalProperties": false,
         "properties": {
@@ -29256,6 +31298,859 @@
           "motion"
         ],
         "title": "MotionClip",
+        "type": "object"
+      },
+      "MotionData": {
+        "additionalProperties": false,
+        "properties": {
+          "width": {
+            "default": 1920,
+            "description": "Output width in pixels (even).",
+            "maximum": 3840,
+            "minimum": 128,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 1080,
+            "description": "Output height in pixels (even).",
+            "maximum": 2160,
+            "minimum": 128,
+            "title": "Height",
+            "type": "integer"
+          },
+          "fps": {
+            "default": 30,
+            "description": "Frames per second.",
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Fps",
+            "type": "integer"
+          },
+          "duration": {
+            "default": 8.0,
+            "description": "Duration in seconds.",
+            "exclusiveMinimum": 0,
+            "maximum": 300,
+            "title": "Duration",
+            "type": "number"
+          },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional built-in preset identifier.",
+            "title": "Presetid"
+          },
+          "web": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MotionWebDoc"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Declarative HTML+CSS+SVG editable Web Motion composition."
+          },
+          "inputs": {
+            "default": [],
+            "description": "Connected reference text, image, video, or audio assets; omitted when empty.",
+            "items": {
+              "$ref": "#/$defs/MotionInputRef"
+            },
+            "maxItems": 16,
+            "title": "Inputs",
+            "type": "array"
+          },
+          "audioVolume": {
+            "default": 1.0,
+            "description": "Gain multiplier for connected audio inputs during preview and export; omitted when default 1.0.",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Audiovolume",
+            "type": "number"
+          },
+          "videoAudioVolume": {
+            "default": 1.0,
+            "description": "Gain multiplier for audio tracks embedded in connected video inputs during preview and export; omitted when default 1.0.",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Videoaudiovolume",
+            "type": "number"
+          },
+          "chatHistory": {
+            "default": [],
+            "description": "Persisted Motion Director conversation history for this motion node; omitted when empty.",
+            "items": {
+              "$ref": "#/$defs/MotionChatMessageRecord"
+            },
+            "maxItems": 80,
+            "title": "Chathistory",
+            "type": "array"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "fps",
+          "duration",
+          "presetId"
+        ],
+        "title": "MotionData",
+        "type": "object"
+      },
+      "MotionDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "description": "Record schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "inputConnections": {
+            "default": [],
+            "description": "Persisted connections to source assets.",
+            "items": {
+              "$ref": "#/$defs/EditorInputConnection"
+            },
+            "title": "Inputconnections",
+            "type": "array"
+          },
+          "kind": {
+            "const": "motion",
+            "description": "Business object or media type.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/$defs/MotionData",
+            "description": "Typed editable document contents."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "revision",
+          "schemaVersion",
+          "inputConnections",
+          "kind",
+          "data"
+        ],
+        "title": "MotionDocument",
+        "type": "object"
+      },
+      "MotionInputRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable motion input slot ID.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "description": "User-visible reference title.",
+            "maxLength": 255,
+            "title": "Title",
+            "type": "string"
+          },
+          "asset": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Immutable referenced text, image, video, or audio asset."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "asset"
+        ],
+        "title": "MotionInputRef",
+        "type": "object"
+      },
+      "MotionWebClipOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "User-visible clip display name override.",
+            "title": "Name"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Editable text override for text clips.",
+            "title": "Text"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Foreground text color override in #RRGGBB format.",
+            "title": "Color"
+          },
+          "bgColor": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Background color override in #RRGGBB format.",
+            "title": "Bgcolor"
+          },
+          "fontSize": {
+            "anyOf": [
+              {
+                "maximum": 320.0,
+                "minimum": 8.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Font size override in logical stage pixels.",
+            "title": "Fontsize"
+          },
+          "fontWeight": {
+            "anyOf": [
+              {
+                "maximum": 900,
+                "minimum": 100,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Font weight override (100..900).",
+            "title": "Fontweight"
+          },
+          "fontFamily": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Font family preset or local system font name.",
+            "title": "Fontfamily"
+          },
+          "align": {
+            "anyOf": [
+              {
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Horizontal text alignment override.",
+            "title": "Align"
+          },
+          "lineHeight": {
+            "anyOf": [
+              {
+                "maximum": 2.8,
+                "minimum": 0.8,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Line height multiplier override.",
+            "title": "Lineheight"
+          },
+          "dx": {
+            "anyOf": [
+              {
+                "maximum": 3840.0,
+                "minimum": -3840.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Horizontal offset in logical stage pixels.",
+            "title": "Dx"
+          },
+          "dy": {
+            "anyOf": [
+              {
+                "maximum": 2160.0,
+                "minimum": -2160.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Vertical offset in logical stage pixels.",
+            "title": "Dy"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "maximum": 3840.0,
+                "minimum": 24.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit logical width override in stage pixels.",
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "maximum": 2160.0,
+                "minimum": 16.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit logical height override in stage pixels.",
+            "title": "Height"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 0.05,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Uniform scale multiplier composed independently of animations.",
+            "title": "Scale"
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "maximum": 360.0,
+                "minimum": -360.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rotation angle override in degrees.",
+            "title": "Rotation"
+          },
+          "opacity": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Opacity multiplier (0..1).",
+            "title": "Opacity"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "maximum": 300.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Clip start time override in seconds.",
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 300.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Clip end time override in seconds; omitted stays until duration.",
+            "title": "End"
+          },
+          "enterEffect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "fade",
+                  "slide-up",
+                  "slide-down",
+                  "slide-left",
+                  "slide-right",
+                  "scale",
+                  "pop",
+                  "typewriter",
+                  "wipe-up",
+                  "wipe-left",
+                  "blur-in",
+                  "word-pop",
+                  "flip-3d",
+                  "zoom-in"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built-in deterministic entrance animation override.",
+            "title": "Entereffect"
+          },
+          "enterDuration": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 30.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Entrance duration override in seconds.",
+            "title": "Enterduration"
+          },
+          "exitEffect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "fade",
+                  "slide-up",
+                  "slide-down",
+                  "slide-left",
+                  "slide-right",
+                  "scale",
+                  "wipe",
+                  "blur-out"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built-in deterministic exit animation override.",
+            "title": "Exiteffect"
+          },
+          "exitDuration": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 30.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exit duration override in seconds.",
+            "title": "Exitduration"
+          },
+          "loopEffect": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "float",
+                  "pulse",
+                  "breathe",
+                  "sway",
+                  "shimmer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Built-in deterministic ambient loop effect override.",
+            "title": "Loopeffect"
+          },
+          "mediaIndex": {
+            "anyOf": [
+              {
+                "maximum": 15,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connected image or video index override.",
+            "title": "Mediaindex"
+          },
+          "mediaStartOffset": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Video start trim offset in seconds.",
+            "title": "Mediastartoffset"
+          },
+          "sourceOffset": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Clip source animation phase offset in seconds preserved across timeline splits.",
+            "title": "Sourceoffset"
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cover",
+                  "contain"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Media object-fit override.",
+            "title": "Fit"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether this clip is hidden.",
+            "title": "Hidden"
+          },
+          "locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether stage drag/edit is locked.",
+            "title": "Locked"
+          },
+          "zIndex": {
+            "anyOf": [
+              {
+                "maximum": 1000,
+                "minimum": -100,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CSS z-index override.",
+            "title": "Zindex"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "maximum": 200,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional explicit timeline track row index (0 = topmost row).",
+            "title": "Lane"
+          }
+        },
+        "title": "MotionWebClipOverride",
+        "type": "object"
+      },
+      "MotionWebDoc": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 1,
+            "default": 1,
+            "description": "Web motion document schema version.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "baseWidth": {
+            "default": 1920,
+            "description": "Logical stage width in pixels.",
+            "maximum": 3840,
+            "minimum": 320,
+            "title": "Basewidth",
+            "type": "integer"
+          },
+          "baseHeight": {
+            "default": 1080,
+            "description": "Logical stage height in pixels.",
+            "maximum": 2160,
+            "minimum": 240,
+            "title": "Baseheight",
+            "type": "integer"
+          },
+          "theme": {
+            "$ref": "#/$defs/MotionWebTheme",
+            "description": "Global CSS theme variables for the composition."
+          },
+          "html": {
+            "default": "",
+            "description": "Declarative HTML+SVG stage markup with data-clip-id annotations.",
+            "maxLength": 131072,
+            "title": "Html",
+            "type": "string"
+          },
+          "css": {
+            "default": "",
+            "description": "Scoped CSS3 stylesheet using theme and time custom properties.",
+            "maxLength": 131072,
+            "title": "Css",
+            "type": "string"
+          },
+          "script": {
+            "default": "",
+            "description": "Optional deterministic per-frame JS body receiving (ctx).",
+            "maxLength": 65536,
+            "title": "Script",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "$ref": "#/$defs/MotionWebClipOverride"
+            },
+            "description": "Non-destructive per-clip editable overrides keyed by data-clip-id.",
+            "maxProperties": 128,
+            "propertyNames": {
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "title": "Overrides",
+            "type": "object"
+          }
+        },
+        "required": [
+          "version",
+          "baseWidth",
+          "baseHeight",
+          "theme",
+          "html",
+          "css",
+          "script",
+          "overrides"
+        ],
+        "title": "MotionWebDoc",
+        "type": "object"
+      },
+      "MotionWebTheme": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "default": "#0B1120",
+            "description": "Primary stage background color in #RRGGBB format.",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Background",
+            "type": "string"
+          },
+          "backgroundGradientTo": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional secondary background gradient color in #RRGGBB format.",
+            "title": "Backgroundgradientto"
+          },
+          "accentColor": {
+            "default": "#D6A85A",
+            "description": "Primary brand accent color in #RRGGBB format.",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Accentcolor",
+            "type": "string"
+          },
+          "textColor": {
+            "default": "#F2F5FA",
+            "description": "Primary text ink color in #RRGGBB format.",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Textcolor",
+            "type": "string"
+          },
+          "surfaceColor": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional glass or card surface tint color in #RRGGBB format.",
+            "title": "Surfacecolor"
+          },
+          "borderColor": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional hairline border color in #RRGGBB format.",
+            "title": "Bordercolor"
+          }
+        },
+        "required": [
+          "background",
+          "accentColor",
+          "textColor"
+        ],
+        "title": "MotionWebTheme",
         "type": "object"
       },
       "NodeCapabilities": {
@@ -29406,6 +32301,100 @@
           "payload"
         ],
         "title": "NodeVersionApplyCommand",
+        "type": "object"
+      },
+      "NodeVersionExport": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "description": "Canvas item owning the historical generated video.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "asset": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Historical generated video asset."
+          },
+          "outputId": {
+            "description": "New video generation item ID.",
+            "format": "uuid",
+            "title": "Outputid",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Point",
+            "description": "Canvas position for the exported item."
+          }
+        },
+        "required": [
+          "itemId",
+          "asset",
+          "outputId",
+          "position"
+        ],
+        "title": "NodeVersionExport",
+        "type": "object"
+      },
+      "NodeVersionExportCommand": {
+        "additionalProperties": false,
+        "description": "Export a generated video version to a new generation node with its reference assets and source links.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "canvas.exportVersion",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/NodeVersionExport",
+            "description": "Export a generated video version to a new generation node with its reference assets and source links."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "NodeVersionExportCommand",
         "type": "object"
       },
       "ObjectQuery": {
@@ -31113,6 +34102,7 @@
                   "file": "#/$defs/FileCanvasItem",
                   "group": "#/$defs/GroupCanvasItem",
                   "image": "#/$defs/ImageCanvasItem",
+                  "motion": "#/$defs/MotionCanvasItem",
                   "stack": "#/$defs/StackCanvasItem",
                   "subject": "#/$defs/SubjectCanvasItem",
                   "text": "#/$defs/TextCanvasItem",
@@ -31154,6 +34144,9 @@
                   "$ref": "#/$defs/DirectorCanvasItem"
                 },
                 {
+                  "$ref": "#/$defs/MotionCanvasItem"
+                },
+                {
                   "$ref": "#/$defs/GroupCanvasItem"
                 }
               ]
@@ -31171,6 +34164,7 @@
                   "image_crop": "#/$defs/ImageCropDocument",
                   "layers": "#/$defs/LayerDocument",
                   "media_edit": "#/$defs/MediaEditDocument",
+                  "motion": "#/$defs/MotionDocument",
                   "stack": "#/$defs/StackDocument",
                   "subject": "#/$defs/SubjectDocument",
                   "timeline": "#/$defs/TimelineDocument",
@@ -31202,6 +34196,9 @@
                 },
                 {
                   "$ref": "#/$defs/MediaEditDocument"
+                },
+                {
+                  "$ref": "#/$defs/MotionDocument"
                 }
               ]
             },
@@ -31386,6 +34383,43 @@
           "projectId"
         ],
         "title": "QueryBase",
+        "type": "object"
+      },
+      "ReceiptQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "receipt.get",
+            "description": "Read the persisted receipt for a command ID or current-turn operation ID.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Command ID or operation ID to inspect.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "ReceiptQuery",
         "type": "object"
       },
       "RectangleLayerContent": {
@@ -36395,6 +39429,119 @@
         "title": "VideoParameters",
         "type": "object"
       },
+      "VideoTrim": {
+        "additionalProperties": false,
+        "properties": {
+          "sourceItemId": {
+            "description": "Stable canvas video node ID from the plan or project snapshot.",
+            "format": "uuid",
+            "title": "Sourceitemid",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Exact video asset version observed on the source node when planning the trim.",
+            "examples": [
+              {
+                "assetId": "00000000-0000-0000-0000-000000000000",
+                "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "kind": "video",
+                "revision": 1
+              }
+            ]
+          },
+          "startSeconds": {
+            "description": "Start of the retained range in the source video, in seconds.",
+            "minimum": 0,
+            "title": "Startseconds",
+            "type": "number"
+          },
+          "endSeconds": {
+            "description": "End of the retained range in the source video, in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Endseconds",
+            "type": "number"
+          },
+          "name": {
+            "description": "User-visible name of the new video asset and node.",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceItemId",
+          "source",
+          "startSeconds",
+          "endSeconds",
+          "name"
+        ],
+        "title": "VideoTrim",
+        "type": "object"
+      },
+      "VideoTrimCommand": {
+        "additionalProperties": false,
+        "description": "Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "video.trim",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/VideoTrim",
+            "description": "Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "VideoTrimCommand",
+        "type": "object"
+      },
       "ViewState": {
         "additionalProperties": false,
         "properties": {
@@ -36776,6 +39923,7 @@
             "file": "#/$defs/FileCanvasItem",
             "group": "#/$defs/GroupCanvasItem",
             "image": "#/$defs/ImageCanvasItem",
+            "motion": "#/$defs/MotionCanvasItem",
             "stack": "#/$defs/StackCanvasItem",
             "subject": "#/$defs/SubjectCanvasItem",
             "text": "#/$defs/TextCanvasItem",
@@ -36815,6 +39963,9 @@
           },
           {
             "$ref": "#/$defs/DirectorCanvasItem"
+          },
+          {
+            "$ref": "#/$defs/MotionCanvasItem"
           },
           {
             "$ref": "#/$defs/GroupCanvasItem"
@@ -36876,6 +40027,7 @@
             "image_crop": "#/$defs/ImageCropDocument",
             "layers": "#/$defs/LayerDocument",
             "media_edit": "#/$defs/MediaEditDocument",
+            "motion": "#/$defs/MotionDocument",
             "stack": "#/$defs/StackDocument",
             "subject": "#/$defs/SubjectDocument",
             "timeline": "#/$defs/TimelineDocument",
@@ -36907,6 +40059,9 @@
           },
           {
             "$ref": "#/$defs/MediaEditDocument"
+          },
+          {
+            "$ref": "#/$defs/MotionDocument"
           }
         ],
         "title": "Editordocument"
@@ -36926,6 +40081,7 @@
             "canvas.configure": "#/$defs/CanvasConfigureCommand",
             "canvas.createGeneration": "#/$defs/CanvasCreateGenerationCommand",
             "canvas.detachEditor": "#/$defs/CanvasEditorDetachCommand",
+            "canvas.exportVersion": "#/$defs/NodeVersionExportCommand",
             "canvas.hide": "#/$defs/CanvasHideCommand",
             "canvas.layoutPipelines": "#/$defs/CanvasLayoutPipelinesCommand",
             "canvas.layoutRuns": "#/$defs/CanvasLayoutRunsCommand",
@@ -36964,7 +40120,8 @@
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
             "result.select": "#/$defs/ResultSelectCommand",
-            "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand"
+            "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
+            "video.trim": "#/$defs/VideoTrimCommand"
           },
           "propertyName": "type"
         },
@@ -37030,6 +40187,9 @@
             "$ref": "#/$defs/CanvasApplyEditCommand"
           },
           {
+            "$ref": "#/$defs/VideoTrimCommand"
+          },
+          {
             "$ref": "#/$defs/CanvasPublishMediaCommand"
           },
           {
@@ -37055,6 +40215,9 @@
           },
           {
             "$ref": "#/$defs/NodeVersionApplyCommand"
+          },
+          {
+            "$ref": "#/$defs/NodeVersionExportCommand"
           },
           {
             "$ref": "#/$defs/CanvasConfigureCommand"
@@ -37142,7 +40305,8 @@
             "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
-            "project.get": "#/$defs/ProjectQuery"
+            "project.get": "#/$defs/ProjectQuery",
+            "receipt.get": "#/$defs/ReceiptQuery"
           },
           "propertyName": "type"
         },
@@ -37170,6 +40334,9 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/ReceiptQuery"
           },
           {
             "$ref": "#/$defs/PipelinePlanQuery"
