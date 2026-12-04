@@ -139,6 +139,11 @@ try {
   await other.click({ modifiers: ["Shift"] });
   await page.waitForTimeout(800);
   assert.equal(await trayItems.count(), 1, "a mixed selection stages only the unreferenced node");
+  assert.deepEqual(
+    (await trayItems.allInnerTexts()).map((text) => text.trim()),
+    ["reference-2.png"],
+    "the mixed selection keeps only the unreferenced node in the tray",
+  );
   await editor.click();
   await chips.nth(2).waitFor();
   assert.equal(await chips.count(), 3, "the mixed selection inserts one more chip");
