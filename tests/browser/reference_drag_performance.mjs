@@ -14,6 +14,7 @@ const label = (process.env.PROFILE_LABEL ?? "current").replace(
   /[^a-z0-9_-]/gi,
   "",
 );
+const profileDirectory = await fs.mkdtemp(join(tmpdir(), "opendirector-drag-"));
 const browser = await chromium.launch({
   headless: true,
   ...(process.env.CHROMIUM_PATH
@@ -113,7 +114,7 @@ try {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Profiler.enable");
   await cdp.send("Profiler.setSamplingInterval", { interval: 1000 });
-  const results = { fixture, scenarios: [], errors };
+  const results = { fixture, profileDirectory, scenarios: [], errors };
   for (const kind of ["pan", "node"]) {
     const close = page.getByRole("button", {
       name: "关闭生成面板",
@@ -212,7 +213,7 @@ try {
       top,
     });
     await fs.writeFile(
-      join(tmpdir(), `opendirector-drag-${label}-${kind}.cpuprofile`),
+      join(profileDirectory, `opendirector-drag-${label}-${kind}.cpuprofile`),
       JSON.stringify(profile),
     );
   }
