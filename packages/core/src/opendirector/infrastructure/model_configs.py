@@ -16,6 +16,18 @@ from opendirector.domain.video_capabilities import check_video_config
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 
 MODEL_KINDS = ("agent", "image", "video", "audio", "vision")
+STORAGE_KEYS = ("accessKey", "secretKey", "bucket", "region")
+
+
+def storage_settings(storage, *, existing=None):
+    """Object storage the provider account can read; blank fields keep the stored value."""
+    if not isinstance(storage, dict) or set(storage) - set(STORAGE_KEYS):
+        raise ProjectError("对象存储设置无效，请检查 Access Key、Secret Key、Bucket 和 Region。", 409)
+    merged = {**(existing or {}), **{key: value.strip() for key, value in storage.items()
+                                     if isinstance(value, str) and value.strip()}}
+    if set(merged) != set(STORAGE_KEYS):
+        raise ProjectError("对象存储需要同时填写 Access Key、Secret Key、Bucket 和 Region。", 409)
+    return merged
 
 
 class ModelConfigs:
@@ -40,7 +52,7 @@ class ModelConfigs:
                 raise ValueError()
             services = value.get('services', {})
             if not isinstance(services, dict) or any(not {'url', 'apiKey', 'connectionType', 'authMode'} <= set(service)
-                    or set(service) - {'url', 'apiKey', 'connectionType', 'authMode', 'capabilityAutoCheck'} for service in services.values()):
+                    or set(service) - {'url', 'apiKey', 'connectionType', 'authMode', 'capabilityAutoCheck', 'storage'} for service in services.values()):
                 raise ValueError()
             for item in value['models']:
                 if 'providerId' in item:
@@ -48,11 +60,13 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
                 identifier(item["id"])
+                if 'storage' in item:
+                    storage_settings(item['storage'])
                 if item["id"] in seen or item["kind"] not in MODEL_KINDS:
                     raise ValueError()
                 seen.add(item["id"])
@@ -133,6 +147,8 @@ class ModelConfigs:
             item['inputModalities'] = agent_input_modalities(kind, input_modalities if input_modalities is not None else (existing or {}).get('inputModalities'))
             item['videoAdapter'] = video_adapter if video_adapter is not None else (existing or {}).get('videoAdapter', 'auto')
             raw = video_capabilities if capabilities_supplied or video_capabilities is not None else (existing or {}).get('videoCapabilities')
+            if existing and 'storage' in existing:
+                item['storage'] = existing['storage']
             item['videoCapabilities'] = check_video_config(kind, connection['protocol'], item['videoAdapter'], raw)
             profile = input_rules(item)['profile']
             if item['videoCapabilities'] is not None and profile in {'fasth3-omni', 'vllm-omni-h3'}:
@@ -146,10 +162,37 @@ class ModelConfigs:
                 for peer in models:
                     if peer.get('providerId') == item['providerId']:
                         peer.update({key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')})
+                        if 'storage' in item:
+                            peer['storage'] = item['storage']
                         if auto_check is not None:
                             peer['capabilityAutoCheck'] = auto_check
             self._write(models)
             return self._public(item)
+
+    def storage(self, config_id: str) -> dict:
+        """Object-storage account bound to this configuration, without its secrets."""
+        with self.lock:
+            item = next((item for item in self._read() if item["id"] == config_id), None)
+            if item is None:
+                raise ProjectError("模型配置已被删除，请重新加载。", 404)
+            values = item.get("storage") or {}
+            return {'bucket': values.get('bucket'), 'region': values.get('region'),
+                    'configured': set(values) == set(STORAGE_KEYS)}
+
+    def save_storage(self, config_id: str, storage: dict) -> dict:
+        """Store the account a provider such as Ark must be able to fetch media from."""
+        with self.lock:
+            models = self._read()
+            existing = next((item for item in models if item["id"] == config_id), None)
+            if existing is None:
+                raise ProjectError("模型配置已被删除，请重新加载。", 404)
+            values = storage_settings(storage, existing=existing.get('storage'))
+            provider = existing.get('providerId')
+            for item in models:
+                if item is existing or (provider and item.get('providerId') == provider):
+                    item['storage'] = dict(values)
+            self._write(models)
+            return {'bucket': values['bucket'], 'region': values['region'], 'configured': True}
 
     def delete(self, config_id: str) -> None:
         with self.lock:
@@ -165,7 +208,8 @@ class ModelConfigs:
         for model in models:
             item = dict(model)
             if 'providerId' in item:
-                services[item['providerId']] = {key: item.pop(key) for key in ('url', 'apiKey', 'connectionType', 'authMode')}
+                keys = ('url', 'apiKey', 'connectionType', 'authMode') + (('storage',) if 'storage' in item else ())
+                services[item['providerId']] = {key: item.pop(key) for key in keys}
                 if 'capabilityAutoCheck' in item:
                     services[item['providerId']]['capabilityAutoCheck'] = item.pop('capabilityAutoCheck')
             stored.append(item)
