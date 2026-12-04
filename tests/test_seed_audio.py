@@ -15,7 +15,8 @@ from opendirector.domain.creation.generation import AudioGenerationSpec, validat
 from opendirector.domain.creation.models import InputRules, ModelConfigPublic
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
-from opendirector.integrations.seed_audio import artifact_urls, request_body
+from opendirector.integrations.seed_audio import (artifact_urls, dubbing_artifacts, dubbing_body,
+    request_body)
 from opendirector.integrations.volcengine import VolcengineGeneration
 from test_creation_contracts import entity, model as public_model
 from test_creation_canvas_service import project  # noqa: F401  (pytest fixture)
@@ -49,8 +50,8 @@ def seed_model(url=CONTENT_BASE):
 def test_adapter_publishes_only_the_verified_operation():
     rules = InputRules.model_validate(input_rules(config()))
     assert rules.profile == 'seed-audio'
-    assert rules.audioTasks == ('text2audio',)
-    assert rules.allowedKinds == ('image', 'audio') and rules.maxImages == 1 and rules.maxAudios == 6
+    assert rules.audioTasks == ('text2audio', 'dubbing')
+    assert rules.allowedKinds == ('image', 'audio', 'video') and rules.maxImages == 1 and rules.maxAudios == 6
     assert rules.referencesAllowed is True
     assert rules.maxPromptCharacters == 10000
     assert rules.outputFormats == ('mp3', 'wav')
@@ -105,7 +106,7 @@ def test_unified_mode_is_accepted_only_for_the_unified_profile():
     validate_generation(audio_spec(), seed_model())
     for parameters, code in [({'mode': 'tts'}, 'audio_mode_required'),
                              ({'creationType': 'music'}, 'audio_music_unsupported'),
-                             ({'taskType': 'dubbing'}, 'audio_task_unsupported')]:
+                             ({'taskType': 'separation'}, 'audio_task_unsupported')]:
         with pytest.raises(ProjectError) as caught:
             validate_generation(audio_spec(**parameters), seed_model())
         assert caught.value.code == code
@@ -238,3 +239,69 @@ def test_video_references_stay_unsupported(tmp_path):
     with pytest.raises(ProjectError) as failure:
         prepared(store, owner, [video])
     assert failure.value.code == 'audio_reference_video'
+
+
+def dubbing_task(owner, refs, **parameters):
+    return {'kind': 'audio', 'projectId': owner, 'prompt': '', 'referenceIds': [r['id'] for r in refs],
+            'parameters': {'mode': 'unified', 'creationType': 'audio', 'taskType': 'dubbing',
+                           'target_language': 'zh', **parameters}}
+
+
+def dubbing_ready(store, owner, refs, **parameters):
+    from opendirector.integrations.reference_inputs import generation_references
+    return generation_references(store, dubbing_task(owner, refs, **parameters), config())
+
+
+def dubbing_store(tmp_path, duration_ms):
+    store, owner, _, _, _ = reference_store(tmp_path)
+    video = {'id': str(UUID(int=50)), 'name': '片段.mp4', 'type': 'video/mp4', 'kind': 'video',
+             'fingerprint': 'fixture', 'durationMs': duration_ms}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', video) if asset_id == video['id'] else original(project_id, asset_id)
+    return store, owner, video
+
+
+def test_dubbing_carries_the_video_and_language_without_text(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    ready = dubbing_ready(store, owner, [video])
+    assert ready['videos'] == [b'private'] and ready['images'] == [] and ready['audios'] == []
+    assert [entry['role'] for entry in ready['manifest']] == ['dubbing_video']
+    body = dubbing_body(config(), 'https://storage.example/od/clip.mp4',
+                        {'target_language': 'zh', 'source_language': 'en'})
+    assert body['content'] == [{'type': 'video_url', 'role': 'dubbing_video',
+                                'video_url': {'url': 'https://storage.example/od/clip.mp4'}}]
+    assert body['dubbing_config'] == {'target_language': 'zh', 'source_language': 'en'}
+    assert body['include'] == ['video_url', 'subtitles.srt']
+    assert 'text' not in body
+
+
+def test_dubbing_artifacts_keep_the_video_track_and_subtitle_order():
+    artifacts = dubbing_artifacts({'content': {'video_url': 'https://a/dubbed.mp4',
+                                               'audios': [{'url': 'https://a/track.wav'}],
+                                               'subtitles': [{'format': 'srt', 'url': 'https://a/line.srt'}]}})
+    assert artifacts == (('dubbed_video', 'https://a/dubbed.mp4'),
+                         ('audio_track', 'https://a/track.wav'),
+                         ('subtitle', 'https://a/line.srt'))
+
+
+def test_dubbing_requires_a_dubbed_video_in_the_response():
+    with pytest.raises(ValueError, match='dubbed video'):
+        dubbing_artifacts({'content': {'audios': [{'url': 'https://a/track.wav'}]}})
+
+
+def test_dubbing_rejects_a_video_outside_the_accepted_duration(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 3000)
+    with pytest.raises(ProjectError) as failure:
+        dubbing_ready(store, owner, [video])
+    assert failure.value.code == 'audio_reference_video'
+
+
+def test_dubbing_cannot_mix_a_video_with_voice_samples(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    voice = {'id': str(UUID(int=51)), 'name': '样音.wav', 'type': 'audio/wav', 'kind': 'audio',
+             'fingerprint': 'fixture', 'durationMs': 3000}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', voice) if asset_id == voice['id'] else original(project_id, asset_id)
+    with pytest.raises(ProjectError) as failure:
+        dubbing_ready(store, owner, [video, voice])
+    assert failure.value.code == 'audio_reference_mix'

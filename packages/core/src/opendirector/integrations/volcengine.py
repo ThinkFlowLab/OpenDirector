@@ -3,6 +3,8 @@
 import asyncio
 import base64
 import json
+import os
+import tempfile
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
@@ -17,7 +19,9 @@ from opendirector.integrations.chat_completions import ChatCompletions, chat_pay
 from opendirector.integrations.reference_inputs import generation_references, request_size
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.seed_audio import (artifact_urls as seed_audio_artifacts, is_seed_audio,
+    dubbing_artifacts as seed_audio_dubbing_artifacts, dubbing_body as seed_audio_dubbing_body,
     request_body as seed_audio_body)
+from opendirector.integrations import tos_transfer
 from opendirector.media.probe import require_ffprobe
 
 
@@ -205,6 +209,39 @@ class VolcengineGeneration:
                         if value.get("status") not in {"queued", "running", "submitted"}:
                             raise protocol_failure(stage)
                         await asyncio.sleep(self.poll_interval)
+                if kind == "audio" and is_seed_audio(config["modelId"]) and task["parameters"].get("taskType") == "dubbing":
+                    storage = config.get("storage") or {}
+                    if not prepared["videos"]:
+                        raise ProjectError("翻配需要引用一段视频。", 422, code="audio_reference_video")
+                    if not all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region")):
+                        raise ProjectError("翻配需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
+                                           code="seed_audio_storage")
+                    key = f"od/{task['id']}/{uuid4()}.mp4"
+                    media = prepared["videos"][0]
+                    path = os.path.join(tempfile.gettempdir(), f"{uuid4()}.mp4")
+                    with open(path, "wb") as handle:
+                        handle.write(media)
+                    try:
+                        await asyncio.to_thread(tos_transfer.put, config, storage["bucket"], storage["region"],
+                                                key, path, storage["accessKey"], storage["secretKey"],
+                                                content_type="video/mp4")
+                    except tos_transfer.TransferError as error:
+                        raise ProjectError("视频上传失败，请检查对象存储配置后重试。", 502,
+                                           code=f"seed_audio_{error.code}") from error
+                    finally:
+                        os.unlink(path)
+                    source = tos_transfer.presign(storage["bucket"], storage["region"], key,
+                                                  storage["accessKey"], storage["secretKey"], expires=3600)
+                    payload = seed_audio_dubbing_body(config, source, task["parameters"])
+                    stage = 'submit'
+                    async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
+                                             headers=headers, json=payload) as response:
+                        value = json.loads(await bounded(response, stage=stage, secrets=secrets))
+                    stage = 'download'
+                    artifacts = seed_audio_dubbing_artifacts(value)
+                    if result_ready:
+                        await result_ready('mp4', artifacts[0][1])
+                    return "mp4", await self._download(client, artifacts[0][1], secrets=secrets)
                 if kind == "audio" and is_seed_audio(config["modelId"]):
                     payload = seed_audio_body(config, prompt, task["parameters"],
                                               prepared['images'], prepared['audios'])

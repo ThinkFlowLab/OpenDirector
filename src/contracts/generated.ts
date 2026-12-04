@@ -135,6 +135,8 @@ export interface AudioExecutionInput extends ContractInput {
   readonly speechRate?: number | null;
   readonly loudnessRate?: number | null;
   readonly pitchRate?: number | null;
+  readonly targetLanguage?: string | null;
+  readonly sourceLanguage?: string | null;
   readonly creationType?: "audio" | "music";
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
@@ -163,6 +165,8 @@ export interface AudioParametersInput extends ContractInput {
   readonly pitchRate?: number;
   readonly outputFormat?: "mp3" | "wav";
   readonly sampleRate?: 8000 | 16000 | 24000 | 32000 | 44100 | 48000 | null;
+  readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
+  readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
 }
 
 export interface AvailabilityCatalogInput extends ContractInput {
@@ -2186,6 +2190,8 @@ export interface AudioExecution extends Contract {
   readonly speechRate?: number | null;
   readonly loudnessRate?: number | null;
   readonly pitchRate?: number | null;
+  readonly targetLanguage?: string | null;
+  readonly sourceLanguage?: string | null;
   readonly creationType?: "audio" | "music";
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
@@ -2214,6 +2220,8 @@ export interface AudioParameters extends Contract {
   readonly pitchRate?: number;
   readonly outputFormat?: "mp3" | "wav";
   readonly sampleRate?: 8000 | 16000 | 24000 | 32000 | 44100 | 48000 | null;
+  readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
+  readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
 }
 
 export interface AvailabilityCatalog extends Contract {

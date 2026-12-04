@@ -1327,6 +1327,32 @@
             "description": "Pitch offset fixed when the job was accepted.",
             "title": "Pitchrate"
           },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement track fixed when the job was accepted.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original track fixed when the job was accepted.",
+            "title": "Sourcelanguage"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -1678,6 +1704,70 @@
             "default": null,
             "description": "Requested audio samples per second.",
             "title": "Samplerate"
+          },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement speech track.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original speech track, detected when unset.",
+            "title": "Sourcelanguage"
           }
         },
         "title": "AudioParameters",
@@ -21400,6 +21490,32 @@
             "description": "Pitch offset fixed when the job was accepted.",
             "title": "Pitchrate"
           },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement track fixed when the job was accepted.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original track fixed when the job was accepted.",
+            "title": "Sourcelanguage"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -21761,6 +21877,70 @@
             "default": null,
             "description": "Requested audio samples per second.",
             "title": "Samplerate"
+          },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement speech track.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original speech track, detected when unset.",
+            "title": "Sourcelanguage"
           }
         },
         "required": [

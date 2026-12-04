@@ -21,6 +21,41 @@ def request_body(config, prompt, parameters, images=(), audios=()):
     return body
 
 
+def dubbing_body(config, video_url, parameters):
+    """Dubbing replaces the audio track, so the request carries no text."""
+    config_body = {'target_language': parameters['target_language']}
+    if parameters.get('source_language'):
+        config_body['source_language'] = parameters['source_language']
+    if parameters.get('subtitle_url'):
+        config_body['custom_subtitle'] = {'url': parameters['subtitle_url']}
+    body = {'model': config['modelId'],
+            'content': [{'type': 'video_url', 'role': 'dubbing_video',
+                         'video_url': {'url': video_url}}],
+            'dubbing_config': config_body,
+            'include': ['video_url', 'subtitles.srt']}
+    return body
+
+
+def dubbing_artifacts(value):
+    """The dubbed video, the extracted track and the subtitles, in that order."""
+    content = value.get('content') or {}
+    video = content.get('video_url')
+    if not isinstance(video, str) or not video:
+        raise ValueError('Seed Audio returned no dubbed video')
+    artifacts = [('dubbed_video', video)]
+    for audio in content.get('audios') or []:
+        url = audio.get('url') if isinstance(audio, dict) else None
+        if isinstance(url, str) and url:
+            artifacts.append(('audio_track', url))
+            break
+    for subtitle in content.get('subtitles') or []:
+        url = subtitle.get('url') if isinstance(subtitle, dict) else None
+        if isinstance(url, str) and url:
+            artifacts.append(('subtitle', url))
+            break
+    return tuple(artifacts)
+
+
 def artifact_urls(value):
     """Artifact URLs in response order; the first one is the primary result."""
     audios = value['content']['audios']

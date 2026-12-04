@@ -108,6 +108,22 @@ class AudioParameters(Contract):
         default='mp3', exclude_if=lambda value: value == 'mp3', description='Requested audio container format.')
     sampleRate: Literal[8000, 16000, 24000, 32000, 44100, 48000] | None = Field(
         default=None, exclude_if=lambda value: value is None, description='Requested audio samples per second.')
+    targetLanguage: Literal['zh', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'it', 'pt', 'ru',
+                            'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: language of the replacement speech track.')
+    sourceLanguage: Literal['zh', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'it', 'pt', 'ru',
+                            'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: language of the original speech track, detected when unset.')
+    targetLanguage: Literal['zh', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'it', 'pt', 'ru',
+                            'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: language of the replacement speech track.')
+    sourceLanguage: Literal['zh', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'it', 'pt', 'ru',
+                            'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: language of the original speech track, detected when unset.')
 
     @model_validator(mode='after')
     def voice_identity(self):
@@ -295,6 +311,10 @@ class AudioExecution(Contract):
         description='Loudness offset fixed when the job was accepted.')
     pitchRate: int | None = Field(default=None, strict=True, exclude_if=lambda value: value is None,
         description='Pitch offset fixed when the job was accepted.')
+    targetLanguage: str | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: language of the replacement track fixed when the job was accepted.')
+    sourceLanguage: str | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: language of the original track fixed when the job was accepted.')
     creationType: Literal['audio', 'music'] = Field(default='audio', exclude_if=lambda value: value == 'audio', description='Speech or music creation mode.')
     # Legacy, see AudioParameters.instrumental.
     instrumental: bool = Field(default=False, exclude_if=lambda value: value is False, description='Legacy explicit instrumental choice retained for stored records.')

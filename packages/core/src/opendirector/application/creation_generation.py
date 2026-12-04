@@ -222,6 +222,10 @@ class CreationGeneration(GenerationRuntime):
                     params[key] = intent[name]
             if intent.get('sampleRate'):
                 params['sample_rate'] = intent['sampleRate']
+            if intent.get('targetLanguage'):
+                params['target_language'] = intent['targetLanguage']
+            if intent.get('sourceLanguage'):
+                params['source_language'] = intent['sourceLanguage']
         elif spec.kind == 'audio' and intent.get('voice'):
             params['voice' if config['protocol'] == 'openai' else 'speaker'] = intent['voice']
         if spec.kind == 'video':
@@ -309,7 +313,9 @@ class CreationGeneration(GenerationRuntime):
             return dict(kind=kind, taskType=parameters.get('task', 'text2audio'),
                         format=parameters.get('output_format', 'mp3'), sampleRate=parameters.get('sample_rate'),
                         speechRate=parameters.get('speech_rate'), loudnessRate=parameters.get('loudness_rate'),
-                        pitchRate=parameters.get('pitch_rate'))
+                        pitchRate=parameters.get('pitch_rate'),
+                        targetLanguage=parameters.get('target_language'),
+                        sourceLanguage=parameters.get('source_language'))
         if kind == 'audio':
             if input_rules(config)['profile'] in {'moss-speech', 'minimax-speech'}:
                 return dict(kind=kind, voice=parameters['voice'], format='mp3')

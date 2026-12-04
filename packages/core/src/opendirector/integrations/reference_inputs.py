@@ -5,7 +5,8 @@ import json
 
 from opendirector.domain.input_rules import MAX_REFERENCES, input_rules
 from opendirector.domain.rule_facts import (
-    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_REFERENCE_BYTES, SEED_AUDIO_REFERENCE_MS, SEED_AUDIO_REFERENCE_TOTAL_MS, TEXT_REFERENCE_BYTES, keyframe_frame,
+    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_DUBBING_MS, SEED_AUDIO_REFERENCE_BYTES, SEED_AUDIO_REFERENCE_MS,
+    SEED_AUDIO_REFERENCE_TOTAL_MS, TEXT_REFERENCE_BYTES, keyframe_frame,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.minimax_image import validate_minimax_image_reference
@@ -83,8 +84,9 @@ def reference_content(store, owner, message, *, manifest=None, overrides=None):
 
 
 def seed_audio_references(store, task, rules, result, overrides):
-    """Seed Audio takes one image or several voice samples, never both."""
+    """Seed Audio takes one image, one video for dubbing, or voice samples, never a mix."""
     total_ms = 0
+    dubbing = (task.get('parameters') or {}).get('taskType') == 'dubbing'
     for data, meta, source_kind in references(store, task['projectId'], task['referenceIds'], overrides):
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': source_kind, 'transmission': 'content'}
         if source_kind == 'image':
@@ -108,8 +110,19 @@ def seed_audio_references(store, task, rules, result, overrides):
                 raise ProjectError(f'参考音频最多 {rules["maxAudios"]} 段、合计不超过 {SEED_AUDIO_REFERENCE_TOTAL_MS // 1000} 秒。', 422, code='audio_reference_count')
             result['audios'].append(data_uri(data, 'audio/wav' if meta['type'] == 'audio/x-wav' else meta['type']))
             result['manifest'].append({**entry, 'role': 'reference_audio'})
+        elif source_kind == 'video' and dubbing:
+            duration = meta.get('durationMs')
+            low, high = SEED_AUDIO_DUBBING_MS
+            if meta.get('type') not in {'video/mp4'} or duration is None or not low <= duration <= high:
+                raise ProjectError('翻配视频需为 MP4，时长 4 秒至 6 分钟。', 422, code='audio_reference_video')
+            if result['videos']:
+                raise ProjectError('翻配一次只能引用一段视频。', 422, code='audio_reference_count')
+            result['videos'].append(data)
+            result['manifest'].append({**entry, 'role': 'dubbing_video'})
         else:
             raise ProjectError(f'“{meta["name"]}”：Seed Audio 1.5 暂不接受视频参考。', 422, code='audio_reference_video')
+    if result['videos'] and (result['images'] or result['audios']):
+        raise ProjectError('翻配视频不能与图片或音频参考同时使用。', 422, code='audio_reference_mix')
     if result['images'] and result['audios']:
         raise ProjectError('Seed Audio 1.5 的图片参考与音频参考不能同时使用。', 422, code='audio_reference_mix')
     return result
