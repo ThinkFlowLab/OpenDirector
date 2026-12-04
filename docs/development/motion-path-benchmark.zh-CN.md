@@ -87,7 +87,7 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) 记录了 
 结合轨迹证据，固定 `thinking="low"` 条件下主聊天仍慢 `2.53x`（`494.2s` 对 `195.5s`）以及默认 UI 设置下耗时进一步放大至约 17 分钟，主要由以下四项原因共同造成：
 
 1. **多轮拆解与 `max_tokens=8192` 截断上限（`model` 均值多 `+121.3s`，并直接导致 `main_chat` 第 1 轮失败）：**
-   - `ModelGateway` 固定使用 `CHAT_MAX_TOKENS = 8192` 且未启用 `reserve_reasoning=True`；而 `MotionGeneration` 为 `deepseek-flash` 分配 `32768`（关闭思考）至 `73728`（`low` 含推理余量）输出上限。
+   - `ModelGateway` 固定使用 `CHAT_MAX_TOKENS = 8192` 且未启用 `reserve_reasoning=True`；而 `MotionGeneration` 为 `deepseek-flash` 分配 `32768`（`off`/`auto`）、`65536`（`low`/`medium`）及 `131072`（`high`）输出上限。
    - `main_chat` 第 1 轮在最后一次请求（`40be830322c67e1d`）耗时 `52.07s`（转发 `2.57 MB` SSE）试图单次输出完整 30 秒 `MotionDocument` JSON 时触发 `8192` token 上限（`finish_reason="length"`），导致该轮直接中断且无产物落盘。成功的第 2、3 轮被迫拆分为 `50–75` 次串行模型调用（累计转发 `11.0–19.0 MB` SSE），远高于 `motion_director` 的 `13–28` 次。
    - 此外，若界面保持默认 `thinking="auto"`（未显式固定为 `"low"`），`chat_payload` 会将 `api.deepseek.com` 的 `"auto"` 映射为 `thinking={"type": "enabled"}, reasoning_effort="high"`（`max_tokens=8192`），而 `_motion_thinking` 会将 `deepseek-flash` 的 `"auto"` 映射为 `"off"`（`thinking={"type": "disabled"}, max_tokens=32768`），默认档位不一致会进一步拉大模型耗时与截断概率。
 2. **主聊天未挂载内置 `motion-director` 技能且 `opendirector motion skills` 返回不存在的 `skillsDir`（`cliDiscoveryAndExec` 均值多 `+84.5s`，第 3 轮达 `137.4s`）：**

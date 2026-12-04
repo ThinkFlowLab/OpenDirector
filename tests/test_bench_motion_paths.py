@@ -325,14 +325,47 @@ def test_verify_project_deliverables_checks_motion_document_and_published_video(
     assert bad_res["passed"] is False
     assert any(reason.startswith("motion_duration_mismatch") for reason in bad_res["failures"])
 
+    monkeypatch.setattr(
+        bench,
+        "probe_video_file",
+        lambda path: {
+            "ok": True,
+            "probed": True,
+            "bytes": 12345,
+            "codec": "vp9",
+            "width": 1280,
+            "height": 720,
+            "fps": 24.0,
+            "durationSeconds": 30.0,
+            "hasAudio": False,
+        },
+    )
+    bad_spec = bench.verify_project_deliverables(valid_snapshot, project_dir)
+    assert bad_spec["passed"] is False
+    assert "video_codec_mismatch:vp9" in bad_spec["failures"]
+    assert "video_dimensions_mismatch:1280x720" in bad_spec["failures"]
+    assert "video_fps_mismatch:24.0" in bad_spec["failures"]
 
-def test_build_sanitized_archive_redacts_secrets_paths_and_raw_model_payloads(tmp_path):
+
+def test_probe_video_file_requires_ffprobe(tmp_path, monkeypatch):
+    mp4_file = tmp_path / "out.mp4"
+    mp4_file.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    monkeypatch.setattr(bench.shutil, "which", lambda name: None)
+    assert bench.probe_video_file(mp4_file) == {"ok": False, "reason": "ffprobe_not_found"}
+
+
+def test_build_sanitized_archive_redacts_secrets_paths_and_raw_model_payloads(tmp_path, monkeypatch):
     out_dir = tmp_path / "bench-out"
     trial_dir = out_dir / "runs" / "main_chat-run-01"
     trial_dir.mkdir(parents=True)
     secret_key = "sk-live-super-secret-token-999999"
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
+    fake_home = tmp_path / "fake-home"
+    parent_repo = fake_home / "orca" / "OpenDirector"
+    (parent_repo / ".git" / "worktrees" / "pr").mkdir(parents=True)
+    workspace = fake_home / "orca" / "workspaces" / "OpenDirector" / "pr"
+    workspace.mkdir(parents=True)
+    (workspace / ".git").write_text(f"gitdir: {parent_repo / '.git' / 'worktrees' / 'pr'}\n", encoding="utf-8")
+    monkeypatch.setattr(bench.Path, "home", classmethod(lambda cls: fake_home))
 
     (out_dir / "summary.json").write_text(
         json.dumps({"workspace": str(workspace), "note": f"Bearer {secret_key}"}),
@@ -385,6 +418,9 @@ def test_build_sanitized_archive_redacts_secrets_paths_and_raw_model_payloads(tm
             {
                 "native": {
                     "workdir": str(workspace),
+                    "relRead": "../../../../../../orca/workspaces/OpenDirector/pr/packages/agent/motion-skills/SKILL.md",
+                    "parentRef": f"{fake_home}/orca/OpenDirector/packages/agent/motion-skills",
+                    "ancFind": f"find {fake_home}/orca -name SKILL.md",
                     "lsOutput": f"drwxr-xr-x 5 {bench.os.environ.get('USER', 'alice')} staff /private/tmp/od-agent-xyz123",
                 },
                 "preview": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA",
@@ -414,6 +450,7 @@ def test_build_sanitized_archive_redacts_secrets_paths_and_raw_model_payloads(tm
             assert "internal chain of thought" not in content
             assert "iVBORw0KGgo" not in content
             assert "/private/tmp/od-agent-xyz123" not in content
+            assert "orca" not in content
 
 
 def test_project_setup_and_motion_save_against_fastapi_app(tmp_path):
@@ -518,6 +555,9 @@ def test_project_setup_and_motion_save_against_fastapi_app(tmp_path):
         resolved_dir = bench.resolve_project_dir(store.root, project_id)
         assert (resolved_dir / "project.json").is_file()
         assert resolved_dir.name == "bench-test"
+        reopened = bench.load_reopened_disk_snapshot(resolved_dir, project_id)
+        assert reopened is not None
+        assert reopened["editorDocuments"][0]["data"]["duration"] == 30.0
 
         from opendirector_api.agent import Turn
 

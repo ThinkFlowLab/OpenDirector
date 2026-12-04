@@ -525,7 +525,7 @@ def probe_video_file(video_path: Path) -> dict[str, Any]:
         return {"ok": False, "reason": "missing_or_empty_file"}
     ffprobe_bin = shutil.which("ffprobe")
     if not ffprobe_bin:
-        return {"ok": True, "bytes": video_path.stat().st_size, "probed": False}
+        return {"ok": False, "reason": "ffprobe_not_found"}
     proc = subprocess.run(
         [
             ffprobe_bin,
@@ -572,17 +572,41 @@ def probe_video_file(video_path: Path) -> dict[str, Any]:
     }
 
 
+def load_reopened_disk_snapshot(project_dir: Path, project_id: str | None) -> dict[str, Any] | None:
+    if not project_id:
+        return None
+    if project_dir.parent.name != "projects":
+        return None
+    repo_root = project_dir.parent.parent
+    if not (repo_root / ".opendirector").is_dir():
+        return None
+    from uuid import UUID
+
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    from opendirector.infrastructure.local_projects import LocalProjects
+
+    reopened = CreationProjects(LocalProjects(repo_root)).snapshot(UUID(str(project_id)))
+    return reopened.model_dump(mode="json")
+
+
 def verify_project_deliverables(
     snapshot: dict[str, Any],
     project_dir: Path,
     *,
     expected_duration: float = 30.0,
     duration_tolerance: float = 0.5,
+    expected_width: int = 1920,
+    expected_height: int = 1080,
+    expected_fps: float = 30.0,
+    expected_codec: str = "h264",
 ) -> dict[str, Any]:
     failures: list[str] = []
-    canvas_items = snapshot.get("canvasItems") or []
-    editor_docs = snapshot.get("editorDocuments") or []
-    assets = snapshot.get("assets") or []
+    project_meta = snapshot.get("project") if isinstance(snapshot.get("project"), dict) else {}
+    reopened = load_reopened_disk_snapshot(project_dir, project_meta.get("id"))
+    effective_snapshot = reopened if reopened is not None else snapshot
+    canvas_items = effective_snapshot.get("canvasItems") or []
+    editor_docs = effective_snapshot.get("editorDocuments") or []
+    assets = effective_snapshot.get("assets") or []
 
     editors_by_id = {str(doc.get("id")): doc for doc in editor_docs if isinstance(doc, dict)}
     assets_by_id = {str(asset.get("id")): asset for asset in assets if isinstance(asset, dict)}
@@ -670,13 +694,19 @@ def verify_project_deliverables(
             "metadataDurationSeconds": meta.get("durationSeconds"),
             "probe": probe,
         }
-        if not probe.get("ok"):
+        if not probe.get("ok") or not probe.get("probed"):
             failures.append(f"video_probe_failed:{probe.get('reason')}")
         else:
+            if probe.get("codec") != expected_codec:
+                failures.append(f"video_codec_mismatch:{probe.get('codec')}")
+            if probe.get("width") != expected_width or probe.get("height") != expected_height:
+                failures.append(f"video_dimensions_mismatch:{probe.get('width')}x{probe.get('height')}")
+            probed_fps = probe.get("fps")
+            if not isinstance(probed_fps, (int, float)) or abs(float(probed_fps) - expected_fps) > 0.5:
+                failures.append(f"video_fps_mismatch:{probed_fps}")
             probed_dur = probe.get("durationSeconds")
-            effective_dur = probed_dur if isinstance(probed_dur, (int, float)) else meta.get("durationSeconds")
-            if not isinstance(effective_dur, (int, float)) or abs(float(effective_dur) - expected_duration) > duration_tolerance:
-                failures.append(f"video_duration_mismatch:{effective_dur}")
+            if not isinstance(probed_dur, (int, float)) or abs(float(probed_dur) - expected_duration) > duration_tolerance:
+                failures.append(f"video_duration_mismatch:{probed_dur}")
 
     disk_project_file = project_dir / "project.json"
     if not disk_project_file.is_file():
@@ -688,6 +718,48 @@ def verify_project_deliverables(
         "motion": motion_facts,
         "video": video_facts,
     }
+
+
+def discover_parent_git_root(workspace_root: Path) -> Path | None:
+    dot_git = workspace_root.resolve() / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        raw = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not raw.startswith("gitdir:"):
+        return None
+    gitdir = Path(raw.split(":", 1)[1].strip())
+    if not gitdir.is_absolute():
+        gitdir = (workspace_root.resolve() / gitdir).resolve()
+    for ancestor in gitdir.parents:
+        if ancestor.name == ".git":
+            return ancestor.parent
+    return None
+
+
+def scrub_root_variants(text: str, root: Path, placeholder: str, home_path: Path) -> str:
+    resolved = root.resolve()
+    text = text.replace(str(resolved), placeholder)
+    text = text.replace(str(root), placeholder)
+    try:
+        rel_home = resolved.relative_to(home_path).as_posix()
+    except ValueError:
+        rel_home = ""
+    if rel_home:
+        escaped_rel = re.escape(rel_home)
+        text = re.sub(rf"(?:\.\./)+{escaped_rel}\b", placeholder, text)
+        text = text.replace(f"<home>/{rel_home}", placeholder)
+        text = text.replace(rel_home, placeholder)
+        for ancestor in resolved.parents:
+            if ancestor == home_path or home_path not in ancestor.parents:
+                break
+            anc_rel = ancestor.relative_to(home_path).as_posix()
+            text = text.replace(str(ancestor), "<workspace_parent>")
+            text = re.sub(rf"(?:\.\./)+{re.escape(anc_rel)}(?=[/\"'\s]|$)", "<workspace_parent>", text)
+            text = re.sub(rf"<home>/{re.escape(anc_rel)}(?=[/\"'\s]|$)", "<workspace_parent>", text)
+    return text
 
 
 def sanitize_text(
@@ -706,15 +778,20 @@ def sanitize_text(
     text = _DATA_URL_RE.sub("data:image/[omitted]", text)
     text = _TMP_AGENT_RE.sub("<tmp_agent>", text)
     text = _VAR_FOLDERS_RE.sub("<tmp_var>", text)
+    home_path = Path.home().resolve()
     if bench_root is not None:
-        text = text.replace(str(bench_root.resolve()), "<bench_root>")
-        text = text.replace(str(bench_root), "<bench_root>")
+        text = scrub_root_variants(text, bench_root, "<bench_root>", home_path)
     if workspace_root is not None:
-        text = text.replace(str(workspace_root.resolve()), "<workspace>")
-        text = text.replace(str(workspace_root), "<workspace>")
-    home = str(Path.home())
+        text = scrub_root_variants(text, workspace_root, "<workspace>", home_path)
+        parent_repo = discover_parent_git_root(workspace_root)
+        if parent_repo is not None:
+            text = scrub_root_variants(text, parent_repo, "<repo_root>", home_path)
+    home = str(home_path)
     if home and home != "/":
         text = text.replace(home, "<home>")
+    raw_home = str(Path.home())
+    if raw_home and raw_home != "/":
+        text = text.replace(raw_home, "<home>")
     user = os.environ.get("USER") or os.environ.get("USERNAME") or ""
     if user and len(user) >= 2:
         text = text.replace(f"/Users/{user}", "<home>")
