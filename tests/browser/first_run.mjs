@@ -405,8 +405,6 @@ try {
       await audio.click();
       assert.equal(await audio.getAttribute("aria-pressed"), "true");
       await categories.getByRole("button", { name: zh ? "概览" : "Overview", exact: true }).click();
-      // One interface switch only: the model setup panel no longer renders its
-      // own language select. The settings control lives on the General tab.
       assert.equal(
         await settings.locator("#model-setup-language").count(),
         0,

@@ -28,8 +28,6 @@ export function ModelSetup({ catalog, onClose, onConfigure }: {
   onClose: () => void;
   onConfigure: (kind: SetupKind) => void;
 }) {
-  // The interface language lives in Settings -> General and on the welcome
-  // screen; repeating the switch here duplicated one setting across two panels.
   const { t } = useI18n();
   const missing = modelSetupMissing(catalog.models);
   const next = missing[0];
