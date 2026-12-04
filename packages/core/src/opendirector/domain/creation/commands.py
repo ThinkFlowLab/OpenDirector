@@ -410,6 +410,8 @@ class CommandBase(Contract):
     type: str = Field(description='Operation or variant discriminator.')
     expectedVersions: tuple[ObjectVersion, ...] = Field(default=(), description='Current versions of mutated existing objects; payload revision fields do not replace these.')
     expectedPreview: Digest | None = Field(default=None, description='Fingerprint of the confirmed impact preview.')
+    clientIntentFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Caller-supplied SHA-256 of its original request before it was expanded into a command.')
 
     @model_validator(mode='after')
     def scope_and_versions(self):
@@ -638,6 +640,8 @@ class CommandReceipt(Contract):
     commandId: UUID = Field(description='Stable command ID for idempotent replay.')
     projectId: UUID = Field(description='Owning project ID.')
     inputFingerprint: Digest = Field(description='Fingerprint of the fixed execution input.')
+    clientIntentFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Original request fingerprint supplied by the caller, if present in the recorded command.')
     status: Literal['applied', 'accepted', 'noop', 'rejected'] = Field(description='Current operation lifecycle state.')
     changed: tuple[ObjectVersion, ...] = Field(default=(), description='Business objects changed by the operation.')
     jobIds: tuple[UUID, ...] = Field(default=(), description='Generation jobs associated with this operation.')
