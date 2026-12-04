@@ -5030,7 +5030,8 @@
                 "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
-                "project.get": "#/$defs/ProjectQuery"
+                "project.get": "#/$defs/ProjectQuery",
+                "receipt.get": "#/$defs/ReceiptQuery"
               },
               "propertyName": "type"
             },
@@ -5058,6 +5059,9 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/ReceiptQuery"
               },
               {
                 "$ref": "#/$defs/PipelinePlanQuery"
@@ -14032,6 +14036,43 @@
         "title": "QueryBase",
         "type": "object"
       },
+      "ReceiptQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "receipt.get",
+            "description": "Read the persisted receipt for a command ID or current-turn operation ID.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Command ID or operation ID to inspect.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "ReceiptQuery",
+        "type": "object"
+      },
       "RectangleLayerContent": {
         "additionalProperties": false,
         "properties": {
@@ -19703,7 +19744,8 @@
             "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
-            "project.get": "#/$defs/ProjectQuery"
+            "project.get": "#/$defs/ProjectQuery",
+            "receipt.get": "#/$defs/ReceiptQuery"
           },
           "propertyName": "type"
         },
@@ -19731,6 +19773,9 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/ReceiptQuery"
           },
           {
             "$ref": "#/$defs/PipelinePlanQuery"
@@ -25026,7 +25071,8 @@
                 "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
-                "project.get": "#/$defs/ProjectQuery"
+                "project.get": "#/$defs/ProjectQuery",
+                "receipt.get": "#/$defs/ReceiptQuery"
               },
               "propertyName": "type"
             },
@@ -25054,6 +25100,9 @@
               },
               {
                 "$ref": "#/$defs/AssetPreviewQuery"
+              },
+              {
+                "$ref": "#/$defs/ReceiptQuery"
               },
               {
                 "$ref": "#/$defs/PipelinePlanQuery"
@@ -34346,6 +34395,43 @@
         "title": "QueryBase",
         "type": "object"
       },
+      "ReceiptQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "receipt.get",
+            "description": "Read the persisted receipt for a command ID or current-turn operation ID.",
+            "title": "Type",
+            "type": "string"
+          },
+          "objectId": {
+            "description": "Command ID or operation ID to inspect.",
+            "format": "uuid",
+            "title": "Objectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "objectId"
+        ],
+        "title": "ReceiptQuery",
+        "type": "object"
+      },
       "RectangleLayerContent": {
         "additionalProperties": false,
         "properties": {
@@ -40229,7 +40315,8 @@
             "pipeline.execution.get": "#/$defs/PipelineExecutionQuery",
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
-            "project.get": "#/$defs/ProjectQuery"
+            "project.get": "#/$defs/ProjectQuery",
+            "receipt.get": "#/$defs/ReceiptQuery"
           },
           "propertyName": "type"
         },
@@ -40257,6 +40344,9 @@
           },
           {
             "$ref": "#/$defs/AssetPreviewQuery"
+          },
+          {
+            "$ref": "#/$defs/ReceiptQuery"
           },
           {
             "$ref": "#/$defs/PipelinePlanQuery"

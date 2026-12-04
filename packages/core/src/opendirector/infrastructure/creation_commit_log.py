@@ -519,11 +519,15 @@ class CommitLog:
         ) for r in records if r.visible_in_history)
 
     def receipt(self, project_id, command_id):
-        records = self.records(project_id)
-        found = next((record.receipt for record in records if str(record.command.commandId) == str(command_id)), None)
-        if found is None:
-            raise ProjectError('没有该命令的已提交回执。', 404)
-        return found.model_copy(deep=True)
+        return self.receipt_any(project_id, (command_id,))
+
+    def receipt_any(self, project_id, command_ids):
+        by_id = {str(record.command.commandId): record.receipt for record in self.records(project_id)}
+        for command_id in command_ids:
+            found = by_id.get(str(command_id))
+            if found is not None:
+                return found.model_copy(deep=True)
+        raise ProjectError('没有该命令的已提交回执。', 404, code='missing_receipt')
 
     def changes(self, project_id, *, after=0, limit=100):
         if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 200:

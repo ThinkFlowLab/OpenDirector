@@ -63,9 +63,11 @@ opendirector --project PROJECT_UUID job wait --all --timeout 300
 
 CLI 输出 JSON。修改回执附带对应的 assetId、itemId、specId 及其列表，视频节点创建回执同时返回包含当前版本的下一步提交命令。参数解析错误直接显示该子命令的完整用法。成功退出码为 0，拒绝或执行失败为 1，参数解析错误及等待任务超时为 2。生成接受回执会在 `next.commands` 返回一条覆盖本次全部任务的 `job wait` 命令，带入服务地址、工程和任务身份。建议按回执等待；等待窗口超时后可以再次执行同一命令。`job wait` 超时结束等待，任务继续由后台执行。
 
-修改命令可在子命令前传 `--operation-id UUID`。相同身份及输入重试复用原回执，输入不同则拒绝。文件导入重放也核对登记文件的内容指纹。需要跨进程恢复暂存上传时，预先通过 `--session UUID` 保持相同会话身份。结果未知时先查询回执，再决定后续操作。
+修改命令可在子命令前传 `--operation-id UUID`。相同身份及输入重试复用原回执，输入不同则以错误码 `command_conflict` 拒绝，并返回省略或更换 `--operation-id` 及查看原回执的指引（Agent 模式下附带 `receiptCommand` 与 `guidance`）。文件导入重放也核对登记文件的内容指纹。需要跨进程恢复暂存上传时，预先通过 `--session UUID` 保持相同会话身份。结果未知时先用 `opendirector --project PROJECT_UUID receipt show OPERATION_OR_COMMAND_UUID`（或 `query receipt.get --object-id UUID`）查询原操作回执，未找到已提交回执时返回 404 与错误码 `missing_receipt`。
 
-读取类查询 `job.get`、`object.get`、`canvas.status` 与 `job.status` 不占用本轮执行锁，因此等待任务不会阻塞同轮其他工具调用。`job.status` 是 `job wait` 使用的批量查询：一次快照读取回答整组任务，并按需等待终态。
+Pass `--operation-id UUID` before a write subcommand for idempotent retries. Replaying the same ID with identical input returns the original receipt; changing the input is rejected with `command_conflict` (in Agent mode, with `guidance` and a `receiptCommand` when an operation UUID is present). When an outcome is unknown, run `opendirector --project PROJECT_UUID receipt show OPERATION_OR_COMMAND_UUID` (or `query receipt.get --object-id UUID`) before deciding whether to submit a new operation; missing receipts return 404 with `missing_receipt`.
+
+读取类查询 `job.get`、`object.get`、`canvas.status`、`job.status` 与 `receipt.get` 不占用本轮执行锁，因此等待任务或查询回执不会阻塞同轮其他工具调用。`job.status` 是 `job wait` 使用的批量查询：一次快照读取回答整组任务，并按需等待终态。
 
 普通终端写入申请独立编辑租约，完成后释放。浏览器窗口打开工程后会一直保留编辑权，关闭标签页也不会释放，此时 CLI 写入会返回占用错误，并提示可改用 `--take-over`。在子命令前加 `--take-over` 会把编辑权从该窗口移到本次命令：原窗口立即转为预览，未完成的保存会被拒绝，之后可用“在此编辑”收回。Agent 使用 `--take-over` 前须先征得用户同意。本次命令持有的编辑权与普通 CLI 写入一样为 60 秒且不自动续期，进程被强行终止也不会长期占用；单条命令（例如上传大文件）超过 60 秒时，写入可能因会话过期被拒，原窗口此时已转为预览，需要重新执行或在窗口中收回。使用 `--session UUID` 时，接管的编辑权留在该会话、命令结束后不释放，仍在 60 秒后过期，除非该会话自行续期。
 

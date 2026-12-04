@@ -39,7 +39,7 @@ from opendirector.domain.request_constraints import constraint_failure
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.reference_inputs import data_uri, image_type, request_size
-from opendirector.integrations.volcengine import VolcengineGeneration, bounded, endpoint
+from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, VolcengineGeneration, bounded, endpoint, retry_poll
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking
 
@@ -115,8 +115,8 @@ class ModelAdapter:
     capabilities: frozenset[str] = frozenset()
     supports_native_mask = False
 
-    def __init__(self, transport=None, poll_interval=3):
-        self.transport, self.poll_interval = transport, poll_interval
+    def __init__(self, transport=None, poll_interval=3, retry_delays=DEFAULT_POLL_RETRY_DELAYS):
+        self.transport, self.poll_interval, self.retry_delays = transport, poll_interval, retry_delays
 
     def image_parameters(self, width, height, **options):
         """Only adapters with an exact image-route projection supply fields."""
@@ -677,9 +677,11 @@ class VllmOmniVideo(ModelAdapter):
                     await submitted(external_id)
                 stage = 'poll'
                 url = base + '/' + quote(external_id, safe='')
-                while True:
+                async def read_status():
                     async with client.stream('GET', url, headers=headers) as response:
-                        value = json.loads(await bounded(response, stage=stage, secrets=secrets))
+                        return json.loads(await bounded(response, stage=stage, secrets=secrets))
+                while True:
+                    value = await retry_poll(read_status, self.retry_delays)
                     status = value.get('status')
                     if status == 'completed':
                         stage = 'download'

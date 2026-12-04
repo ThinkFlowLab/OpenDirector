@@ -744,6 +744,14 @@ class AgentTools:
                 # A rejected query must name the accepted types rather than echo a
                 # tag list the model has to reinterpret.
                 raise ProjectError(query_guidance(failure)) from None
+            if query.type == 'receipt.get':
+                candidates = (
+                    query.objectId,
+                    agent_command_id(turn_id, 'cli:' + str(query.objectId)),
+                    agent_command_id(turn_id, str(query.objectId)),
+                )
+                found = await asyncio.to_thread(self.projects.receipt_any, project_id, candidates)
+                return found.model_dump(mode='json')
             if query.type in {'pipeline.plan', 'pipeline.execution.get', 'pipeline.executions.list'}:
                 executor = getattr(self.generation, 'pipelines', None)
                 if executor is None:

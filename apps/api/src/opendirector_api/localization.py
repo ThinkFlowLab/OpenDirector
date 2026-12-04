@@ -181,9 +181,10 @@ ENGLISH_BY_CODE = {
     "chat_incomplete_response": "The model response did not finish normally (it may have hit a length limit or content filter). Any generated content has been preserved.",
     "invalid_input": "The request is invalid. Check the required fields and their formats.",
     "invalid_project": "The project or asset identifier is invalid.",
+    "command_conflict": "This operation ID was already used with different input. Use a new operation ID for changed input, or inspect the original receipt.",
+    "missing_receipt": "No committed receipt was found for this command or operation ID.",
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
-    "command_conflict": "This identifier was already used with different input. Use a new identifier.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
@@ -257,6 +258,8 @@ def localized_error_for_language(
         translated = english_capability_message(chinese)
         if translated:
             return translated
+    if code == 'command_conflict' and chinese == '该工程标识已经使用。':
+        return 'This project ID is already in use.'
     if code == 'invalid_input' and chinese == '聊天引用超过数量上限，请移除部分引用。':
         return 'The chat reference limit was exceeded. Remove some references and retry.'
     if code == 'invalid_input' and chinese == '视频裁切需要视频来源节点。':
