@@ -388,6 +388,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
         void connect(usable[0].modelId, "default", usable[0]);
         return;
       }
+      if (edited) return;
       setAddedModels(usable.map((model) => model.id));
       focusAddedModel.current = usable.length > 0;
     }

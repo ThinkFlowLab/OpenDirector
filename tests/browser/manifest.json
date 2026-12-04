@@ -292,6 +292,12 @@
       "note": "First launch: a ready CLI harness starts without an OpenDirector language model when no text model is configured."
     },
     {
+      "file": "canvas/first_run_added_models.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "First launch: guidance for several newly saved language models, the focus target, and the neutral edit path."
+    },
+    {
       "file": "node_media_upload.mjs",
       "lanes": ["gate"],
       "note": "Media uploaded into an existing node is saved as an asset instead of a page-local preview that disappears on refresh."
