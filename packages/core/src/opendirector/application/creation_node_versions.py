@@ -37,7 +37,7 @@ def available_model(projects, frozen):
     """A removed or repurposed model remains evidence, never an implicit fallback."""
     try:
         config = gateway().models(projects.local.repository).resolve(str(frozen.modelConfigId), frozen.kind)
-        public = ModelConfigPublic.model_validate({k: v for k, v in config.items() if k != 'apiKey'} | {'inputRules': input_rules(config)})
+        public = ModelConfigPublic.from_service(config, input_rules(config))
         fields = ('kind', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter')
         if any(getattr(public, field) != getattr(frozen, field) for field in fields):
             return None
