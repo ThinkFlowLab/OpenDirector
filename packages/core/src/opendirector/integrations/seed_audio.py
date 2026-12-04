@@ -11,10 +11,11 @@ def is_seed_audio(model_id):
     return isinstance(model_id, str) and model_id.startswith(MODEL_PREFIX)
 
 
-def request_body(config, prompt, parameters, images=(), audios=(), audio_role='reference_audio'):
+def request_body(config, prompt, parameters, images=(), audios=(), audio_role='reference_audio', videos=()):
     content = [{'type': 'text', 'text': prompt}]
     content.extend({'type': 'image_url', 'role': 'reference_image', 'image_url': {'url': image}} for image in images)
     content.extend({'type': 'audio_url', 'role': audio_role, 'audio_url': {'url': audio}} for audio in audios)
+    content.extend({'type': 'video_url', 'role': 'reference_video', 'video_url': {'url': video}} for video in videos)
     body = {'model': config['modelId'], 'content': content,
             'output_format': parameters.get('output_format') or 'mp3'}
     audio = {key: parameters[key] for key in
@@ -38,6 +39,11 @@ def dubbing_body(config, video_url, parameters, subtitle_url=None):
             'include': ['video_url', 'subtitles.srt', 'subtitles.jsonl',
                         'subtitles_source.srt', 'subtitles_source.jsonl']}
     return body
+
+
+def video_type(data):
+    brand = data[8:12] if data[4:8] == b'ftyp' else b''
+    return 'video/quicktime' if brand in {b'qt  ', b'qt'} else 'video/mp4'
 
 
 def artifact_suffix(url, allowed, default):

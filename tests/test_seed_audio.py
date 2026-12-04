@@ -16,7 +16,7 @@ from opendirector.domain.creation.models import InputRules, ModelConfigPublic
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.seed_audio import (audio_artifacts, dubbing_artifacts, dubbing_body,
-    request_body)
+    request_body, video_type)
 from opendirector.integrations.volcengine import VolcengineGeneration
 from test_creation_contracts import entity, model as public_model
 from test_creation_canvas_service import project  # noqa: F401  (pytest fixture)
@@ -232,15 +232,55 @@ def test_voice_references_must_be_two_to_thirty_seconds(tmp_path):
     assert failure.value.code == 'audio_reference_audio'
 
 
-def test_video_references_stay_unsupported(tmp_path):
+def test_a_video_reference_travels_as_a_reference_video(tmp_path, monkeypatch):
     store, owner, _, _, _ = reference_store(tmp_path)
     video = {'id': str(UUID(int=40)), 'name': '片段.mp4', 'type': 'video/mp4', 'kind': 'video',
              'fingerprint': 'fixture', 'durationMs': 5000}
     original = store.asset
     store.asset = lambda project_id, asset_id: (b'private', video) if asset_id == video['id'] else original(project_id, asset_id)
+    ready = prepared(store, owner, [video])
+    assert len(ready['videos']) == 1 and ready['audios'] == [] and ready['images'] == []
+    assert [entry['role'] for entry in ready['manifest']] == ['reference_video']
+    body = request_body(config(), ready['prompt'], {'output_format': 'mp3'}, ready['images'],
+                        ready['audios'], videos=['https://storage.example/od/clip.mp4'])
+    assert body['content'][-1] == {'type': 'video_url', 'role': 'reference_video',
+                                   'video_url': {'url': 'https://storage.example/od/clip.mp4'}}
+
+
+def test_a_video_and_a_voice_reference_travel_together(tmp_path):
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    video = {'id': str(UUID(int=41)), 'name': '片段.mov', 'type': 'video/quicktime', 'kind': 'video',
+             'fingerprint': 'fixture', 'durationMs': 8000}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', video) if asset_id == video['id'] else original(project_id, asset_id)
+    ready = prepared(store, owner, [video, voice])
+    assert len(ready['videos']) == 1 and len(ready['audios']) == 1
+    assert [entry['role'] for entry in ready['manifest']] == ['reference_video', 'reference_audio']
+
+
+def test_a_video_reference_cannot_be_mixed_with_an_image(tmp_path):
+    store, owner, image, _, _ = reference_store(tmp_path)
+    video = {'id': str(UUID(int=42)), 'name': '片段.mp4', 'type': 'video/mp4', 'kind': 'video',
+             'fingerprint': 'fixture', 'durationMs': 5000}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', video) if asset_id == video['id'] else original(project_id, asset_id)
     with pytest.raises(ProjectError) as failure:
-        prepared(store, owner, [video])
-    assert failure.value.code == 'audio_reference_video'
+        prepared(store, owner, [image, video])
+    assert failure.value.code == 'audio_reference_mix'
+
+
+def test_separation_takes_no_video(tmp_path):
+    store, owner, _, _, _ = reference_store(tmp_path)
+    video = {'id': str(UUID(int=43)), 'name': '片段.mp4', 'type': 'video/mp4', 'kind': 'video',
+             'fingerprint': 'fixture', 'durationMs': 5000}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', video) if asset_id == video['id'] else original(project_id, asset_id)
+    task = store_task(owner, [video])
+    task['parameters']['taskType'] = 'separation'
+    from opendirector.integrations.reference_inputs import generation_references
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
+    assert failure.value.code == 'audio_separation_video'
 
 
 def dubbing_task(owner, refs, **parameters):
@@ -345,7 +385,7 @@ def test_dubbing_rejects_a_video_outside_the_accepted_duration(tmp_path):
     store, owner, video = dubbing_store(tmp_path, 3000)
     with pytest.raises(ProjectError) as failure:
         dubbing_ready(store, owner, [video])
-    assert failure.value.code == 'audio_reference_video'
+    assert failure.value.code == 'audio_dubbing_video'
 
 
 def test_dubbing_cannot_mix_a_video_with_voice_samples(tmp_path):
@@ -368,9 +408,10 @@ def test_dubbing_carries_a_custom_subtitle_url(tmp_path):
     assert ready['subtitle'] is None
 
 
-def test_a_subtitle_asset_travels_with_the_dubbed_video(tmp_path):
+@pytest.mark.parametrize('mime', ['text/plain', 'application/x-subrip'])
+def test_a_subtitle_asset_travels_with_the_dubbed_video(tmp_path, mime):
     store, owner, video = dubbing_store(tmp_path, 6000)
-    srt = {'id': str(UUID(int=60)), 'name': '台词.srt', 'type': 'text/plain', 'kind': 'text',
+    srt = {'id': str(UUID(int=60)), 'name': '台词.srt', 'type': mime, 'kind': 'text',
            'fingerprint': 'fixture'}
     original = store.asset
     body = b'1\n00:00:00,000 --> 00:00:02,000\n\n'
@@ -460,6 +501,52 @@ async def test_the_separation_job_sends_the_prepared_audio_role(monkeypatch):
     suffix, _ = await provider.generate({**config(), 'apiKey': 'fixture-key'}, task, lambda external_id: None)
     assert suffix == 'mp3'
     assert posted[0]['content'][1] == {'type': 'audio_url', 'role': 'separate_audio',
+                                       'audio_url': {'url': 'data:audio/wav;base64,AAAA'}}
+
+
+def test_the_declared_video_type_follows_the_container_brand():
+    assert video_type(b'\x00\x00\x00\x18ftypmp42') == 'video/mp4'
+    assert video_type(b'\x00\x00\x00\x14ftypqt  ') == 'video/quicktime'
+
+
+@pytest.mark.anyio
+async def test_a_video_reference_is_published_before_the_request(monkeypatch):
+    from opendirector.integrations import volcengine as module
+    audio = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                            '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=audio, headers={'content-type': 'audio/mpeg'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'id': '0219', 'model': MODEL,
+            'content': {'audios': [{'url': 'http://fixture.invalid/api/v3/mix.mp3'}]}})
+
+    clip = b'\x00\x00\x00\x18ftypmp42'
+    ready = {'prompt': '跟着画面配一段动效声。', 'images': [], 'audios': ['data:audio/wav;base64,AAAA'],
+             'videos': [clip], 'manifest': [], 'subtitle': None, 'continueFrom': None,
+             'continueSize': None, 'control': None, 'guides': [], 'audio_role': 'reference_audio',
+             'rules': input_rules({**config(), 'kind': 'audio'})}
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: ready)
+    published = []
+
+    async def publish(configuration, task_id, data, suffix, content_type, *, noun='素材'):
+        published.append((data, suffix, content_type, noun))
+        return 'https://storage.example/od/clip.mp4'
+
+    monkeypatch.setattr(VolcengineGeneration, '_publish_media', staticmethod(publish))
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    task = {'id': 'job', 'kind': 'audio', 'projectId': 'p', 'prompt': '跟着画面配一段动效声。',
+            'referenceIds': ['asset'], 'parameters': {'taskType': 'reference', 'output_format': 'mp3'}}
+    suffix, _ = await provider.generate({**config(), 'apiKey': 'fixture-key'}, task, lambda external_id: None)
+    assert suffix == 'mp3'
+    assert published == [(clip, 'mp4', 'video/mp4', '视频')]
+    assert posted[0]['content'][-1] == {'type': 'video_url', 'role': 'reference_video',
+                                        'video_url': {'url': 'https://storage.example/od/clip.mp4'}}
+    assert posted[0]['content'][1] == {'type': 'audio_url', 'role': 'reference_audio',
                                        'audio_url': {'url': 'data:audio/wav;base64,AAAA'}}
 
 

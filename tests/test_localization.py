@@ -40,6 +40,21 @@ def test_a_side_artifact_is_refused_in_the_interface_language():
         assert localized_error(request('zh-CN'), chinese=chinese, status=422, code=code) == chinese
 
 
+def test_a_video_reference_is_refused_in_the_interface_language():
+    for code, chinese, english in [
+        ('audio_reference_video', '参考视频需为 MP4 或 MOV，时长 4 秒至 6 分钟。',
+         'A video reference must be MP4 or MOV, 4 seconds to 6 minutes.'),
+        ('audio_dubbing_video', '翻配视频需为 MP4，时长 4 秒至 6 分钟。',
+         'A dubbing source must be an MP4 clip of 4 seconds to 6 minutes.'),
+        ('audio_dubbing_source', '翻配需要引用一段视频。',
+         'Dubbing needs a source video to re-voice.'),
+        ('audio_separation_video', '分轨只接收一段音频，不支持视频。',
+         'Track separation takes one audio input and no video.'),
+    ]:
+        assert localized_error(request('en-US'), chinese=chinese, status=422, code=code) == english
+        assert localized_error(request('zh-CN'), chinese=chinese, status=422, code=code) == chinese
+
+
 def test_accept_language_uses_the_primary_language() -> None:
     assert wants_english(request("zh-CN,zh;q=0.9")) is False
     assert wants_english(request("zh-Hant")) is False
