@@ -956,6 +956,38 @@ def test_plain_cli_line_never_leaks_the_api_key(tmp_path, monkeypatch):
     assert '[redacted]' in str(caught.value)
 
 
+def test_a_json_log_line_before_events_keeps_the_turn(tmp_path, monkeypatch):
+    events = _plain_line_run(tmp_path, monkeypatch,
+        'import json\n'
+        'print(json.dumps({"level": "info", "message": "telemetry disabled"}), flush=True)\n'
+        'print(json.dumps({"type": "text", "sessionID": "s-1", "part": {"text": "output"}}), flush=True)\n')
+    assert [event['text'] for event in events if event['type'] == 'delta'] == ['output']
+
+
+def test_a_truncated_plain_line_is_redacted_before_it_is_trimmed(tmp_path, monkeypatch):
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch,
+            'print("x" * 190 + "secret-key-value", flush=True)\n',
+            config={'id': 'c1', 'modelId': 'm', 'apiKey': 'secret-key-value'})
+    assert 'secret-key' not in str(caught.value)
+    assert '[redacted]' in str(caught.value)
+
+
+def test_the_stored_trace_redacts_a_truncated_stderr(tmp_path, monkeypatch):
+    source = ('import sys\n'
+        'sys.stdin.read()\n'
+        'sys.stderr.write("y" * 8186 + "\\n" + "secret-key-value" + "\\n" + "z" * 8180)\n'
+        'sys.exit(1)\n')
+    with pytest.raises(ProjectError):
+        _plain_line_run(tmp_path, monkeypatch, source,
+            config={'id': 'c1', 'modelId': 'm', 'apiKey': 'secret-key-value'})
+    [trace] = (tmp_path / 'agent-runs').glob('*.opencode.jsonl')
+    stored = trace.read_text(encoding='utf-8')
+    assert '"diagnostic"' in stored
+    assert '[redacted]' in stored
+    assert 'key-value' not in stored
+
+
 EXITING_CLI = '''import sys
 sys.stdin.read()
 print('error: invalid provider configuration')
@@ -965,6 +997,11 @@ sys.exit(1)
 QUIET_EXIT_CLI = '''import sys
 sys.stdin.read()
 print('error: missing ANTHROPIC_API_KEY')
+'''
+
+LOG_ONLY_CLI = '''import json, sys
+sys.stdin.read()
+print(json.dumps({'level': 'error', 'message': 'provider unavailable'}), flush=True)
 '''
 
 REJECTED_LOGIN = '''import json, sys
@@ -1005,6 +1042,16 @@ def test_a_cli_with_no_readable_event_stores_its_own_reason(tmp_path, monkeypatc
     reply = events[-1]['conversation']['messages'][-1]
     assert reply['errorCode'] == 'agent_cli_output_invalid', reply
     assert 'missing ANTHROPIC_API_KEY' in reply['error']
+
+
+def test_a_cli_that_prints_only_log_json_stores_its_own_reason(tmp_path, monkeypatch):
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, LOG_ONLY_CLI)
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['errorCode'] == 'agent_cli_output_invalid', reply
+    assert 'provider unavailable' in reply['error']
+    reloaded = client.get(path + '/assistant').json()['messages'][-1]
+    assert reloaded['error'] == reply['error']
+    assert reloaded['errorCode'] == 'agent_cli_output_invalid'
 
 
 def test_a_rejected_login_is_stored_with_its_cause(tmp_path, monkeypatch):

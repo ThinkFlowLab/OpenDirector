@@ -183,28 +183,41 @@ def redacted(text: str, config, token: str = '') -> str:
     return text.replace(secret, '[redacted]') if secret else text
 
 
+def limited(text: str, config, token: str = '', limit: int = 200) -> str:
+    """The text redacted before it is trimmed, so a cut never splits a secret."""
+    return redacted(text, config, token)[:limit]
+
+
 def cli_detail(lines: list[str], config, token: str = '') -> str:
     """The first plain CLI line, redacted and trimmed, for a failure message."""
-    return f' CLI 输出：{redacted(lines[0][:200], config, token)}' if lines else ''
+    return f' CLI 输出：{limited(lines[0], config, token)}' if lines else ''
+
+
+def event_like(raw: dict) -> bool:
+    """Whether a parsed JSON object is a harness event rather than a log record."""
+    return isinstance(raw.get('type'), str) or isinstance(raw.get('event'), str)
 
 
 def text_events(runtime: str, raw: dict) -> list[dict]:
+    kind = raw.get('type')
     if runtime == 'claude' and raw.get('error') == 'authentication_failed':
         raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401,
                            code='agent_cli_login')
-    if runtime == 'codex' and raw['type'] == 'error':
+    if runtime == 'codex' and kind == 'error':
         # Codex also emits this event while reconnecting. Wait for turn.failed or process exit.
         return []
-    if raw['type'] in {'error', 'turn.failed'} or raw['type'] == 'result' and raw.get('is_error'):
+    if kind in {'error', 'turn.failed'} or kind == 'result' and raw.get('is_error'):
         raise ProjectError(f'{runtime} 运行失败，请检查登录、模型或原生轨迹。', 502)
-    if runtime == 'opencode' and raw['type'] == 'text':
-        return [{'type': 'delta', 'text': raw['part']['text']}]
-    if runtime == 'codex' and raw['type'] == 'item.completed' and raw['item']['type'] == 'agent_message':
-        return [{'type': 'delta', 'text': raw['item']['text']}]
+    if runtime == 'opencode' and kind == 'text':
+        return [{'type': 'delta', 'text': (raw.get('part') or {}).get('text', '')}]
+    if runtime == 'codex' and kind == 'item.completed' and (raw.get('item') or {}).get('type') == 'agent_message':
+        return [{'type': 'delta', 'text': (raw.get('item') or {}).get('text', '')}]
     if runtime == 'codex' and (sources := search_sources(raw)):
         return [{'type': 'sources', 'sources': sources}]
-    if runtime == 'claude' and raw['type'] == 'assistant':
-        return [{'type': 'delta', 'text': part['text']} for part in raw['message']['content'] if part['type'] == 'text']
+    if runtime == 'claude' and kind == 'assistant':
+        return [{'type': 'delta', 'text': part['text']}
+                for part in (raw.get('message') or {}).get('content') or []
+                if isinstance(part, dict) and part.get('type') == 'text']
     return []
 
 
@@ -336,7 +349,9 @@ class NativeRuntime:
                 async def drain_stderr():
                     while chunk := await process.stderr.read(4096):
                         stderr_tail.extend(chunk)
-                        del stderr_tail[:-8192]
+                        if len(stderr_tail) > 8192:
+                            edge = stderr_tail.rfind(b'\n', 0, len(stderr_tail) - 8192)
+                            del stderr_tail[:edge + 1 if edge >= 0 else len(stderr_tail) - 8192]
                 stderr_task = asyncio.create_task(drain_stderr())
                 if runtime == 'antigravity':
                     instructions = '' if session_id else runtime_instructions(runtime) + '\n' + antigravity.APPENDIX + '\n'
@@ -349,9 +364,7 @@ class NativeRuntime:
                     process.stdin.close()
                 async def record_exit():
                     await stderr_task
-                    diagnostic = stderr_tail.decode('utf-8', errors='replace').replace(token, '[redacted]')
-                    if config and config.get('apiKey'):
-                        diagnostic = diagnostic.replace(config['apiKey'], '[redacted]')
+                    diagnostic = limited(stderr_tail.decode('utf-8', errors='replace'), config, token, 8192)
                     await queue.put({'native': {'type': 'diagnostic', 'stderr': diagnostic,
                                                 'exitCode': process.returncode}})
                 async def output():
@@ -373,12 +386,13 @@ class NativeRuntime:
                         else:
                             while line := await process.stdout.readline():
                                 raw, text = native_line(line)
-                                if text is not None:
+                                if raw is None or not event_like(raw):
+                                    if text is None and raw is None:
+                                        continue
+                                    text = text if text is not None else json.dumps(raw, ensure_ascii=False)
                                     plain.append(text)
                                     await queue.put({'native': {'type': 'diagnostic',
-                                        'stdout': redacted(text[:2000], config, token)}})
-                                    continue
-                                if raw is None:
+                                        'stdout': limited(text, config, token, 2000)}})
                                     continue
                                 parsed = True
                                 previous_session = reported_session
@@ -401,8 +415,6 @@ class NativeRuntime:
                             raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
                                                f'{cli_detail(plain, config, token)}', 502, code='agent_cli_exit')
                         if not parsed and plain:
-                            # Nothing usable was streamed: report what the CLI
-                            # printed instead of an empty reply.
                             await record_exit()
                             raise ProjectError(f'{runtime} 未返回可识别的输出，请检查 CLI 登录和配置。'
                                                f'{cli_detail(plain, config, token)}', 502,
