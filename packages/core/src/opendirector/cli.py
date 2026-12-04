@@ -498,23 +498,50 @@ def video_compress(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()]
     emit(value)
 
 
-@group("video").command("compression-task", help="Query a compression task, request cancellation or publish its successful output.")
-def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
-                     action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+def tool_task_command(ctx: typer.Context, name: str, tool: str, refusal: str, task_id: UUID, action: str):
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
-        value = client.call('compression_task', dict(taskId=str(task_id), action=action))
+        value = client.call(name, dict(taskId=str(task_id), action=action))
     else:
         value = client.request('GET', client.path(f'/tool-tasks/{task_id}'))
-        if value['tool'] != 'video-compress':
-            raise ProjectError('Select a video compression task.', 422)
+        if value['tool'] != tool:
+            raise ProjectError(refusal, 422)
         if action != 'get':
             client.open()
             suffix = 'cancel' if action == 'cancel' else 'placement'
             value = client.request('POST', client.path(f'/tool-tasks/{task_id}/{suffix}'),
                 json={'state': 'placed', 'policy': 'explicit'} if action == 'publish' else {})
     emit(value)
+
+
+@group("video").command("compression-task", help="Query a compression task, request cancellation or publish its successful output.")
+def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                     action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'compression_task', 'video-compress', 'Select a video compression task.', task_id, action)
+
+
+@group("video").command("structure-reference", help="Render one video as a structure reference in the background; keeps the original. Query the returned task ID.")
+def video_structure_reference(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                              operation_id: Annotated[UUID, typer.Option()],
+                              resolution: Annotated[Literal['480P', '720P'], typer.Option()] = '480P',
+                              subjects: Annotated[str, typer.Option(help='Comma-separated subjects to color; people when omitted.')] = ''):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('video_structure_reference', dict(taskId=str(operation_id), sourceAssetId=str(asset_id),
+                                                              resolution=resolution, subjects=subjects), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='video-structure-reference', sourceAssetIds=[str(asset_id)], parameters={'resolution': resolution, 'prompt': subjects}))
+    emit(value)
+
+
+@group("video").command("structure-reference-task", help="Query a structure reference task, request cancellation or publish its successful output.")
+def structure_reference_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                             action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'structure_reference_task', 'video-structure-reference', 'Select a structure reference task.', task_id, action)
 
 
 TAKE_OVER_HINT = {

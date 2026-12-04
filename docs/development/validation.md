@@ -727,3 +727,8 @@ Timing JSON includes per-case hardware and aggregate hardware counts.
 
 比较两份 profile 的原始 ID 和层级；当前全 CPU 套件应完全一致，收集结果
 不代表测试执行通过。耗时 JSON 同时记录逐用例机型和机型汇总数量。
+
+
+Ark duration normalization is shared by capability admission and the submitted JSON through `normalize_ark_parameters`. Verify actual serialized POST values against admission for integral floats, integers, fractional values, booleans, strings and omitted duration in `tests/test_ark_availability.py`; do not round fractional durations or mutate saved intent.
+
+Ark 能力检查和发送 JSON 共用 `normalize_ark_parameters` 归一化时长。在 `tests/test_ark_availability.py` 中比对实际 POST 序列化参数与检查参数，覆盖整数浮点数、整数、小数、布尔值、字符串及省略时长；不对小数时长取整，不修改原始生成意图。

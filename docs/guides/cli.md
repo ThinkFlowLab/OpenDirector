@@ -245,6 +245,22 @@ opendirector video compression-task TASK_ID
 opendirector video compression-task TASK_ID --action publish
 ```
 
+## Structure reference / 结构参考
+
+**Structure reference** turns a clip of up to 30 seconds into a silent reference video on the source's timeline: the scene as gray relief and each tracked subject (people by default) in one solid color. It needs a video tracking model (such as SAM 3) and a model on the vLLM-Omni depth protocol. The task keeps the original; publishing a successful task places the structure reference on a new canvas node.
+
+**结构参考**把不超过 30 秒的视频转换成与原片时间对齐的无声参考视频：场景为灰色浮雕，跟踪到的对象（默认人物）各用一种纯色。需要接入视频跟踪模型（如 SAM 3）和 vLLM-Omni 深度接口上的模型。任务保留原片；任务成功后发布，会把结构参考放到新的画布节点上。
+
+From the CLI, supply the source asset ID and a stable operation ID, which is also the task ID. `--resolution` is `480P` (default) or `720P`; `--subjects` names the subjects to color, separated by commas. Query the task, request cancellation with `--action cancel`, or publish a successful result with `--action publish`. Agents use the `video_structure_reference` and `structure_reference_task` tools with the same fields.
+
+在 CLI 中传入源素材 ID 和固定的操作 ID，操作 ID 同时也是任务 ID。`--resolution` 为 `480P`（默认）或 `720P`；`--subjects` 填写要着色的对象，多个用逗号分隔。可以查询任务，用 `--action cancel` 请求取消，或用 `--action publish` 将成功结果发布到画布。Agent 使用字段相同的 `video_structure_reference` 和 `structure_reference_task` 工具。
+
+```sh
+opendirector video structure-reference --asset-id ASSET_ID --operation-id TASK_ID --resolution 720P --subjects "person, dog"
+opendirector video structure-reference-task TASK_ID
+opendirector video structure-reference-task TASK_ID --action publish
+```
+
 ## Web Motion documents and rendering / 动效编辑文档与渲染
 
 Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, and `canvas attach-editor`. Use the `motion` command group to inspect skills, run rendered frame diagnostics, export local MP4 files, or atomically publish the rendered MP4 as a video node linked to its source Motion node (`provenance.source: "rendered"` and `provenance.sourceItemId`) through the same server-side headless Chrome + FFmpeg pipeline used by Motion Studio:

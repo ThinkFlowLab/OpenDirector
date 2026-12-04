@@ -952,7 +952,10 @@ class VllmOmniSegmentation(ModelAdapter):
                                                      limit=512 * 1024 * 1024))
             frames = tuple(tuple(tuple(int(count) for count in item['mask']['counts']) for item in frame['instances'])
                            for frame in value['frames'])
-            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames)
+            identities = tuple(tuple(item.get('id') for item in frame['instances']) for frame in value['frames'])
+            if any(isinstance(identity, bool) or not isinstance(identity, int) for frame in identities for identity in frame):
+                identities = ()
+            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames, identities)
         return await _call('submit', work)
 
 

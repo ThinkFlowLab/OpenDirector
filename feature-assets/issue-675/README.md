@@ -27,3 +27,7 @@ python -m pytest tests/test_ark_availability.py tests/test_model_availability.py
 ```
 
 The existing generation tests use HTTP model doubles and real local test media. No paid provider call was made for this validation. UI copy, generation transport, persistence and standalone video tool support are unchanged.
+
+## Duration normalization follow-up
+
+The follow-up extracts `normalize_ark_parameters` for both admission and the Ark POST payload. It changes no UI behavior. The screenshot above was captured on the original PR revision `29c7d53e017d2eacc60a4f668b85f5c89ded5b80`; it is historical UI evidence, not a new screenshot of the follow-up. Six new HTTP-double cases compare the actual JSON duration against admission for integer floats, integers, fractional values, booleans, strings and omitted duration, and verify input is not mutated. No real gateway task was created.

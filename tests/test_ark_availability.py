@@ -68,3 +68,44 @@ def test_ark_checks_duration_only_on_its_actual_json_route(service, path, accept
         from opendirector.domain.projects import ProjectError
         with pytest.raises(ProjectError):
             availability.require(selected, request)
+
+
+@pytest.mark.parametrize('parameters', [
+    {'duration': 5.0}, {'duration': 5}, {'duration': 5.5},
+    {'duration': False}, {'duration': '5'}, {},
+])
+def test_ark_checked_duration_matches_actual_json_without_mutating_intent(parameters, monkeypatch):
+    import asyncio
+    import json
+    import httpx
+    from opendirector.domain.generation import GenerationError
+    from opendirector.integrations.volcengine import VolcengineGeneration
+    selected = config()
+    original = dict(parameters)
+    checked = generation_capability_parameters(selected, 'video', parameters)
+    payloads = []
+    def handle(request):
+        payloads.append(json.loads(request.content))
+        return httpx.Response(400, json={'error': {'code': 'InvalidParameter'}})
+    monkeypatch.setattr('opendirector.integrations.volcengine.generation_references',
+        lambda *args, **kwargs: dict(prompt='fixture', images=[], imageRoles=[], audios=[],
+                                    rules={'requestBytes': 1024 * 1024}))
+    async def run():
+        with pytest.raises(GenerationError):
+            await VolcengineGeneration(None, httpx.MockTransport(handle)).generate(selected,
+                dict(kind='video', prompt='fixture', parameters=parameters), None)
+    asyncio.run(run())
+    assert len(payloads) == 1
+    sent = payloads[0]
+    assert ('duration' in checked) == ('duration' in sent)
+    if 'duration' in checked:
+        assert checked['duration'] == sent['duration']
+        assert type(checked['duration']) is type(sent['duration'])
+        if type(original['duration']) in {int, float} and original['duration'] == 5:
+            assert type(sent['duration']) is int
+        else:
+            assert type(sent['duration']) is type(original['duration'])
+            assert sent['duration'] == original['duration']
+    assert parameters == original
+    if 'duration' in original:
+        assert type(parameters['duration']) is type(original['duration'])
