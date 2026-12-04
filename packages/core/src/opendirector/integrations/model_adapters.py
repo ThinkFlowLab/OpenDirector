@@ -37,7 +37,7 @@ from opendirector.domain.request_constraints import constraint_failure
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.reference_inputs import data_uri, image_type, request_size
-from opendirector.integrations.volcengine import VolcengineGeneration, bounded, endpoint
+from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, VolcengineGeneration, bounded, endpoint, retry_poll
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking
 
@@ -113,8 +113,8 @@ class ModelAdapter:
     capabilities: frozenset[str] = frozenset()
     supports_native_mask = False
 
-    def __init__(self, transport=None, poll_interval=3):
-        self.transport, self.poll_interval = transport, poll_interval
+    def __init__(self, transport=None, poll_interval=3, retry_delays=DEFAULT_POLL_RETRY_DELAYS):
+        self.transport, self.poll_interval, self.retry_delays = transport, poll_interval, retry_delays
 
     def image_parameters(self, width, height, **options):
         """Only adapters with an exact image-route projection supply fields."""
@@ -669,9 +669,11 @@ class VllmOmniVideo(ModelAdapter):
                     await submitted(external_id)
                 stage = 'poll'
                 url = base + '/' + quote(external_id, safe='')
-                while True:
+                async def read_status():
                     async with client.stream('GET', url, headers=headers) as response:
-                        value = json.loads(await bounded(response, stage=stage, secrets=secrets))
+                        return json.loads(await bounded(response, stage=stage, secrets=secrets))
+                while True:
+                    value = await retry_poll(read_status, self.retry_delays)
                     status = value.get('status')
                     if status == 'completed':
                         stage = 'download'
@@ -901,7 +903,9 @@ class OpenAIChat(ModelAdapter):
     THINKING = re.compile(r'<think>.*?</think>', re.S)
 
     async def chat(self, config, request: ChatRequest) -> str:
-        payload = {'model': config['modelId'], 'messages': list(request.messages), 'max_tokens': request.max_tokens, 'stream': False}
+        from opendirector.integrations.chat_completions import token_limit_field
+
+        payload = {'model': config['modelId'], 'messages': list(request.messages), token_limit_field(config): request.max_tokens, 'stream': False}
 
         async def work():
             async with _client(self, config, timeout=120) as client:
@@ -950,7 +954,10 @@ class VllmOmniSegmentation(ModelAdapter):
                                                      limit=512 * 1024 * 1024))
             frames = tuple(tuple(tuple(int(count) for count in item['mask']['counts']) for item in frame['instances'])
                            for frame in value['frames'])
-            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames)
+            identities = tuple(tuple(item.get('id') for item in frame['instances']) for frame in value['frames'])
+            if any(isinstance(identity, bool) or not isinstance(identity, int) for frame in identities for identity in frame):
+                identities = ()
+            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames, identities)
         return await _call('submit', work)
 
 

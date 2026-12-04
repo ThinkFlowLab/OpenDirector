@@ -351,6 +351,27 @@ test("video edit uses actual 4–30 second source metadata and rejects invented 
       confirmed,
     ).some((error) => error.includes("可用选项")),
   );
+  for (const resolution of ["480P", "720P"])
+    assert.deepEqual(
+      validateToolTask(
+        createCanvasToolTask("video-structure-reference", [video.nodeId], {
+          resolution,
+          prompt: "人物，狗",
+        }),
+        [video],
+        confirmed,
+      ),
+      [],
+    );
+  assert.ok(
+    validateToolTask(
+      createCanvasToolTask("video-structure-reference", [video.nodeId], {
+        resolution: "1080P",
+      }),
+      [video],
+      confirmed,
+    ).some((error) => error.includes("可用选项")),
+  );
   const noExtra = CANVAS_TOOLS.find(
     (tool) => tool.id === "video-subtitle-erasure",
   )!;
