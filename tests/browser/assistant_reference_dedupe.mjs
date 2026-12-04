@@ -16,13 +16,38 @@ await page.addInitScript(() => {
 });
 page.setDefaultTimeout(15000);
 const projectId = crypto.randomUUID();
+async function arrange(imageIds) {
+  await page.evaluate(async ({ pid, ids }) => {
+    const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+    const client = creationClient(pid);
+    await client.refresh();
+    await client.command(
+      "canvas.move",
+      { items: client.snapshot.canvasItems.map((item) => ({
+          itemId: item.id,
+          position: ids.includes(item.id)
+            ? { x: 150 + Math.max(0, ids.indexOf(item.id)) * 300, y: 150 }
+            : { x: 150, y: 650 },
+        })) },
+      client.snapshot.canvasItems.map((item) => objectVersion("canvas_item", item)),
+    );
+  }, { pid: projectId, ids: imageIds });
+  await page.locator(".cw-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await page.waitForTimeout(600);
+}
 try {
   await call(`/api/creation/projects/${projectId}/commands`, { commandId: crypto.randomUUID(), projectId,
     type: "project.create", payload: { name: `Reference dedupe ${projectId.slice(0, 8)}` } });
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await page.locator(".cw-chat-button").click();
+  const chatToggle = page.locator(".cw-chat-button");
+  await chatToggle.waitFor();
   const panel = page.locator(".cw-assistant-panel:not([hidden])");
+  for (let attempt = 0; attempt < 5 && !(await panel.isVisible().catch(() => false)); attempt++) {
+    if (await chatToggle.getAttribute("aria-expanded") !== "true") await chatToggle.click();
+    await page.waitForTimeout(400);
+  }
   await panel.waitFor();
   await page.waitForFunction(() => !!document.querySelector(".cw-assistant-panel .cw-chat-reference-editor[contenteditable=true]"));
   const tray = panel.locator("[data-pending-references]");
@@ -75,6 +100,7 @@ try {
   const node = page.locator(`.react-flow__node[data-id="${source.id}"]`);
   await node.waitFor();
   await page.waitForTimeout(1000);
+  await arrange([source.id]);
   await page.mouse.click(400, 800);
   await page.waitForTimeout(500);
 
@@ -107,7 +133,7 @@ try {
   assert.ok(second, "the second uploaded node exists");
   const other = page.locator(`.react-flow__node[data-id="${second.id}"]`);
   await other.waitFor();
-  await page.waitForTimeout(1000);
+  await arrange([source.id, second.id]);
   await node.click();
   await page.waitForTimeout(600);
   await other.click({ modifiers: ["Shift"] });
