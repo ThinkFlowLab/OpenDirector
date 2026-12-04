@@ -509,3 +509,24 @@ def test_object_storage_belongs_to_the_provider_account(tmp_path):
         configs.save_storage(other['id'], {'bucket': 'bucket-a'})
     with pytest.raises(ProjectError, match='对象存储设置无效'):
         configs.save_storage(other['id'], {'bucket': 'bucket-a', 'token': 'x'})
+
+
+def test_storage_settings_are_configured_through_the_api(api):
+    client, _ = api
+    created = client.post('/api/model-configs', json=payload('audio')).json()
+    path = f"/api/model-services/{created['id']}/storage"
+    assert client.get(path).json() == {'bucket': None, 'region': None, 'configured': False}
+    saved = client.post(path, json={'accessKey': 'ak-probe', 'secretKey': 'sk-probe',
+                                    'bucket': 'bucket-a', 'region': 'cn-beijing'})
+    assert saved.status_code == 200
+    assert saved.json() == {'bucket': 'bucket-a', 'region': 'cn-beijing', 'configured': True}
+    assert 'sk-probe' not in saved.text and 'ak-probe' not in saved.text
+    assert client.get(path).json()['configured'] is True
+    assert client.post(path, json={'bucket': ''}).json()['bucket'] == 'bucket-a'
+    fresh = client.post('/api/model-configs', json=payload('image')).json()
+    refused = client.post(f"/api/model-services/{fresh['id']}/storage", json={'bucket': 'bucket-a'})
+    assert refused.status_code == 409 and refused.json()['code'] == 'model_storage_incomplete'
+    english = client.post(f"/api/model-services/{fresh['id']}/storage", json={'bucket': 'bucket-a'},
+                          headers={'accept-language': 'en-US'})
+    assert english.json()['detail'].startswith('Object storage needs an access key')
+    assert client.post(f"/api/model-services/{uuid4()}/storage", json={}).status_code == 404

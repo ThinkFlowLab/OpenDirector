@@ -116,6 +116,19 @@ class InputRules(Contract):
         return self
 
 
+class ModelStorage(Contract):
+    accessKey: str = Field(default='', max_length=512, description='Object-storage access key ID; blank keeps the stored one.')
+    secretKey: str = Field(default='', max_length=512, description='Object-storage secret access key; blank keeps the stored one.')
+    bucket: str = Field(default='', max_length=200, description='Bucket the provider may read generated media from.')
+    region: str = Field(default='', max_length=100, description='Object-storage region of that bucket.')
+
+
+class ModelStoragePublic(Contract):
+    bucket: str | None = Field(default=None, description='Stored bucket, or null when no account is configured.')
+    region: str | None = Field(default=None, description='Stored region, or null when no account is configured.')
+    configured: bool = Field(description='Whether the provider account can publish media for remote fetch.')
+
+
 class ModelConnection(Contract):
     kind: ModelKind = Field(description='Business object or media type.')
     url: str = Field(min_length=1, max_length=2048, description='Provider API base URL.')
