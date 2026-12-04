@@ -9,17 +9,11 @@ test('The application page receives the permissions its controls use', () => {
   for (const permission of allowed) {
     assert.equal(permissionGranted(permission, app), true, permission);
     assert.equal(permissionGranted(permission, 'opendirector://app/canvas?x=1'), true, permission);
-    // The check handler answers a serialized origin, which carries no path.
     assert.equal(permissionGranted(permission, 'opendirector://app'), true, permission);
   }
 });
 
 test('A clipboard write without user activation stays denied', () => {
-  // Chromium reports the read/write clipboard permission as clipboard-read, so
-  // granting it to satisfy a scripted write would also grant
-  // `navigator.clipboard.readText`. Every copy in the shared UI starts from a
-  // click and asks for clipboard-sanitized-write instead, so the shell keeps this
-  // name denied and the installed smoke asserts the denial.
   assert.equal(permissionGranted('clipboard-read', app), false);
   assert.equal(permissionGranted('clipboard-read', 'opendirector://app/canvas'), false);
   assert.equal(permissionGranted('clipboard-sanitized-write', app), true);
