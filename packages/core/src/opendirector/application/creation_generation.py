@@ -46,10 +46,37 @@ from opendirector.media.filenames import with_extension
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
+CHECKPOINT_ATTEMPTS = 8
 
 
 def version(kind, obj):
     return ObjectVersion(objectType=kind, id=obj.id, revision=obj.revision)
+
+
+def _checkpoint_changes(job, task):
+    reported_id = task.get('externalTaskId')
+    details = task.get('errorDetails') or {}
+    confirmed = job.cancelRequested and details.get('providerStatus') == 'cancelled'
+    if job.status == 'cancelled' and not confirmed:
+        if not reported_id or job.externalTaskId:
+            return {}
+        changes = {'externalTaskId': reported_id}
+        if job.cancelRequested and job.remoteCancellation == 'not_requested':
+            changes['remoteCancellation'] = 'unknown'
+        return changes
+
+    changes = {key: task[key] for key in (
+        'status', 'phase', 'recovery', 'resumeAllowed', 'adopted', 'errorDetails', 'technicalCheck',
+    ) if key in task}
+    changes['externalTaskId'] = job.externalTaskId or reported_id
+    if confirmed:
+        changes.update(status='cancelled', remoteCancellation='confirmed', resumeAllowed=False, recovery='retry')
+    elif job.cancelRequested and changes['status'] == 'cancelled':
+        if changes['externalTaskId']:
+            changes['remoteCancellation'] = 'requested' if reported_id and not details else 'unknown'
+        if changes['recovery'] == 'submit':
+            changes['resumeAllowed'] = False
+    return changes
 
 
 def media_record(asset):
@@ -797,7 +824,7 @@ class CreationGeneration(GenerationRuntime):
         # Persist control intent/receipt before any remote action. Replays do not
         # reissue cancellation or start a new paid attempt.
         def control(before):
-            job = self.get_job(command.projectId, command.payload.jobId)
+            job = next((job for job in before.jobs if job.id == command.payload.jobId), None)
             if job is None:
                 raise ContractError('missing_object', '任务不存在。', command.payload.jobId)
             if (command.type == 'job.cancel' and not job.cancelRequested and job.status != 'succeeded'
@@ -817,30 +844,27 @@ class CreationGeneration(GenerationRuntime):
         return receipt
 
     def checkpoint(self, project_id, task, pinned):
-        before = self.projects.snapshot(project_id)
-        job = next(j for j in before.jobs if str(j.id) == task['id'])
-        if job.status == 'succeeded':
-            return
-        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'errorDetails', 'technicalCheck') if key in task}
-        changes['adopted'] = task.get('adopted', job.adopted)
-        if changes['status'] == 'cancelled' and job.cancelRequested:
-            changes['remoteCancellation'] = ('unknown' if task.get('errorDetails') else 'requested') if task.get('externalTaskId') else 'not_requested'
-            if changes['recovery'] == 'submit':
-                changes['resumeAllowed'] = False
-        if job.cancelRequested and (task.get('errorDetails') or {}).get('providerStatus') == 'cancelled':
-            changes.update(status='cancelled', remoteCancellation='confirmed', resumeAllowed=False, recovery='retry')
-        updated = Job.model_validate({**job.model_dump(), **changes, 'revision': job.revision + 1})
-        if updated.model_copy(update={'revision': job.revision}) == job:
-            return
-        command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='job.checkpoint',
-            expectedVersions=[version('job', job)], payload=dict(job=updated)))
-        def apply(current):
-            return current.model_copy(update={'jobs': tuple(updated if j.id == job.id else j for j in current.jobs)})
-        receipt = self.projects.commit(command, apply, source='background')
-        if receipt.status == 'rejected':
-            code = 'revision_conflict' if receipt.issues and all(
-                issue.code == 'revision_conflict' for issue in receipt.issues) else None
-            raise ProjectError('任务状态发生并发修改，请重新读取原任务。', 409, code=code)
+        for attempt in range(CHECKPOINT_ATTEMPTS):
+            before = self.projects.snapshot(project_id)
+            job = next(j for j in before.jobs if str(j.id) == task['id'])
+            if job.status == 'succeeded':
+                return
+            changes = _checkpoint_changes(job, task)
+            updated = Job.model_validate({**job.model_dump(), **changes, 'revision': job.revision + 1})
+            if updated.model_copy(update={'revision': job.revision}) == job:
+                return
+            command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='job.checkpoint',
+                expectedVersions=[version('job', job)], payload=dict(job=updated)))
+            def apply(current):
+                return current.model_copy(update={'jobs': tuple(updated if j.id == job.id else j for j in current.jobs)})
+            receipt = self.projects.commit(command, apply, source='background')
+            if receipt.status != 'rejected':
+                return
+            revision_conflict = bool(receipt.issues) and all(
+                issue.code == 'revision_conflict' for issue in receipt.issues)
+            if not revision_conflict or attempt == CHECKPOINT_ATTEMPTS - 1:
+                code = 'revision_conflict' if revision_conflict else None
+                raise ProjectError('任务状态发生并发修改，请重新读取原任务。', 409, code=code)
 
     def _result_asset(self, task, directory):
         job = self.get_job(task['projectId'], task['id'])
