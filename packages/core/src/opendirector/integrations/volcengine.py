@@ -238,48 +238,17 @@ class VolcengineGeneration:
                             raise protocol_failure(stage)
                         await asyncio.sleep(self.poll_interval)
                 if kind == "audio" and is_seed_audio(config["modelId"]) and task["parameters"].get("taskType") == "dubbing":
-                    storage = config.get("storage") or {}
                     if not prepared["videos"]:
                         raise ProjectError("翻配需要引用一段视频。", 422, code="audio_reference_video")
-                    if not all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region")):
-                        if prepared.get("subtitle"):
-                            raise ProjectError("字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。", 422,
-                                               code="audio_subtitle_transport")
-                        raise ProjectError("翻配需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
-                                           code="seed_audio_storage")
-                    key = f"od/{task['id']}/{uuid4()}.mp4"
-                    media = prepared["videos"][0]
-                    path = os.path.join(tempfile.gettempdir(), f"{uuid4()}.mp4")
-                    with open(path, "wb") as handle:
-                        handle.write(media)
-                    try:
-                        await asyncio.to_thread(tos_transfer.put, config, storage["bucket"], storage["region"],
-                                                key, path, storage["accessKey"], storage["secretKey"],
-                                                content_type="video/mp4")
-                    except tos_transfer.TransferError as error:
-                        raise ProjectError("视频上传失败，请检查对象存储配置后重试。", 502,
-                                           code=f"seed_audio_{error.code}") from error
-                    finally:
-                        os.unlink(path)
-                    source = tos_transfer.presign(storage["bucket"], storage["region"], key,
-                                                  storage["accessKey"], storage["secretKey"], expires=3600)
                     subtitle_url = None
                     if prepared.get("subtitle"):
-                        subtitle_key = f"od/{task['id']}/{uuid4()}.srt"
-                        subtitle_path = os.path.join(tempfile.gettempdir(), f"{uuid4()}.srt")
-                        with open(subtitle_path, "wb") as handle:
-                            handle.write(prepared["subtitle"])
-                        try:
-                            await asyncio.to_thread(tos_transfer.put, config, storage["bucket"], storage["region"],
-                                                    subtitle_key, subtitle_path, storage["accessKey"],
-                                                    storage["secretKey"], content_type="application/x-subrip")
-                        except tos_transfer.TransferError as error:
-                            raise ProjectError("字幕上传失败，请检查对象存储配置后重试。", 502,
-                                               code=f"seed_audio_{error.code}") from error
-                        finally:
-                            os.unlink(subtitle_path)
-                        subtitle_url = tos_transfer.presign(storage["bucket"], storage["region"], subtitle_key,
-                                                            storage["accessKey"], storage["secretKey"], expires=3600)
+                        if not self._storage_ready(config):
+                            raise ProjectError("字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。", 422,
+                                               code="audio_subtitle_transport")
+                        subtitle_url = await self._publish_media(config, task["id"], prepared["subtitle"], "srt",
+                                                                 "application/x-subrip", noun="字幕")
+                    source = await self._publish_media(config, task["id"], prepared["videos"][0], "mp4", "video/mp4",
+                                                       noun="视频")
                     payload = seed_audio_dubbing_body(config, source, task["parameters"], subtitle_url)
                     stage = 'submit'
                     async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
@@ -339,6 +308,31 @@ class VolcengineGeneration:
             raise transport_failure(stage) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
+
+    def _storage_ready(self, config):
+        storage = config.get("storage") or {}
+        return all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region"))
+
+    async def _publish_media(self, config, task_id, data, suffix, content_type, *, noun="素材"):
+        """Put one file where the provider can fetch it and return an address it may read."""
+        storage = config.get("storage") or {}
+        if not all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region")):
+            raise ProjectError("该任务需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
+                               code="seed_audio_storage")
+        key = f"od/{task_id}/{uuid4()}.{suffix}"
+        path = os.path.join(tempfile.gettempdir(), f"{uuid4()}.{suffix}")
+        with open(path, "wb") as handle:
+            handle.write(data)
+        try:
+            await asyncio.to_thread(tos_transfer.put, config, storage["bucket"], storage["region"], key, path,
+                                    storage["accessKey"], storage["secretKey"], content_type=content_type)
+        except tos_transfer.TransferError as error:
+            raise ProjectError(f"{noun}上传失败，请检查对象存储配置后重试。", 502,
+                               code=f"seed_audio_{error.code}") from error
+        finally:
+            os.unlink(path)
+        return tos_transfer.presign(storage["bucket"], storage["region"], key,
+                                    storage["accessKey"], storage["secretKey"], expires=3600)
 
     async def _download(self, client, url, *, secrets=(), public_only=False):
         parts = urlsplit(url)
