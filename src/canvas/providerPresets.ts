@@ -350,7 +350,6 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   })),
 ];
 
-/** Seed Audio fetches remote references, so its account also needs object storage. */
 export function needsObjectStorage(
   protocol: ModelConfig["protocol"],
   modelIds: readonly string[],
