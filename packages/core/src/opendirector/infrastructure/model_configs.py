@@ -20,7 +20,6 @@ STORAGE_KEYS = ("accessKey", "secretKey", "bucket", "region")
 
 
 def storage_settings(storage, *, existing=None):
-    """Object storage the provider account can read; blank fields keep the stored value."""
     if not isinstance(storage, dict) or set(storage) - set(STORAGE_KEYS):
         raise ProjectError("对象存储设置无效，请检查 Access Key、Secret Key、Bucket 和 Region。", 409,
                            code="model_storage_invalid")
@@ -172,7 +171,6 @@ class ModelConfigs:
             return self._public(item)
 
     def storage(self, config_id: str) -> dict:
-        """Object-storage account bound to this configuration, without its secrets."""
         with self.lock:
             item = next((item for item in self._read() if item["id"] == config_id), None)
             if item is None:
@@ -182,7 +180,6 @@ class ModelConfigs:
                     'configured': set(values) == set(STORAGE_KEYS)}
 
     def save_storage(self, config_id: str, storage: dict) -> dict:
-        """Store the account a provider such as Ark must be able to fetch media from."""
         with self.lock:
             models = self._read()
             existing = next((item for item in models if item["id"] == config_id), None)

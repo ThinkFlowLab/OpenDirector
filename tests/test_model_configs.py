@@ -494,14 +494,11 @@ def test_object_storage_belongs_to_the_provider_account(tmp_path):
     account = {'accessKey': 'ak-probe', 'secretKey': 'sk-probe', 'bucket': 'bucket-a', 'region': 'cn-beijing'}
     assert configs.storage(first) == {'bucket': None, 'region': None, 'configured': False}
     assert configs.save_storage(first, account) == {'bucket': 'bucket-a', 'region': 'cn-beijing', 'configured': True}
-    # One Ark account means one bucket: every model of that service can fetch from it.
     assert configs.resolve(saved[1]['id'], 'audio')['storage'] == account
     assert 'ak-probe' not in json.dumps(configs.storage(first))
-    # Editing the model keeps the account, and a restart still resolves it.
     configs.save('audio', 'https://ark.example/api/v3', 'doubao-seed-audio-1-5-261128', 'new-secret', first,
                  protocol='volcengine', auth_mode='bearer')
     assert ModelConfigs(tmp_path).resolve(first, 'audio')['storage'] == account
-    # A blank field keeps the stored secret; an incomplete account is refused.
     assert configs.save_storage(first, {'secretKey': '', 'bucket': 'bucket-b'})['bucket'] == 'bucket-b'
     assert configs.resolve(first, 'audio')['storage']['secretKey'] == 'sk-probe'
     other = configs.save('image', 'https://image.example/v1', 'demo', 'test-secret')

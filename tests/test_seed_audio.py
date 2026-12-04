@@ -590,6 +590,8 @@ def test_a_subtitle_without_storage_explains_the_transport_requirement(tmp_path)
     assert ready['subtitle'] is not None
     from opendirector_api.localization import ENGLISH_BY_CODE
     assert 'audio_subtitle_transport' in ENGLISH_BY_CODE
+
+
 def seed_dubbing_ready():
     return {'prompt': '', 'images': [], 'audios': [], 'videos': [b'\0\0\0\x18ftypmp42'], 'manifest': [],
             'subtitle': None, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [],
