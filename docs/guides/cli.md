@@ -263,6 +263,22 @@ opendirector video structure-reference-task TASK_ID
 opendirector video structure-reference-task TASK_ID --action publish
 ```
 
+## Video blockout / 视频脱模
+
+**Video blockout** rebuilds a clip of up to 30 seconds in 3D and renders it from the source camera: a gray scene and one solid-colored body model per person, with the source's frame rate and size, plus a layout file with the cameras, the scale and each person's body parameters. A constant-frame-rate clip keeps its frame count; a variable-frame-rate clip is resampled at the rate its frame timestamps show, so the blockout lines up with the source by time, and the layout lists which source frame each output frame shows. It needs a video tracking model (SAM 3), Depth Anything 3 on the vLLM-Omni depth protocol and SAM 3D Body on the vLLM-Omni 3D body protocol. The task keeps the original; when it succeeds, publishing places the blockout video and the layout file on new canvas nodes at the default position. Unlike a run from the canvas toolbar, these nodes are not linked to the source node.
+
+**视频脱模**把不超过 30 秒的视频在三维中重建，并按原片机位渲染：灰色场景，每个人物一个固定颜色的人体模型，帧率和尺寸与原片一致，另附一个记录相机、比例和每个人物人体参数的布局文件。恒定帧率的素材帧数也一致；可变帧率的素材按其帧时间戳体现的帧率重采样，白模按时间与原片对齐，布局会列出每个输出帧显示的原片帧号。需要接入视频跟踪模型（SAM 3）、vLLM-Omni 深度接口上的 Depth Anything 3 和 vLLM-Omni 三维人体接口上的 SAM 3D Body。任务保留原片；成功后发布，会把白模视频和布局文件放到默认位置的新画布节点上。与从画布工具栏运行不同，这些节点不会与来源节点相连。
+
+From the CLI, supply the source asset ID and a stable operation ID, which is also the task ID. Query the task, request cancellation with `--action cancel`, or publish its successful outputs with `--action publish`. Agents use the `video_blockout` and `blockout_task` tools with the same fields.
+
+在 CLI 中传入源素材 ID 和固定的操作 ID，操作 ID 同时也是任务 ID。可以查询任务，用 `--action cancel` 请求取消，或用 `--action publish` 发布成功的结果。Agent 使用字段相同的 `video_blockout` 和 `blockout_task` 工具。
+
+```sh
+opendirector video blockout --asset-id ASSET_ID --operation-id TASK_ID
+opendirector video blockout-task TASK_ID
+opendirector video blockout-task TASK_ID --action publish
+```
+
 ## Web Motion documents and rendering / 动效编辑文档与渲染
 
 Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, and `canvas attach-editor`. Use the `motion` command group to inspect skills, run rendered frame diagnostics, export local MP4 files, or atomically publish the rendered MP4 as a video node linked to its source Motion node (`provenance.source: "rendered"` and `provenance.sourceItemId`) through the same server-side headless Chrome + FFmpeg pipeline used by Motion Studio:

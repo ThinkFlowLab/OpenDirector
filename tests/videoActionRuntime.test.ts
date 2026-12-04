@@ -43,6 +43,7 @@ test("dedicated video settings survive the shared task persistence boundary", ()
     "video-upscale",
     "video-depth-capture",
     "video-structure-reference",
+    "video-blockout",
     "video-frame-interpolation",
     "video-matting",
     "audio-separation",
@@ -138,6 +139,10 @@ test("AI video controls reject incomplete descriptions, invalid restored choices
       range,
     )!,
     /选项/,
+  );
+  assert.match(
+    videoActionInputError("video-blockout", {}, 31, range)!,
+    /视频脱模.*30/,
   );
   assert.match(
     videoActionInputError("video-frame-interpolation", { fps: 48 }, 6, range)!,

@@ -545,6 +545,26 @@ def structure_reference_task(ctx: typer.Context, task_id: Annotated[UUID, typer.
     tool_task_command(ctx, 'structure_reference_task', 'video-structure-reference', 'Select a structure reference task.', task_id, action)
 
 
+@group("video").command("blockout", help="Rebuild one video as a 3D blockout in the background; keeps the original. Query the returned task ID.")
+def video_blockout(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                   operation_id: Annotated[UUID, typer.Option()]):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('video_blockout', dict(taskId=str(operation_id), sourceAssetId=str(asset_id)), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='video-blockout', sourceAssetIds=[str(asset_id)], parameters={}))
+    emit(value)
+
+
+@group("video").command("blockout-task", help="Query a video blockout task, request cancellation or publish its successful outputs.")
+def blockout_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                  action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'blockout_task', 'video-blockout', 'Select a video blockout task.', task_id, action)
+
+
 TAKE_OVER_HINT = {
     "en": ("Or, with the user's agreement, run the command again with --take-over before the subcommand; that window "
            "then switches to preview and can take editing back with \u201cEdit in this window\u201d."),
