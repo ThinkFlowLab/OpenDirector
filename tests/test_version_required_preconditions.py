@@ -1,11 +1,4 @@
-"""A version the caller never supplied reports version_required, not conflict.
-
-Issue #646: the four contextual guards in validation.py and
-creation_canvas.py used to report revision_conflict when a required version
-was never part of expectedVersions, even though the caller has no stale copy
-to reload and the command-level contract already reports the missing-version
-case as version_required with the objects to supply.
-"""
+"""A version the caller never supplied reports version_required, not conflict."""
 from uuid import uuid4
 
 import pytest
@@ -57,7 +50,6 @@ def test_materialize_replacing_a_configured_draft_reports_the_spec_version(proje
         f'a never-supplied generation_spec version is reported as {issue.code!r}: {issue.message}')
     assert f'"objectType":"generation_spec","id":"{spec_id}"' in issue.message, issue.message
     assert f'--expected-version generation_spec:{spec_id}:{spec.revision}' in issue.message, issue.message
-    # Supplying the version with the explicit discard still replaces the draft.
     assert send(store, pid, 'canvas.materialize', session=session,
         versions=[ver('canvas_item', item), ver('generation_spec', spec)],
         itemId=item_id, asset=asset_ref(asset), discardGenerationDraft=True).status == 'applied'
@@ -102,3 +94,9 @@ def test_repeat_render_without_the_output_revision_reports_it(project):
         f'a never-supplied output revision is reported as {issue.code!r}: {issue.message}')
     assert f'"objectType":"canvas_item","id":"{target.id}"' in issue.message, issue.message
     assert f'--expected-version canvas_item:{target.id}:{target.revision}' in issue.message, issue.message
+    assert 'payload.expectedOutputRevision' in issue.message, issue.message
+    hinted = parse_command(dict(commandId=uuid4(), projectId=pid, type='timeline.publishRender',
+        expectedVersions=[ver('canvas_item', source), ver('editor_document', editor), ver('asset', second),
+                          ver('canvas_item', target)],
+        payload={**payload, 'asset': asset_ref(second), 'expectedOutputRevision': target.revision}))
+    assert store.execute(hinted, session=session).status == 'applied', 'retry per the message must publish'

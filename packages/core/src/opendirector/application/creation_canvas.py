@@ -504,7 +504,9 @@ class CreationCanvas:
         if existing is not None:
             if payload.expectedOutputRevision is None:
                 raise ContractError('version_required', version_required_message(
-                    [('canvas_item', payload.outputId, existing.revision)]), payload.outputId)
+                    [('canvas_item', payload.outputId, existing.revision)],
+                    extra='同时把同一版本填入 payload.expectedOutputRevision / also set payload.expectedOutputRevision to the same revision'),
+                    payload.outputId)
             target = self._editable(data, payload.outputId)
             previous = current_asset(snapshot, existing)
             if (existing.kind != 'video' or existing.binding.role != 'material' or previous is None
