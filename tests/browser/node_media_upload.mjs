@@ -15,6 +15,15 @@ const picture = {
   ),
 };
 
+const replacement = {
+  name: "replace-probe-2.png",
+  mimeType: "image/png",
+  buffer: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAb0lEQVR4nO3PAQkAAAyEwO8feiyGCMIF0G0nxxc0IMcXNCDHFzQgxxc0IMcXNCDHFzQgxxc0IMcXNCDHFzQgxxc0IMcXNCDHFzQgxxc0IMcXNCDHFzQgxxc0IMcXNCDHFzQgxxc0IMcXNCDHFzSg9sFe4OIMD8UiAAAAAElFTkSuQmCC",
+    "base64",
+  ),
+};
+
 const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 900 } });
@@ -67,7 +76,7 @@ try {
     if (item?.binding?.role === "material" && item?.binding?.objectRef?.assetId) break;
     await page.waitForTimeout(100);
   }
-  assert.ok(uploads.length >= 1, "replacing node media must upload its bytes, not keep a page-local preview");
+  assert.equal(uploads.length, 1, "replacing node media must upload its bytes exactly once, not keep a page-local preview");
 
   const snapshot = await (await fetch(`${base}/api/creation/projects/${project.id}`, { headers })).json();
   item = snapshot.canvasItems.find((entry) => entry.id === nodeId);
@@ -87,6 +96,47 @@ try {
     return Boolean(image && image.complete && image.naturalWidth > 0);
   }, nodeId, { timeout: 20000 });
   assert.equal(await node.locator(".cw-placeholder-upload").count(), 0);
+  assert.deepEqual(errors, []);
+
+  await node.click({ button: "right" });
+  const secondChooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Replace asset" }).click();
+  await (await secondChooser).setFiles(replacement);
+  let replaced = null;
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const response = await fetch(`${base}/api/creation/projects/${project.id}`, { headers });
+    const state = await response.json();
+    const current = state.canvasItems.find((entry) => entry.id === nodeId);
+    if (
+      current?.binding?.role === "material" &&
+      current.binding.objectRef?.assetId &&
+      current.binding.objectRef.assetId !== assetId
+    ) {
+      replaced = state;
+      break;
+    }
+    await page.waitForTimeout(100);
+  }
+  assert.ok(replaced, "replacing a registered asset must bind a new asset");
+  assert.equal(uploads.length, 2, "each replacement uploads its bytes exactly once");
+  const replacedItem = replaced.canvasItems.find((entry) => entry.id === nodeId);
+  const replacedAsset = replaced.assets.find((entry) => entry.id === replacedItem.binding.objectRef.assetId);
+  assert.equal(replacedAsset.name, replacement.name);
+
+  await page.reload();
+  await page.waitForFunction(() => {
+    const workspace = document.querySelector(".cw-workspace");
+    return workspace?.getAttribute("aria-busy") === "false" && !workspace.inert;
+  });
+  await page.waitForFunction((id) => {
+    const image = document.querySelector(`.react-flow__node[data-id="${id}"] img`);
+    return Boolean(image && image.complete && image.naturalWidth > 0);
+  }, nodeId, { timeout: 20000 });
+  const persisted = await (await fetch(`${base}/api/creation/projects/${project.id}`, { headers })).json();
+  assert.equal(
+    persisted.canvasItems.find((entry) => entry.id === nodeId).binding.objectRef.assetId,
+    replacedItem.binding.objectRef.assetId,
+  );
   assert.deepEqual(errors, []);
 
   const failing = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 900 } });
