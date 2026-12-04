@@ -4,6 +4,7 @@ import io
 import json
 import subprocess
 import tempfile
+from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
@@ -253,36 +254,47 @@ def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
     return out
 
 
+def _rational(fps: float) -> str:
+    return str(Fraction(fps).limit_denominator(1001))
+
+
 def source_frame_map(source: Path, *, fps: float) -> list[int]:
-    raw = _run(['ffmpeg', '-v', 'error', '-i', str(source), '-vf', f'scale=4:4,format=gray16le,geq=lum=N,fps={fps:.6f}', '-an',
+    raw = _run(['ffmpeg', '-v', 'error', '-i', str(source), '-vf', f'scale=4:4,format=gray16le,geq=lum=N,fps={_rational(fps)}', '-an',
                 _frame_sync_option(), 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'gray16le', '-'], timeout=600)
     return [int.from_bytes(raw[offset:offset + 2], 'little') for offset in range(0, len(raw), 32)]
 
 
-def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, fps: float) -> Path:
+def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, fps: float, regular: bool = False) -> Path:
+    timing = f'settb=1/({_rational(fps)}),setpts=N' if regular else f'fps={_rational(fps)}'
     _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source),
-          '-vf', f'scale={width}:{height},setsar=1,fps={fps:.6f},format=yuv420p', '-an',
+          '-vf', f'scale={width}:{height},setsar=1,{timing},format=yuv420p', '-an',
           _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
     return out
 
 
-COMMON_RATES = (23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 120.0)
+COMMON_RATES = (24000 / 1001, 24.0, 25.0, 30000 / 1001, 30.0, 48.0, 50.0, 60000 / 1001, 60.0, 120.0)
 
 
-def nominal_rate(path: Path, probed: float) -> float:
+def frame_times(path: Path) -> list[float]:
     output = _run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time',
                    '-of', 'csv=p=0', str(path)], timeout=300).decode()
-    times = sorted(float(line.split(',')[0]) for line in output.split() if line.split(',')[0] not in ('', 'N/A'))
+    return sorted(float(line.split(',')[0]) for line in output.split() if line.split(',')[0] not in ('', 'N/A'))
+
+
+def nominal_rate(times: list[float], probed: float) -> tuple[float, bool]:
     gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
     if not gaps:
-        return probed
+        return probed, True
     gap = gaps[len(gaps) // 4]
     steady = [g for g in gaps if abs(g - gap) <= 0.15 * gap]
     measured = len(steady) / sum(steady)
+    for rate in (probed, *sorted(COMMON_RATES, key=lambda rate: abs(rate - measured))):
+        if all(round((time - times[0]) * rate) == index for index, time in enumerate(times)):
+            return rate, True
     matches = [rate for rate in (probed, *COMMON_RATES) if abs(rate - measured) <= 0.01 * measured]
     if matches:
-        return probed if probed in matches else min(matches, key=lambda rate: abs(rate - measured))
-    return round(measured, 3)
+        return (probed if probed in matches else min(matches, key=lambda rate: abs(rate - measured))), False
+    return round(measured, 3), False
 
 
 def frame_count(path: Path) -> int:
@@ -304,7 +316,7 @@ def encode_frames(pattern: str, fps: float, out: Path, *, crf: int = 12, max_meg
     """A silent H.264 clip from an image-sequence pattern."""
     ceiling = ['-maxrate', f'{max_megabits}M', '-bufsize', f'{2 * max_megabits}M'] if max_megabits else []
     scale = f'scale={size[0]}:{size[1]}:flags=lanczos,setsar=1,' if size else ''
-    _run(['ffmpeg', '-v', 'error', '-y', '-framerate', f'{fps:.6f}', '-i', pattern, '-vf', f'{scale}format=yuv420p',
+    _run(['ffmpeg', '-v', 'error', '-y', '-framerate', _rational(fps), '-i', pattern, '-vf', f'{scale}format=yuv420p',
           '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), *ceiling, '-movflags', '+faststart', str(out)])
     return out.read_bytes()
 

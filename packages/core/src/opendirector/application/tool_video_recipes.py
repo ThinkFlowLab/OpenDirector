@@ -310,17 +310,19 @@ async def video_blockout(ctx: ToolContext):
         info = await blocking(media.video_info, raw)
         if not 0 < info['duration'] <= DEPTH_MAX_SECONDS + 0.05:
             raise ProjectError(f'视频脱模需要不超过 {DEPTH_MAX_SECONDS} 秒的素材，请先裁剪视频。', 422, code='tool_blockout_duration')
-        rate = await blocking(media.nominal_rate, raw, info['fps'])
+        times = await blocking(media.frame_times, raw)
+        rate, regular = media.nominal_rate(times, info['fps'])
         if info['duration'] * rate > DEPTH_MAX_FRAMES:
             raise ProjectError(BLOCKOUT_FRAMES, 422, code='tool_blockout_frames')
         await ctx.progress('正在整理视频')
         width, height = _depth_size(info['width'], info['height'], BLOCKOUT_SHORT_EDGE)
-        path = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=rate)
+        path = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=rate,
+                              regular=regular)
         clip, frames = path.read_bytes(), await blocking(media.frame_count, path)
         if frames > DEPTH_MAX_FRAMES:
             raise ProjectError(BLOCKOUT_FRAMES, 422, code='tool_blockout_frames')
-        source_frames = await blocking(media.frame_count, raw)
-        shown = await blocking(media.source_frame_map, raw, fps=rate)
+        source_frames = len(times)
+        shown = list(range(source_frames)) if regular else await blocking(media.source_frame_map, raw, fps=rate)
         if len(shown) != frames:
             raise ProjectError(BLOCKOUT_MISALIGNED, 502, code='tool_blockout_misaligned')
         await ctx.progress('正在跟踪人物')
