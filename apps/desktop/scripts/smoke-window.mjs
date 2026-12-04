@@ -280,12 +280,13 @@ export async function smokeWindow({ window, host, getLocale }) {
 }
 
 async function assertWindowClosedAndHostRunning(window, host) {
+  const visible = () => !window.isDestroyed() && window.isVisible();
   const deadline = performance.now() + 15_000;
   while (performance.now() < deadline) {
-    if (!window.isVisible() && (await host.inspect())) return;
+    if (!visible() && (await host.inspect())) return;
     await delay(100);
   }
-  throw new Error(`Closing a window stopped the Host (window visible: ${window.isVisible()})`);
+  throw new Error(`Closing a window stopped the Host (window visible: ${visible()})`);
 }
 
 async function assertClipboardReadDenied(window) {
@@ -306,7 +307,7 @@ async function assertClipboardWrite(window, text, userGesture) {
     }
     if (actual !== text) throw new Error('Clipboard write did not reach the system clipboard');
   } finally {
-    clipboard.writeText(previous);
+    await clipboard.writeText(previous);
   }
 }
 
