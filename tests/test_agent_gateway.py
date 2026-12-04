@@ -348,6 +348,16 @@ async def test_missing_versions_identify_target(gateway, kind, payload, object_t
     identity = payload.get('specId', payload.get('itemId'))
     assert f'{object_type}:{identity}' in result.error
     assert 'expectedVersions' in result.error
+    assert result.value['code'] == 'version_required'
+
+
+@pytest.mark.anyio
+async def test_submit_names_every_missing_version_with_its_code(gateway):
+    spec_id, item_id = uuid4(), uuid4()
+    result = await gateway.call('submit', 'execute_command', {'type': 'generation.submit',
+        'payload': {'specId': str(spec_id), 'expectedSpecRevision': 2, 'originItemId': str(item_id)}})
+    assert result.value['code'] == 'version_required'
+    assert f'generation_spec:{spec_id}:2' in result.error and f'canvas_item:{item_id}:REVISION' in result.error
 
 
 @pytest.mark.anyio

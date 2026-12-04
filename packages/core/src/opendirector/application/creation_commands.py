@@ -13,7 +13,7 @@ from opendirector.ports.dispatch import register_command_dispatcher
 
 _ASSET_COMMANDS = {'asset.import', 'asset.writeText', 'asset.updateMetadata'}
 _HISTORY_COMMANDS = {
-    'history.undo', 'history.redo', 'generationSpec.restore', 'canvas.applyVersion', 'asset.delete',
+    'history.undo', 'history.redo', 'generationSpec.restore', 'canvas.applyVersion', 'canvas.exportVersion', 'asset.delete',
 }
 
 
@@ -32,6 +32,9 @@ class CreationCommands:
             return save_segment_plan(projects, command, session=session, source=source)
         if command.type == 'group.publishRun':
             return publish_segment_plan(projects, command, session=session, source=source)
+        if command.type == 'video.trim':
+            from opendirector.application.creation_video_trim import CreationVideoTrim
+            return CreationVideoTrim(projects).execute(command, session=session, source=source)
         if command.type == 'project.create':
             return projects._create(command, source)
         if command.type in _HISTORY_COMMANDS:

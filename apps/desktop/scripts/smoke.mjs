@@ -20,6 +20,9 @@ try {
  const harnessBin = execFileSync(join(runtime, python), ['-I', '-B', '-X', 'utf8', '-c',
   'from opendirector.installation import BUNDLED; print(BUNDLED / "bin")'], { encoding: 'utf8' }).trim();
  await access(join(harnessBin, process.platform === 'win32' ? 'opencode.exe' : 'opencode'));
+ await access(join(runtime, 'bin/LICENSE.three.txt'));
+ execFileSync(join(runtime, python), ['-I', '-B', '-X', 'utf8', '-c',
+  'from opendirector.installation import web_root; w = web_root() / "assets/motion-templates"; assert (w / "three.min.js").is_file() and "three.js authors" in (w / "LICENSE").read_text(encoding="utf-8")'], { encoding: 'utf8' });
  const video = process.platform === 'win32'
   ? await createLargeVideo(join(directory, 'large-video.mp4'))
   : null;
