@@ -129,6 +129,22 @@ test("local subtitle refusals keep their specific guidance in both languages", (
   assert.match(generationFailureMessage(value), /对应的 SRT/);
 });
 
+test("a stored object-storage failure keeps its storage guidance in both languages", () => {
+  for (const message of [
+    "该任务需要先配置对象存储，方舟只能拉取可访问的地址。",
+    "素材上传失败，请检查对象存储配置后重试。",
+    "字幕上传失败，请检查对象存储配置后重试。",
+    "视频上传失败，请检查对象存储配置后重试。",
+  ]) {
+    const value = failure({ category: "input", httpStatus: 422, message });
+    setActiveLocale("en-US");
+    assert.match(generationFailureMessage(value), /object storage/i);
+    assert.doesNotMatch(generationFailureMessage(value), /[㐀-鿿]/);
+    setActiveLocale("zh-CN");
+    assert.match(generationFailureMessage(value), /对象存储/);
+  }
+});
+
 test("submission unknown failures remain explicit", () => {
   setActiveLocale("en-US");
   assert.equal(

@@ -561,6 +561,8 @@ export const errors = {
   "errors.generationFailure.audioSubtitleRange": "字幕时间轴超出视频时长，请改用与该视频对应的 SRT。",
   "errors.generationFailure.audioSubtitleScope": "字幕文件只在翻配视频时使用。",
   "errors.generationFailure.audioSubtitleTransport": "字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。",
+  "errors.generationFailure.audioStorageRequired": "该任务需要先配置对象存储，方舟只能拉取可访问的地址。请在服务设置中填写 Access Key、Secret Key、Bucket 和 Region 后重试。",
+  "errors.generationFailure.audioStorageUpload": "素材上传到对象存储失败，请检查 Bucket、Region 和访问密钥后重试。",
   "errors.generationFailure.audioDubbingSource": "翻配需要引用一段视频。",
   "errors.generationFailure.audioVoiceScope": "音色选择只用于文生音频或参考生音频；翻配沿用原片音色，分轨不选择音色。",
   "errors.generationFailure.audioOutputVideoScope": "可播放配音成片需要引用一段视频，并选择文生音频或参考生音频。",

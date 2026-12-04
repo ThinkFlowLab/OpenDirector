@@ -59,6 +59,14 @@ const BY_MESSAGE: Record<string, MessageKey> = {
     "errors.generationFailure.audioSubtitleScope",
   "字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。":
     "errors.generationFailure.audioSubtitleTransport",
+  "该任务需要先配置对象存储，方舟只能拉取可访问的地址。":
+    "errors.generationFailure.audioStorageRequired",
+  "素材上传失败，请检查对象存储配置后重试。":
+    "errors.generationFailure.audioStorageUpload",
+  "字幕上传失败，请检查对象存储配置后重试。":
+    "errors.generationFailure.audioStorageUpload",
+  "视频上传失败，请检查对象存储配置后重试。":
+    "errors.generationFailure.audioStorageUpload",
   "翻配需要引用一段视频。":
     "errors.generationFailure.audioDubbingSource",
   "音色选择只用于文生音频或参考生音频；翻配沿用原片音色，分轨不选择音色。":

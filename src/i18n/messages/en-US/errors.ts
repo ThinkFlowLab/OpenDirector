@@ -739,6 +739,10 @@ export const errors = {
     "A subtitle file is used only when dubbing a referenced video.",
   "errors.generationFailure.audioSubtitleTransport":
     "A subtitle file needs a fetchable address. Configure object storage before dubbing with subtitles.",
+  "errors.generationFailure.audioStorageRequired":
+    "This task needs object storage first. Ark can only fetch media from an address it can reach. Fill in the access key, secret key, bucket and region in the service settings, then retry.",
+  "errors.generationFailure.audioStorageUpload":
+    "The media could not be uploaded to object storage. Check the bucket, region and access keys, then retry.",
   "errors.generationFailure.audioDubbingSource":
     "Dubbing needs a source video to re-voice.",
   "errors.generationFailure.audioVoiceScope":
