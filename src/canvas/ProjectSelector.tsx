@@ -38,7 +38,6 @@ export function ProjectSelector({
 }: {
   currentId: string;
   readOnly?: boolean;
-  /** Bumped by the app-wide shortcut to open the list without the trigger. */
   openSignal?: number;
   editNameForId?: string | null;
   name: string;
@@ -550,7 +549,6 @@ export function ProjectSelector({
             }}
           >
             <span>{t("canvas.project.create")}</span>
-            {/* Visible hint only: the accessible name stays the action's. */}
             <kbd aria-hidden="true">{shortcutKeys("new-project")}</kbd>
             <CanvasIcon name="plus" size={20} />
           </button>

@@ -1,10 +1,3 @@
-/**
- * Isolated UI regression: one shortcut registry drives the tooltips, the help
- * dialog and the handlers; the app-wide keys fire from a focused text field and
- * stay out of open dialogs.
- *
- * The fixture is a plain project; nothing here generates media.
- */
 import assert from "node:assert/strict";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright-core");
@@ -55,7 +48,6 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
   await page.getByText("已保存到本机", { exact: true }).waitFor();
 
-  // 1. Hovering a control names the same keys the handler listens for.
   const settingsButton = page.getByRole("button", { name: "设置", exact: true });
   await settingsButton.hover();
   const tooltip = page.getByRole("tooltip");
@@ -69,14 +61,12 @@ try {
     "Control+, Meta+,",
   );
 
-  // 2. The same key opens the settings dialog, and Escape closes it.
   await page.keyboard.press("Control+Comma");
-  const settingsDialog = page.locator("dialog[open], [role=dialog]").first();
+  const settingsDialog = page.locator("dialog#settings-dialog[open]");
   await settingsDialog.waitFor();
   await page.keyboard.press("Escape");
   await settingsDialog.waitFor({ state: "hidden" });
 
-  // 3. A shortcut cannot fire through an open dialog.
   await page.keyboard.press("Control+Comma");
   await settingsDialog.waitFor();
   await page.keyboard.press("Control+k");
@@ -85,8 +75,6 @@ try {
   await page.keyboard.press("Escape");
   await settingsDialog.waitFor({ state: "hidden" });
 
-  // 4. Control+K opens the project menu with the search field focused; typed
-  //    text reaches that field, and the app-wide key does not close the menu.
   await page.keyboard.press("Control+k");
   const dropdown = page.locator(".cw-project-dropdown");
   await dropdown.waitFor();
@@ -105,7 +93,6 @@ try {
   await page.keyboard.press("Escape");
   await dropdown.waitFor({ state: "hidden" });
 
-  // 5. The project menu advertises the new-project key on its own row.
   await page.keyboard.press("Control+k");
   const create = page.getByRole("menuitem", { name: /新建画布项目/ });
   await create.waitFor();
@@ -117,7 +104,6 @@ try {
   await page.keyboard.press("Escape");
   await dropdown.waitFor({ state: "hidden" });
 
-  // 6. The help dialog lists the app-wide rows from the same registry.
   await page.getByRole("button", { name: "使用帮助", exact: true }).click();
   const help = page.locator(".cw-help");
   await help.waitFor();
@@ -135,11 +121,9 @@ try {
   assert.equal(findRow("全选画布"), "Ctrl+A");
   assert.equal(findRow("撤销"), "Ctrl+Z");
   assert.equal(findRow("重做"), "Ctrl+Shift+Z");
-  // Gestures keep their prose rows; nothing is listed twice.
   assert.equal(findRow("平移画布"), "滚动 / 空格＋拖动");
   assert.equal(new Set(helpRows.map(([name]) => name)).size, helpRows.length);
 
-  // 7. English shows the same keys with English labels.
   await page.keyboard.press("Escape");
   await help.waitFor({ state: "hidden" });
   await page.evaluate(() => localStorage.setItem("opendirector.locale.v1", "en-US"));
@@ -165,8 +149,6 @@ try {
   await page.keyboard.press("Escape");
   await englishHelp.waitFor({ state: "hidden" });
 
-  // 8. The app opens with the assistant composer focused; the new-project key
-  //    still fires from that text field and creates the project.
   const composer = page
     .locator("#canvas-assistant .cw-chat-reference-editor[contenteditable=true]")
     .first();
@@ -198,7 +180,6 @@ try {
   await nameEditor.press("Enter");
   await page.locator(".cw-save-status i.saved").waitFor();
 
-  // 9. The assistant key toggles the panel from the same focused composer.
   const assistant = page.locator("#canvas-assistant");
   await composer.waitFor();
   await composer.evaluate((element) => element.focus());

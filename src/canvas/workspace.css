@@ -637,7 +637,6 @@
 .cw-project-cleanup:hover {
   color: #fff;
 }
-/* The new-project row carries its shortcut so the key is discoverable here. */
 .cw-project-create kbd {
   margin-left: auto;
   padding: 1px 5px;

@@ -1,12 +1,5 @@
 import type { MessageKey } from "../i18n/types";
 
-/**
- * One registry for every keyboard shortcut the workspace handles.
- *
- * Combos are written once, in a modifier+key form: `mod` is ⌘ on macOS and
- * Ctrl elsewhere. Tooltips, the help dialog and the key handlers all read from
- * here, so a shortcut cannot be documented in one place and handled in another.
- */
 export const SHORTCUT_COMBOS = {
   "new-project": "mod+n",
   "switch-project": "mod+k",
@@ -33,7 +26,6 @@ export const SHORTCUT_COMBOS = {
 
 export type ShortcutId = keyof typeof SHORTCUT_COMBOS;
 
-/** Action names reused from the toolbar so the hint never invents a new label. */
 export const SHORTCUT_LABELS: Partial<Record<ShortcutId, MessageKey>> = {
   "new-project": "canvas.project.create",
   "switch-project": "canvas.project.switch",
@@ -70,10 +62,6 @@ function keyName(key: string, mac: boolean) {
   return KEY_NAMES[key] ?? key.toUpperCase();
 }
 
-/**
- * Display form for tooltips and the help dialog: `⌘N`, `⇧⌘Z`, `Ctrl+Shift+Z`.
- * macOS uses the menu-bar symbols; other platforms spell the modifiers out.
- */
 export function shortcutKeys(id: ShortcutId, mac = isMacPlatform()): string {
   const { key, mods } = parts(SHORTCUT_COMBOS[id]);
   if (!mods.length && key === "?") return "?";
@@ -92,10 +80,6 @@ export function shortcutKeys(id: ShortcutId, mac = isMacPlatform()): string {
   return [...names, keyName(key, mac)].join("+");
 }
 
-/**
- * `aria-keyshortcuts` spelling: "Control+N Meta+N" so both platforms match.
- * Screen readers announce these, while tooltips show the local one.
- */
 export function shortcutAriaKeys(id: ShortcutId): string {
   const { key, mods } = parts(SHORTCUT_COMBOS[id]);
   const name = (mod: string) =>
@@ -109,10 +93,8 @@ export function shortcutAriaKeys(id: ShortcutId): string {
   return `${control} ${meta}`;
 }
 
-// Combos spell the key; native events report what the key prints.
 const EVENT_KEYS: Record<string, string> = { comma: ",", slash: "/" };
 
-/** True when a native keyboard event matches the registered combo. */
 export function matchesShortcut(
   event: {
     key: string;
@@ -132,10 +114,6 @@ export function matchesShortcut(
   return event.key.toLowerCase() === (EVENT_KEYS[key] ?? key);
 }
 
-/**
- * Rows for the help dialog. Canvas gestures stay written as prose; the key
- * combinations come from the registry so they cannot drift from the handlers.
- */
 export function helpShortcutRows(
   t: (key: MessageKey) => string,
   mac = isMacPlatform(),

@@ -67,10 +67,6 @@ export const jobTime = (locale: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-/**
- * Help rows: gestures stay prose, key combinations come from the shortcut
- * registry so the dialog cannot advertise a key the workspace does not handle.
- */
 export const helpShortcuts = (
   mac: boolean,
   t: (key: MessageKey) => string,
