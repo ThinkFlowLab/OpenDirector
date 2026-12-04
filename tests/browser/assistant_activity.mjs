@@ -251,6 +251,53 @@ try {
   assert.equal(await page.locator(".cw-chat-progress.is-failed").innerText(), "Agent 执行失败，请检查后端日志。");
   await render({ id: "reply", role: "assistant", status: "interrupted", text: "" });
   assert.equal(await page.locator(".cw-chat-progress").innerText(), "This reply produced no content.");
+
+  const failureContrast = async (theme) => {
+    await page.evaluate((theme) => {
+      document.documentElement.dataset.theme = theme;
+      const host = document.getElementById('activity-test');
+      if (!host.parentElement.classList.contains('cw-assistant-panel')) {
+        const panel = document.createElement('div');
+        panel.className = 'cw-assistant-panel';
+        host.after(panel);
+        panel.append(host);
+      }
+    }, theme);
+    await page.locator('.cw-chat-progress.is-failed').waitFor();
+    return page.evaluate(() => {
+      const channels = (value) => {
+        if (value.startsWith('#')) {
+          const hex = value.slice(1);
+          const full = hex.length === 3 ? [...hex].map((digit) => digit + digit).join('') : hex;
+          return [0, 2, 4].map((index) => parseInt(full.slice(index, index + 2), 16));
+        }
+        return value.match(/\d+/g).slice(0, 3).map(Number);
+      };
+      const luminance = (value) => {
+        const [r, g, b] = channels(value).map((channel) => {
+          const scaled = channel / 255;
+          return scaled <= 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const line = document.querySelector('.cw-chat-progress.is-failed');
+      const panel = line.closest('.cw-assistant-panel');
+      const sheet = getComputedStyle(panel).getPropertyValue('--chat-background').trim();
+      const [front, back] = [luminance(getComputedStyle(line).color), luminance(sheet)];
+      return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+    });
+  };
+  await render(failed);
+  const measured = {};
+  for (const theme of ['dark', 'light']) measured[theme] = await failureContrast(theme);
+  assert.ok(measured.dark >= 4.5, `dark failure contrast ${measured.dark}`);
+  assert.ok(measured.light >= 4.5, `light failure contrast ${measured.light}`);
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.theme;
+    const host = document.getElementById('activity-test');
+    document.body.append(host);
+    host.parentElement.querySelectorAll('.cw-assistant-panel').forEach((panel) => panel.remove());
+  });
   await render(complete);
 
   // Long URLs, geometry and keyboard behavior in both theme presentations.
@@ -307,7 +354,7 @@ try {
   await page.locator('.cw-chat-message-actions').click();
   await modal.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, checks: ["1000 collapsed calls", "lazy pagination", "stable disclosure state", "muted failure with expandable details", "public messages", "plan and thinking", "four citation groups", "copy and reopen", "partial streaming citation", "bilingual missing sources", "card border and top-right close", "dark and light long URLs", "keyboard and focus restoration", "copy errors and opening links", "stored failure reason"] }));
+  console.log(JSON.stringify({ passed: true, checks: ["1000 collapsed calls", "lazy pagination", "stable disclosure state", "muted failure with expandable details", "public messages", "plan and thinking", "four citation groups", "copy and reopen", "partial streaming citation", "bilingual missing sources", "card border and top-right close", "dark and light long URLs", "keyboard and focus restoration", "copy errors and opening links", "stored failure reason", "failure contrast on both sheets"] }));
 } finally {
   await page.evaluate(() => window.replyFixture?.unmount()).catch(() => {});
   await browser.close();
