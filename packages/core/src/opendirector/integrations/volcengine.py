@@ -310,15 +310,16 @@ class VolcengineGeneration:
             raise protocol_failure(stage) from None
 
     def _storage_ready(self, config):
+        """Whether this account can publish media for a provider that only reads remote URLs."""
         storage = config.get("storage") or {}
         return all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region"))
 
     async def _publish_media(self, config, task_id, data, suffix, content_type, *, noun="素材"):
         """Put one file where the provider can fetch it and return an address it may read."""
-        storage = config.get("storage") or {}
-        if not all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region")):
+        if not self._storage_ready(config):
             raise ProjectError("该任务需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
                                code="seed_audio_storage")
+        storage = config["storage"]
         key = f"od/{task_id}/{uuid4()}.{suffix}"
         path = os.path.join(tempfile.gettempdir(), f"{uuid4()}.{suffix}")
         with open(path, "wb") as handle:
