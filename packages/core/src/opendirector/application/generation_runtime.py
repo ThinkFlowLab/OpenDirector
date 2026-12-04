@@ -197,11 +197,11 @@ class GenerationRuntime(ABC):
                     stage = 'save'
                     if asset is None and cached is None:
                         task['phase'] = 'save'
-                        await asyncio.to_thread(cache.save, suffix, data)
                         if extras:
                             await asyncio.to_thread(cache.save_artifacts, [
                                 {'role': item.role, 'variant': item.variant, 'track': item.track,
                                  'suffix': item.suffix, 'data': item.data} for item in extras])
+                        await asyncio.to_thread(cache.save, suffix, data)
                         await save()
                     try:
                         asset = await asyncio.to_thread(self._commit_output, task, pinned, suffix if asset is None else None, data if asset is None else None)
