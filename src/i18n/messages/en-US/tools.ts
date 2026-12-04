@@ -234,6 +234,9 @@ export const tools = {
   "tools.videoEditor.prompt.mattingLabel": "Subjects to matte",
   "tools.videoEditor.prompt.mattingPlaceholder":
     "People are matted by default; list several subjects separated by commas, e.g. person, dog",
+  "tools.videoEditor.prompt.structureReferenceLabel": "Colored subjects",
+  "tools.videoEditor.prompt.structureReferencePlaceholder":
+    "People are colored by default; list several subjects separated by commas, e.g. person, dog",
   "tools.videoEditor.prompt.soundLabel": "Sound description",
   "tools.videoEditor.prompt.soundPlaceholder":
     "e.g. rain, footsteps, or voices in the scene…",
@@ -278,6 +281,9 @@ export const tools = {
     "The box covers the lower subtitle band by default; drag it to the actual subtitle position. Sound is unchanged.",
   "tools.videoEditor.upscale.resolution": "Output resolution",
   "tools.videoEditor.depth.resolution": "Output resolution",
+  "tools.videoEditor.structureReference.resolution": "Output resolution",
+  "tools.videoEditor.structureReference.hint":
+    "Outputs a silent structure reference video aligned frame by frame with the source: the scene as gray relief and each tracked subject in one fixed color, with none of the source's appearance. Use it as a reference video to regenerate the clip with the source's motion, pacing and camera.",
   "tools.videoEditor.interpolation.fps": "Target frame rate",
   "tools.videoEditor.matting.mask": "Mask (white object on black)",
   "tools.videoEditor.composite.mask": "Mask video",

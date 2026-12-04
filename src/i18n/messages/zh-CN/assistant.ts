@@ -143,7 +143,9 @@ export const assistant = {
   "assistant.reply.copyFailed": "复制失败，请选择正文复制",
   "assistant.reply.toolError": "工具执行失败，请展开查看详情。",
   "assistant.reply.toolClosed": "本轮工具入口已关闭。",
-  "assistant.reply.toolIdConflict": "工具调用标识被用于不同输入。",
+  "assistant.reply.toolIdConflict":
+    "工具调用标识被用于不同输入；请使用新的操作标识，或查询原操作回执。",
+  "assistant.reply.missingReceipt": "没有该命令或操作标识的已提交回执。",
   "assistant.reply.toolHostScope": "查询身份与工程范围由宿主提供。",
   "assistant.reply.toolTextLimit": "只能读取不超过 64 KB 的文本素材。",
   "assistant.reply.toolSkillOutside": "只能读取已发现技能目录内的文本资源。",
