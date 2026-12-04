@@ -58,7 +58,8 @@ transports and the result parsing.
 - `separation` keeps the first provider stem's identity (`speaker:0`) and adds
   a locally mixed `composite:0` track when the provider does not return one.
 - Preset voices use `speaker://`; registered Files voices use `file://`. The
-  composer offers the measured preset list and accepts a registered voice ID.
+  composer offers six presets, each answered with one audio artifact on
+  2026-12-05, and accepts a registered voice ID.
 - `outputVideo` muxes generated speech back onto the referenced video without
   re-encoding the picture, so an audio node can show a playable result.
 - Prosody offsets and sample rate remain reachable through the command
