@@ -22,7 +22,7 @@ node apps/desktop/scripts/smoke.mjs /absolute/path/to/packaged/OpenDirector
 
 实时轨迹用例为合成的测试轮次提供运行标志。轨迹窗口从打包的 Host 增量读取数据并显示追加的轨迹记录。
 
-界面中的复制操作使用 `navigator.clipboard.writeText`，媒体播放器使用 `requestFullscreen`，两者都受渲染进程权限约束。桌面壳因此只授予这些调用实际申请的名称，其余渲染进程权限继续默认拒绝（见 [`permissions.mjs`](../../apps/desktop/src/permissions.mjs)）。权限名称要在实际 Electron 构建里实测，不能从 Chromium 源码推导；剪贴板调用还要在断言实际运行的状态下检查：Electron 45 里脚本调用的写入申请 `clipboard-read`，也就是同时能打开 `navigator.clipboard.readText` 的读写名称，而同一段写入由点击触发时申请 `clipboard-sanitized-write`。桌面壳只授予点击路径的名称，安装包冒烟检查点击激活的复制确实写入系统剪贴板、`readText` 以 `NotAllowedError` 被拒。冒烟在进行这些检查前会强制窗口获得焦点，而在获得焦点的窗口里，被授予的名称同样允许无用户激活的写入，因此冒烟不断言脚本写入被拒绝。全屏是同一类问题的反面：拒绝 `automatic-fullscreen` 或 `fullscreen` 会让申请 Promise 一直不落地，按钮看起来毫无反应而不是报错，因此冒烟也断言全屏申请能落地、能进入、能退出。普通浏览器页面同样不能替代这些检查，因为 Chrome 自己会授予写入权限，只有实际安装包的冒烟运行能覆盖桌面壳的权限策略。写入申请的权限名称来自 Chromium 共用的权限代码，不随平台变化；某个平台的系统剪贴板和窗口服务行为是否一致，只有在该平台跑一次安装包冒烟才能确认。
+界面中的复制操作使用 `navigator.clipboard.writeText`，媒体播放器使用 `requestFullscreen`，两者都受渲染进程权限约束。桌面壳因此只授予这些调用实际申请的名称，其余渲染进程权限继续默认拒绝（见 [`permissions.mjs`](../../apps/desktop/src/permissions.mjs)）。权限名称要在实际 Electron 构建里实测，不能从 Chromium 源码推导；剪贴板调用还要在断言实际运行的状态下检查：Electron 45 里脚本调用的写入申请 `clipboard-read`，也就是同时能打开 `navigator.clipboard.readText` 的读写名称，而同一段写入由点击触发时申请 `clipboard-sanitized-write`。桌面壳只授予点击路径的名称，安装包冒烟检查点击激活的复制确实写入系统剪贴板、`readText` 以 `NotAllowedError` 被拒。冒烟在进行这些检查前会强制窗口获得焦点；在 PR #458 的安装包运行中，经过前面的页面交互后被授予的名称同样允许了无用户激活的写入，因此冒烟不断言脚本写入被拒绝。已确认获得焦点的探针页面仍会拒绝这类写入，所以焦点本身并不能解释这一差异。全屏是同一类问题的反面：拒绝 `automatic-fullscreen` 或 `fullscreen` 会让申请 Promise 一直不落地，按钮看起来毫无反应而不是报错，因此冒烟也断言全屏申请能落地、能进入、能退出。普通浏览器页面同样不能替代这些检查，因为 Chrome 自己会授予写入权限，只有实际安装包的冒烟运行能覆盖桌面壳的权限策略。写入申请的权限名称来自 Chromium 共用的权限代码，不随平台变化；某个平台的系统剪贴板和窗口服务行为是否一致，只有在该平台跑一次安装包冒烟才能确认。
 
 ## 终端命令
 
