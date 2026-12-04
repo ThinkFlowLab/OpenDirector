@@ -95,6 +95,7 @@ class Tracks:
     height: int
     fps: float
     frames: tuple[tuple[tuple[int, ...], ...], ...]
+    identities: tuple[tuple[int, ...], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -59,6 +59,7 @@ GROUP_HELP = {
     "canvas": "Display, arrange, hide and configure canvas items.",
     "video": "Create video generation nodes or trim a source video.",
     "job": "Inspect, wait for, cancel or recover generation jobs.",
+    "receipt": "Inspect persisted receipts for earlier commands or operation IDs.",
     "artifact": "Register files from the active agent execution directory.",
     "generation-spec": "Create, edit and restore generation settings and prompts.",
     "reference": "Add, update, restore or remove generation input references.",
@@ -498,17 +499,15 @@ def video_compress(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()]
     emit(value)
 
 
-@group("video").command("compression-task", help="Query a compression task, request cancellation or publish its successful output.")
-def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
-                     action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+def tool_task_command(ctx: typer.Context, name: str, tool: str, refusal: str, task_id: UUID, action: str):
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
-        value = client.call('compression_task', dict(taskId=str(task_id), action=action))
+        value = client.call(name, dict(taskId=str(task_id), action=action))
     else:
         value = client.request('GET', client.path(f'/tool-tasks/{task_id}'))
-        if value['tool'] != 'video-compress':
-            raise ProjectError('Select a video compression task.', 422)
+        if value['tool'] != tool:
+            raise ProjectError(refusal, 422)
         if action != 'get':
             client.open()
             suffix = 'cancel' if action == 'cancel' else 'placement'
@@ -517,11 +516,48 @@ def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument
     emit(value)
 
 
+@group("video").command("compression-task", help="Query a compression task, request cancellation or publish its successful output.")
+def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                     action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'compression_task', 'video-compress', 'Select a video compression task.', task_id, action)
+
+
+@group("video").command("structure-reference", help="Render one video as a structure reference in the background; keeps the original. Query the returned task ID.")
+def video_structure_reference(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                              operation_id: Annotated[UUID, typer.Option()],
+                              resolution: Annotated[Literal['480P', '720P'], typer.Option()] = '480P',
+                              subjects: Annotated[str, typer.Option(help='Comma-separated subjects to color; people when omitted.')] = ''):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('video_structure_reference', dict(taskId=str(operation_id), sourceAssetId=str(asset_id),
+                                                              resolution=resolution, subjects=subjects), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='video-structure-reference', sourceAssetIds=[str(asset_id)], parameters={'resolution': resolution, 'prompt': subjects}))
+    emit(value)
+
+
+@group("video").command("structure-reference-task", help="Query a structure reference task, request cancellation or publish its successful output.")
+def structure_reference_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                             action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'structure_reference_task', 'video-structure-reference', 'Select a structure reference task.', task_id, action)
+
+
 TAKE_OVER_HINT = {
     "en": ("Or, with the user's agreement, run the command again with --take-over before the subcommand; that window "
            "then switches to preview and can take editing back with \u201cEdit in this window\u201d."),
     "zh": "或经用户同意后，在子命令前加 --take-over 重新执行；该窗口会转为预览，可用\u201c在此编辑\u201d收回编辑权。",
 }
+
+
+class _CliCallError(ProjectError):
+    def __init__(self, message: str, status: int = 400, *, code: str | None = None,
+                 guidance: str | None = None, receipt_command: str | None = None):
+        super().__init__(message, status, code=code)
+        self.guidance = guidance
+        self.receipt_command = receipt_command
 
 
 class Client:
@@ -585,6 +621,12 @@ class Client:
             with connection.makefile("rb") as reader:
                 response = json.loads(reader.readline(64 * 1024 * 1024))
         if response.get("error"):
+            detail = response.get("value") if isinstance(response.get("value"), dict) else {}
+            guidance = detail.get("guidance") if isinstance(detail.get("guidance"), str) else None
+            receipt_command = detail.get("receiptCommand") if isinstance(detail.get("receiptCommand"), str) else None
+            if guidance or receipt_command:
+                raise _CliCallError(response["error"], code=response.get('code'),
+                                    guidance=guidance, receipt_command=receipt_command)
             raise ProjectError(response["error"], code=response.get('code'))
         return response["value"]
 
@@ -1347,6 +1389,15 @@ def job_wait(ctx: typer.Context, job_ids: Annotated[list[UUID] | None, typer.Arg
             raise typer.Exit(2)
 
 
+@group("receipt").command("show", help="Read the persisted receipt for a command ID or this turn's --operation-id.")
+def receipt_show(ctx: typer.Context,
+                 operation_id: Annotated[UUID, typer.Argument(help="Command ID or operation ID from an earlier attempt.")]):
+    client = ctx.obj
+    client.command = ctx.command_path
+    emit(client.query("receipt.get", objectId=str(operation_id)) if client.live
+         else client.request("GET", client.path(f"/receipts/{operation_id}")))
+
+
 @app.command("capabilities", help="List every business command with its required fields; one call replaces per-command --help discovery.")
 def capabilities(compact: Annotated[bool, typer.Option("--compact", help="Only names, summaries and required fields.")] = False):
     from typing import get_args
@@ -1543,12 +1594,28 @@ def main():
         value = {"error": str(error)}
         if isinstance(error, ProjectError):
             value['code'] = error.code
+            guidance = error.guidance if isinstance(error, _CliCallError) else None
+            receipt_command = error.receipt_command if isinstance(error, _CliCallError) else None
             language = os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')
             translated = timeline_error_message(error.code, language)
             if not language.lower().startswith('zh'):
                 translated = translated or ASSET_DOWNLOAD_ENGLISH.get(error.code)
+                if translated is None and error.code == 'missing_receipt':
+                    translated = 'No committed receipt was found for this command or operation ID.'
+                elif (translated is None and error.code == 'command_conflict'
+                      and (isinstance(error, _CliCallError) or any('\u3400' <= ch <= '\u9fff' for ch in str(error)))):
+                    command_hint = receipt_command or 'opendirector receipt show <operation-id>'
+                    translated = (
+                        'This project ID is already in use.' if str(error) == '该工程标识已经使用。' else
+                        f'This operation ID was already used with different input. Omit --operation-id or pass a new UUID '
+                        f'for changed input, or run `{command_hint}` to inspect the original receipt.'
+                    )
             value['error'] = (translated or url_import_message(error.code, language, str(error))
                               or contract_message(error.code, language, str(error)) or str(error))
+            if guidance:
+                value['guidance'] = guidance
+            if receipt_command:
+                value['receiptCommand'] = receipt_command
         emit(value)
         raise SystemExit(1)
 
