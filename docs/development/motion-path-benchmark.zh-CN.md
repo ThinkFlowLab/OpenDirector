@@ -6,7 +6,7 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) 记录了 
 
 所有轮次均在独立隔离的本地 API 服务目录（`OPENDIRECTOR_ROOT`）中顺序执行，仅保留单一目标 Agent 模型配置，不包含用户自定义技能或并发任务干扰：
 
-- **代码提交：** `9f24de145389dab2186944d6fcc79acee5492dad`（实测启动时的 `origin/main`；分支快进对齐至 `f3251839da5a52818ade05eec766fee3cc51d3f9` 后重新通过自动化检查）
+- **代码提交：** `9f24de145389dab2186944d6fcc79acee5492dad`（实测启动时的 `origin/main`；变基对齐至 `728b40774628307f315a2b29c466237a8c434a11` 后重新通过自动化检查）
 - **运行环境：** Apple Silicon macOS（`Darwin 27.2.0 arm64`）、Python `3.12.9`、Node.js `v24.22.2`、FFmpeg `8.0.1`、本机无头 Chrome/Chromium Web Motion 渲染器
 - **模型与推理设置：** `deepseek-flash`（`api.deepseek.com`，`inputModalities: ["text", "image"]`）；两条路径均显式固定 `thinking="low"`，确保发送到上游模型服务的推理参数一致（`thinking: {"type": "enabled"}`、`reasoning_effort: "low"`）
 - **统一提示词：** `做个OpenDirector 30s的动效动画`
@@ -30,9 +30,11 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) 记录了 
   --runtime default
 ```
 
-从已有运行目录重新导出脱敏轨迹归档（自动脱敏密钥、本机目录、用户名、临时目录、内联图片 Base64 与模型原始提示词/思考正文，完整保留请求耗时、字节量与线上参数）：
+基于已有运行目录重新统计阶段指标或导出脱敏轨迹归档（自动脱敏密钥、本机目录、用户名、临时目录、内联图片 Base64 与模型原始提示词/思考正文，完整保留请求耗时、字节量与线上参数）：
 
 ```sh
+.venv/bin/python scripts/bench_motion_paths.py reanalyze \
+  --output-dir /tmp/motion-bench-654
 .venv/bin/python scripts/bench_motion_paths.py archive \
   --source-root . \
   --output-dir /tmp/motion-bench-654 \
@@ -55,12 +57,12 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) 记录了 
 
 | 路径 | 轮次 | 结果 | 端到端 (s) | TTFA (s) | TTC (s) | `model` (s) | `cliDiscoveryAndExec` (s) | `inspectFrames` (s) | `renderAndPublish` (s) | `unattributed` (s) | 模型请求数 | 工具调用数 | `--help` 探测 | 检查帧次数 | 渲染次数 |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `motion_director` | 1 | 成功 | 185.117 | 125.548 | 185.117 | 122.776 | 0.128 | 2.643 | 59.569 | 0.001 | 20 | 21 | 0 | 4 | 1 |
-| `motion_director` | 2 | 成功 | 195.069 | 133.858 | 195.069 | 131.047 | 0.118 | 2.691 | 61.211 | 0.002 | 28 | 29 | 0 | 4 | 1 |
-| `motion_director` | 3 | 成功 | 206.254 | 142.030 | 206.254 | 140.845 | 0.086 | 1.098 | 64.223 | 0.002 | 13 | 14 | 0 | 2 | 1 |
+| `motion_director` | 1 | 成功 | 185.117 | 125.548 | 185.117 | 122.733 | 0.172 | 2.643 | 59.569 | 0.000 | 13 | 21 | 0 | 4 | 1 |
+| `motion_director` | 2 | 成功 | 195.069 | 133.858 | 195.069 | 130.762 | 0.404 | 2.691 | 61.211 | 0.001 | 12 | 29 | 0 | 4 | 1 |
+| `motion_director` | 3 | 成功 | 206.254 | 142.030 | 206.254 | 140.701 | 0.231 | 1.098 | 64.223 | 0.001 | 8 | 14 | 0 | 2 | 1 |
 | `main_chat` | 1 | 失败（`reason=length`） | 117.388 | — | — | 99.334 | 13.525 | 0.000 | 0.000 | 4.529 | 23 | 27 | 5 | 0 | 0 |
-| `main_chat` | 2 | 成功 | 371.621 | 186.438 | 342.254 | 182.460 | 31.755 | 4.052 | 96.755 | 56.599 | 50 | 72 | 18 | 3 | 3 |
-| `main_chat` | 3 | 成功 | 616.762 | 310.204 | 597.417 | 323.187 | 137.369 | 9.810 | 134.589 | 11.807 | 75 | 90 | 4 | 6 | 4 |
+| `main_chat` | 2 | 成功 | 371.621 | 186.438 | 342.249 | 182.460 | 31.755 | 4.052 | 96.755 | 56.599 | 50 | 72 | 18 | 3 | 2 |
+| `main_chat` | 3 | 成功 | 616.762 | 310.204 | 597.411 | 323.187 | 137.369 | 9.810 | 134.589 | 11.807 | 75 | 90 | 4 | 6 | 3 |
 
 ### 成功样本汇总对比
 
@@ -68,11 +70,11 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) 记录了 
 | --- | ---: | ---: | ---: |
 | 端到端均值 (s) | 195.480 | 494.191 | 2.53x |
 | 端到端中位数 (s) | 195.069 | 494.191 | 2.53x |
-| `model` 均值 (s) | 131.556 (67.3%) | 252.824 (51.2%) | 1.92x |
-| `cliDiscoveryAndExec` 均值 (s) | 0.111 (0.1%) | 84.562 (17.1%) | 761.8x |
+| `model` 均值 (s) | 131.399 (67.2%) | 252.824 (51.2%) | 1.92x |
+| `cliDiscoveryAndExec` 均值 (s) | 0.269 (0.1%) | 84.562 (17.1%) | 314.4x |
 | `inspectFrames` 均值 (s) | 2.144 (1.1%) | 6.931 (1.4%) | 3.23x |
 | `renderAndPublish` 均值 (s) | 61.668 (31.5%) | 115.672 (23.4%) | 1.88x |
-| `unattributed` 均值 (s) | 0.002 (0.0%) | 34.203 (6.9%) | — |
+| `unattributed` 均值 (s) | 0.001 (0.0%) | 34.203 (6.9%) | — |
 
 ### 工程落盘产物核验
 
@@ -86,18 +88,18 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) 记录了 
 
 结合轨迹证据，固定 `thinking="low"` 条件下主聊天仍慢 `2.53x`（`494.2s` 对 `195.5s`）以及默认 UI 设置下耗时进一步放大至约 17 分钟，主要由以下四项原因共同造成：
 
-1. **多轮拆解与 `max_tokens=8192` 截断上限（`model` 均值多 `+121.3s`，并直接导致 `main_chat` 第 1 轮失败）：**
+1. **多轮拆解与 `max_tokens=8192` 截断上限（`model` 均值多 `+121.4s`，并直接导致 `main_chat` 第 1 轮失败）：**
    - `ModelGateway` 固定使用 `CHAT_MAX_TOKENS = 8192` 且未启用 `reserve_reasoning=True`；而 `MotionGeneration` 为 `deepseek-flash` 分配 `32768`（`off`/`auto`）、`65536`（`low`/`medium`）及 `131072`（`high`）输出上限。
-   - `main_chat` 第 1 轮在最后一次请求（`40be830322c67e1d`）耗时 `52.07s`（转发 `2.57 MB` SSE）试图单次输出完整 30 秒 `MotionDocument` JSON 时触发 `8192` token 上限（`finish_reason="length"`），导致该轮直接中断且无产物落盘。成功的第 2、3 轮被迫拆分为 `50–75` 次串行模型调用（累计转发 `11.0–19.0 MB` SSE），远高于 `motion_director` 的 `13–28` 次。
+   - `main_chat` 第 1 轮在最后一次请求（`40be830322c67e1d`）耗时 `52.07s`（转发 `2.57 MB` SSE）试图单次输出完整 30 秒 `MotionDocument` JSON 时触发 `8192` token 上限（`finish_reason="length"`），导致该轮直接中断且无产物落盘。成功的第 2、3 轮被迫拆分为 `50–75` 次串行模型调用（累计转发 `11.0–19.0 MB` SSE），远高于 `motion_director` 的 `8–13` 次。
    - 此外，若界面保持默认 `thinking="auto"`（未显式固定为 `"low"`），`chat_payload` 会将 `api.deepseek.com` 的 `"auto"` 映射为 `thinking={"type": "enabled"}, reasoning_effort="high"`（`max_tokens=8192`），而 `_motion_thinking` 会将 `deepseek-flash` 的 `"auto"` 映射为 `"off"`（`thinking={"type": "disabled"}, max_tokens=32768`），默认档位不一致会进一步拉大模型耗时与截断概率。
-2. **主聊天未挂载内置 `motion-director` 技能且 `opendirector motion skills` 返回不存在的 `skillsDir`（`cliDiscoveryAndExec` 均值多 `+84.5s`，第 3 轮达 `137.4s`）：**
+2. **主聊天未挂载内置 `motion-director` 技能且 `opendirector motion skills` 返回不存在的 `skillsDir`（`cliDiscoveryAndExec` 均值多 `+84.3s`，第 3 轮达 `137.4s`）：**
    - `builtin_skills()` 仅暴露 `packages/agent/skills`，未包含 `packages/agent/motion-skills/motion-director`；同时 `opendirector motion skills` 返回了 `motion-director` 名称及 `skillsDir: "<repo>/.opendirector/motion-skills"`（并不存在的用户覆盖目录），且缺少读取内置动效技能正文的 CLI 子命令。
    - 全部 3 轮 `main_chat` 在执行 `ls -R .../.opendirector/motion-skills` 失败后均触发了全盘搜索（第 1 轮 `mdfind` `4.69s`；第 2 轮 `find <home> -maxdepth 6` `13.67s` 加 `18` 次 `--help`/`--help-field` 探测；第 3 轮执行 `find / -type d -name "motion-skills"` 触发 `120.10s` 命令超时），并反复 `grep` Python 源码拼凑 `MotionDocument` 与 `MotionWebDoc` 结构。
-3. **审片循环中重复执行完整 900 帧 MP4 渲染（`renderAndPublish` 均值多 `+54.0s`，全量渲染 `3–4` 次对 `1` 次）：**
+3. **审片循环中重复执行完整 900 帧 MP4 渲染（`renderAndPublish` 均值多 `+54.0s`，全量渲染 `2–3` 次对 `1` 次）：**
    - `motion_director` 在编辑阶段仅通过常驻热启动 Chrome 的 `inspect_frames`（`2–4` 次共 `1.1–2.7s`）检查关键帧，仅在最终发布画布时执行 `1` 次 900 帧 MP4 导出（`59.6–64.2s`）。
-   - `main_chat` 在第 2 轮执行了 `3` 次完整 `opendirector motion render`（`96.8s`），第 3 轮执行了 `4` 次完整 `opendirector motion render`（`134.6s`），用全片渲染加 `ffmpeg` 抽帧代替轻量预览复查。
+   - `main_chat` 在第 2 轮执行了 `2` 次完整 `opendirector motion render`（`48.39s` 草稿 + `48.13s` 发布，共 `96.8s`），第 3 轮执行了 `3` 次完整 `opendirector motion render`（`44.82s` + `44.32s` + `45.17s`，共 `134.6s`），用全片渲染代替轻量抽帧复查。
 4. **大体量推理流在 Harness 侧的 SSE/SQLite 分片落库开销（`unattributed` 第 2 轮 `56.6s`，第 3 轮 `11.8s`）：**
-   - `main_chat` 第 2 轮在单次输出 `7846` 个推理 token（`2.46 MB` SSE 分片）后，OpenCode 进程在 `ModelGateway` 响应结束与下一条子命令启动之间耗费了 `48.1s` 进行本地事件落库与工作区快照整理。
+   - `main_chat` 第 2 轮在单次请求（`f74f69d9bec41a58`）流式输出 `7846` 个推理 token（共 `7844` 条 `model.reasoning` SSE 分片，`2.46 MB`）后，OpenCode 进程在 `ModelGateway` 响应结束与下一条子命令启动之间耗费了 `48.1s` 进行本地事件落库与工作区快照整理。
 
 ### 待测优化项建议（后续基于本基线逐项验证）
 

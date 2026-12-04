@@ -20,6 +20,14 @@ import zipfile
 import httpx
 
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_REPO_ROOT = _SCRIPT_DIR.parent
+sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != _SCRIPT_DIR]
+_CORE_SRC = str(_REPO_ROOT / "packages" / "core" / "src")
+if _CORE_SRC not in sys.path:
+    sys.path.insert(0, _CORE_SRC)
+
+
 DEFAULT_PROMPT = "做个OpenDirector 30s的动效动画"
 STAGE_KEYS = (
     "model",
@@ -180,6 +188,15 @@ def is_help_probe(tool_name: str, command_text: str = "") -> bool:
     return "opendirector" in clean_cmd and bool(_HELP_FLAG_RE.search(clean_cmd))
 
 
+def is_followup_enrichment_rpc(tool_name: str, arguments: Any) -> bool:
+    clean_tool = (tool_name or "").strip()
+    if not isinstance(arguments, dict):
+        return False
+    if clean_tool in {"opendirector motion render", "opendirector motion inspect"}:
+        return arguments.get("type") == "object.get"
+    return False
+
+
 def load_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
@@ -285,7 +302,7 @@ def analyze_main_chat_traces(
                 timing_by_id[entry["id"]] = entry
 
     sse_tool_starts: dict[str, float] = {}
-    sse_tool_ends: dict[str, tuple[float, str, str]] = {}
+    sse_tool_ends: dict[str, tuple[float, str, str, Any]] = {}
     ttfa_epoch: float | None = None
     ttc_epoch: float | None = None
     turn_error: str | None = None
@@ -300,10 +317,11 @@ def analyze_main_chat_traces(
             call_id = str(payload.get("id") or "")
             name = str(payload.get("name") or "")
             status = str(payload.get("status") or "")
+            args = payload.get("arguments")
             if call_id and call_id not in sse_tool_starts:
                 sse_tool_starts[call_id] = float(ts)
             if call_id and status in {"complete", "failed", "interrupted"}:
-                sse_tool_ends[call_id] = (float(ts), name, status)
+                sse_tool_ends[call_id] = (float(ts), name, status, args)
                 if status == "complete":
                     if ttfa_epoch is None and name in {
                         "opendirector canvas show",
@@ -312,8 +330,9 @@ def analyze_main_chat_traces(
                         "opendirector creation batch",
                     }:
                         ttfa_epoch = float(ts)
-                    if name == "opendirector motion render":
-                        ttc_epoch = float(ts)
+                    if name == "opendirector motion render" and not is_followup_enrichment_rpc(name, args):
+                        if not isinstance(args, dict) or "publishItemId" in args or ttc_epoch is None:
+                            ttc_epoch = float(ts)
         elif etype == "end" and payload.get("error"):
             err_obj = payload["error"]
             turn_error = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
@@ -329,7 +348,7 @@ def analyze_main_chat_traces(
     help_probe_count = 0
     native_tool_count = 0
 
-    for call_id, (end_ts, name, status) in sse_tool_ends.items():
+    for call_id, (end_ts, name, status, args) in sse_tool_ends.items():
         cli_call_count += 1
         if status != "complete":
             failed_tool_count += 1
@@ -340,10 +359,11 @@ def analyze_main_chat_traces(
         duration = max(end_ts - observed_start, float(spawn) + float(work))
         span = (end_ts - duration, end_ts)
         stage = classify_cli_command(name)
-        if stage == "inspectFrames":
-            inspect_call_count += 1
-        elif stage == "renderAndPublish":
-            render_call_count += 1
+        if not is_followup_enrichment_rpc(name, args):
+            if stage == "inspectFrames":
+                inspect_call_count += 1
+            elif stage == "renderAndPublish":
+                render_call_count += 1
         stage_intervals[stage].append(span)
 
     for row in opencode_records:
@@ -433,22 +453,30 @@ def analyze_motion_director_traces(
             args = event.get("arguments")
             has_real_args = isinstance(args, dict) and len(args) > 0
             if has_real_args:
-                if phase in {"model", "post_tool"} and now > cursor:
-                    stage_intervals["model"].append((cursor, now))
+                if phase == "model":
+                    if now > cursor:
+                        stage_intervals["model"].append((cursor, now))
                     model_step_count += 1
+                elif phase == "post_tool" and now > cursor:
+                    stage_intervals["cliDiscoveryAndExec"].append((cursor, now))
+                if phase != "tool":
+                    active_tool_start = now
                 phase = "tool"
                 active_tool_name = str(event.get("name") or "")
-                active_tool_start = now
             elif phase == "post_tool":
                 phase = "model"
         elif etype == "tool_progress":
             if "arguments" in event:
-                if phase in {"model", "post_tool"} and now > cursor:
-                    stage_intervals["model"].append((cursor, now))
+                if phase == "model":
+                    if now > cursor:
+                        stage_intervals["model"].append((cursor, now))
                     model_step_count += 1
+                elif phase == "post_tool" and now > cursor:
+                    stage_intervals["cliDiscoveryAndExec"].append((cursor, now))
+                if phase != "tool":
+                    active_tool_start = now
                 phase = "tool"
                 active_tool_name = str(event.get("name") or "")
-                active_tool_start = now
             elif phase == "post_tool":
                 phase = "model"
         elif etype == "tool_end":
@@ -460,7 +488,7 @@ def analyze_motion_director_traces(
             if phase == "model":
                 if now > cursor:
                     stage_intervals["model"].append((cursor, now))
-                    model_step_count += 1
+                model_step_count += 1
                 t_start = now
             else:
                 t_start = active_tool_start if active_tool_start is not None else cursor
@@ -481,22 +509,31 @@ def analyze_motion_director_traces(
             if phase == "post_tool":
                 phase = "model"
         elif etype == "done":
-            if phase in {"model", "post_tool"} and now > cursor:
-                stage_intervals["model"].append((cursor, now))
+            if phase == "model":
+                if now > cursor:
+                    stage_intervals["model"].append((cursor, now))
                 model_step_count += 1
+            elif phase == "post_tool" and now > cursor:
+                stage_intervals["cliDiscoveryAndExec"].append((cursor, now))
             phase = "done"
             cursor = now
         elif etype == "error":
             stream_error = str(event.get("message") or "motion_chat_error")
-            if phase in {"model", "post_tool"} and now > cursor:
-                stage_intervals["model"].append((cursor, now))
+            if phase == "model":
+                if now > cursor:
+                    stage_intervals["model"].append((cursor, now))
                 model_step_count += 1
+            elif phase == "post_tool" and now > cursor:
+                stage_intervals["cliDiscoveryAndExec"].append((cursor, now))
             phase = "done"
             cursor = now
 
-    if phase in {"model", "post_tool"} and chat_ended_at > cursor:
-        stage_intervals["model"].append((cursor, float(chat_ended_at)))
-        model_step_count += 1
+    if chat_ended_at > cursor:
+        if phase == "model":
+            stage_intervals["model"].append((cursor, float(chat_ended_at)))
+            model_step_count += 1
+        elif phase == "post_tool":
+            stage_intervals["cliDiscoveryAndExec"].append((cursor, float(chat_ended_at)))
 
     partition = partition_stage_intervals(wall_started_at, wall_ended_at, stage_intervals)
     ttfa_seconds = round(save_span[1] - wall_started_at, 3) if save_span is not None else None
@@ -732,7 +769,7 @@ def discover_parent_git_root(workspace_root: Path) -> Path | None:
         return None
     gitdir = Path(raw.split(":", 1)[1].strip())
     if not gitdir.is_absolute():
-        gitdir = (workspace_root.resolve() / gitdir).resolve()
+        gitdir = Path(os.path.normpath(workspace_root.resolve() / gitdir))
     for ancestor in gitdir.parents:
         if ancestor.name == ".git":
             return ancestor.parent
@@ -1191,6 +1228,10 @@ def run_main_chat_trial(
         "prompt": prompt,
         "succeeded": succeeded,
         "httpError": http_error,
+        "rawSpans": {
+            "wallStartedAt": wall_started_at,
+            "wallEndedAt": wall_ended_at,
+        },
         "deliverables": deliverables,
         "timing": analysis,
     }
@@ -1448,6 +1489,15 @@ def run_motion_director_trial(
         "prompt": prompt,
         "succeeded": succeeded,
         "httpError": http_error,
+        "rawSpans": {
+            "wallStartedAt": wall_started_at,
+            "wallEndedAt": wall_ended_at,
+            "setupSpan": list(setup_span) if setup_span is not None else None,
+            "chatStartedAt": chat_started,
+            "chatEndedAt": chat_ended,
+            "saveSpan": list(save_span) if save_span is not None else None,
+            "publishSpan": list(publish_span) if publish_span is not None else None,
+        },
         "deliverables": deliverables,
         "timing": analysis,
     }
@@ -1628,6 +1678,161 @@ def command_run(options: argparse.Namespace) -> int:
     return 0
 
 
+def reanalyze_trial_dir(trial_dir: Path, projects_root: Path) -> dict[str, Any]:
+    result_path = trial_dir / "trial_result.json"
+    trial = json.loads(result_path.read_text(encoding="utf-8"))
+    path_name = trial["path"]
+    trial_idx = int(trial["trial"])
+    raw_spans = trial.get("rawSpans") if isinstance(trial.get("rawSpans"), dict) else {}
+    old_timing = trial.get("timing") if isinstance(trial.get("timing"), dict) else {}
+
+    if path_name == "main_chat":
+        sse_records = load_jsonl(trial_dir / "assistant.sse.jsonl")
+        opencode_records = load_jsonl(trial_dir / "opencode.jsonl")
+        model_records = load_jsonl(trial_dir / "model.jsonl")
+        timing_path = trial_dir / "timing.json"
+        timing_ledger = json.loads(timing_path.read_text(encoding="utf-8")) if timing_path.is_file() else None
+        if isinstance(raw_spans.get("wallStartedAt"), (int, float)) and isinstance(raw_spans.get("wallEndedAt"), (int, float)):
+            wall_started_at = float(raw_spans["wallStartedAt"])
+            wall_ended_at = float(raw_spans["wallEndedAt"])
+        else:
+            ttfa_sec = old_timing.get("ttfaSeconds")
+            e2e_sec = float(old_timing.get("endToEndSeconds") or 0.0)
+            ttfa_anchor: float | None = None
+            if isinstance(ttfa_sec, (int, float)):
+                for row in sse_records:
+                    ev = row.get("event") if isinstance(row.get("event"), dict) else {}
+                    if (
+                        ev.get("type") == "tool"
+                        and ev.get("status") == "complete"
+                        and ev.get("name") in {
+                            "opendirector canvas show",
+                            "opendirector editor create",
+                            "opendirector editor save",
+                            "opendirector creation batch",
+                        }
+                        and isinstance(row.get("epoch"), (int, float))
+                    ):
+                        ttfa_anchor = float(row["epoch"])
+                        break
+            if ttfa_anchor is not None and isinstance(ttfa_sec, (int, float)):
+                wall_started_at = ttfa_anchor - float(ttfa_sec)
+            elif sse_records and isinstance(sse_records[-1].get("epoch"), (int, float)):
+                wall_started_at = float(sse_records[-1]["epoch"]) - e2e_sec
+            else:
+                wall_started_at = 0.0
+            wall_ended_at = wall_started_at + e2e_sec
+        trial["timing"] = analyze_main_chat_traces(
+            wall_started_at=wall_started_at,
+            wall_ended_at=wall_ended_at,
+            sse_records=sse_records,
+            opencode_records=opencode_records,
+            model_records=model_records,
+            timing_ledger=timing_ledger,
+        )
+        project_dir = resolve_project_dir(projects_root, str(trial.get("projectId") or ""), f"bench-main-chat-{trial_idx}")
+    else:
+        sse_records = load_jsonl(trial_dir / "motion_director.sse.jsonl")
+        project_dir = resolve_project_dir(projects_root, str(trial.get("projectId") or ""), f"bench-motion-director-{trial_idx}")
+        if isinstance(raw_spans.get("wallStartedAt"), (int, float)) and isinstance(raw_spans.get("wallEndedAt"), (int, float)):
+            wall_started_at = float(raw_spans["wallStartedAt"])
+            wall_ended_at = float(raw_spans["wallEndedAt"])
+            s_raw = raw_spans.get("setupSpan")
+            setup_span = (float(s_raw[0]), float(s_raw[1])) if isinstance(s_raw, list) and len(s_raw) == 2 else None
+            chat_started = float(raw_spans.get("chatStartedAt") or wall_started_at)
+            chat_ended = float(raw_spans.get("chatEndedAt") or wall_ended_at)
+            sv_raw = raw_spans.get("saveSpan")
+            save_span = (float(sv_raw[0]), float(sv_raw[1])) if isinstance(sv_raw, list) and len(sv_raw) == 2 else None
+            pb_raw = raw_spans.get("publishSpan")
+            publish_span = (float(pb_raw[0]), float(pb_raw[1])) if isinstance(pb_raw, list) and len(pb_raw) == 2 else None
+        else:
+            commit_mtimes: dict[str, float] = {}
+            commits_dir = project_dir / "commits"
+            if commits_dir.is_dir():
+                for cfile in commits_dir.iterdir():
+                    if cfile.is_file() and cfile.suffix == ".json":
+                        try:
+                            cdata = json.loads(cfile.read_text(encoding="utf-8"))
+                            ctype = str((cdata.get("command") or {}).get("type") or "")
+                            if ctype:
+                                commit_mtimes[ctype] = cfile.stat().st_mtime
+                        except (OSError, ValueError):
+                            continue
+            e2e_sec = float(old_timing.get("endToEndSeconds") or 0.0)
+            ttfa_sec = old_timing.get("ttfaSeconds")
+            first_sse = float(sse_records[0]["epoch"]) if sse_records else 0.0
+            last_sse = float(sse_records[-1]["epoch"]) if sse_records else first_sse
+            t_save = commit_mtimes.get("editor.save")
+            if t_save is not None and isinstance(ttfa_sec, (int, float)):
+                wall_started_at = t_save - float(ttfa_sec)
+            else:
+                wall_started_at = first_sse
+            wall_ended_at = wall_started_at + e2e_sec
+            t_batch = commit_mtimes.get("creation.batch", first_sse)
+            setup_span = (wall_started_at, t_batch) if t_batch > wall_started_at else None
+            chat_started = t_batch
+            chat_ended = last_sse
+            if t_save is not None:
+                save_span = (last_sse, t_save) if t_save > last_sse else (t_save, t_save)
+                old_render = float((old_timing.get("stages") or {}).get("renderAndPublish") or 0.0)
+                pub_start = max(t_save, wall_ended_at - old_render) if old_render > 0 else t_save
+                publish_span = (pub_start, wall_ended_at) if wall_ended_at > pub_start else None
+            else:
+                save_span = None
+                publish_span = None
+        trial["timing"] = analyze_motion_director_traces(
+            wall_started_at=wall_started_at,
+            wall_ended_at=wall_ended_at,
+            setup_span=setup_span,
+            chat_started_at=chat_started,
+            chat_ended_at=chat_ended,
+            sse_records=sse_records,
+            save_span=save_span,
+            publish_span=publish_span,
+        )
+
+    if (project_dir / "project.json").is_file():
+        reopened = load_reopened_disk_snapshot(project_dir, str(trial.get("projectId") or ""))
+        if reopened is not None:
+            trial["deliverables"] = verify_project_deliverables(reopened, project_dir)
+    err_field = trial["timing"].get("turnError") if path_name == "main_chat" else trial["timing"].get("streamError")
+    trial["succeeded"] = trial.get("httpError") is None and err_field is None and bool(trial["deliverables"].get("passed"))
+    result_path.write_text(json.dumps(trial, ensure_ascii=False, indent=2), encoding="utf-8")
+    return trial
+
+
+def command_reanalyze(options: argparse.Namespace) -> int:
+    output_dir = Path(options.output_dir).expanduser().resolve()
+    projects_root = (
+        Path(options.projects_root).expanduser().resolve()
+        if options.projects_root
+        else output_dir / "isolated-root" / "projects"
+    )
+    runs_dir = output_dir / "runs"
+    trials: list[dict[str, Any]] = []
+    if runs_dir.is_dir():
+        for trial_dir in sorted(p for p in runs_dir.iterdir() if p.is_dir() and (p / "trial_result.json").is_file()):
+            trials.append(reanalyze_trial_dir(trial_dir, projects_root))
+    trials.sort(key=lambda item: (int(item.get("trial") or 0), 0 if item.get("path") == "motion_director" else 1))
+    summary_path = output_dir / "summary.json"
+    existing_summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
+    seen_paths: list[str] = []
+    for item in trials:
+        pname = str(item.get("path") or "")
+        if pname and pname not in seen_paths:
+            seen_paths.append(pname)
+    updated_summary = {
+        **existing_summary,
+        "byPath": {
+            pname: summarize_path_results([t for t in trials if t.get("path") == pname])
+            for pname in seen_paths
+        },
+        "trials": trials,
+    }
+    summary_path.write_text(json.dumps(updated_summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return 0
+
+
 def command_archive(options: argparse.Namespace) -> int:
     source_root = Path(options.source_root).expanduser().resolve()
     output_dir = Path(options.output_dir).expanduser().resolve()
@@ -1676,6 +1881,10 @@ def build_parser() -> argparse.ArgumentParser:
     arch_p.add_argument("--zip-path", required=True)
     arch_p.add_argument("--source-root", default=".")
 
+    re_p = sub.add_parser("reanalyze")
+    re_p.add_argument("--output-dir", required=True)
+    re_p.add_argument("--projects-root", default=None)
+
     return parser
 
 
@@ -1686,6 +1895,8 @@ def main(argv: list[str] | None = None) -> int:
         return command_run(options)
     if options.subcommand == "archive":
         return command_archive(options)
+    if options.subcommand == "reanalyze":
+        return command_reanalyze(options)
     return 1
 
 

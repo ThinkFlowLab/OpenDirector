@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import zipfile
 
@@ -169,8 +170,36 @@ def test_analyze_main_chat_traces_attributes_model_cli_inspect_and_render():
         {"epoch": 1015.9, "event": {"type": "tool", "id": "c1", "name": "opendirector editor create", "status": "complete"}},
         {"epoch": 1017.2, "event": {"type": "tool", "id": "c2", "name": "opendirector motion inspect", "status": "running"}},
         {"epoch": 1019.9, "event": {"type": "tool", "id": "c2", "name": "opendirector motion inspect", "status": "complete"}},
-        {"epoch": 1021.3, "event": {"type": "tool", "id": "c3", "name": "opendirector motion render", "status": "running"}},
-        {"epoch": 1044.8, "event": {"type": "tool", "id": "c3", "name": "opendirector motion render", "status": "complete"}},
+        {
+            "epoch": 1021.3,
+            "event": {
+                "type": "tool",
+                "id": "c3",
+                "name": "opendirector motion render",
+                "status": "running",
+                "arguments": {"editorId": "e1", "publishItemId": "i1", "timeout": 300.0},
+            },
+        },
+        {
+            "epoch": 1044.8,
+            "event": {
+                "type": "tool",
+                "id": "c3",
+                "name": "opendirector motion render",
+                "status": "complete",
+                "arguments": {"editorId": "e1", "publishItemId": "i1", "timeout": 300.0},
+            },
+        },
+        {
+            "epoch": 1044.805,
+            "event": {
+                "type": "tool",
+                "id": "c4",
+                "name": "opendirector motion render",
+                "status": "complete",
+                "arguments": {"type": "object.get", "objectId": "obj-1", "revision": 1},
+            },
+        },
         {"epoch": 1046.0, "event": {"type": "end", "turnId": "t1", "error": None}},
     ]
     timing_ledger = {
@@ -178,6 +207,7 @@ def test_analyze_main_chat_traces_attributes_model_cli_inspect_and_render():
             {"id": "c1", "name": "opendirector editor create", "spawn": 0.2, "work": 1.4},
             {"id": "c2", "name": "opendirector motion inspect", "spawn": 0.2, "work": 2.5},
             {"id": "c3", "name": "opendirector motion render", "spawn": 0.2, "work": 23.3},
+            {"id": "c4", "name": "opendirector motion render", "spawn": 0.0, "work": 0.005},
         ]
     }
     report = bench.analyze_main_chat_traces(
@@ -196,6 +226,7 @@ def test_analyze_main_chat_traces_attributes_model_cli_inspect_and_render():
     assert report["stages"]["model"] == 10.5
     assert report["ttfaSeconds"] == 15.9
     assert report["ttcSeconds"] == 44.8
+    assert report["counts"]["cliTransportCalls"] == 4
     assert report["counts"]["helpProbes"] == 1
     assert report["counts"]["inspectCalls"] == 1
     assert report["counts"]["renderCalls"] == 1
@@ -244,7 +275,46 @@ def test_analyze_motion_director_traces_keeps_streaming_tool_deltas_in_model_sta
     assert report["stages"]["cliDiscoveryAndExec"] == 0.72
     assert report["ttfaSeconds"] == 27.3
     assert report["ttcSeconds"] == 48.0
+    assert report["counts"]["modelRequests"] == 3
     assert report["counts"]["inspectCalls"] == 1
+
+
+def test_analyze_motion_director_traces_counts_one_model_step_per_multi_tool_batch():
+    sse_records = [
+        {"epoch": 3001.0, "event": {"type": "thinking"}},
+        {"epoch": 3001.5, "event": {"type": "tool_start", "id": "s1", "name": "read_motion_skill", "arguments": {}}},
+        {"epoch": 3001.6, "event": {"type": "tool_start", "id": "s2", "name": "read_motion_skill", "arguments": {}}},
+        {"epoch": 3002.0, "event": {"type": "tool_progress", "id": "s1", "name": "read_motion_skill", "arguments": {"name": "a"}}},
+        {"epoch": 3002.01, "event": {"type": "tool_progress", "id": "s2", "name": "read_motion_skill", "arguments": {"name": "b"}}},
+        {"epoch": 3002.05, "event": {"type": "tool_end", "id": "s1", "name": "read_motion_skill", "status": "complete"}},
+        {"epoch": 3002.06, "event": {"type": "tool_end", "id": "s2", "name": "read_motion_skill", "status": "complete"}},
+        {"epoch": 3004.0, "event": {"type": "tool_start", "id": "m1", "name": "patch_css", "arguments": {}}},
+        {"epoch": 3004.5, "event": {"type": "tool_start", "id": "m2", "name": "patch_script", "arguments": {}}},
+        {"epoch": 3006.0, "event": {"type": "tool_progress", "id": "m1", "name": "patch_css", "arguments": {"cssChars": 200}}},
+        {"epoch": 3006.1, "event": {"type": "tool_end", "id": "m1", "name": "patch_css", "status": "complete"}},
+        {"epoch": 3006.12, "event": {"type": "web_update", "duration": 30, "web": {"html": "<div data-clip-id='c'></div>"}}},
+        {"epoch": 3006.3, "event": {"type": "tool_progress", "id": "m2", "name": "patch_script", "arguments": {"scriptChars": 120}}},
+        {"epoch": 3006.4, "event": {"type": "tool_end", "id": "m2", "name": "patch_script", "status": "complete"}},
+        {"epoch": 3006.42, "event": {"type": "web_update", "duration": 30, "web": {"html": "<div data-clip-id='c'></div>"}}},
+        {"epoch": 3007.5, "event": {"type": "delta", "text": "Finished"}},
+        {"epoch": 3008.0, "event": {"type": "done", "toolCount": 4, "webUpdated": True}},
+    ]
+    report = bench.analyze_motion_director_traces(
+        wall_started_at=3000.0,
+        wall_ended_at=3020.0,
+        setup_span=(3000.0, 3000.2),
+        chat_started_at=3000.2,
+        chat_ended_at=3008.0,
+        sse_records=sse_records,
+        save_span=(3008.0, 3008.1),
+        publish_span=(3008.1, 3020.0),
+    )
+    assert report["counts"]["modelRequests"] == 3
+    assert report["counts"]["nativeToolCalls"] == 4
+    assert report["stages"]["model"] == 7.32
+    assert report["stages"]["cliDiscoveryAndExec"] == 0.78
+    assert report["stages"]["renderAndPublish"] == 11.9
+    assert report["stages"]["unattributed"] == 0.0
 
 
 def test_verify_project_deliverables_checks_motion_document_and_published_video(tmp_path, monkeypatch):
@@ -572,3 +642,69 @@ def test_project_setup_and_motion_save_against_fastapi_app(tmp_path):
             }
         )
         assert validated_turn.thinking == "low"
+
+        out_dir = tmp_path / "bench-cli"
+        run_dir = out_dir / "runs" / "motion_director-run-01"
+        run_dir.mkdir(parents=True)
+        (run_dir / "motion_director.sse.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps({"epoch": 100.5, "event": {"type": "thinking"}}),
+                    json.dumps({"epoch": 101.0, "event": {"type": "tool_start", "id": "c1", "name": "patch_css", "arguments": {}}}),
+                    json.dumps({"epoch": 101.1, "event": {"type": "tool_start", "id": "c2", "name": "patch_css", "arguments": {}}}),
+                    json.dumps({"epoch": 102.0, "event": {"type": "tool_progress", "id": "c1", "name": "patch_css", "arguments": {"cssChars": 10}}}),
+                    json.dumps({"epoch": 102.1, "event": {"type": "tool_end", "id": "c1", "name": "patch_css", "status": "complete"}}),
+                    json.dumps({"epoch": 102.2, "event": {"type": "tool_progress", "id": "c2", "name": "patch_css", "arguments": {"cssChars": 20}}}),
+                    json.dumps({"epoch": 102.3, "event": {"type": "tool_end", "id": "c2", "name": "patch_css", "status": "complete"}}),
+                    json.dumps({"epoch": 103.0, "event": {"type": "delta", "text": "ok"}}),
+                    json.dumps({"epoch": 103.5, "event": {"type": "done", "toolCount": 2, "webUpdated": True}}),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (run_dir / "trial_result.json").write_text(
+            json.dumps(
+                {
+                    "path": "motion_director",
+                    "trial": 1,
+                    "projectId": project_id,
+                    "editorId": editor_id,
+                    "itemId": item_id,
+                    "thinking": "low",
+                    "prompt": bench.DEFAULT_PROMPT,
+                    "succeeded": False,
+                    "httpError": None,
+                    "rawSpans": {
+                        "wallStartedAt": 100.0,
+                        "wallEndedAt": 110.0,
+                        "setupSpan": [100.0, 100.2],
+                        "chatStartedAt": 100.2,
+                        "chatEndedAt": 103.5,
+                        "saveSpan": [103.5, 103.6],
+                        "publishSpan": [103.6, 110.0],
+                    },
+                    "deliverables": {"passed": False, "failures": ["missing_published_video_node_or_asset"], "motion": {}, "video": {}},
+                    "timing": {"endToEndSeconds": 10.0, "stages": {k: 0.0 for k in bench.STAGE_KEYS}, "counts": {}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        cli_proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                "reanalyze",
+                "--output-dir",
+                str(out_dir),
+                "--projects-root",
+                str(store.root),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert cli_proc.returncode == 0, cli_proc.stderr
+        reanalyzed = json.loads((run_dir / "trial_result.json").read_text(encoding="utf-8"))
+        assert reanalyzed["timing"]["counts"]["modelRequests"] == 2
+        assert "missing_published_video_node_or_asset" in reanalyzed["deliverables"]["failures"]
