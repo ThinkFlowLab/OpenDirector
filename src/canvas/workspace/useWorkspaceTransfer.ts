@@ -800,10 +800,6 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
       );
       if (target && failures.length) throw new Error(failures[0]!.message);
       for (const { index: i, value: imported } of successes) {
-        // Media replacing an existing node must be saved before the node
-        // changes: the editor keeps a page-local blob for instant preview, and
-        // a blob URL cannot be persisted, so the item would come back empty and
-        // the picture would disappear on the next refresh.
         const resource =
           target && i === 0 && !imported.assetId && imported.kind !== "text" && files[i]
             ? await workspaceProjection(importDocumentId).resource(
