@@ -244,9 +244,9 @@ The image browser workflow covers pinned, followed and mixed references. With an
 
 ## Agent 原生视觉读取 / Agent native visual inspection
 
-发布检查使用真实 Bundled、OpenCode、Codex、Claude Code、JiuwenSwarm 和 DeepSeek Harness CLI 以及本地模型夹具，检查原图和 FFmpeg 抽帧是否以正确顺序作为可解码图片到达模型。Bundled 还检查纯文本模型不会收到图片。CI 安装固定版本的外部 CLI，所需 CLI 缺失即失败。Pi 不在此门禁内：它依赖 release CI 未提供的本机服务商凭证。
+发布检查使用真实 Bundled、OpenCode、Codex、Claude Code、JiuwenSwarm 和 DeepSeek Harness CLI 以及本地模型夹具，检查原图和 FFmpeg 抽帧是否以正确顺序作为可解码图片到达模型。Bundled 还检查纯文本模型不会收到图片。CI 安装固定版本的外部 CLI，所需 CLI 缺失即失败。Pi 和 Antigravity 不在此门禁内：它们依赖 release CI 未提供的本机服务商凭证或账号登录。
 
-Release checks use the real Bundled, OpenCode, Codex, Claude Code, JiuwenSwarm and DeepSeek Harness CLIs with local model fixtures. They verify that decodable pixels from the still and FFmpeg frame reach the model in order. The Bundled check also verifies that a text-only model receives no pixels. CI installs pinned external CLI versions and fails if a required CLI is unavailable. Pi stays out of this gate: it needs provider credentials that release CI does not provision.
+Release checks use the real Bundled, OpenCode, Codex, Claude Code, JiuwenSwarm and DeepSeek Harness CLIs with local model fixtures. They verify that decodable pixels from the still and FFmpeg frame reach the model in order. The Bundled check also verifies that a text-only model receives no pixels. CI installs pinned external CLI versions and fails if a required CLI is unavailable. Pi and Antigravity stay out of this gate: they need provider credentials or an account sign-in that release CI does not provision.
 
 ```bash
 OPENDIRECTOR_HARNESS_CI=1 python -m pytest tests/test_agent_visual_gate.py::test_harness_native_visual_input
@@ -356,6 +356,8 @@ The table records current execution before cutover, including main reruns and ni
 | L5 稳定性与恢复（规划中） | 进程中断重启、工程重开恢复、长时运行稳定性；需要新的场景编写 | 每周；发布前 | 待定 | 未建设，作为后续工作跟踪 |
 
 L1–L4 的自动检查不调用付费模型、不依赖真实服务；真实凭证与真实模型的验收属于需要明确授权的范围，不纳入本体系的自动执行。建议性结论与阻断性结论的边界见下节；已知失败模式的解读见 [CI 失败模式](ci-failures.md)。
+
+桌面安装检查也纳入 Release checks 汇总。PR、合并组合和 main push 按打包输入的变更范围运行，nightly gate-parity 完整运行。macOS 和 Windows 从各自安装包启动，流程与 tag 发布共用。 / The Release checks aggregate also includes installed desktop smoke tests. PRs, merge groups, and main pushes select the jobs by packaging inputs, while nightly gate parity runs both platforms. The tag release uses the same workflow. [桌面验证 / Desktop validation](desktop.zh-CN.md)
 
 ### 发布决策与 lane 政策
 

@@ -76,6 +76,12 @@ export const assistant = {
   "assistant.panel.pendingDisabled": "The input is unavailable right now. Please wait.",
   "assistant.panel.pendingHint": "Click the message to insert; click outside or press Esc to cancel",
   "assistant.panel.resize": "Resize AI chat",
+  "assistant.panel.float": "Float chat",
+  "assistant.panel.releaseDockLeft": "Release to dock on the left",
+  "assistant.panel.releaseDockRight": "Release to dock on the right",
+  "assistant.panel.dockRight": "Dock chat to the right",
+  "assistant.panel.dock": "Dock chat to the left",
+  "assistant.panel.moveHint": "Drag the title to move chat. Release at the left or right edge to dock. Arrow keys move chat, and Shift increases the step.",
   "assistant.panel.resizeValue": "{width} pixels; shrink to 200 pixels to collapse",
   "assistant.panel.resizeHint": "Drag to resize; double-click to restore the default width",
 
@@ -108,6 +114,22 @@ export const assistant = {
   },
   "assistant.reply.arguments": "Call arguments",
   "assistant.reply.result": "Result",
+  "assistant.result.editorChanged": "The project changed while the editor was opening. Check the result and try again.",
+  "assistant.result.editMedia": "Edit media",
+  "assistant.result.syncingTimeline": "Loading the timeline from the project…",
+  "assistant.result.timelineVersion": "Delivered revision {revision}",
+  "assistant.result.openTimelineVersion": "Open current timeline (revision {revision})",
+  "assistant.result.openTimeline": "Open timeline",
+  "assistant.result.timeline": "Timeline",
+  "assistant.result.timelineChanged": "The timeline has changed. Check the updated timeline before opening it.",
+  "assistant.result.preview": "Preview",
+  "assistant.result.reference": "Reference in chat",
+  "assistant.result.viewOnCanvas": "View on canvas",
+  "assistant.result.current": "Currently used",
+  "assistant.result.candidate": "Candidate",
+  "assistant.result.historical": "Earlier version",
+  "assistant.result.unavailable": "This result asset is unavailable",
+  "assistant.result.locateFailed": "Could not show this result on the canvas.",
   "assistant.reply.truncated": " (truncated)",
   "assistant.reply.truncatedDetail":
     "Only the first 65,536 characters are shown here; the full result is in this turn's trace.",
@@ -123,7 +145,9 @@ export const assistant = {
   "assistant.reply.toolError": "The tool failed. Expand the details.",
   "assistant.reply.toolClosed": "The tool entry point is closed for this turn.",
   "assistant.reply.toolIdConflict":
-    "The tool call id was reused with different input.",
+    "The tool call ID was reused with different input. Use a new operation ID for changed input, or inspect the original receipt.",
+  "assistant.reply.missingReceipt":
+    "No committed receipt was found for this command or operation ID.",
   "assistant.reply.toolHostScope":
     "The host provides the query identity and project scope.",
   "assistant.reply.toolTextLimit":
@@ -195,6 +219,8 @@ export const assistant = {
   "assistant.agent.configureHint": "Finish the setup on the machine running OpenDirector, then check again.",
   "assistant.agent.jiuwenswarmHint":
     "Configure the JiuwenSwarm conversation model, then read the model catalog again.",
+  "assistant.agent.antigravityHint":
+    "Antigravity uses the sign-in, models, global skills, plugins and MCP servers of the local agy installation. The installer puts agy in ~/.gemini/bin. Run agy once in a terminal to sign in, then check again.",
   "assistant.agent.piHint":
     "Pi uses the providers, sign-in, extensions and MCP servers of the local pi installation in ~/.pi/agent. Sign in with pi auth login, then check again.",
   "assistant.agent.configureModel": "Configure conversation model",
@@ -256,7 +282,6 @@ export const assistant = {
   "assistant.error.tooManyReferences": "You can add at most 64 reference assets at a time.",
   "assistant.error.batchNotInserted": "{detail} Nothing was inserted.",
   "assistant.error.noUsableAssets": "The selected nodes have no usable assets; nothing was inserted.",
-  "assistant.error.referenceChangedBatch": "The reference content changed; nothing was inserted.",
   "assistant.error.referenceChanged": "The reference content changed; copy it again.",
   "assistant.error.referenceFileChanged": "The reference file changed.",
   "assistant.error.fixedReferenceMissing": "The pinned reference material is missing or changed.",

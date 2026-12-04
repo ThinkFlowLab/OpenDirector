@@ -162,7 +162,8 @@ class CreationGeneration(GenerationRuntime):
             kind=spec.kind, status=job.status, phase=job.phase, recovery=job.recovery, resumeAllowed=job.resumeAllowed,
             modelConfigId=str(model.modelConfigId), model=model.modelId, baseURL=model.url, protocol=model.protocol,
             title=spec.prompt[:80] or spec.kind, prompt=prompt, promptContent=content, referenceIds=reference_ids,
-            referenceRoles=[{'assetId': str(r.asset.assetId), 'role': r.role} for r in job.inputSnapshot.references if r.transmission != 'context_only'],
+            referenceRoles=[{'assetId': str(r.asset.assetId), 'role': r.role} | ({'frameTimeMs': r.frameTimeMs} if r.frameTimeMs is not None else {})
+                            for r in job.inputSnapshot.references if r.transmission != 'context_only'],
             referenceInputs={'profile': profile},
             videoMode=spec.parameters.videoMode if spec.kind == 'video' else 'first_frame', parameters=job.adapterParameters,
             externalTaskId=job.externalTaskId, assetId=str(job.asset.assetId) if job.asset else None,
@@ -517,7 +518,8 @@ class CreationGeneration(GenerationRuntime):
             job = self.get_job(command.projectId, command.payload.jobId)
             if job is None:
                 raise ContractError('missing_object', '任务不存在。', command.payload.jobId)
-            if command.type == 'job.cancel' and job.status not in {'succeeded', 'cancelled'}:
+            if (command.type == 'job.cancel' and not job.cancelRequested and job.status != 'succeeded'
+                    and (job.status != 'cancelled' or job.resumeAllowed or job.recovery == 'review')):
                 job = job.model_copy(update={'cancelRequested': True, 'revision': job.revision + 1})
                 return before.model_copy(update={'jobs': tuple(job if j.id == job.id else j for j in before.jobs)})
             return before
@@ -625,10 +627,13 @@ class CreationGeneration(GenerationRuntime):
             if item and item.binding.role == 'generation':
                 eligible = eligible and item.binding.materialOverride == current_job.adoptionMaterial
             adopt = eligible and same_selection and current_job.adoptionPolicy == 'if_current'
-            selected_result = next((r for r in current.results if r.id == current_spec.currentResultId), None)
-            selected_job = next((j for j in current.jobs if selected_result and j.id == selected_result.jobId), None)
-            own_batch = current_job.batchId is not None and selected_job is not None and selected_job.batchId == current_job.batchId
-            additional = self._additional_item(current, item, asset, current_job) if eligible and current_job.showAdditionalResult and (same_selection or own_batch) and item and item.id in visible_item_ids(current) else None
+            additional = None
+            if asset.kind != 'video' and eligible and current_job.showAdditionalResult and item and item.id in visible_item_ids(current):
+                selected_result = next((r for r in current.results if r.id == current_spec.currentResultId), None)
+                selected_job = next((j for j in current.jobs if selected_result and j.id == selected_result.jobId), None)
+                own_batch = current_job.batchId is not None and selected_job is not None and selected_job.batchId == current_job.batchId
+                if same_selection or own_batch:
+                    additional = self._additional_item(current, item, asset, current_job)
             result = ResultVersion(id=uuid5(job.id, 'result'), projectId=job.projectId, specId=spec.id, jobId=job.id,
                 asset=asset_ref(asset), inputFingerprint=job.inputFingerprint)
             check = self._technical_check(media_record(asset))

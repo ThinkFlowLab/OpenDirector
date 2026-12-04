@@ -36,7 +36,7 @@ import { mediaBlobDataUrl } from "../canvas/localMediaRuntime.ts";
 import { generationContentPatch } from "../canvas/generationReferenceContent.ts";
 import { assemblyResource, staleAssembly } from "../canvas/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import { canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
+import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
 import {
   assetReference,
   CreationClient,
@@ -53,6 +53,8 @@ import {
   classifyImportFile,
   readEditorResource,
 } from "../canvas/editorMedia.ts";
+import { copyMotionWebDoc, type MotionWebDoc } from "../canvas/motion/motionWebDoc.ts";
+import { sanitizeMotionChatHistory } from "../canvas/motion/motionPresets.ts";
 
 /** Every comparison here is over a document that carries its media inline, so
  * it reads the values instead of serializing both sides to compare strings. */
@@ -92,6 +94,17 @@ const extension: Record<string, string> = {
   "audio/wav": "wav",
 };
 
+export function projectAssetMetadata(asset: Asset, title = asset.name): CanvasResource {
+  return {
+    id: asset.id, assetId: asset.id, kind: asset.kind, title,
+    byteSize: asset.metadata.size,
+    mimeType: asset.metadata.mimeType,
+    width: asset.metadata.width ?? undefined,
+    height: asset.metadata.height ?? undefined,
+    durationSeconds: asset.metadata.durationSeconds ?? undefined,
+  };
+}
+
 export class CreationProjection {
   baseline!: CanvasDocument;
   basis!: ProjectSnapshot;
@@ -125,20 +138,17 @@ export class CreationProjection {
       (a) => a.id === ref.assetId,
     )!;
     return {
-      id: asset.id,
-      assetId: asset.id,
-      byteSize: asset.metadata.size,
-      kind: asset.kind as CanvasResource["kind"],
-      title: title ?? asset.name,
+      ...projectAssetMetadata(asset, title),
       src: assetSource(this.client.id, asset.id),
-      mimeType: asset.metadata.mimeType,
-      width: asset.metadata.width ?? undefined,
-      height: asset.metadata.height ?? undefined,
-      durationSeconds: asset.metadata.durationSeconds ?? undefined,
+      ...(asset.kind === "text"
+        ? { text: await this.client.textContent(asset.id).catch(() => undefined) }
+        : {}),
     };
   }
   async importResource(resource: {
     id?: string;
+    assetId?: string;
+    motionRenderJobId?: string;
     src?: string;
     title: string;
     kind: Asset["kind"];
@@ -153,21 +163,35 @@ export class CreationProjection {
   }) {
     const existing = resource.src && this.client.assetForSource(resource.src);
     if (existing && !resource.fresh) return assetReference(existing);
+    const retainedId = resource.assetId ?? resource.id;
     const retained =
-      resource.id &&
+      retainedId &&
       this.client.snapshot.assets.find(
-        (asset) => asset.id === resource.id && asset.kind === resource.kind,
+        (asset) => asset.id === retainedId && asset.kind === resource.kind,
       );
-    if (retained && !resource.src) return assetReference(retained);
+    if (retained && !resource.src && !resource.fresh)
+      return assetReference(retained);
     // The archive source only widens the key when set: `editorData` seeds this
     // cache with `::<kind>:<src>`, so the plain form must stay byte-identical.
-    const base = `${resource.identity ?? ""}:${resource.previous?.assetId ?? ""}:${resource.kind}:${resource.src ?? resource.text ?? ""}`;
+    const base = `${resource.identity ?? ""}:${resource.previous?.assetId ?? ""}:${resource.kind}:${resource.motionRenderJobId ?? resource.src ?? resource.text ?? ""}`;
     const key = resource.importedFrom
       ? `${base}:${resource.importedFrom}`
       : base;
     let pending = this.imported.get(key);
     if (!pending) {
       pending = (async () => {
+        if (resource.motionRenderJobId) {
+          const name = /\.mp4$/i.test(resource.title)
+            ? resource.title
+            : `${resource.title}.mp4`;
+          const handle = this.importHandles.get(key) ?? crypto.randomUUID();
+          this.importHandles.set(key, handle);
+          return this.client.stageMotionRender(
+            resource.motionRenderJobId,
+            name,
+            handle,
+          );
+        }
         if (resource.kind === "text" && !resource.fileBytes)
           return this.client.writeText(
             resource.title,
@@ -385,6 +409,34 @@ export class CreationProjection {
         };
       case "stack":
         return { stack: { ...doc.data, nodeIds: [...doc.data.nodeIds] } };
+      case "motion":
+        return {
+          motion: {
+            width: doc.data.width,
+            height: doc.data.height,
+            fps: doc.data.fps,
+            duration: doc.data.duration,
+            ...(doc.data.presetId ? { presetId: doc.data.presetId } : {}),
+            ...(doc.data.web
+              ? { web: copyMotionWebDoc(doc.data.web as unknown as MotionWebDoc) }
+              : {}),
+            ...(doc.data.inputs?.length
+              ? {
+                  inputs: await Promise.all(
+                    doc.data.inputs.map(async (entry) => ({
+                      id: entry.id,
+                      resource: await this.resource(entry.asset, entry.title),
+                    })),
+                  ),
+                }
+              : {}),
+            audioVolume: doc.data.audioVolume ?? 1,
+            videoAudioVolume: doc.data.videoAudioVolume ?? 1,
+            ...(doc.data.chatHistory?.length
+              ? { chatHistory: sanitizeMotionChatHistory(doc.data.chatHistory) }
+              : {}),
+          },
+        };
       case "tool":
         return {
           tool: {
@@ -876,6 +928,15 @@ export class CreationProjection {
                     ? "lastFrameNodeId"
                     : "firstFrameNodeId"
                 ] = frame.source.id;
+            const pinned = currentReferences.flatMap((ref) =>
+              ref.targetSpecId === spec.id &&
+              ref.role === "keyframe" &&
+              ref.binding === "follow_current" &&
+              typeof ref.frameTimeMs === "number"
+                ? [{ nodeId: ref.source.id, seconds: ref.frameTimeMs / 1000 }]
+                : [],
+            );
+            if (pinned.length) node.data.settings.pinnedFrames = pinned;
           }
           const selected = snapshot.results.find(
             (r) => r.id === spec.currentResultId,
@@ -1129,6 +1190,7 @@ export class CreationProjection {
     current?: EditorDocument,
     edges: CanvasDocument["edges"] = [],
     nodes: readonly CanvasNode[] = [],
+    materializedAssets?: ReadonlyMap<string, AssetRef>,
   ): Promise<EditorDocumentInput> {
     // A link the domain already recorded is retained: the source may have moved
     // on since, and the snapshot deliberately keeps the original relation.
@@ -1136,11 +1198,25 @@ export class CreationProjection {
       (current?.inputConnections ?? []).map((value) => [value.id, value]),
     );
     const inputConnections: EditorInputConnectionInput[] = [];
+    const slotAssets = new Map<string, AssetRef>();
     for (const edge of edges) {
       if (edge.target !== node.id || edge.intent !== "assembly_input") continue;
       const resource = assemblyResource(node, edge.assemblySlotId);
       if (!resource) throw new Error(tNow("errors.backend.assemblyMissing"));
-      const asset = await this.importResource(resource);
+      const sourceNode = nodes.find((item) => item.id === edge.source);
+      const sourceItem = this.client.snapshot.canvasItems.find(
+        (item) => item.id === edge.source,
+      );
+      const pendingSourceAsset = materializedAssets?.get(edge.source);
+      const liveSourceAsset =
+        sourceItem && resource.kind === "text" && !resource.assetId
+          ? currentAsset(this.client.snapshot, sourceItem)
+          : undefined;
+      const asset = pendingSourceAsset && resource.kind === pendingSourceAsset.kind
+        ? pendingSourceAsset
+        : liveSourceAsset
+          ? assetReference(liveSourceAsset)
+          : await this.importResource(resource);
       const connection = {
         id: edge.id,
         sourceId: edge.source,
@@ -1155,10 +1231,10 @@ export class CreationProjection {
         // Fresh links must name the source's current media. An archive can hold
         // one that does not, because the clip kept the media it was assembled
         // with; the clip is still valid on its own, so only the link is dropped.
-        const source = nodes.find((item) => item.id === edge.source);
-        if (staleAssembly(source, resource)) continue;
+        if (staleAssembly(sourceNode, resource)) continue;
       }
       inputConnections.push(connection);
+      slotAssets.set(connection.slotId, asset);
     }
     const common = {
       id: current?.id ?? crypto.randomUUID(),
@@ -1298,6 +1374,42 @@ export class CreationProjection {
       }
       case "stack":
         return { ...common, kind, data: node.data.stack! };
+      case "motion": {
+        const data = node.data.motion!;
+        return {
+          ...common,
+          kind,
+          data: {
+            width: data.width,
+            height: data.height,
+            fps: data.fps,
+            duration: data.duration,
+            presetId: data.presetId ?? null,
+            ...(data.web ? { web: copyMotionWebDoc(data.web) } : {}),
+            ...(data.inputs?.length
+              ? {
+                  inputs: await Promise.all(
+                    data.inputs.map(async (entry) => ({
+                      id: entry.id,
+                      title: entry.resource.title,
+                      asset:
+                        slotAssets.get(entry.id) ?? (await ref(entry.resource)),
+                    })),
+                  ),
+                }
+              : {}),
+            ...(data.audioVolume !== undefined && data.audioVolume !== 1
+              ? { audioVolume: data.audioVolume }
+              : {}),
+            ...(data.videoAudioVolume !== undefined && data.videoAudioVolume !== 1
+              ? { videoAudioVolume: data.videoAudioVolume }
+              : {}),
+            ...(data.chatHistory?.length
+              ? { chatHistory: sanitizeMotionChatHistory(data.chatHistory) }
+              : {}),
+          },
+        };
+      }
       case "tool": {
         const data = node.data.tool!;
         return {
@@ -1431,15 +1543,22 @@ export class CreationProjection {
       }
     };
     const specs = new Map<string, string>();
+    const materializedAssets = new Map<string, AssetRef>();
     const moves: { itemId: string; position: { x: number; y: number } }[] = [];
     const writableNodes = [
       ...document.nodes,
       ...(document.hiddenNodes ?? []).filter((node) => !items.has(node.id)),
     ];
+    const isAssembly = (n: CanvasNode) =>
+      n.type === "motion" || n.type === "timeline" || n.type === "subject";
+    const orderedWritable = [
+      ...writableNodes.filter((n) => !isAssembly(n)),
+      ...writableNodes.filter((n) => isAssembly(n)),
+    ];
     // A child names its parent group, so the group has to exist first. The
     // document order is visual, not structural, and a batch is applied in
     // order: creating a member before its group fails with missing_object.
-    for (const node of parentsFirst(writableNodes)) {
+    for (const node of parentsFirst(orderedWritable)) {
       const old = oldNodes.get(node.id),
         item = items.get(node.id);
       if (
@@ -1550,6 +1669,7 @@ export class CreationProjection {
                 discardGenerationDraft: true,
               },
             });
+          materializedAssets.set(node.id, ref);
           binding =
             layerEdit && source
               ? item.binding
@@ -1637,6 +1757,7 @@ export class CreationProjection {
           current,
           document.edges,
           [...document.nodes, ...(document.hiddenNodes ?? [])],
+          materializedAssets,
         );
         if (!current)
           operations.push({
@@ -1889,11 +2010,15 @@ export class CreationProjection {
             ? items.get(ref.source.id)?.kind
             : ref.source.kind;
         const role = canvasReferenceRole(settings, sourceKind, ref);
-        if (role !== ref.role) {
+        const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
+        if (role !== ref.role || (frameTimeMs ?? null) !== (ref.frameTimeMs ?? null)) {
           expect("reference", ref);
+          const { frameTimeMs: _previous, ...rest } = ref;
           operations.push({
             type: "reference.update",
-            payload: { reference: { ...ref, role } },
+            payload: {
+              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
+            },
           });
         }
       }
@@ -1910,9 +2035,13 @@ export class CreationProjection {
                   ?.type ?? items.get(ref.source.id)?.kind)
               : ref.source.kind;
           const role = canvasReferenceRole(settings, sourceKind, ref);
+          const frameTimeMs = canvasReferenceFrameTime(settings, sourceKind, ref);
+          const { frameTimeMs: _previous, ...rest } = ref;
           operations[index] = {
             type: op.type,
-            payload: { reference: { ...ref, role } },
+            payload: {
+              reference: { ...rest, role, ...(frameTimeMs !== undefined ? { frameTimeMs } : {}) },
+            },
           };
         }
       }

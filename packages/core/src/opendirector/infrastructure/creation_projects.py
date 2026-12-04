@@ -66,6 +66,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         self._publication_locks = {}
         self._publication_locks_guard = threading.Lock()
         self._records_cache = OrderedDict()
+        self._history_facts_cache = OrderedDict()
         self._records_cache_bytes = 0
         # Windows ctime is creation time. Verify bytes there before reusing a
         # parsed record, including when an external writer restores its mtime.
@@ -208,10 +209,10 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         with self.local.transaction() as db:
             return self.local.editing_state(db, str(project_id), session)
 
-    def take_edit_ownership(self, project_id, session):
+    def take_edit_ownership(self, project_id, session, *, persistent=True):
         with self.local.transaction() as db:
             path, _ = self._find(db, project_id)
-            return self.local.take_edit_ownership(db, dict(id=str(project_id), path=str(path)), session)
+            return self.local.take_edit_ownership(db, dict(id=str(project_id), path=str(path)), session, persistent=persistent)
 
     def heartbeat(self, session, project_id):
         self.open(project_id, session)

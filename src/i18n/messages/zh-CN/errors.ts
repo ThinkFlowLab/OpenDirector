@@ -115,6 +115,11 @@ export const errors = {
   "errors.rules.controlDuration": "控制视频需要 {low}–{high} 秒",
   "errors.rules.continuationSource":
     "接续需要连接一段由当前 H3 服务生成的视频作为上一段。",
+  "errors.rules.keyframeUnsupported": "当前模型不支持指定帧，请清除图片上的时间或更换模型。",
+  "errors.rules.keyframeCount": "最多指定 {limit} 个关键帧。",
+  "errors.rules.keyframeTime": "关键帧的时间必须早于视频结束（{seconds} 秒）。",
+  "errors.rules.keyframeDuplicate": "两个关键帧不能落在同一帧上，请把时间至少错开 1/24 秒。",
+  "errors.rules.keyframeReference": "指定帧生成还需要至少一张不指定时间的参考图片或一段参考视频。",
   "errors.rules.referenceLimit": "参考{kind}超过当前模型上限（{limit} 个）。",
   "errors.rules.serviceInputLimit": "最多支持 {limit} 个{kind}，当前为 {current} 个。",
   "errors.rules.referenceFileSize": "参考文件超过当前模型的大小限制",
@@ -246,6 +251,7 @@ export const errors = {
   "errors.tools.phase.track": "正在识别并跟踪「{labels}」",
   "errors.tools.phase.matteVideo": "正在合成抠像视频",
   "errors.tools.phase.depth": "正在估计每一帧的深度",
+  "errors.tools.phase.structureReference": "正在渲染结构参考",
   "errors.tools.phase.separateAudio": "正在分离音轨",
   "errors.tools.phase.upscaleVideo": "正在放大视频",
   "errors.tools.phase.interpolate": "正在补帧到 {fps} fps",
@@ -253,6 +259,12 @@ export const errors = {
   "errors.tools.phase.generic": "正在处理素材…",
   "errors.tools.error.interrupted": "服务重启，任务已中断，请重新提交。",
   "errors.tools.error.cancelled": "已取消。",
+  "errors.tools.error.structureReferenceDuration":
+    "结构参考需要不超过 30 秒的素材，请先裁剪视频。",
+  "errors.tools.error.structureReferenceFrames":
+    "结构参考单次最多处理 2048 帧，请先裁剪视频或降低帧率。",
+  "errors.tools.error.structureReferenceMisaligned":
+    "跟踪或深度结果的帧数与视频不一致，无法逐帧对齐，请重试。",
   "errors.tools.error.failed": "工具执行出错，请检查素材和参数后重试。",
   "errors.tools.error.resultProcessing":
     "生成结果处理失败，请检查服务协议；不会自动重新提交。",
@@ -349,6 +361,8 @@ export const errors = {
   "errors.videoAction.minDuration": "视频编辑需要 4–30 秒的素材。",
   "errors.videoAction.maskSource": "请选择画布上的遮罩视频。",
   "errors.videoAction.depthDuration": "深度动作捕捉需要不超过 30 秒的素材。",
+  "errors.videoAction.structureReferenceDuration":
+    "结构参考需要不超过 30 秒的素材。",
   "errors.videoAction.audioDescription": "请描述要分离的声音。",
   "errors.videoAction.confirmSubtitles": "请确认擦除字幕。",
   "errors.videoAction.frameNotReady": "当前视频帧尚未解码完成，请稍候再截取。",
@@ -521,7 +535,7 @@ export const errors = {
   "errors.generationFailure.authentication": "生成服务鉴权失败。",
   "errors.generationFailure.permission": "生成服务拒绝了访问请求。请检查 API Key 是否正确及有效、模型调用权限和服务安全策略。",
   "errors.generationFailure.quota": "模型账户余额或套餐额度不足。",
-  "errors.generationFailure.rateLimit": "模型服务繁忙或请求受限，请稍后再试。若持续发生，请检查服务状态、调用频率和账户额度。",
+  "errors.generationFailure.rateLimit": "模型服务繁忙或请求受限，请稍后再试。批量提交时降低并发或调用频率，并逐步拉长重试间隔。",
   "errors.generationFailure.temporary": "生成服务暂时不可用。",
   "errors.generationFailure.provider": "生成服务未能完成当前操作。",
   "errors.generationFailure.submissionUnknown": "生成请求的提交结果不明。",

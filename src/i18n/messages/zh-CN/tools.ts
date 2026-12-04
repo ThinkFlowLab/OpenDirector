@@ -1,5 +1,13 @@
 /** Tool catalog, tool editors and local media tools. */
 export const tools = {
+  "tools.compression.title": "视频压缩",
+  "tools.compression.preset": "压缩档位",
+  "tools.compression.hint": "后台压缩为 MP4（H.264 + AAC），保持时长、比例与帧率，不放大画面。保留原文件，另存压缩结果；默认保留第一条音轨。大小取决于内容，已压缩的视频不保证进一步缩小。",
+  "tools.compression.start": "开始压缩",
+  "errors.tools.phase.compressVideo": "正在压缩视频",
+  "errors.tools.error.compressionPreset": "请选择有效的压缩档位。",
+  "errors.tools.error.compressionSource": "压缩时请选择一个视频。",
+
   "tools.nodeTask.presetNote": "生成结果会连接到当前节点。",
   "tools.nodeTask.panelAria": "{title}面板",
   "tools.nodeTask.close": "退出{title}",
@@ -210,6 +218,9 @@ export const tools = {
   "tools.videoEditor.prompt.mattingLabel": "抠像对象",
   "tools.videoEditor.prompt.mattingPlaceholder":
     "默认抠出人物；可写多个对象，用逗号分隔，如：人物，狗",
+  "tools.videoEditor.prompt.structureReferenceLabel": "着色对象",
+  "tools.videoEditor.prompt.structureReferencePlaceholder":
+    "默认给人物着色；可写多个对象，用逗号分隔，如：人物，狗",
   "tools.videoEditor.prompt.soundLabel": "声音描述",
   "tools.videoEditor.prompt.soundPlaceholder":
     "例如：雨声、脚步声或画面中的人声…",
@@ -252,6 +263,9 @@ export const tools = {
     "选框默认覆盖底部字幕带，可拖动到字幕实际位置；声音保持不变。",
   "tools.videoEditor.upscale.resolution": "输出清晰度",
   "tools.videoEditor.depth.resolution": "输出清晰度",
+  "tools.videoEditor.structureReference.resolution": "输出清晰度",
+  "tools.videoEditor.structureReference.hint":
+    "输出与原片逐帧对齐的无声结构参考视频：场景为灰色浮雕，每个跟踪到的对象固定一种颜色，不带原片的外观。可作为参考视频，以原片的动作、节奏和机位重新生成画面。",
   "tools.videoEditor.interpolation.fps": "目标帧率",
   "tools.videoEditor.matting.mask": "遮罩（黑底白色对象）",
   "tools.videoEditor.composite.mask": "遮罩视频",

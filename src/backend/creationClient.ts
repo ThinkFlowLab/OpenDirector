@@ -100,6 +100,7 @@ export class CreationClient {
     cursor: number;
     promise: Promise<{ commandId: string; state: "applied" | "undone" }[]>;
   };
+  private pendingVersionRefresh?: Promise<ProjectSnapshot>;
   private listeners = new Set<(snapshot: ProjectSnapshot) => void>();
   private subscription: AbortController | undefined;
   private textRead?: AbortController;
@@ -290,6 +291,7 @@ export class CreationClient {
     });
   }
   private checkReferences(snapshot: ProjectSnapshot) {
+    this.referenceCheck?.abort();
     const controller = new AbortController();
     this.referenceCheck = controller;
     const cursor = snapshot.eventCursor;
@@ -310,7 +312,37 @@ export class CreationClient {
     }, 500);
     controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   }
-  async refresh() {
+  async refresh(minimumCursor?: number, deferReferenceChecks = false): Promise<ProjectSnapshot> {
+    if (!deferReferenceChecks) return this.readProjection();
+    if (minimumCursor !== undefined && this.snapshot?.eventCursor >= minimumCursor)
+      return this.snapshot;
+    const inFlight = this.pendingVersionRefresh;
+    if (inFlight) {
+      const snapshot = await inFlight;
+      if (minimumCursor === undefined || snapshot.eventCursor >= minimumCursor)
+        return snapshot;
+      return this.refresh(minimumCursor, true);
+    }
+    const pending = this.readSnapshotForVersion();
+    this.pendingVersionRefresh = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.pendingVersionRefresh === pending) this.pendingVersionRefresh = undefined;
+    }
+  }
+  private async readSnapshotForVersion() {
+    const snapshot = await storageRequest<ProjectSnapshot>(creationPath(this.id));
+    if (!this.snapshot || snapshot.eventCursor > this.snapshot.eventCursor) {
+      this.referenceStates = new Map(
+        snapshot.references.filter((ref) => ref.active).map((ref) => [ref.id, "unknown"]),
+      );
+      this.install(snapshot);
+      if (this.referenceStates.size) this.checkReferences(snapshot);
+    }
+    return this.snapshot;
+  }
+  private async readProjection() {
     const projection = await storageRequest<{
       snapshot: ProjectSnapshot;
       edges: ReferenceEdgeEvidence[];
@@ -417,7 +449,7 @@ export class CreationClient {
         await this.refresh().catch(() => {});
         throw new CreationCommandError(receipt);
       }
-      await this.refresh();
+      await this.refresh(receipt.eventCursor ?? undefined, ["canvas.applyVersion", "canvas.exportVersion"].includes(type));
       clearDelivery();
       return receipt;
     };
@@ -459,8 +491,13 @@ export class CreationClient {
                 throw new Error(tNow("errors.backend.eventMismatch"));
               // A snapshot may already contain this or later events. Cursor
               // comparison makes repeated delivery and response races harmless.
-              if (event.cursor > this.snapshot.eventCursor)
-                await this.refresh();
+              if (event.cursor > this.snapshot.eventCursor) {
+                const applyingVersion = [...this.deliveries.values()].some(
+                  (command) => command.commandId === event.commandId &&
+                    (command.type === "canvas.applyVersion" || command.type === "canvas.exportVersion"),
+                );
+                await this.refresh(event.cursor, applyingVersion);
+              }
             }
           }
         } catch {
@@ -602,31 +639,39 @@ export class CreationClient {
       this.mediaListeners.delete(listener);
     };
   }
-  thumbnailUrl(assetId: string) {
-    const key = `thumbnail:${assetId}`;
+  thumbnailUrl(assetId: string, signal?: AbortSignal, kind: "image" | "video" = "image") {
+    signal?.throwIfAborted();
+    const rendition = kind === "video" ? "preview" : "thumbnail";
+    const key = `${rendition}:${assetId}`;
     let pending = this.media.get(key);
     if (!pending) {
-      pending = this.mediaReader.run(
+      const read = { controller: new AbortController(), waiting: 0, retained: false };
+      this.mediaReads.set(key, read);
+      const started = this.mediaReader.run(
         () =>
           resilientRead(
             async (signal) => {
               const response = await fetch(
-                `/api${creationPath(this.id)}/assets/${assetId}/thumbnail`,
+                `/api${creationPath(this.id)}/assets/${assetId}/${rendition}`,
                 { headers, signal },
               );
               if (!response.ok) throw await responseError(response);
               return URL.createObjectURL(await response.blob());
             },
-            { timeoutMs: 120_000, attempts: 3 },
+            { timeoutMs: 120_000, attempts: 3, signal: read.controller.signal },
           ),
-        { priority: MEDIA_PRIORITY.visible },
+        { priority: MEDIA_PRIORITY.visible + 1, signal: read.controller.signal },
       ).catch((error) => {
-        this.media.delete(key);
+        if (this.media.get(key) === started) this.media.delete(key);
         throw error;
+      }).finally(() => {
+        if (this.mediaReads.get(key) === read) this.mediaReads.delete(key);
       });
-      this.media.set(key, pending);
+      this.media.set(key, started);
+      pending = started;
     }
-    return pending;
+    this.holdMediaRead(key, pending, signal);
+    return abortable(pending, signal);
   }
   textContent(assetId: string) {
     let pending = this.text.get(assetId);
@@ -738,6 +783,36 @@ export class CreationClient {
       json("PUT", source),
     );
     return this.registerUpload(handle, info.name, info.kind);
+  }
+  async importUrl(url: string, handle: string = crypto.randomUUID(), signal?: AbortSignal) {
+    const path = `${creationPath(this.id)}/uploads/${handle}`;
+    try {
+      const info = await request<{ name: string; kind: Asset["kind"] }>(
+        `${path}/url`,
+        { ...json("PUT", { url }), signal },
+      );
+      signal?.throwIfAborted();
+      return await this.registerUpload(handle, info.name, info.kind);
+    } catch (error) {
+      if (signal?.aborted)
+        await storageRequest(path, { method: "DELETE" }).catch(() => undefined);
+      throw error;
+    }
+  }
+  async stageMotionRender(
+    jobId: string,
+    name: string,
+    handle: string = crypto.randomUUID(),
+  ) {
+    const info = await storageRequest<{ name: string; kind: Asset["kind"] }>(
+      `/creation/motion/render-jobs/${encodeURIComponent(jobId)}/stage-upload`,
+      json("POST", {
+        projectId: this.id,
+        handle,
+        name,
+      }),
+    );
+    return this.registerUpload(handle, info.name || name, info.kind || "video");
   }
   private async registerUpload(
     handle: string,
@@ -885,7 +960,7 @@ export class CreationClient {
         originItemId: item.id,
         adoptionPolicy: policy,
         batchId,
-        showAdditionalResult: policy === "candidate_only",
+        showAdditionalResult: spec.kind !== "video" && policy === "candidate_only",
       },
       [
         objectVersion("generation_spec", spec),
@@ -1059,22 +1134,23 @@ export function currentAsset(
   snapshot: ProjectSnapshot,
   item: CanvasItem,
 ): Asset | undefined {
-  if (item.binding.role === "material") {
-    const binding = item.binding;
-    return snapshot.assets.find((a) => a.id === binding.objectRef.assetId);
-  }
-  if (item.binding.role === "generation") {
-    const binding = item.binding;
-    if (binding.materialOverride)
-      return snapshot.assets.find(
-        (a) => a.id === binding.materialOverride!.assetId,
-      );
-    const spec = snapshot.generationSpecs.find(
-      (s) => s.id === binding.objectRef.id,
-    );
+  const assetId = displayedAssetId(item, (specId) => {
+    const spec = snapshot.generationSpecs.find((s) => s.id === specId);
     const result = snapshot.results.find((r) => r.id === spec?.currentResultId);
-    return snapshot.assets.find((a) => a.id === result?.asset.assetId);
-  }
+    return result?.asset.assetId;
+  });
+  return assetId ? snapshot.assets.find((a) => a.id === assetId) : undefined;
+}
+
+/** Resolve the asset actually displayed, including an explicit material override. */
+export function displayedAssetId(
+  item: CanvasItem,
+  adoptedAssetId: (specId: string) => string | undefined,
+): string | undefined {
+  const binding = item.binding;
+  if (binding.role === "material") return binding.objectRef.assetId;
+  if (binding.role === "generation")
+    return binding.materialOverride?.assetId ?? adoptedAssetId(binding.objectRef.id);
 }
 export function visibleItems(snapshot: ProjectSnapshot) {
   const items = new Map(snapshot.canvasItems.map((item) => [item.id, item]));

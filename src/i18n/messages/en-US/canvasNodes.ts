@@ -143,6 +143,10 @@ export const canvasNodes = {
     "This version's media file is missing or has changed and cannot be applied.",
   "canvasNodes.version.reopen":
     "{message} Close this dialog and open version history again.",
+  "canvasNodes.version.blockingJobs":
+    "Stop this node’s unfinished jobs or jobs awaiting review first. Existing results will be kept.",
+  "canvasNodes.version.stopJobs": "Stop blocking jobs",
+  "canvasNodes.version.stoppingJobs": "Stopping jobs…",
   "canvasNodes.version.aria": "Node version history",
   "canvasNodes.version.title": "{title} · Version history",
   "canvasNodes.version.nodeFallback": "Node",
@@ -154,10 +158,19 @@ export const canvasNodes = {
   "canvasNodes.version.select": "Select a version",
   "canvasNodes.version.none": "This node has no versions yet.",
   "canvasNodes.version.item": "Version {index}",
+  "canvasNodes.version.current": "Current version",
+  "canvasNodes.version.generationTime": "Generation started at",
+  "canvasNodes.version.details": "Show prompt and settings",
+  "canvasNodes.version.hideDetails": "Hide prompt and settings",
+  "canvasNodes.version.export": "Export to canvas",
+  "canvasNodes.version.download": "Download",
+  "canvasNodes.version.exportNeedsGeneration": "This video has no generation record to export as a generation node.",
+  "canvasNodes.version.exported": "Exported as a new video generation node.",
+  "canvasNodes.version.playbackFailed": "This video could not be played.",
   "canvasNodes.version.hint":
     "Restores this node only. References follow the source's current content; upstream and downstream nodes are unchanged and nothing is generated.",
   "canvasNodes.version.applying": "Applying…",
-  "canvasNodes.version.apply": "Apply to canvas",
+  "canvasNodes.version.apply": "Apply to current node",
 
   "canvasNodes.assets.all": "All",
   "canvasNodes.assets.image": "Images",
@@ -167,6 +180,7 @@ export const canvasNodes = {
   "canvasNodes.assets.subject": "Subjects",
   "canvasNodes.assets.timeline": "Timelines",
   "canvasNodes.assets.changed": "The asset list changed. Read it again.",
+  "canvasNodes.assets.outdated": "The asset list may be out of date.",
   "canvasNodes.assets.versionChanged":
     "This asset's current version changed. Choose from the updated list.",
   "canvasNodes.assets.nodeChanged":
@@ -215,6 +229,9 @@ export const canvasNodes = {
   "canvasNodes.assets.reload": "Read the asset list again",
 
   "canvasNodes.versionComposer.referenceFallback": "Reference media",
+  "canvasNodes.versionComposer.videoModel": "Model",
+  "canvasNodes.versionComposer.videoParameters": "Video settings",
+  "canvasNodes.versionComposer.videoMode": "Mode",
   "canvasNodes.versionComposer.referenceAria": "Historical reference: {label}",
   "canvasNodes.versionComposer.unreadable": "Media cannot be read",
   "canvasNodes.versionComposer.notSent": "Not sent to the model",

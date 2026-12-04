@@ -152,6 +152,15 @@ def frame_at(path: Path, seconds: float, out: Path) -> bytes:
     return out.read_bytes()
 
 
+def last_frame_time(path: Path) -> float:
+    value = json.loads(_run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets',
+                             '-show_entries', 'stream=nb_read_packets,r_frame_rate', '-of', 'json', str(path)], timeout=60))
+    picture = (value.get('streams') or [{}])[0]
+    numerator, _, denominator = (picture.get('r_frame_rate') or '24/1').partition('/')
+    fps = float(numerator) / float(denominator or 1) if float(denominator or 1) else 24.0
+    return max(int(picture.get('nb_read_packets') or 1) - 1, 0) / (fps or 24.0)
+
+
 def _normalized(source: Path, out: Path, info: dict, *, start=None, end=None):
     """One segment re-encoded to the reference size, rate and stereo AAC (silence when missing)."""
     width, height, fps = info['width'] - info['width'] % 2, info['height'] - info['height'] % 2, info['fps']
@@ -191,9 +200,11 @@ def splice(workspace: Workspace, source: Path, start: float, end: float, insert:
     return out.read_bytes()
 
 
-def trim(source: Path, seconds: float, out: Path) -> Path:
-    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-t', f'{seconds:.3f}', '-c:v', 'libx264', '-preset', 'veryfast',
-          '-crf', '18', '-c:a', 'aac', str(out)])
+def trim(source: Path, seconds: float, out: Path, *, start: float = 0) -> Path:
+    _run(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe',
+          '-ss', f'{start:.9f}', '-i', str(source), '-t', f'{seconds:.9f}', '-map', '0:v:0', '-map', '0:a:0?',
+          '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast',
+          '-crf', '18', '-c:a', 'aac', '-movflags', '+faststart', str(out)])
     return out
 
 
@@ -242,6 +253,19 @@ def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
     return out
 
 
+def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, fps: float) -> Path:
+    _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source),
+          '-vf', f'scale={width}:{height},setsar=1,fps={fps:.6f},format=yuv420p', '-an',
+          _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
+    return out
+
+
+def frame_count(path: Path) -> int:
+    output = _run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_frames', '-show_entries', 'stream=nb_read_frames',
+                   '-of', 'csv=p=0', str(path)], timeout=300)
+    return int(output.decode().strip().split(',')[0])
+
+
 def frames_of(source: Path, folder: Path, *, gray=False) -> list[Path]:
     """Every decoded frame of source as a PNG, in order (grayscale when gray)."""
     folder.mkdir()
@@ -250,10 +274,11 @@ def frames_of(source: Path, folder: Path, *, gray=False) -> list[Path]:
     return sorted(folder.glob('*.png'))
 
 
-def encode_frames(pattern: str, fps: float, out: Path) -> bytes:
+def encode_frames(pattern: str, fps: float, out: Path, *, crf: int = 12, max_megabits: int | None = None) -> bytes:
     """A silent H.264 clip from an image-sequence pattern."""
+    ceiling = ['-maxrate', f'{max_megabits}M', '-bufsize', f'{2 * max_megabits}M'] if max_megabits else []
     _run(['ffmpeg', '-v', 'error', '-y', '-framerate', f'{fps:.6f}', '-i', pattern, '-vf', 'format=yuv420p',
-          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-movflags', '+faststart', str(out)])
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), *ceiling, '-movflags', '+faststart', str(out)])
     return out.read_bytes()
 
 

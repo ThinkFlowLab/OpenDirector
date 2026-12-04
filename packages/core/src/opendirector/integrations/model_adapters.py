@@ -37,7 +37,7 @@ from opendirector.domain.request_constraints import constraint_failure
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.reference_inputs import data_uri, image_type, request_size
-from opendirector.integrations.volcengine import VolcengineGeneration, bounded, endpoint
+from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, VolcengineGeneration, bounded, endpoint, retry_poll
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking
 
@@ -113,8 +113,8 @@ class ModelAdapter:
     capabilities: frozenset[str] = frozenset()
     supports_native_mask = False
 
-    def __init__(self, transport=None, poll_interval=3):
-        self.transport, self.poll_interval = transport, poll_interval
+    def __init__(self, transport=None, poll_interval=3, retry_delays=DEFAULT_POLL_RETRY_DELAYS):
+        self.transport, self.poll_interval, self.retry_delays = transport, poll_interval, retry_delays
 
     def image_parameters(self, width, height, **options):
         """Only adapters with an exact image-route projection supply fields."""
@@ -129,7 +129,7 @@ class ModelAdapter:
     async def video(self, config, request: VideoRequest, *, submitted=None) -> MediaResult:
         raise ProjectError('所选模型不支持视频生成。', 409)
 
-    async def edit_video(self, config, request: VideoEditRequest, *, submitted=None) -> MediaResult:
+    async def edit_video(self, config, request: VideoEditRequest, *, remote_job=None) -> MediaResult:
         raise ProjectError('所选模型不支持视频局部重绘。', 409)
 
     async def cancel_video(self, config, external_id):
@@ -649,6 +649,11 @@ class VllmOmniVideo(ModelAdapter):
         start, end = mask.start or 0, mask.end if mask.end is not None else seconds
         return [mask.level if start <= index * seconds / steps < end else 0.0 for index in range(steps)]
 
+    async def _remote_job(self, remote_job, config, fields, files):
+        async def run(submitted=None):
+            return await self._job(config, fields, files, submitted)
+        return await (remote_job(run) if remote_job else run())
+
     async def _job(self, config, fields, files, submitted):
         headers, secrets = auth_headers(config), (config.get('apiKey', ''),)
         base = endpoint(config['url'], '/videos')
@@ -664,9 +669,11 @@ class VllmOmniVideo(ModelAdapter):
                     await submitted(external_id)
                 stage = 'poll'
                 url = base + '/' + quote(external_id, safe='')
-                while True:
+                async def read_status():
                     async with client.stream('GET', url, headers=headers) as response:
-                        value = json.loads(await bounded(response, stage=stage, secrets=secrets))
+                        return json.loads(await bounded(response, stage=stage, secrets=secrets))
+                while True:
+                    value = await retry_poll(read_status, self.retry_delays)
                     status = value.get('status')
                     if status == 'completed':
                         stage = 'download'
@@ -723,7 +730,7 @@ class VllmOmniVideo(ModelAdapter):
         with media.Workspace() as work:
             return media.conform(work.write('in.mp4', data), work.path / 'out.mp4', width=width, height=height, fps=cls.FPS).read_bytes()
 
-    async def edit_video(self, config, request: VideoEditRequest, *, submitted=None) -> MediaResult:
+    async def edit_video(self, config, request: VideoEditRequest, *, remote_job=None) -> MediaResult:
         values, extra = self.edit_parameters(request.seconds, request.width, request.height)
         frames = values['num_frames']
         width, height = map(int, values['size'].split('x'))
@@ -732,7 +739,7 @@ class VllmOmniVideo(ModelAdapter):
         files = [('source_video', ('source.mp4', source, 'video/mp4')),
                  ('video_noise_mask', ('video-mask.json', json.dumps(self.picture_mask(request.picture, frames)).encode(), 'application/json')),
                  ('audio_noise_mask', ('audio-mask.json', json.dumps(self.sound_mask(request.sound, frames)).encode(), 'application/json'))]
-        return await self._job(config, fields, files, submitted)
+        return await self._remote_job(remote_job, config, fields, files)
 
     async def cancel_video(self, config, external_id):
         async def work():
@@ -760,6 +767,56 @@ class VllmOmniVideo(ModelAdapter):
                             'expired': 'failed', 'queued': 'running', 'running': 'running',
                             'in_progress': 'running'}.get(value.get('status'), 'unknown')
         return await _call('poll', work)
+
+
+class FastH3VideoEdit(VllmOmniVideo):
+
+    capabilities = frozenset({'video.edit'})
+
+    @classmethod
+    def edit_parameters(cls, seconds, width, height):
+        values, _ = super().edit_parameters(seconds, width, height)
+        return {**values, 'num_inference_steps': 8, 'guidance_scale': 1}, {'task': 'ref2va', 'audio_flow_shift': 3}
+
+    @classmethod
+    def _last_edited_frame(cls, data, end: float | None):
+        with media.Workspace() as work:
+            path = work.write('in.mp4', data)
+            moment = media.last_frame_time(path)
+            if end is not None:
+                moment = min(end - 1 / cls.FPS, moment)
+            return media.frame_at(path, max(moment - 0.5 / cls.FPS, 0.0), work.path / 'frame.png')
+
+    @classmethod
+    def _source_still(cls, data, mask: EditMask | None):
+        with media.Workspace() as work:
+            path = work.write('in.mp4', data)
+            moment = 0.0
+            if mask is not None and mask.region is None and not mask.start and mask.end is not None:
+                kept = math.ceil(mask.end * cls.FPS - 1e-6)
+                if kept <= round(media.last_frame_time(path) * cls.FPS):
+                    moment = max(kept - 0.5, 0.0) / cls.FPS
+            return media.frame_at(path, moment, work.path / 'frame.png')
+
+    async def edit_video(self, config, request: VideoEditRequest, *, remote_job=None) -> MediaResult:
+        values, extra = self.edit_parameters(request.seconds, request.width, request.height)
+        frames = values['num_frames']
+        width, height = map(int, values['size'].split('x'))
+        source = await blocking(self._conformed, request.source, width, height)
+        fields = self._fields(config, '<Picture 1> ' + request.prompt, values, extra)
+        masks = [('video_noise_mask', ('video-mask.json', json.dumps(self.picture_mask(request.picture, frames)).encode(), 'application/json')),
+                 ('audio_noise_mask', ('audio-mask.json', json.dumps(self.sound_mask(request.sound, frames)).encode(), 'application/json'))]
+
+        async def redraw(still):
+            files = [('input_references', ('reference.png', still, 'image/png')), ('source_video', ('source.mp4', source, 'video/mp4')), *masks]
+            return await self._remote_job(remote_job, config, fields, files)
+
+        still = await blocking(self._source_still, source, request.picture)
+        mask = request.picture
+        if mask is not None and mask.region is not None:
+            draft = await redraw(still)
+            still = await blocking(self._last_edited_frame, draft.data, mask.end)
+        return await redraw(still)
 
 
 class OpenAISpeech(ModelAdapter):
@@ -846,7 +903,9 @@ class OpenAIChat(ModelAdapter):
     THINKING = re.compile(r'<think>.*?</think>', re.S)
 
     async def chat(self, config, request: ChatRequest) -> str:
-        payload = {'model': config['modelId'], 'messages': list(request.messages), 'max_tokens': request.max_tokens, 'stream': False}
+        from opendirector.integrations.chat_completions import token_limit_field
+
+        payload = {'model': config['modelId'], 'messages': list(request.messages), token_limit_field(config): request.max_tokens, 'stream': False}
 
         async def work():
             async with _client(self, config, timeout=120) as client:
@@ -895,7 +954,10 @@ class VllmOmniSegmentation(ModelAdapter):
                                                      limit=512 * 1024 * 1024))
             frames = tuple(tuple(tuple(int(count) for count in item['mask']['counts']) for item in frame['instances'])
                            for frame in value['frames'])
-            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames)
+            identities = tuple(tuple(item.get('id') for item in frame['instances']) for frame in value['frames'])
+            if any(isinstance(identity, bool) or not isinstance(identity, int) for frame in identities for identity in frame):
+                identities = ()
+            return Tracks(int(value['width']), int(value['height']), float(value['fps'] or 24), frames, identities)
         return await _call('submit', work)
 
 
@@ -983,6 +1045,8 @@ def adapter_for(config, transport=None, poll_interval=3, *, image_policy=None, l
         return OpenAIImages(transport, poll_interval, **image_options)
     if kind == 'video' and profile == 'vllm-omni-h3':
         return VllmOmniVideo(transport, poll_interval)
+    if kind == 'video' and profile == 'fasth3-omni':
+        return FastH3VideoEdit(transport, poll_interval)
     if kind == 'audio' and profile == 'vllm-omni-music':
         return VllmOmniMusic(transport, poll_interval)
     if kind == 'audio' and protocol in {'openai', 'vllm_omni'}:
