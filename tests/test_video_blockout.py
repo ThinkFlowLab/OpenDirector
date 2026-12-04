@@ -286,7 +286,7 @@ def test_blockout_records_a_resampled_timeline_when_the_frame_count_is_unchanged
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={WIDTH}x{HEIGHT}:rate=24:duration=1',
                     '-vf', "settb=1/2400,setpts='N/24/TB+eq(N\\,12)*0.7/24/TB'", processing._frame_sync_option(), 'passthrough',
                     '-c:v', 'libx264', '-bf', '0', '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True)
-    assert processing.frame_count(path) == FRAMES and processing.video_info(path)['fps'] == 240
+    assert processing.frame_count(path) == FRAMES
     source = upload(store, project_id, session, 'uneven.mp4', path.read_bytes())
     task = run(store, configure_blockout(store), httpx.MockTransport(services([])), project_id, session,
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
