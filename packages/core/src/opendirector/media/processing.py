@@ -288,9 +288,13 @@ def nominal_rate(times: list[float], probed: float) -> tuple[float, bool]:
     gap = gaps[len(gaps) // 4]
     steady = [g for g in gaps if abs(g - gap) <= 0.15 * gap]
     measured = len(steady) / sum(steady)
-    for rate in (probed, *sorted(COMMON_RATES, key=lambda rate: abs(rate - measured))):
-        if all(round((time - times[0]) * rate) == index for index, time in enumerate(times)):
-            return rate, True
+    regular = [rate for rate in (probed, *COMMON_RATES)
+               if all(round((time - times[0]) * rate) == index for index, time in enumerate(times))]
+    if regular:
+        middle, mean = (len(times) - 1) / 2, sum(times) / len(times)
+        fitted = sum((index - middle) ** 2 for index in range(len(times))) / sum(
+            (index - middle) * (time - mean) for index, time in enumerate(times))
+        return min(regular, key=lambda rate: abs(rate - fitted)), True
     matches = [rate for rate in (probed, *COMMON_RATES) if abs(rate - measured) <= 0.01 * measured]
     if matches:
         return (probed if probed in matches else min(matches, key=lambda rate: abs(rate - measured))), False

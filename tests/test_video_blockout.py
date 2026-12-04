@@ -319,6 +319,14 @@ def test_blockout_keeps_a_constant_rate_clip_with_millisecond_timestamps_frame_f
     assert (record['frames'], record['timeline']['resampled']) == (FRAMES, False)
 
 
+@pytest.mark.parametrize(('step', 'digits', 'probed', 'rate'), [
+    (1001 / 30000, 9, 30.0, 30000 / 1001), (1 / 30, 9, 30000 / 1001, 30.0), (1 / 24, 3, 24.0, 24.0),
+], ids=['ntsc-labelled-30', '30-labelled-ntsc', '24-in-milliseconds'])
+def test_a_regular_source_takes_the_rate_its_timestamps_fit_best_whatever_the_container_says(step, digits, probed, rate):
+    times = [round(index * step, digits) for index in range(124)]
+    assert processing.nominal_rate(times, probed) == (rate, True)
+
+
 @pytest.mark.parametrize('rate', ['24', '30000/1001'])
 def test_a_regular_source_is_retimed_with_every_frame(tmp_path, rate):
     path = tmp_path / 'long.mp4'
