@@ -5,7 +5,7 @@ import json
 
 from opendirector.domain.input_rules import MAX_REFERENCES, input_rules
 from opendirector.domain.rule_facts import (
-    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_DUBBING_MS, SEED_AUDIO_REFERENCE_BYTES, SEED_AUDIO_SUBTITLE_BYTES, SEED_AUDIO_REFERENCE_MS,
+    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_DUBBING_MS, SEED_AUDIO_SEPARATION_MS, SEED_AUDIO_SEPARATION_TOTAL_MS, SEED_AUDIO_REFERENCE_BYTES, SEED_AUDIO_SUBTITLE_BYTES, SEED_AUDIO_REFERENCE_MS,
     SEED_AUDIO_REFERENCE_TOTAL_MS, TEXT_REFERENCE_BYTES, keyframe_frame,
 )
 from opendirector.domain.projects import ProjectError
@@ -85,7 +85,11 @@ def reference_content(store, owner, message, *, manifest=None, overrides=None):
 
 def seed_audio_references(store, task, rules, result, overrides):
     total_ms = 0
-    dubbing = (task.get('parameters') or {}).get('taskType') == 'dubbing'
+    operation = (task.get('parameters') or {}).get('taskType')
+    dubbing = operation == 'dubbing'
+    separating = operation == 'separation'
+    low_ms, high_ms = SEED_AUDIO_SEPARATION_MS if separating else SEED_AUDIO_REFERENCE_MS
+    budget_ms = SEED_AUDIO_SEPARATION_TOTAL_MS if separating else SEED_AUDIO_REFERENCE_TOTAL_MS
     for data, meta, source_kind in references(store, task['projectId'], task['referenceIds'], overrides):
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': source_kind, 'transmission': 'content'}
         if source_kind == 'image':
@@ -101,12 +105,12 @@ def seed_audio_references(store, task, rules, result, overrides):
             if meta['type'] not in {'audio/wav', 'audio/x-wav', 'audio/mpeg'} or len(data) > SEED_AUDIO_REFERENCE_BYTES:
                 raise ProjectError('参考音频需为不超过 15 MB 的 WAV 或 MP3。', 422, code='audio_reference_audio')
             duration = meta.get('durationMs')
-            low, high = SEED_AUDIO_REFERENCE_MS
+            low, high = low_ms, high_ms
             if duration is None or not low <= duration <= high:
                 raise ProjectError(f'参考音频需为 {low // 1000}—{high // 1000} 秒。', 422, code='audio_reference_audio')
             total_ms += duration
-            if len(result['audios']) >= rules['maxAudios'] or total_ms > SEED_AUDIO_REFERENCE_TOTAL_MS:
-                raise ProjectError(f'参考音频最多 {rules["maxAudios"]} 段、合计不超过 {SEED_AUDIO_REFERENCE_TOTAL_MS // 1000} 秒。', 422, code='audio_reference_count')
+            if len(result['audios']) >= rules['maxAudios'] or total_ms > budget_ms:
+                raise ProjectError(f'参考音频最多 {rules["maxAudios"]} 段、合计不超过 {budget_ms // 1000} 秒。', 422, code='audio_reference_count')
             result['audios'].append(data_uri(data, 'audio/wav' if meta['type'] == 'audio/x-wav' else meta['type']))
             result['manifest'].append({**entry, 'role': 'reference_audio'})
         elif source_kind == 'video' and dubbing:

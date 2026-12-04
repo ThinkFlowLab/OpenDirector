@@ -121,6 +121,17 @@ class AudioParameters(Contract):
         description='Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.')
 
     @model_validator(mode='after')
+    def separation_shape(self):
+        if self.taskType != 'separation':
+            return self
+        if self.subtitleAssetId is not None:
+            raise ValueError('Separation takes no subtitle file')
+        for name in ('speechRate', 'loudnessRate', 'pitchRate'):
+            if getattr(self, name):
+                raise ValueError('Separation takes no speech, loudness or pitch adjustment')
+        return self
+
+    @model_validator(mode='after')
     def dubbing_language(self):
         if self.taskType == 'dubbing':
             if self.targetLanguage is None:
