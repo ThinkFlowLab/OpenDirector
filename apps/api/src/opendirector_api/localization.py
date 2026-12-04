@@ -240,7 +240,6 @@ MODEL_LIST_HINTS = {
 
 
 def model_list_message(chinese: str) -> str | None:
-    """Keep the upstream status, the queried URL and the likely cause."""
     upstream_status = re.search(r'HTTP ([0-9]{3})', chinese)
     if not upstream_status:
         return None

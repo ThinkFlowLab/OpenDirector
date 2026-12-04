@@ -18,7 +18,6 @@ logger = logging.getLogger(__name__)
 
 
 def _model_list_hint(status):
-    """Name the likely cause so a 401 is not read as a model-capability verdict."""
     if status == 401:
         return '密钥无效、已过期或无权访问该地址'
     if status == 403:
