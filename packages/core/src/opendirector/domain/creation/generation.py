@@ -116,6 +116,9 @@ class AudioParameters(Contract):
                             'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description='Dubbing: language of the original speech track, detected when unset.')
+    subtitleAssetId: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.')
     targetLanguage: Literal['zh', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'it', 'pt', 'ru',
                             'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -124,6 +127,17 @@ class AudioParameters(Contract):
                             'ar', 'th', 'vi', 'id', 'ms', 'tr', 'hi'] | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description='Dubbing: language of the original speech track, detected when unset.')
+
+    @model_validator(mode='after')
+    def dubbing_language(self):
+        if self.taskType == 'dubbing':
+            if self.targetLanguage is None:
+                raise ValueError('Dubbing needs a target language')
+        elif self.targetLanguage is not None or self.sourceLanguage is not None:
+            raise ValueError('Language selection applies to dubbing only')
+        if self.subtitleAssetId is not None and self.taskType != 'dubbing':
+            raise ValueError('A subtitle asset applies to dubbing only')
+        return self
 
     @model_validator(mode='after')
     def voice_identity(self):
@@ -315,6 +329,8 @@ class AudioExecution(Contract):
         description='Dubbing: language of the replacement track fixed when the job was accepted.')
     sourceLanguage: str | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Dubbing: language of the original track fixed when the job was accepted.')
+    subtitleAssetId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.')
     creationType: Literal['audio', 'music'] = Field(default='audio', exclude_if=lambda value: value == 'audio', description='Speech or music creation mode.')
     # Legacy, see AudioParameters.instrumental.
     instrumental: bool = Field(default=False, exclude_if=lambda value: value is False, description='Legacy explicit instrumental choice retained for stored records.')

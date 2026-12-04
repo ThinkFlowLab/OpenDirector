@@ -232,7 +232,24 @@ class VolcengineGeneration:
                         os.unlink(path)
                     source = tos_transfer.presign(storage["bucket"], storage["region"], key,
                                                   storage["accessKey"], storage["secretKey"], expires=3600)
-                    payload = seed_audio_dubbing_body(config, source, task["parameters"])
+                    subtitle_url = None
+                    if prepared.get("subtitle"):
+                        subtitle_key = f"od/{task['id']}/{uuid4()}.srt"
+                        subtitle_path = os.path.join(tempfile.gettempdir(), f"{uuid4()}.srt")
+                        with open(subtitle_path, "wb") as handle:
+                            handle.write(prepared["subtitle"])
+                        try:
+                            await asyncio.to_thread(tos_transfer.put, config, storage["bucket"], storage["region"],
+                                                    subtitle_key, subtitle_path, storage["accessKey"],
+                                                    storage["secretKey"], content_type="application/x-subrip")
+                        except tos_transfer.TransferError as error:
+                            raise ProjectError("字幕上传失败，请检查对象存储配置后重试。", 502,
+                                               code=f"seed_audio_{error.code}") from error
+                        finally:
+                            os.unlink(subtitle_path)
+                        subtitle_url = tos_transfer.presign(storage["bucket"], storage["region"], subtitle_key,
+                                                            storage["accessKey"], storage["secretKey"], expires=3600)
+                    payload = seed_audio_dubbing_body(config, source, task["parameters"], subtitle_url)
                     stage = 'submit'
                     async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
                                              headers=headers, json=payload) as response:

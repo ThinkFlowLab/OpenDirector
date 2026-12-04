@@ -1353,6 +1353,20 @@
             "description": "Dubbing: language of the original track fixed when the job was accepted.",
             "title": "Sourcelanguage"
           },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
+            "title": "Subtitleassetid"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -1768,6 +1782,20 @@
             "default": null,
             "description": "Dubbing: language of the original speech track, detected when unset.",
             "title": "Sourcelanguage"
+          },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
+            "title": "Subtitleassetid"
           }
         },
         "title": "AudioParameters",
@@ -4755,6 +4783,12 @@
               "audio_reference_count",
               "audio_reference_mix",
               "audio_reference_video",
+              "audio_subtitle_scope",
+              "audio_subtitle_asset",
+              "seed_audio_storage",
+              "seed_audio_storage_rejected",
+              "seed_audio_storage_timeout",
+              "seed_audio_storage_unreachable",
               "moss_speech_text",
               "moss_speech_voice",
               "moss_speech_reference",
@@ -21516,6 +21550,20 @@
             "description": "Dubbing: language of the original track fixed when the job was accepted.",
             "title": "Sourcelanguage"
           },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
+            "title": "Subtitleassetid"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -21941,6 +21989,20 @@
             "default": null,
             "description": "Dubbing: language of the original speech track, detected when unset.",
             "title": "Sourcelanguage"
+          },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
+            "title": "Subtitleassetid"
           }
         },
         "required": [
@@ -25004,6 +25066,12 @@
               "audio_reference_count",
               "audio_reference_mix",
               "audio_reference_video",
+              "audio_subtitle_scope",
+              "audio_subtitle_asset",
+              "seed_audio_storage",
+              "seed_audio_storage_rejected",
+              "seed_audio_storage_timeout",
+              "seed_audio_storage_unreachable",
               "moss_speech_text",
               "moss_speech_voice",
               "moss_speech_reference",

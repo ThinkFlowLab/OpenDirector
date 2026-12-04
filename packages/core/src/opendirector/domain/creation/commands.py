@@ -606,7 +606,7 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 've
                     'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown', 'provider_error',
                     'audio_music_unsupported', 'audio_mode_required', 'audio_task_unsupported', 'seed_audio_base_url',
                     'audio_reference_image', 'audio_reference_audio', 'audio_reference_count', 'audio_reference_mix',
-                    'audio_reference_video',
+                    'audio_reference_video', 'audio_subtitle_scope', 'audio_subtitle_asset', 'seed_audio_storage', 'seed_audio_storage_rejected', 'seed_audio_storage_timeout', 'seed_audio_storage_unreachable',
                     'moss_speech_text', 'moss_speech_voice', 'moss_speech_reference', 'moss_prompt_limit',
                     'moss_image_size', 'moss_image_reference', 'moss_layout_reference',
                     'bigmodel_image_size', 'bigmodel_image_reference', 'bigmodel_image_prompt',

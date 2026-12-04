@@ -5,7 +5,7 @@ import json
 
 from opendirector.domain.input_rules import MAX_REFERENCES, input_rules
 from opendirector.domain.rule_facts import (
-    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_DUBBING_MS, SEED_AUDIO_REFERENCE_BYTES, SEED_AUDIO_REFERENCE_MS,
+    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_DUBBING_MS, SEED_AUDIO_REFERENCE_BYTES, SEED_AUDIO_SUBTITLE_BYTES, SEED_AUDIO_REFERENCE_MS,
     SEED_AUDIO_REFERENCE_TOTAL_MS, TEXT_REFERENCE_BYTES, keyframe_frame,
 )
 from opendirector.domain.projects import ProjectError
@@ -121,6 +121,18 @@ def seed_audio_references(store, task, rules, result, overrides):
             result['manifest'].append({**entry, 'role': 'dubbing_video'})
         else:
             raise ProjectError(f'“{meta["name"]}”：Seed Audio 1.5 暂不接受视频参考。', 422, code='audio_reference_video')
+    subtitle_id = (task.get('parameters') or {}).get('subtitleAssetId')
+    if subtitle_id:
+        if not dubbing or not result['videos']:
+            raise ProjectError('字幕文件只在翻配视频时使用。', 422, code='audio_subtitle_scope')
+        data, meta = store.asset(task['projectId'], str(subtitle_id))
+        text = data.decode('utf-8', 'replace')
+        if (meta.get('type') not in {'text/plain', 'application/x-subrip'} or len(data) > SEED_AUDIO_SUBTITLE_BYTES
+                or '-->' not in text):
+            raise ProjectError('字幕文件需为不超过 2 MB 的 SRT。', 422, code='audio_subtitle_asset')
+        result['subtitle'] = data
+        result['manifest'].append({'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': 'text',
+                                   'transmission': 'content', 'role': 'custom_subtitle'})
     if result['videos'] and (result['images'] or result['audios']):
         raise ProjectError('翻配视频不能与图片或音频参考同时使用。', 422, code='audio_reference_mix')
     if result['images'] and result['audios']:
@@ -148,7 +160,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
     prompt = project_content(task['promptContent'], speech=kind == 'audio')[0] if task.get('promptContent') is not None else task['prompt']
-    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': []}
+    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': []}
     if kind == 'text':
         result['content'] = reference_content(store, task['projectId'], {'text': task['prompt'], 'content': task.get('promptContent'), 'assets': [{'id': asset_id} for asset_id in task['referenceIds']]}, manifest=result['manifest'], overrides=overrides)
         request_size(result['content'], rules['requestBytes'])

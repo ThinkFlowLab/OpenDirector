@@ -21,13 +21,13 @@ def request_body(config, prompt, parameters, images=(), audios=()):
     return body
 
 
-def dubbing_body(config, video_url, parameters):
+def dubbing_body(config, video_url, parameters, subtitle_url=None):
     """Dubbing replaces the audio track, so the request carries no text."""
     config_body = {'target_language': parameters['target_language']}
     if parameters.get('source_language'):
         config_body['source_language'] = parameters['source_language']
-    if parameters.get('subtitle_url'):
-        config_body['custom_subtitle'] = {'url': parameters['subtitle_url']}
+    if subtitle_url:
+        config_body['custom_subtitle'] = {'url': subtitle_url}
     body = {'model': config['modelId'],
             'content': [{'type': 'video_url', 'role': 'dubbing_video',
                          'video_url': {'url': video_url}}],

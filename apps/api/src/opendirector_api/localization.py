@@ -66,6 +66,8 @@ ENGLISH_BY_CODE = {
     'audio_reference_count': 'Seed Audio takes at most one image or six voice references, up to 180 seconds in total.',
     'audio_reference_mix': 'Seed Audio cannot combine an image reference with voice references.',
     'audio_reference_video': 'This Seed Audio adapter does not accept video references yet.',
+    'audio_subtitle_scope': 'A subtitle file is used only when dubbing a referenced video.',
+    'audio_subtitle_asset': 'The subtitle must be an SRT file within the size limit.',
     'bigmodel_video_model': 'The BigModel video protocol supports CogVideoX-3 only.',
     'bigmodel_video_output': 'Choose a supported CogVideoX-3 pixel size and a 5- or 10-second duration. The size determines the aspect ratio.',
     'bigmodel_video_image': 'CogVideoX-3 frame images must be valid PNG or JPEG files, up to 5 MB each.',

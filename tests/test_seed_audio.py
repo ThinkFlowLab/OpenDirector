@@ -305,3 +305,54 @@ def test_dubbing_cannot_mix_a_video_with_voice_samples(tmp_path):
     with pytest.raises(ProjectError) as failure:
         dubbing_ready(store, owner, [video, voice])
     assert failure.value.code == 'audio_reference_mix'
+
+
+def test_dubbing_carries_a_custom_subtitle_url(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    ready = dubbing_ready(store, owner, [video])
+    body = dubbing_body(config(), 'https://storage.example/od/clip.mp4',
+                        {'target_language': 'en'}, 'https://storage.example/od/lines.srt')
+    assert body['dubbing_config']['custom_subtitle'] == {'url': 'https://storage.example/od/lines.srt'}
+    assert ready['subtitle'] is None
+
+
+def test_a_subtitle_asset_travels_with_the_dubbed_video(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    srt = {'id': str(UUID(int=60)), 'name': '台词.srt', 'type': 'text/plain', 'kind': 'text',
+           'fingerprint': 'fixture'}
+    original = store.asset
+    body = b'1\n00:00:00,000 --> 00:00:02,000\n\n'
+    store.asset = lambda project_id, asset_id: (body, srt) if asset_id == srt['id'] else original(project_id, asset_id)
+    task = dubbing_task(owner, [video])
+    task['parameters']['subtitleAssetId'] = srt['id']
+    from opendirector.integrations.reference_inputs import generation_references
+    ready = generation_references(store, task, config())
+    assert ready['subtitle'] == body
+    assert [entry['role'] for entry in ready['manifest']] == ['dubbing_video', 'custom_subtitle']
+
+
+def test_a_subtitle_outside_dubbing_is_refused(tmp_path):
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    srt = {'id': str(UUID(int=61)), 'name': '台词.srt', 'type': 'text/plain', 'kind': 'text',
+           'fingerprint': 'fixture'}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'1\n-->0\n', srt) if asset_id == srt['id'] else original(project_id, asset_id)
+    task = store_task(owner, [voice])
+    task['parameters']['subtitleAssetId'] = srt['id']
+    from opendirector.integrations.reference_inputs import generation_references
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
+    assert failure.value.code == 'audio_subtitle_scope'
+
+
+def test_a_subtitle_that_is_not_srt_is_refused(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    bad = {'id': str(UUID(int=62)), 'name': '台词.txt', 'type': 'text/plain', 'kind': 'text', 'fingerprint': 'x'}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'no timings', bad) if asset_id == bad['id'] else original(project_id, asset_id)
+    task = dubbing_task(owner, [video])
+    task['parameters']['subtitleAssetId'] = bad['id']
+    from opendirector.integrations.reference_inputs import generation_references
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
+    assert failure.value.code == 'audio_subtitle_asset'
