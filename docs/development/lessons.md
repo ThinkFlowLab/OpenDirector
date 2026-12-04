@@ -53,6 +53,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Check:** Hold the assistant read until the project picker or name editor is active, then release it and verify that both the control and its focus remain. Preserve focus requested by explicitly opening chat or changing conversations, while respecting a later user focus change. Distinguish a controlled reproduction from proof of the original CI event order.
 - In a narrow chat, dismissing the pending canvas references on pointer-down moved a result button before pointer-up. The click landed on the card and never reached the button. Exercise a real pointer click after returning from a selected canvas node and verify that the node becomes visible again. / 窄屏聊天曾在按下鼠标时收起待引用面板，使结果按钮在松开鼠标前移位。回归应从已有选区的画布返回对话，实际点击结果按钮，并检查对应节点是否重新进入视口。
 
+## Pointer capture does not transfer keyboard focus
+
+- **Trigger:** Starting a canvas gesture while chat or another editor still owns keyboard focus, or pressing Escape in an inline editor while chat has staged references.
+- **Evidence:** [Nightly run 47181192889](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47181192889) failed inline-text dismissal and reference-drag cancellation. Local reproduction identified staged-reference capture swallowing the editor's Escape, and the focused chat consuming Escape before the reference gesture's bubbling listener.
+- **Check:** Give an active pointer gesture first access to cancellation without cancelling IME composition. Let inline editors own their Escape, and preserve staged-reference dismissal from chat. Exercise these paths with chat open and keyboard focus left in the previously focused control. Canvas-only geometry tests must establish their chat layout or hit-test points inside the actual canvas region; a browser viewport coordinate can hit docked chat instead.
+
 ## Baseline failures still need tracking
 
 - **Trigger:** A relevant test fails and comparison shows that it also fails on the baseline.

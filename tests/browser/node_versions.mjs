@@ -221,7 +221,7 @@ try {
       return batch(...args);
     };
     client.view = async (...args) => {
-      window.historyReadCheck.views++;
+      if (args[0]) window.historyReadCheck.views++;
       return view(...args);
     };
   }, fixture.id);
