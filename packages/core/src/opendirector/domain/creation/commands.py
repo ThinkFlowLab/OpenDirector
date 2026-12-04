@@ -594,7 +594,7 @@ def command_fingerprint(command: Command) -> str:
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
-IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
+IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'result_not_adoptable', 'image_quality_unsupported',
                     'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
@@ -704,7 +704,7 @@ class CanvasStatusQuery(QueryBase):
 
 
 class JobStatusQuery(QueryBase):
-    type: Literal['job.status'] = Field(description='Read several generation jobs, optionally waiting for terminal states.')
+    type: Literal['job.status'] = Field(description='Read several generation jobs, optionally waiting for terminal states. Each delivery lists the adopted output and every further artifact the job produced (audio tracks, subtitles).')
     objectIds: tuple[UUID, ...] = Field(default=(), max_length=50, description='Generation job IDs; every unfinished project job when empty.')
     waitSeconds: float = Field(default=0, ge=0, le=300, description='Wait for terminal states; zero returns immediately.')
     until: Literal['all', 'any'] = Field(default='all', description='Return after every selected job or any job reaches a terminal state.')

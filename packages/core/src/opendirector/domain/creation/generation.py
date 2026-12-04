@@ -410,6 +410,12 @@ class ResultVersion(ProjectEntity):
     jobId: UUID = Field(description='Generation job ID.')
     asset: AssetRef = Field(description='Immutable asset version.')
     inputFingerprint: Digest = Field(description='Fingerprint of the fixed execution input.')
+    role: Literal['primary', 'dubbed_video', 'audio_track', 'subtitle'] = Field(default='primary',
+        description='File this version is; only the primary one is the adopted job output.')
+    variant: str | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Same-role distinction, such as a target and a source subtitle.')
+    track: str | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Separated stem identity, such as speaker:0.')
 
 
 def execution_spec(spec, references, rules):

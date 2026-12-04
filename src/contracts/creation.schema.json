@@ -4730,6 +4730,7 @@
               "canvas_run_layout_shared_object",
               "missing_object",
               "reference_invalid",
+              "result_not_adoptable",
               "image_quality_unsupported",
               "keyframe_unsupported",
               "keyframe_mode",
@@ -9498,7 +9499,7 @@
           },
           "type": {
             "const": "job.status",
-            "description": "Read several generation jobs, optionally waiting for terminal states.",
+            "description": "Read several generation jobs, optionally waiting for terminal states. Each delivery lists the adopted output and every further artifact the job produced (audio tracks, subtitles).",
             "title": "Type",
             "type": "string"
           },
@@ -15113,6 +15114,44 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Inputfingerprint",
             "type": "string"
+          },
+          "role": {
+            "default": "primary",
+            "description": "File this version is; only the primary one is the adopted job output.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Same-role distinction, such as a target and a source subtitle.",
+            "title": "Variant"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Separated stem identity, such as speaker:0.",
+            "title": "Track"
           }
         },
         "required": [
@@ -25013,6 +25052,7 @@
               "canvas_run_layout_shared_object",
               "missing_object",
               "reference_invalid",
+              "result_not_adoptable",
               "image_quality_unsupported",
               "keyframe_unsupported",
               "keyframe_mode",
@@ -29961,7 +30001,7 @@
           },
           "type": {
             "const": "job.status",
-            "description": "Read several generation jobs, optionally waiting for terminal states.",
+            "description": "Read several generation jobs, optionally waiting for terminal states. Each delivery lists the adopted output and every further artifact the job produced (audio tracks, subtitles).",
             "title": "Type",
             "type": "string"
           },
@@ -35736,6 +35776,44 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Inputfingerprint",
             "type": "string"
+          },
+          "role": {
+            "default": "primary",
+            "description": "File this version is; only the primary one is the adopted job output.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Same-role distinction, such as a target and a source subtitle.",
+            "title": "Variant"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Separated stem identity, such as speaker:0.",
+            "title": "Track"
           }
         },
         "required": [
@@ -35745,7 +35823,8 @@
           "specId",
           "jobId",
           "asset",
-          "inputFingerprint"
+          "inputFingerprint",
+          "role"
         ],
         "title": "ResultVersion",
         "type": "object"

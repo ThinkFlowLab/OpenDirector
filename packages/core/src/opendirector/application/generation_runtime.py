@@ -10,6 +10,7 @@ from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.ports.gateway import gateway
 from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
 from opendirector.integrations.generation_errors import transport_failure
+from opendirector.integrations.providers import GeneratedArtifact
 
 def _self_hosted_video(task):
     profile = (task.get('referenceInputs') or {}).get('profile', '')
@@ -101,6 +102,20 @@ class GenerationRuntime(ABC):
         return 'review'
 
 
+    async def _produce(self, config, task, submitted, result_ready, cache):
+        """One provider call. Adapters that produce several files answer through generate_all."""
+        if hasattr(self.provider, 'generate_all'):
+            return tuple(await self.provider.generate_all(config, task, submitted,
+                result_ready=result_ready, recovery_cache=cache))
+        if task.get('protocol') == 'higgsfield_open':
+            suffix, data = await self.provider.generate(config, task, submitted,
+                result_ready=result_ready, recovery_cache=cache)
+        elif hasattr(self.provider, 'resume_result'):
+            suffix, data = await self.provider.generate(config, task, submitted, result_ready=result_ready)
+        else:
+            suffix, data = await self.provider.generate(config, task, submitted)
+        return (GeneratedArtifact(suffix, data),)
+
     async def _run(self, task, pinned, config, mode='submit'):
         stage = 'save'
         cache = gateway().results(pinned, task['id'])
@@ -157,6 +172,7 @@ class GenerationRuntime(ABC):
                 await save()
                 asset = await asyncio.to_thread(self._result_asset, task, pinned)
                 cached = await asyncio.to_thread(cache.data) if asset is None else None
+                extras = ()
                 if asset is None and cached is None:
                     if mode == 'local':
                         raise ProjectError('本地结果缺失，请保留任务并核对；不会重新生成。', 409)
@@ -168,13 +184,9 @@ class GenerationRuntime(ABC):
                         stage = 'poll' if task.get('externalTaskId') else 'submit'
                         task['phase'] = stage
                         await save()  # Mark submission before entering any provider call.
-                        if task.get('protocol') == 'higgsfield_open':
-                            suffix, data = await self.provider.generate(config, task, submitted,
-                                result_ready=result_ready, recovery_cache=cache)
-                        elif hasattr(self.provider, 'resume_result'):
-                            suffix, data = await self.provider.generate(config, task, submitted, result_ready=result_ready)
-                        else:
-                            suffix, data = await self.provider.generate(config, task, submitted)
+                        produced = await self._produce(config, task, submitted, result_ready, cache)
+                        suffix, data = produced[0].suffix, produced[0].data
+                        extras = produced[1:]
                 elif cached:
                     suffix, data = cached
                 # Preserve complete bytes before catalog/link writes. Cancellation
@@ -187,6 +199,10 @@ class GenerationRuntime(ABC):
                     if asset is None and cached is None:
                         task['phase'] = 'save'
                         await asyncio.to_thread(cache.save, suffix, data)
+                        if extras:
+                            await asyncio.to_thread(cache.save_artifacts, [
+                                {'role': item.role, 'variant': item.variant, 'track': item.track,
+                                 'suffix': item.suffix, 'data': item.data} for item in extras])
                         await save()
                     try:
                         asset = await asyncio.to_thread(self._commit_output, task, pinned, suffix if asset is None else None, data if asset is None else None)

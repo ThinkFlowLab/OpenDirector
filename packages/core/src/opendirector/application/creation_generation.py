@@ -39,7 +39,7 @@ from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
 from opendirector.integrations.fasth3 import control_parameters, video_parameters
 from opendirector.integrations.vllm_omni import FPS, video_frame_parameters
 from opendirector.integrations.model_adapters import capabilities_of
-from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.providers import GenerationProviders, artifact_kind
 from opendirector.media.filenames import with_extension
 
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
@@ -592,35 +592,56 @@ class CreationGeneration(GenerationRuntime):
         return None
 
     def _commit_output(self, task, pinned, suffix, data):
+        cache = gateway().results(pinned, task['id'])
         existing = self._result_asset(task, pinned)
-        if existing:
+        if existing and not cache.artifacts():
             return existing
         job = self.get_job(task['projectId'], task['id'])
         handle = uuid5(job.id, 'output-upload')
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', task['title']).strip(' .')[:180] or job.execution.kind
-        self.assets.stage_output(job.projectId, handle, with_extension(name, suffix),
-            gateway().results(pinned, task['id']).directory / 'output', expected_kind=job.execution.kind)
+        if not existing:
+            self.assets.stage_output(job.projectId, handle, with_extension(name, suffix),
+                cache.directory / 'output', expected_kind=job.execution.kind)
+        staged = [(uuid5(job.id, f"output-upload:{record['role']}:{record.get('variant') or ''}:{record.get('track') or ''}"),
+                   with_extension(self._artifact_name(name, record), record['suffix']),
+                   artifact_kind(record['suffix']), record)
+                  for record in cache.artifacts()]
+        for extra_handle, extra_name, extra_kind, record in staged:
+            self.assets.stage_output(job.projectId, extra_handle, extra_name,
+                cache.artifact_file(record), expected_kind=extra_kind)
         # Sibling results or user edits may advance the same spec between our
         # read and commit. Retry only registration of these already saved bytes;
         # eligibility is recalculated from each new snapshot, never by resending
         # the provider request or reusing an obsolete adoption decision.
         for attempt in range(16):
             try:
-                return self._register_output(task, pinned, suffix, handle, name)
+                return self._register_output(task, pinned, suffix, handle, name, staged)
             except ProjectError as error:
                 if error.code != 'revision_conflict' or attempt == 15:
                     raise
 
-    def _register_output(self, task, pinned, suffix, handle, name):
+    @staticmethod
+    def _artifact_name(name, record):
+        """Asset names stay readable and still distinguish same-role siblings."""
+        parts = [part for part in (record['role'], record.get('variant'), (record.get('track') or '').replace(':', '-'))
+                 if part and part != 'primary']
+        return f"{name}-{'-'.join(parts)}" if parts else name
+
+    def _register_output(self, task, pinned, suffix, handle, name, staged=()):
         before = self.projects.snapshot(task['projectId'])
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
+            known = {asset.id for asset in before.assets}
+            if any(gateway().upload_asset_id(job.projectId, handle) not in known
+                   for handle, _, _, _ in staged):
+                raise ProjectError('任务已完成，但附加产物未登记；请核对生成恢复缓存。', 409, code='operation_rejected')
             return self._result_asset(task, pinned)
         spec = next(s for s in before.generationSpecs if s.id == job.inputSnapshot.spec.id)
         origin = next((i for i in before.canvasItems if i.id == job.originItemId), None)
         command = parse_command(dict(commandId=uuid5(job.id, f'register-result:{job.revision}:{spec.revision}:{origin.revision if origin else 0}'), projectId=job.projectId, type='asset.import',
             expectedVersions=[version('job', job), version('generation_spec', spec), *([version('canvas_item', origin)] if origin else [])],
             payload=dict(uploadHandle=handle, name=with_extension(name, suffix), expectedKind=job.execution.kind)))
+        extras = [(gateway().upload_asset_id(job.projectId, extra_handle), record) for extra_handle, _, _, record in staged]
         def apply(current, asset):
             current_job = next(j for j in current.jobs if j.id == job.id)
             current_spec = next(s for s in current.generationSpecs if s.id == spec.id)
@@ -659,6 +680,10 @@ class CreationGeneration(GenerationRuntime):
                     additional = self._additional_item(current, item, asset, current_job)
             result = ResultVersion(id=uuid5(job.id, 'result'), projectId=job.projectId, specId=spec.id, jobId=job.id,
                 asset=asset_ref(asset), inputFingerprint=job.inputFingerprint)
+            extra_results = tuple(ResultVersion(id=uuid5(job.id, f"result:{record['role']}:{record.get('variant') or ''}:{record.get('track') or ''}"),
+                projectId=job.projectId, specId=spec.id, jobId=job.id, inputFingerprint=job.inputFingerprint,
+                role=record['role'], variant=record.get('variant'), track=record.get('track'),
+                asset=asset_ref(next(item for item in current.assets if item.id == asset_id))) for asset_id, record in extras)
             check = self._technical_check(media_record(asset))
             completed = Job.model_validate({**current_job.model_dump(), 'status': 'succeeded', 'phase': 'complete',
                 'recovery': 'done', 'resumeAllowed': False, 'asset': asset_ref(asset), 'adopted': adopt,
@@ -671,13 +696,14 @@ class CreationGeneration(GenerationRuntime):
                 editors = tuple(ref for ref in item.editors if ref.kind not in {'layers', 'image_crop'})
                 if (width, height, binding, editors) != (item.width, item.height, item.binding, item.editors):
                     adopted_item = item.model_copy(update={'binding': binding, 'editors': editors, 'width': width, 'height': height, 'revision': item.revision + 1})
-            return current.model_copy(update={'assets': (*current.assets, asset), 'results': (*current.results, result),
+            return current.model_copy(update={'assets': (*current.assets, asset), 'results': (*current.results, result, *extra_results),
                 'jobs': tuple(completed if j.id == job.id else j for j in current.jobs),
                 'canvasItems': (*tuple(adopted_item if item and i.id == item.id else i for i in current.canvasItems), *([additional] if additional else [])),
                 'generationSpecs': tuple(adopted_spec if s.id == spec.id else s for s in current.generationSpecs)})
         provenance = AssetProvenance(source='generated', jobId=job.id, inputFingerprint=job.inputFingerprint,
             sources=tuple({r.asset.assetId: r.asset for r in job.inputSnapshot.references}.values()))
-        receipt = self.assets.register(command, source='background', provenance=provenance, apply=apply)
+        receipt = self.assets.register(command, source='background', provenance=provenance, apply=apply,
+            staged=tuple((extra_handle, extra_name, extra_kind) for extra_handle, extra_name, extra_kind, _ in staged))
         if receipt.status == 'rejected':
             # The bytes and original job survive; recovery retries local commit,
             # never the provider submission. A fresh CAS is safe on recovery.

@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+from typing import NamedTuple
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -27,6 +28,26 @@ from opendirector.integrations.model_adapters import (BigModelImages, MinimaxH3I
                                                     VllmOmniMusic, VllmOmniScore, ZhipuSpeech, image_parts)
 from opendirector.domain.capabilities import ImageRequest, MusicRequest, ScoreRequest, SpeechRequest
 from opendirector.media.probe import require_ffprobe
+
+
+class GeneratedArtifact(NamedTuple):
+    """One produced file. Index 0 of a generation result is the adopted output."""
+
+    suffix: str
+    data: bytes
+    role: str = 'primary'
+    variant: str | None = None
+    track: str | None = None
+
+
+ARTIFACT_KINDS = {'mp4': 'video', 'mov': 'video', 'webm': 'video',
+                  'mp3': 'audio', 'wav': 'audio', 'm4a': 'audio', 'ogg': 'audio', 'flac': 'audio',
+                  'srt': 'text', 'jsonl': 'text'}
+
+
+def artifact_kind(suffix):
+    """Kind is declared per produced suffix, never guessed from the request."""
+    return ARTIFACT_KINDS.get(suffix)
 
 
 class GenerationProviders(VolcengineGeneration):
@@ -131,6 +152,11 @@ class GenerationProviders(VolcengineGeneration):
             raise transport_failure('download') from None
         except (httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError):
             raise protocol_failure('download') from None
+
+    async def generate_all(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
+        """Adapters that produce several files override this; the default delivers one."""
+        suffix, data = await self.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
+        return (GeneratedArtifact(suffix, data),)
 
     async def generate(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
         if config.get('protocol') == 'higgsfield_open':

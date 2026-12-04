@@ -774,6 +774,8 @@ class CreationCanvas:
             result = self._get(data, 'result', payload.resultId)
             if result['specId'] != spec['id']:
                 raise ContractError('invalid_input', '结果不属于该生成配置。', payload.resultId)
+            if result.get('role', 'primary') != 'primary':
+                raise ContractError('result_not_adoptable', '附加产物（音轨、字幕）不能替代主结果采用。', payload.resultId)
             stream, _ = self.assets.open_media(data['project']['id'], result['asset']['assetId'])
             stream.close()
             spec['currentResultId'] = result['id']
@@ -824,8 +826,11 @@ class CreationCanvas:
         else:
             selected = [job for job in snapshot.jobs if job.status not in self.TERMINAL_JOB_STATES]
         results_by_asset = {}
+        extras_by_job = {}
         for result in snapshot.results:
             results_by_asset.setdefault(result.asset.assetId, []).append(result)
+            if result.role != 'primary':
+                extras_by_job.setdefault(result.jobId, []).append(result)
         adopted_results = {spec.currentResultId for spec in snapshot.generationSpecs if spec.currentResultId}
         views = []
         for job in selected:
@@ -840,6 +845,9 @@ class CreationCanvas:
                      and not item.binding.materialOverride) or
                     (item.binding.role == 'material' and item.binding.objectRef.assetId == job.asset.assetId)]
                 view['delivery'] = {'registered': True, 'asset': view['asset'],
+                    'artifacts': [{'id': str(result.id), 'role': result.role, 'variant': result.variant,
+                        'track': result.track, 'asset': result.asset.model_dump(mode='json')}
+                        for result in extras_by_job.get(job.id, ())],
                     'adopted': any(result.id in adopted_results for result in results),
                     'canvasItems': [item.model_dump(mode='json', include={'id', 'revision', 'visible',
                         'position', 'width', 'height'}) for item in items], 'guidance': DELIVERY_GUIDANCE}
