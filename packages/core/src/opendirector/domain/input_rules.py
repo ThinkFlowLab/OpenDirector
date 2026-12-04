@@ -181,7 +181,7 @@ def _adapter_rules(config):
     if kind == 'audio' and config.get('protocol') == 'volcengine' and str(config.get('modelId') or '').startswith(SEED_AUDIO_MODEL_PREFIX):
         rules.update(profile='seed-audio', allowedKinds=['image', 'audio', 'video'], maxImages=1, maxAudios=6,
                      maxVideos=1, referencesAllowed=True, maxPromptCharacters=10000,
-                     audioTasks=['text2audio', 'dubbing'],
+                     audioTasks=['text2audio', 'dubbing', 'separation'],
                      outputFormats=['mp3', 'wav'], sampleRates=[8000, 16000, 24000, 32000, 44100, 48000])
         return rules
     if kind == 'audio':

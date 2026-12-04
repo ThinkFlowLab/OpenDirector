@@ -50,7 +50,7 @@ def seed_model(url=CONTENT_BASE):
 def test_adapter_publishes_only_the_verified_operation():
     rules = InputRules.model_validate(input_rules(config()))
     assert rules.profile == 'seed-audio'
-    assert rules.audioTasks == ('text2audio', 'dubbing')
+    assert rules.audioTasks == ('text2audio', 'dubbing', 'separation')
     assert rules.allowedKinds == ('image', 'audio', 'video') and rules.maxImages == 1 and rules.maxAudios == 6
     assert rules.referencesAllowed is True
     assert rules.maxPromptCharacters == 10000
@@ -108,7 +108,7 @@ def test_unified_mode_is_accepted_only_for_the_unified_profile():
     validate_generation(audio_spec(), seed_model())
     for parameters, code in [({'mode': 'tts'}, 'audio_mode_required'),
                              ({'creationType': 'music'}, 'audio_music_unsupported'),
-                             ({'taskType': 'separation'}, 'audio_task_unsupported')]:
+                             ({'taskType': 'reference'}, 'audio_task_unsupported')]:
         with pytest.raises(ProjectError) as caught:
             validate_generation(audio_spec(**parameters), seed_model())
         assert caught.value.code == code
@@ -408,3 +408,31 @@ def test_a_subtitle_that_is_not_srt_is_refused(tmp_path):
     with pytest.raises(ProjectError) as failure:
         generation_references(store, task, config())
     assert failure.value.code == 'audio_subtitle_asset'
+
+
+def test_separation_accepts_a_minute_of_audio_reference(tmp_path):
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    long = {'id': str(UUID(int=70)), 'name': '访谈.wav', 'type': 'audio/wav', 'kind': 'audio',
+            'fingerprint': 'fixture', 'durationMs': 120000}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', long) if asset_id == long['id'] else original(project_id, asset_id)
+    task = store_task(owner, [long])
+    task['parameters']['taskType'] = 'separation'
+    from opendirector.integrations.reference_inputs import generation_references
+    ready = generation_references(store, task, config())
+    assert len(ready['audios']) == 1
+    assert [entry['role'] for entry in ready['manifest']] == ['reference_audio']
+
+
+def test_separation_refuses_more_than_six_minutes_in_one_clip(tmp_path):
+    store, owner, _, _, _ = reference_store(tmp_path)
+    too_long = {'id': str(UUID(int=71)), 'name': '长访谈.wav', 'type': 'audio/wav', 'kind': 'audio',
+                'fingerprint': 'fixture', 'durationMs': 400000}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'private', too_long) if asset_id == too_long['id'] else original(project_id, asset_id)
+    task = store_task(owner, [too_long])
+    task['parameters']['taskType'] = 'separation'
+    from opendirector.integrations.reference_inputs import generation_references
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
+    assert failure.value.code == 'audio_reference_audio'
