@@ -57,6 +57,7 @@ const welcomeExempt = new Set([
   "assistant_activity.mjs",
   "bilingual_defaults.mjs",
   "first_run.mjs",
+  "first_run_added_models.mjs",
   "model_editor_hosts.mjs",
 ]);
 for (const entry of entries) {

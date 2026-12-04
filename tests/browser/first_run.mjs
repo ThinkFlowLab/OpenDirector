@@ -51,7 +51,7 @@ try {
   await page.route("**/assistant/runtimes/default/status", (route) => route.fulfill({ json: defaultAgent }));
   const languageModel = `first-run-agent-${projectId.slice(0, 8)}`;
   const secondLanguageModel = `first-run-agent-kept-${projectId.slice(0, 8)}`;
-  const addedLanguageModels = ["first-run-added-a", "first-run-added-b"].map((name) => `${name}-${projectId.slice(0, 8)}`);
+  const unavailableHarnessModel = `first-run-agent-down-${projectId.slice(0, 8)}`;
   const videoModels = ["alpha", "beta"].map((suffix) => `first-run-video-${projectId.slice(0, 8)}-${suffix}`);
   const imageModel = `first-run-image-${projectId.slice(0, 8)}`;
   const chatImageModel = `chat-canvas-image-${projectId.slice(0, 8)}`;
@@ -67,7 +67,7 @@ try {
     const response = await route.fetch();
     const configs = await response.json();
     const models = configs.filter((item) => item.modelId === languageModel || item.modelId === chatImageModel ||
-      item.modelId === secondLanguageModel || addedLanguageModels.includes(item.modelId) ||
+      item.modelId === secondLanguageModel || item.modelId === unavailableHarnessModel ||
       (!onlyLanguage && !showBlockedImage && (videoModels.includes(item.modelId) || item.modelId === imageModel)));
     if (showBlockedImage && !onlyLanguage) {
       const image = configs.find((item) => item.modelId === "fixture-image");
@@ -164,6 +164,8 @@ try {
   const [savedLanguage] = await languageReceipt.json();
   configuredIds.push(savedLanguage.id);
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
+  const firstAssistant = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  assert.equal(firstAssistant.runtime, "default");
   assert.ok(await agentMode.isVisible() && await canvasMode.isVisible());
   assert.equal(await welcome.getByRole("checkbox").count(), 0);
   assert.equal(await welcome.getByRole("button", { name: "Import media" }).count(), 0);
@@ -210,6 +212,32 @@ try {
   assert.equal(keptHarness.runtime, "codex");
   assert.equal(keptHarness.modelSelections.agent, savedSecond.id);
 
+  harnessStatus.codex = { ...codex, available: false };
+  await welcome.getByRole("button", { name: "Back", exact: true }).click();
+  await assistantTitle.waitFor();
+  await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
+  await welcome.getByRole("button", { name: "Reload", exact: true }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll("dialog.cw-welcome button")]
+    .some((button) => button.textContent?.trim().startsWith("Codex") && button.disabled));
+  await welcome.getByRole("button", { name: "Back", exact: true }).click();
+  await assistantTitle.waitFor();
+  await configureLanguage.click();
+  await welcome.getByRole("button", { name: "Add a language model", exact: true }).click();
+  await welcome.getByLabel("Service URL (Base URL)").fill("http://127.0.0.1:12345/v1");
+  await welcome.getByRole("button", { name: "Add manually" }).click();
+  await welcome.getByLabel(manualModelId, { exact: true }).fill(unavailableHarnessModel);
+  await welcome.getByRole("button", { name: "Add", exact: true }).click();
+  const savingUnavailable = page.waitForResponse((response) => response.url().endsWith("/api/model-configs/batch"));
+  await welcome.getByRole("button", { name: "Save and continue", exact: true }).click();
+  const unavailableReceipt = await savingUnavailable;
+  assert.ok(unavailableReceipt.ok(), await unavailableReceipt.text());
+  configuredIds.push(...(await unavailableReceipt.json()).map((model) => model.id));
+  await welcome.getByRole("alert")
+    .getByText("This assistant isn’t available right now. Check its setup or choose another way to connect.").waitFor();
+  const stoppedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  assert.equal(stoppedHarness.runtime, "codex");
+  assert.equal(stoppedHarness.modelSelections.agent, savedSecond.id);
+  harnessStatus.codex = codex;
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
   await assistantTitle.waitFor();
   await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
@@ -374,37 +402,6 @@ try {
   await recheck;
   await welcome.getByRole("combobox", { name: "Choose a text-to-image model" }).waitFor();
   assert.ok(await welcome.getByRole("button", { name: "Import media", exact: true }).isEnabled(), "One ready image model unlocks the canvas");
-
-  await page.route("**/api/model-configs/discover", (route) => route.fulfill({ json: { models: addedLanguageModels } }));
-  await welcome.getByRole("button", { name: "Back", exact: true }).click();
-  await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  await welcome.getByRole("button", { name: "Back", exact: true }).click();
-  await assistantTitle.waitFor();
-  await configureLanguage.click();
-  await welcome.getByRole("button", { name: "Add a language model", exact: true }).click();
-  await welcome.getByLabel("Service URL (Base URL)").fill("http://127.0.0.1:12345/v1");
-  await welcome.getByRole("button", { name: "Fetch models", exact: true }).click();
-  for (const model of addedLanguageModels) await welcome.getByRole("checkbox", { name: model, exact: true }).check();
-  const addingLanguages = page.waitForResponse((response) => response.url().endsWith("/api/model-configs/batch"));
-  await welcome.getByRole("button", { name: "Save and continue", exact: true }).click();
-  const addingReceipt = await addingLanguages;
-  assert.ok(addingReceipt.ok(), await addingReceipt.text());
-  const addedLanguages = await addingReceipt.json();
-  assert.equal(addedLanguages.length, 2);
-  configuredIds.push(...addedLanguages.map((item) => item.id));
-  await welcome.getByRole("heading", { name: "Set up a language model" }).waitFor();
-  await welcome.getByText("Added 2 language models. Pick one to continue to step 2.").waitFor();
-  assert.equal(await welcome.getByText("New · pick to continue", { exact: true }).count(), 2);
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-first-run-agent")), addedLanguages[0].id);
-  const addedOption = welcome.getByRole("button").filter({ hasText: addedLanguages[0].modelId });
-  await addedOption.waitFor();
-  assert.equal(await welcome.getByRole("heading", { name: "Choose how to create" }).count(), 0);
-  const beforePick = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
-  assert.equal(beforePick.modelSelections.agent, savedSecond.id);
-  await addedOption.click();
-  await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  const afterPick = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
-  assert.equal(afterPick.modelSelections.agent, addedLanguages[0].id);
 
   onlyLanguage = true;
   // An unavailable model catalog cannot be bypassed, even on a project deep link.

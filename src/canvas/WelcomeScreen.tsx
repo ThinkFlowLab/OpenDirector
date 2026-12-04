@@ -332,7 +332,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
     }
   }
 
-  function finishModelSetup(capability: FirstRunCapability, saved: ModelConfig[]) {
+  function finishModelSetup(capability: FirstRunCapability, saved: ModelConfig[], edited = false) {
     closeModelSetup(capability);
     const [item] = saved;
     if (capability !== "text_response") {
@@ -346,6 +346,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
         void connect(usable[0].modelId, "default", usable[0]);
         return;
       }
+      if (edited) return;
       setAddedModels(usable.map((model) => model.id));
       focusAddedModel.current = usable.length > 0;
     }
@@ -387,7 +388,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
       }}
       onLockChange={updateEditorLock}
       onClose={() => closeModelSetup(editor.capability)}
-      onSaved={(saved) => finishModelSetup(editor.capability, saved)}
+      onSaved={(saved) => finishModelSetup(editor.capability, saved, Boolean(editor.existing))}
     />;
   }
 
