@@ -101,8 +101,6 @@ def audio_artifacts(value, *, separation=False):
     url = first.get('url') if isinstance(first, dict) else None
     if not isinstance(url, str) or not url:
         raise ValueError('Seed Audio artifact has no URL')
-    # Separation answers with typed stems, and the first one is the adopted
-    # result. Keep its stem identity so the version list can label it too.
     stem = first.get('type') if separation and isinstance(first.get('type'), str) and first['type'] else None
     primary_track = f'{stem}:0' if stem else None
     artifacts = [('primary', url, artifact_suffix(url, AUDIO_SUFFIXES, 'mp3'), None, primary_track)]

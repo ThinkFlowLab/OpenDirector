@@ -220,6 +220,24 @@ async def test_an_interrupted_save_replays_every_file_once(project, monkeypatch)
 
 
 @pytest.mark.anyio
+async def test_an_interrupted_artifact_save_never_caches_the_primary_alone(project, monkeypatch):
+    extra = GeneratedArtifact('wav', wav(), role='audio_track', track='speaker:0')
+    store, pid, _ = project
+
+    def broken(self, records):
+        raise ProjectError('磁盘写入被中断。', 503)
+
+    monkeypatch.setattr(GenerationResults, 'save_artifacts', broken)
+    runner, job_id = await start(project, Fanout((extra,)))
+    await settle(runner)
+    failed = store.snapshot(pid).jobs[-1]
+    assert (failed.status, failed.recovery, failed.asset) == ('interrupted', 'review', None)
+    cache = gateway().results(str(runner.directory(pid)), str(job_id))
+    assert cache.data() is None
+    assert cache.artifacts() == ()
+
+
+@pytest.mark.anyio
 async def test_a_finished_job_never_hides_an_unregistered_sibling(project):
     store, pid, _ = project
     runner, job_id = await start(project, Fanout((GeneratedArtifact('wav', wav(), role='audio_track', track='speaker:0'),)))
@@ -284,9 +302,7 @@ async def test_a_track_is_offered_as_a_version_but_a_subtitle_is_not(project):
     assert {row['asset'].name: (row['role'], row['track']) for row in listing['versions']} == {
         'Say hello.wav': ('primary', None),
         'Say hello-audio_track-speaker-0.wav': ('audio_track', 'speaker:0')}
-    # The node badge must count what the history dialog lists, not the subtitle.
     assert CreationHistory(store).version_counts(pid)['counts'][str(target.id)] == len(listing['versions']) == 2
-    # Subtitles are reviewable side artifacts, never adoptable versions.
     assert [(row['role'], row['variant'], row['asset'].name) for row in listing['artifacts']] == [
         ('subtitle', 'target_srt', 'Say hello-subtitle-target_srt.srt')]
     assert listing['artifacts'][0]['inputSnapshot'] is None

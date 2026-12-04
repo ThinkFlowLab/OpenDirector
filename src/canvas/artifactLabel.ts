@@ -33,7 +33,6 @@ export function artifactDetail(version: ArtifactVersion): string {
   return version.track ?? version.variant ?? "";
 }
 
-/** Localized name for a known provider track or subtitle scope, raw text otherwise. */
 export function artifactDetailKey(version: ArtifactVersion): MessageKey | null {
   if (version.track) {
     return DETAILS[version.track.split(":", 1)[0]] ?? null;

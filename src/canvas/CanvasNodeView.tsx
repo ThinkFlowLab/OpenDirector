@@ -214,8 +214,6 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
             />
           )}
           {kind === "audio" && data.mimeType?.startsWith("video/") && (
-            // Seed Audio can mux generated speech onto the reference video.
-            // Show that playable film in place of the waveform for the result.
             <CanvasVideoPreview
               className="cw-video-preview"
               src={media.src}

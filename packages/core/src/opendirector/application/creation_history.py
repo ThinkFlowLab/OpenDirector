@@ -297,8 +297,6 @@ class CreationHistory:
             parents = owners.get(result.specId, set()) | {jobs[result.jobId].originItemId}
             asset = assets.get(result.asset.assetId)
             for item_id in parents:
-                # node_versions lists a side artifact only when its kind matches
-                # the node (subtitles never are), so the badge counts the same rows.
                 if item_id in families and asset is not None and (
                         result.role == 'primary' or asset.kind == kinds[item_id]):
                     families[item_id].add(result.asset.assetId)

@@ -65,8 +65,6 @@ async function readVersions(
     { signal },
   );
   if (!video) {
-    // Newest side artifacts first, but the adopted result stays at the top so
-    // opening the list shows what the node currently plays.
     const versions = [...value.versions].reverse();
     const current = versions.findIndex(
       (version) => version.asset.id === value.currentAssetId,

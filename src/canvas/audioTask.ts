@@ -31,7 +31,6 @@ export type DubbingLanguage = (typeof DUBBING_LANGUAGES)[number];
 
 export const SUBTITLE_MIME = "application/x-subrip";
 
-/** Doubao TTS 2.0 preset voices accepted by Seed Audio through speaker://. */
 export const SEED_AUDIO_VOICE_PRESETS = [
   "zh_female_vv_uranus_bigtts",
   "zh_female_xiaohe_uranus_bigtts",

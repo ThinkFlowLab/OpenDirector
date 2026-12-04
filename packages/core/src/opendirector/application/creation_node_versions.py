@@ -155,8 +155,6 @@ def node_versions(projects, project_id, item_id, *, assets):
             modelAvailable=models[key] if job else None,
             currentReferencesDiffer=bool(job and not evidence['retained'] and current_references_differ(snapshot, job.inputSnapshot)))
         if parent is not None and parent.role != 'primary' and asset.kind != item.kind:
-            # Side artifacts such as subtitles cannot replace the node output,
-            # but the history dialog still lists them for review.
             row['inputSnapshot'] = None
             artifacts.append(row)
         else:
