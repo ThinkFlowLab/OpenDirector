@@ -11,10 +11,10 @@ def is_seed_audio(model_id):
     return isinstance(model_id, str) and model_id.startswith(MODEL_PREFIX)
 
 
-def request_body(config, prompt, parameters, images=(), audios=()):
+def request_body(config, prompt, parameters, images=(), audios=(), audio_role='reference_audio'):
     content = [{'type': 'text', 'text': prompt}]
     content.extend({'type': 'image_url', 'role': 'reference_image', 'image_url': {'url': image}} for image in images)
-    content.extend({'type': 'audio_url', 'role': 'reference_audio', 'audio_url': {'url': audio}} for audio in audios)
+    content.extend({'type': 'audio_url', 'role': audio_role, 'audio_url': {'url': audio}} for audio in audios)
     body = {'model': config['modelId'], 'content': content,
             'output_format': parameters.get('output_format') or 'mp3'}
     audio = {key: parameters[key] for key in

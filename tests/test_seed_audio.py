@@ -421,7 +421,46 @@ def test_separation_accepts_a_minute_of_audio_reference(tmp_path):
     from opendirector.integrations.reference_inputs import generation_references
     ready = generation_references(store, task, config())
     assert len(ready['audios']) == 1
-    assert [entry['role'] for entry in ready['manifest']] == ['reference_audio']
+    assert ready['audio_role'] == 'separate_audio'
+    assert [entry['role'] for entry in ready['manifest']] == ['separate_audio']
+
+
+def test_a_voice_reference_keeps_the_reference_audio_role(tmp_path):
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    ready = prepared(store, owner, [voice])
+    assert ready['audio_role'] == 'reference_audio'
+    assert request_body(config(), ready['prompt'], {'output_format': 'mp3'}, ready['images'],
+                        ready['audios'], audio_role=ready['audio_role'])['content'][1]['role'] == 'reference_audio'
+
+
+@pytest.mark.anyio
+async def test_the_separation_job_sends_the_prepared_audio_role(monkeypatch):
+    from opendirector.integrations import volcengine as module
+    audio = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                            '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=audio, headers={'content-type': 'audio/mpeg'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'id': '0219', 'model': MODEL,
+            'content': {'audios': [{'url': 'http://fixture.invalid/api/v3/vocal.mp3', 'type': 'speaker'}]}})
+
+    ready = {'prompt': '分出人声与配乐。', 'images': [], 'audios': ['data:audio/wav;base64,AAAA'],
+             'videos': [], 'manifest': [], 'subtitle': None, 'continueFrom': None,
+             'continueSize': None, 'control': None, 'guides': [], 'audio_role': 'separate_audio',
+             'rules': input_rules({**config(), 'kind': 'audio'})}
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: ready)
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    task = {'kind': 'audio', 'projectId': 'p', 'prompt': '分出人声与配乐。', 'referenceIds': ['asset'],
+            'parameters': {'taskType': 'separation', 'output_format': 'mp3'}}
+    suffix, _ = await provider.generate({**config(), 'apiKey': 'fixture-key'}, task, lambda external_id: None)
+    assert suffix == 'mp3'
+    assert posted[0]['content'][1] == {'type': 'audio_url', 'role': 'separate_audio',
+                                       'audio_url': {'url': 'data:audio/wav;base64,AAAA'}}
 
 
 def test_separation_refuses_more_than_six_minutes_in_one_clip(tmp_path):
