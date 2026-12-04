@@ -5,6 +5,7 @@ import {
   pendingCanvasReferences,
   pendingReferenceInsertion,
   samePendingReferences,
+  sameStagedPendingReferences,
   unreferencedPendingItems,
 } from "../src/canvas/pendingCanvasReferences.ts";
 
@@ -137,4 +138,31 @@ test("a node already referenced by the composer is not staged a second time", ()
     [image.id],
   );
   assert.equal(staged.length, 2);
+});
+
+test("a mixed selection stays fresh while its referenced item is already in the draft", () => {
+  const referencedNode = createNode("text", undefined, {
+    title: "已有参考",
+    text: "正文",
+  });
+  const freshNode = createNode("image", undefined, {
+    title: "新增参考",
+    src: "data:image/png,fixture",
+  });
+  const selected = [referencedNode, freshNode];
+  const referenced = new Set([referencedNode.id]);
+  const filtered = unreferencedPendingItems(
+    pendingCanvasReferences(selected),
+    referenced,
+  );
+  assert.deepEqual(filtered.map((item) => item.nodeId), [freshNode.id]);
+  assert.equal(sameStagedPendingReferences(selected, referenced, filtered), true);
+  assert.equal(
+    sameStagedPendingReferences(
+      selected,
+      referenced,
+      pendingCanvasReferences(selected),
+    ),
+    false,
+  );
 });

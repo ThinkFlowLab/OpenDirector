@@ -129,3 +129,14 @@ export function unreferencedPendingItems(
 ) {
   return items.filter((item) => !referenced.has(item.nodeId));
 }
+
+export function sameStagedPendingReferences(
+  selected: readonly CanvasNode[],
+  referenced: ReadonlySet<string>,
+  batch: readonly PendingCanvasReference[],
+) {
+  return samePendingReferences(
+    unreferencedPendingItems(pendingCanvasReferences(selected), referenced),
+    batch,
+  );
+}

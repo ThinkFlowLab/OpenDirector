@@ -19,6 +19,7 @@ import {
   currentReferences,
   fingerprintMatches,
   referenceContent,
+  referencedCanvasNodeIds,
   type ReferenceAsset,
 } from "./chatReferenceContent.ts";
 import {
@@ -30,7 +31,7 @@ import type { CanvasNode } from "./model";
 import {
   pendingCanvasReferences,
   pendingReferenceInsertion,
-  samePendingReferences,
+  sameStagedPendingReferences,
   unreferencedPendingItems,
 } from "./pendingCanvasReferences.ts";
 import { assetOptionId, referenceCandidates } from "./referenceCandidates.ts";
@@ -131,15 +132,10 @@ export function AssistantPanel({
     selectionRequest,
   );
   const pending = pendingReferences.pending;
-  const referencedNodeIds = new Set<string>();
-  for (const part of value.draftContent ?? [])
-    if (part.type === "reference" && part.nodeId) referencedNodeIds.add(part.nodeId);
-  for (const asset of value.assets as ReadonlyArray<
-    ChatAsset & { nodeId?: string; logicalNodeId?: string }
-  >) {
-    const nodeId = asset.logicalNodeId ?? asset.nodeId;
-    if (nodeId) referencedNodeIds.add(nodeId);
-  }
+  const referencedNodeIds = referencedCanvasNodeIds(
+    value.draftContent,
+    chat.referenceAssets,
+  );
   const staged = pending
     ? {
         ...pending,
@@ -266,8 +262,9 @@ export function AssistantPanel({
       pendingReferences.isCurrent(batch.id) &&
       latest.current.value.draft === before.draft &&
       latest.current.value.draftContent === before.draftContent &&
-      samePendingReferences(
-        pendingCanvasReferences(latest.current.selectedNodes),
+      sameStagedPendingReferences(
+        latest.current.selectedNodes,
+        referencedNodeIds,
         batch.items,
       );
     try {
@@ -719,6 +716,7 @@ export function AssistantPanel({
               void chat.send();
             }}
           />
+          <AttachmentStrip projectId={documentId} assets={value.assets.map(resolveAsset)} />
           <div className="cw-assistant-toolbar">
             <button
               type="button"

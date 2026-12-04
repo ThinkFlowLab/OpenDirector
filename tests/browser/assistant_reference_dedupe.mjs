@@ -58,10 +58,38 @@ try {
   await page.waitForTimeout(800);
   assert.equal(await trayItems.count(), 0, "re-selecting a referenced node must not restage it");
   assert.equal(await chips.count(), 1, "the composer keeps the single inserted reference");
+
+  await page.getByLabel("Choose local asset files", { exact: true }).setInputFiles({
+    name: "reference-2.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGNkWBXKQApgIkn1qIZRDUNKAwA+2gEfy6Dt2AAAAABJRU5ErkJggg==", "base64"),
+  });
+  let second;
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const snapshot = await call(`/api/creation/projects/${projectId}`);
+    second = snapshot.canvasItems.find((item) => item.id !== source.id);
+    if (second && snapshot.assets.length >= 2) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(second, "the second uploaded node exists");
+  const other = page.locator(`.react-flow__node[data-id="${second.id}"]`);
+  await other.waitFor();
+  await node.click();
+  await page.waitForTimeout(600);
+  await other.click({ modifiers: ["Shift"] });
+  await page.waitForTimeout(800);
+  assert.equal(await trayItems.count(), 1, "a mixed selection stages only the unreferenced node");
+  await editor.click();
+  await chips.nth(1).waitFor();
+  assert.equal(await chips.count(), 2, "the mixed selection inserts one more chip");
+  await page.waitForTimeout(400);
+  await other.click();
+  await page.waitForTimeout(800);
+  assert.equal(await trayItems.count(), 0, "the second node is filtered once it is referenced");
+  assert.equal(await chips.count(), 2);
   assert.equal((await call(`/api/creation/projects/${projectId}`)).jobs.length, 0);
 
   await page.screenshot({ path: "/tmp/assistant-reference-dedupe.png" });
-  console.log(JSON.stringify({ passed: true, checks: ["stage once", "insert once", "re-select stays filtered", "no duplicate chip", "no paid job"] }));
+  console.log(JSON.stringify({ passed: true, checks: ["stage once", "insert once", "re-select stays filtered", "mixed selection filtered", "no duplicate chip", "no paid job"] }));
 } finally {
   await browser.close();
 }
