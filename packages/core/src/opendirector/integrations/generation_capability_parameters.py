@@ -48,7 +48,12 @@ def generation_capability_parameters(config, kind, parameters, *, has_images=Fal
         else:
             result['voice'] = effective_speech_voice(config, parameters.get('voice'))
     elif kind == 'video':
-        if profile == 'vllm-omni-h3':
+        if config.get('protocol') == 'volcengine':
+            result = dict(parameters)
+            seconds = result.get('duration')
+            if type(seconds) in {int, float} and float(seconds).is_integer():
+                result['duration'] = int(seconds)
+        elif profile == 'vllm-omni-h3':
             from opendirector.integrations.vllm_omni import capability_parameters, generation_fields, timeline_guide_fields
             result = capability_parameters(*generation_fields(parameters, video_mode, has_images=has_images,
                 has_audio=has_audio, continue_size=continue_size))
