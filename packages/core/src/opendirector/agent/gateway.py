@@ -5,13 +5,19 @@ from copy import deepcopy
 from dataclasses import dataclass
 import json
 from pathlib import Path
+from typing import Annotated
+from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
 from opendirector.agent.context import AgentEvent, RunContext
 from opendirector.agent.tools import AgentTools, tools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS
+from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+from opendirector.domain.rule_facts import MAX_REFERENCES
+
+REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1, max_length=MAX_REFERENCES)])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -35,10 +41,40 @@ class ToolResult:
 
 # Reads are answered from immutable snapshots, so a wait cannot block unrelated
 # work; writes still hold the turn's single execution slot.
-READ_ONLY_QUERIES = frozenset({'job.status', 'job.get', 'object.get', 'canvas.status'})
+READ_ONLY_QUERIES = frozenset({'job.status', 'job.get', 'object.get', 'canvas.status', 'receipt.get'})
 # Queries that wait for a business state. Closing a turn cancels them; a read
 # that has not been answered is worth nothing once the turn is over.
 WAITING_QUERIES = frozenset({'job.status', 'canvas.status'})
+
+COMMAND_CONFLICT_ZH = (
+    '工具调用标识被用于不同输入。修改输入后请省略 --operation-id 或使用新的操作标识；'
+    '如需确认原操作是否已提交，请查询原操作回执。'
+)
+
+
+def _command_conflict(call_id: str) -> ToolResult:
+    receipt_command = None
+    if call_id.startswith('cli:'):
+        raw = call_id.removeprefix('cli:')
+        try:
+            receipt_command = f'opendirector receipt show {UUID(raw)}'
+        except ValueError:
+            receipt_command = None
+    guidance = (
+        f'Reuse an operation ID only for identical retries. Omit --operation-id or pass a new UUID for changed input, '
+        f'or run `{receipt_command}` to inspect the original operation receipt.'
+        if receipt_command else
+        'Reuse a call ID only for identical retries. Use a new call ID for changed input, '
+        'or query receipt.get with the commandId from the original tool result to inspect its receipt.'
+    )
+    value: dict[str, JsonValue] = {
+        'error': COMMAND_CONFLICT_ZH,
+        'code': 'command_conflict',
+        'callId': call_id,
+        'guidance': guidance,
+        **({'receiptCommand': receipt_command} if receipt_command else {}),
+    }
+    return ToolResult(value=value, error=COMMAND_CONFLICT_ZH)
 
 
 def _read_only(name, arguments) -> bool:
@@ -75,7 +111,7 @@ class ToolGateway:
             previous = self.calls.get(call_id)
             if previous is not None:
                 if previous[0] != identity:
-                    return ToolResult(value={'error': '工具调用标识被用于不同输入。'}, error='工具调用标识被用于不同输入。')
+                    return _command_conflict(call_id)
                 task = previous[1]
             else:
                 task = asyncio.create_task(self.execute(call_id, name, deepcopy(arguments)))
@@ -107,6 +143,16 @@ class ToolGateway:
                                 self.run.edited_documents[changed['id']] = changed['revision']
                 if name == 'read_project':
                     value['modelSelections'] = dict(self.model_selections)
+                    references = self.run.turn_references
+                    if 'referenceIds' in arguments:
+                        ids = REFERENCE_IDS.validate_python(arguments['referenceIds'])
+                        known = {ref.id: ref for ref in (*self.run.earlier_references, *references)}
+                        unknown = next((identity for identity in ids if identity not in known), None)
+                        if unknown is not None:
+                            raise ProjectError(f'聊天引用 {unknown} 不属于当前对话。', 409, code='reference_invalid')
+                        references = tuple(known[identity] for identity in dict.fromkeys(ids))
+                    if references:
+                        value['turnReferences'] = [ref.observation() for ref in references]
                 error = None
                 if isinstance(value, dict):
                     if value.get('status') == 'rejected':
@@ -115,15 +161,17 @@ class ToolGateway:
                         error = str(value['error'])
                 return ToolResult(value={**value, 'error': error} if error else value, error=error)
             except ValidationError as failure:
-                messages = []
+                messages, codes = [], []
                 for issue in failure.errors(include_input=False, include_url=False):
                     location = issue['loc']
                     if location and location[0] in COMMAND_MODELS:
                         location = location[1:]
                     path = '.'.join(str(part) for part in location)
                     messages.append(f"{path or 'command'}: {issue['msg']}")
+                    if issue['type'] in CONTRACT_MESSAGES:
+                        codes.append(issue['type'])
                 error = '; '.join(messages)
-                return ToolResult(value={'error': error}, error=error)
+                return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error)
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
                 details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
