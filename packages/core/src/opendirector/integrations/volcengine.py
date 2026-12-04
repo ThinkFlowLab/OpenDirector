@@ -20,7 +20,7 @@ from opendirector.integrations.reference_inputs import generation_references, re
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.seed_audio import (audio_artifacts as seed_audio_artifacts, is_seed_audio,
     dubbing_artifacts as seed_audio_dubbing_artifacts, dubbing_body as seed_audio_dubbing_body,
-    request_body as seed_audio_body)
+    request_body as seed_audio_body, video_type as seed_audio_video_type)
 from opendirector.integrations import tos_transfer
 from opendirector.media.probe import require_ffprobe
 
@@ -239,7 +239,7 @@ class VolcengineGeneration:
                         await asyncio.sleep(self.poll_interval)
                 if kind == "audio" and is_seed_audio(config["modelId"]) and task["parameters"].get("taskType") == "dubbing":
                     if not prepared["videos"]:
-                        raise ProjectError("翻配需要引用一段视频。", 422, code="audio_reference_video")
+                        raise ProjectError("翻配需要引用一段视频。", 422, code="audio_dubbing_source")
                     subtitle_url = None
                     if prepared.get("subtitle"):
                         if not self._storage_ready(config):
@@ -263,9 +263,16 @@ class VolcengineGeneration:
                             await extra_ready(role, variant, track, extra_suffix, url)
                     return artifacts[0][2], await self._download(client, artifacts[0][1], secrets=secrets)
                 if kind == "audio" and is_seed_audio(config["modelId"]):
+                    videos = []
+                    for data in prepared['videos']:
+                        content_type = seed_audio_video_type(data)
+                        videos.append(await self._publish_media(
+                            config, task["id"], data, "mov" if content_type == "video/quicktime" else "mp4",
+                            content_type, noun="视频"))
                     payload = seed_audio_body(config, prompt, task["parameters"],
                                               prepared['images'], prepared['audios'],
-                                              audio_role=prepared.get('audio_role', 'reference_audio'))
+                                              audio_role=prepared.get('audio_role', 'reference_audio'),
+                                              videos=videos)
                     request_size(payload, prepared['rules']['requestBytes'])
                     async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
                                              headers=headers, json=payload) as response:
