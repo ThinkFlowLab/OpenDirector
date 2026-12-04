@@ -51,6 +51,18 @@ def contract_text(code: str, **fields: object) -> str:
     return CONTRACT_MESSAGES[code][1].format(**fields)
 
 
+def version_required_message(entries) -> str:
+    """version_required text for contextual guards that a static
+    required_versions() cannot express; entries are (objectType, id, revision),
+    with revision None when the guard has not read the current object."""
+    parts, options = [], []
+    for kind, identity, revision in dict.fromkeys(entries):
+        shown = revision if revision else 'REVISION'
+        parts.append(f'{{"objectType":"{kind}","id":"{identity}","revision":{shown}}}')
+        options.append(f'--expected-version {kind}:{identity}:{shown}')
+    return contract_text('version_required', entries=', '.join(parts), options=' '.join(options))
+
+
 def contract_error(code: str, **fields: str) -> PydanticCustomError:
     return PydanticCustomError(code, '{message}', {'message': contract_text(code, **fields), 'fields': fields})
 
