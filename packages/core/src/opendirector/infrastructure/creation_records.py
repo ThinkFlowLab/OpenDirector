@@ -49,15 +49,27 @@ class CommitRecord(Contract):
             value.pop('schemaVersion', None)
         return value
 
-    def matches_command(self, command: Command) -> bool:
+    def _replay_rule(self) -> Literal['legacy', 'position', 'legacy_compatible_rejection'] | None:
         fingerprint = self.receipt.inputFingerprint
+        legacy = command_fingerprint(self.command, order_rule='legacy')
         if self.legacy_compatible_rejection:
-            return fingerprint == digest(command, context={'reference_order': 'position'})
-        if fingerprint == command_fingerprint(command):
-            return True
-        if fingerprint == command_fingerprint(command, order_rule='legacy'):
-            return fingerprint == command_fingerprint(self.command, order_rule='legacy')
-        return fingerprint == command_fingerprint(command, order_rule='position')
+            effective = digest(self.command, context={'reference_order': 'position'})
+            return 'legacy_compatible_rejection' if fingerprint == legacy == effective else None
+        if fingerprint == legacy:
+            return 'legacy'
+        if fingerprint == command_fingerprint(self.command, order_rule='position'):
+            return 'position'
+        return None
+
+    def matches_command(self, command: Command) -> bool:
+        rule = self._replay_rule()
+        if rule is None:
+            return False
+        if rule == 'legacy_compatible_rejection':
+            fingerprint = digest(command, context={'reference_order': 'position'})
+        else:
+            fingerprint = command_fingerprint(command, order_rule=rule)
+        return self.receipt.inputFingerprint == fingerprint
 
     def history_entry(self):
         """Detached user-history metadata. A source created off-canvas has no display edit to undo."""
@@ -80,10 +92,8 @@ class CommitRecord(Contract):
         if (self.command.projectId != self.snapshot.project.id
                 or self.receipt.projectId != self.command.projectId
                 or self.receipt.commandId != self.command.commandId
-                or not self.matches_command(self.command)
-                or (self.legacy_compatible_rejection
-                    and self.receipt.inputFingerprint != command_fingerprint(self.command, order_rule='legacy'))
-                or self.receipt.eventCursor != self.snapshot.eventCursor):
+                or self.receipt.eventCursor != self.snapshot.eventCursor
+                or self._replay_rule() is None):
             raise ValueError('Commit identity is inconsistent')
         applied = self.receipt.status in {'applied', 'accepted'}
         if applied != (self.event is not None):
