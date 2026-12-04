@@ -342,11 +342,15 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
     } else {
       navigate("language");
       const usable = saved.filter((model) => firstRunModelIssue(model, "text_response") === null);
+      if (edited) {
+        setAddedModels([]);
+        focusAddedModel.current = false;
+        return;
+      }
       if (usable.length === 1) {
         void connect(usable[0].modelId, "default", usable[0]);
         return;
       }
-      if (edited) return;
       setAddedModels(usable.map((model) => model.id));
       focusAddedModel.current = usable.length > 0;
     }
