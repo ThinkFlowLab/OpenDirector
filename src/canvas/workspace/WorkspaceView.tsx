@@ -2088,6 +2088,14 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 imagePresets={imagePresetsFromFields(
                   toolCatalog.capabilities["image-presets"]?.fields,
                 )}
+                projectAssets={creationClient(doc.id).snapshot.assets.map(
+                  (asset) => ({
+                    id: asset.id,
+                    name: asset.name,
+                    kind: asset.kind,
+                    mimeType: asset.metadata.mimeType,
+                  }),
+                )}
                 pinnedPrecheck={pinnedPrecheckNodes({
                   node: composerNode,
                   incoming: composerIncoming,

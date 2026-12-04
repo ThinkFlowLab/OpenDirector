@@ -17,6 +17,7 @@ import { subjectReferenceNodes } from "../canvas/subjectReferences.ts";
 export { subjectReferenceNodes } from "../canvas/subjectReferences.ts";
 import { frameImageLimitIssue } from "../canvas/frameReferences.ts";
 import { nodeDownstreamKinds } from "../canvas/connectionPolicy.ts";
+import { chosenAudioTask, declaredAudioTasks } from "../canvas/audioTask.ts";
 import { tNow } from "../i18n/messages.ts";
 import type { MessageKey } from "../i18n/types.ts";
 import type { ModelAvailability } from "../contracts/generated.ts";
@@ -159,10 +160,21 @@ export function serviceAudioSettings(
   const unusable =
     unified ||
     (!config.inputRules.voiceLibrary && Boolean(settings.voiceSelection));
+  const tasks = declaredAudioTasks(config.inputRules.audioTasks);
+  const task = chosenAudioTask(settings, tasks);
+  const dubbing = task === "dubbing";
   return {
     ...settings,
     audioCreationType: music ? "music" : "audio",
     audioMode: unified ? "unified" : "tts",
+    audioTask: tasks.length ? task : undefined,
+    ...(dubbing
+      ? {}
+      : {
+          targetLanguage: undefined,
+          sourceLanguage: undefined,
+          subtitleAssetId: undefined,
+        }),
     ...(unusable ? { voiceSelection: undefined, voiceName: undefined } : {}),
     ...(music && !(seconds >= MUSIC_SECONDS.min && seconds <= MUSIC_SECONDS.max)
       ? { durationSeconds: MUSIC_SECONDS.initial }
@@ -626,6 +638,13 @@ export function backendBlocker(
     return tNow("errors.rules.transcriptionModel");
   if (!isGenerationModel(config))
     return tNow("errors.rules.segmentationModel");
+  if (
+    settings.mode === "audio" &&
+    chosenAudioTask(settings, declaredAudioTasks(config.inputRules.audioTasks)) ===
+      "dubbing" &&
+    !settings.targetLanguage
+  )
+    return tNow("generation.issue.audioTaskTarget");
   const references = backendReferences(settings, [...incoming, ...pinned], config);
   const imageCount = references.filter((ref) => ref.node.data.kind === "image").length;
   const profile = settings.mode === "audio" ? (isMusicModel(config) ? "lyrics_to_music" : "text_to_speech")
