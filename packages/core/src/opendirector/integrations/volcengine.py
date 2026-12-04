@@ -242,6 +242,9 @@ class VolcengineGeneration:
                     if not prepared["videos"]:
                         raise ProjectError("翻配需要引用一段视频。", 422, code="audio_reference_video")
                     if not all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region")):
+                        if prepared.get("subtitle"):
+                            raise ProjectError("字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。", 422,
+                                               code="audio_subtitle_transport")
                         raise ProjectError("翻配需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
                                            code="seed_audio_storage")
                     key = f"od/{task['id']}/{uuid4()}.mp4"

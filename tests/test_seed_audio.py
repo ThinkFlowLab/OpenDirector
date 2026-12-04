@@ -436,3 +436,33 @@ def test_separation_refuses_more_than_six_minutes_in_one_clip(tmp_path):
     with pytest.raises(ProjectError) as failure:
         generation_references(store, task, config())
     assert failure.value.code == 'audio_reference_audio'
+
+
+def test_six_tracks_come_back_as_one_primary_and_five_tracks():
+    import sys
+    tracks = [{'url': f'https://a/{name}.wav', 'type': name} for name in
+              ('speaker', 'speaker', 'sfx', 'bgm', 'composite')]
+    value = {'content': {'audios': [{'url': 'https://a/mix.wav'}] + tracks}}
+    artifacts = audio_artifacts(value)
+    assert artifacts[0][0] == 'primary'
+    assert [(a[0], a[4]) for a in artifacts[1:]] == [
+        ('audio_track', 'speaker:0'), ('audio_track', 'speaker:1'), ('audio_track', 'sfx:0'),
+        ('audio_track', 'bgm:0'), ('audio_track', 'composite:0')]
+
+
+def test_a_subtitle_without_storage_explains_the_transport_requirement(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    srt = {'id': str(UUID(int=63)), 'name': '台词.srt', 'type': 'text/plain', 'kind': 'text',
+           'fingerprint': 'fixture'}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (b'1\n00:00:00,000 --> 00:00:02,000\n', srt) \
+        if asset_id == srt['id'] else original(project_id, asset_id)
+    task = dubbing_task(owner, [video])
+    task['parameters']['subtitleAssetId'] = srt['id']
+    from opendirector.integrations.reference_inputs import generation_references
+    ready = generation_references(store, task, config())
+    assert ready['subtitle'] is not None
+    from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+    from opendirector_api.localization import ENGLISH_BY_CODE
+    assert 'audio_subtitle_transport' in CONTRACT_MESSAGES
+    assert 'audio_subtitle_transport' in ENGLISH_BY_CODE
