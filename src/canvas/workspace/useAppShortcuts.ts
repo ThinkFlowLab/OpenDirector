@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { matchesShortcut, type ShortcutId } from "../shortcuts";
-
-const APP_SHORTCUTS: ShortcutId[] = [
-  "new-project",
-  "switch-project",
-  "settings",
-  "assistant",
-];
+import { APP_SHORTCUTS, matchesShortcut, type ShortcutId } from "../shortcuts";
 
 function blocked(): boolean {
   return (

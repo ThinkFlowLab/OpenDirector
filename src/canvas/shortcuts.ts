@@ -26,6 +26,13 @@ export const SHORTCUT_COMBOS = {
 
 export type ShortcutId = keyof typeof SHORTCUT_COMBOS;
 
+export const APP_SHORTCUTS: ShortcutId[] = [
+  "new-project",
+  "switch-project",
+  "settings",
+  "assistant",
+];
+
 export const SHORTCUT_LABELS: Partial<Record<ShortcutId, MessageKey>> = {
   "new-project": "canvas.project.create",
   "switch-project": "canvas.project.switch",

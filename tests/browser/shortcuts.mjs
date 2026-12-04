@@ -171,6 +171,16 @@ try {
     ),
     true,
   );
+  await page.keyboard.press("Control+Comma");
+  await settingsDialog.waitFor();
+  await page.keyboard.press("Escape");
+  await settingsDialog.waitFor({ state: "hidden" });
+  assert.equal(
+    await page.evaluate(() =>
+      document.activeElement?.classList.contains("cw-chat-reference-editor"),
+    ),
+    true,
+  );
   const projectCount = async () => (await call("/api/creation/projects")).projects.length;
   const projectsBefore = await projectCount();
   assert.equal(await appShortcut("n"), true);
