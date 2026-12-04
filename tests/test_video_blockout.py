@@ -319,6 +319,16 @@ def test_blockout_keeps_a_constant_rate_clip_with_millisecond_timestamps_frame_f
     assert (record['frames'], record['timeline']['resampled']) == (FRAMES, False)
 
 
+@pytest.mark.parametrize('rate', ['24', '30000/1001'])
+def test_a_regular_source_is_retimed_with_every_frame(tmp_path, rate):
+    path = tmp_path / 'long.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={WIDTH}x{HEIGHT}:rate={rate}', '-frames:v', '124',
+                    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True)
+    fps, regular = processing.nominal_rate(processing.frame_times(path), processing.video_info(path)['fps'])
+    out = processing.constant_rate_picture(path, tmp_path / 'out.mp4', width=WIDTH, height=HEIGHT, fps=fps, regular=regular)
+    assert regular and processing.frame_count(out) == 124
+
+
 @pytest.mark.parametrize('jitter', [0.005, 0.012])
 def test_blockout_keeps_every_frame_of_a_constant_rate_clip_with_jittered_timestamps(project, tmp_path, jitter):
     store, project_id, session = project

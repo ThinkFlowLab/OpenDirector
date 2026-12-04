@@ -265,7 +265,7 @@ def source_frame_map(source: Path, *, fps: float) -> list[int]:
 
 
 def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, fps: float, regular: bool = False) -> Path:
-    timing = f'settb=1/({_rational(fps)}),setpts=N' if regular else f'fps={_rational(fps)}'
+    timing = f'settb=1/({_rational(fps)}),setpts=N,fps={_rational(fps)}' if regular else f'fps={_rational(fps)}'
     _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source),
           '-vf', f'scale={width}:{height},setsar=1,{timing},format=yuv420p', '-an',
           _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
