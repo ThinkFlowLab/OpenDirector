@@ -1,12 +1,6 @@
 export const canvasWorkspace = {
   "canvas.workspace.preview.mode": "Preview mode",
   "canvas.workspace.preview.request": "Edit in this window",
-  "canvas.workspace.preview.requested": "Edit access requested",
-  "canvas.workspace.preview.busy": "Another window is waiting for edit access",
-  "canvas.workspace.preview.handoff": "Hand off editing to the other window?",
-  "canvas.workspace.preview.accept": "Save and hand off",
-  "canvas.workspace.preview.decline": "Keep editing here",
-  "canvas.workspace.preview.closeEditor": "Save and close the active editor before handing off editing.",
   "canvas.workspace.help.toggleAssistant": "Toggle AI chat",
   "canvas.workspace.help.doubleShift": "Press Shift twice",
 
@@ -83,12 +77,10 @@ export const canvasWorkspace = {
   "canvas.workspace.toolbar.help": "Help",
   "canvas.workspace.toolbar.chat": "Chat with AI",
 
-  "canvas.workspace.empty.title": "Your story, directed by you",
+  "canvas.workspace.empty.title": "Empty canvas",
   "canvas.workspace.empty.hint":
-    "Double-click the canvas to create a node, or drop in your assets",
-  "canvas.workspace.empty.configureModels": "Configure models",
-  "canvas.workspace.empty.tagline":
-    "Reference connections · Free arrangement · Autosaved locally",
+    "Choose a node type in the toolbar, or drag files onto the canvas.",
+  "canvas.workspace.empty.browseExamples": "Browse example canvases",
 
   "canvas.workspace.loading.opening": "Opening canvas…",
   "canvas.workspace.loading.switching": "Switching canvas…",
@@ -147,6 +139,17 @@ export const canvasWorkspace = {
   "canvas.workspace.menu.organizeRuns": "Organize Runs",
   "canvas.workspace.menu.lockRun": "Lock Run",
   "canvas.workspace.menu.runGroupChanged": "This group changed. Select an unlocked top-level group and try again.",
+  "canvas.workspace.pipeline.started": "Pipeline started.",
+  "canvas.workspace.pipeline.startFailed": "Could not start pipeline: {error}",
+  "canvas.workspace.pipeline.done": "Pipeline completed: {count} nodes generated.",
+  "canvas.workspace.pipeline.doneWithCache": "Pipeline completed: {succeeded} generated, {cached} cached.",
+  "canvas.workspace.pipeline.incomplete": "Pipeline finished: {succeeded} completed, {failed} failed, {skipped} skipped.",
+  "canvas.workspace.pipeline.pauseRequested": "Pause requested. The pipeline will stop after in-flight nodes finish.",
+  "canvas.workspace.pipeline.paused": "Pipeline paused.",
+  "canvas.workspace.pipeline.resumed": "Pipeline resumed.",
+  "canvas.workspace.pipeline.cancelled": "Pipeline stopped.",
+  "canvas.workspace.pipeline.retrying": "Retrying failed and skipped nodes.",
+  "canvas.workspace.pipeline.actionFailed": "Pipeline action failed: {error}",
   "canvas.workspace.menu.stackSelection": "Stack assets",
   "canvas.workspace.menu.ungroup": "Ungroup",
   "canvas.workspace.menu.autoArrange": "Auto arrange",
@@ -222,6 +225,8 @@ export const canvasWorkspace = {
     other: "Copied {count} nodes",
   },
   "canvas.workspace.toast.selectEditable": "Select an editable node first.",
+  "canvas.workspace.toast.clipboardLocalOnly": "Paste these nodes in this tab. Clipboard sharing is unavailable.",
+  "canvas.workspace.toast.preparingClipboard": "Preparing nodes for cross-tab paste…",
   "canvas.workspace.toast.cutLocked":
     "The node or its members are protected by a locked reference; nothing was cut.",
   "canvas.workspace.toast.cut": {
@@ -468,6 +473,4 @@ export const canvasWorkspace = {
   "canvas.example.state.downloadingPercent": "Downloading… {percent}%",
   "canvas.example.progress.label": "Download progress",
   // The empty canvas imports the two hosted samples directly.
-  "canvas.workspace.empty.tryImage": "Try image example",
-  "canvas.workspace.empty.tryVideo": "Try video example",
 } as const;

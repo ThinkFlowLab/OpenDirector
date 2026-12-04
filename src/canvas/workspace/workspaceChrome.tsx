@@ -124,6 +124,7 @@ export const nodeTypes = {
   stack: CanvasNodeView,
   tool: CanvasNodeView,
   external: CanvasNodeView,
+  motion: CanvasNodeView,
 };
 export const edgeTypes = { reference: CanvasReferenceEdge };
 export const referenceSideKeys: Record<PortSide, MessageKey> = {
@@ -145,6 +146,7 @@ export const nodeKindKeys: Record<CanvasNodeKind, MessageKey> = {
   stack: "canvas.workspace.kind.stack",
   tool: "canvas.workspace.kind.tool",
   external: "canvas.workspace.kind.external",
+  motion: "canvas.workspace.kind.motion",
 };
 export const kinds: CanvasNodeKind[] = [
   "image",
@@ -152,6 +154,7 @@ export const kinds: CanvasNodeKind[] = [
   "audio",
   "text",
   "timeline",
+  "motion",
   "subject",
   "stack",
   "tool",

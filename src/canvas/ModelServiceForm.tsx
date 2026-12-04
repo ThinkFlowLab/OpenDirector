@@ -42,10 +42,12 @@ const PROTOCOLS: Record<
     ["vllm_omni", "models.protocolOption.videos"],
     ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
     ["kling_video", "models.protocolOption.klingVideo"],
+    ["higgsfield_open", "models.protocolOption.higgsfieldOpen"],
     ["bigmodel_video", "models.protocolOption.bigmodelVideo"],
     ["volcengine", "models.protocolOption.volcengine"],
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
     ["vllm_omni_depth", "models.protocolOption.depth"],
+    ["vllm_omni_bodies", "models.protocolOption.bodies"],
   ],
   audio: [
     ["openai", "models.protocolOption.tts"],
@@ -145,6 +147,7 @@ export function ModelServiceForm({
   const segmentation = value.protocol === "vllm_omni_segmentation";
   const depth = value.protocol === "vllm_omni_depth";
   const score = value.protocol === "vllm_omni_score";
+  const bodies = value.protocol === "vllm_omni_bodies";
   const preset = PROVIDER_PRESETS.find((item) => item.id === presetId);
   const mediaPresetModels = kind === "agent" ? undefined : preset?.modelsByKind?.[kind];
   const hasSavedKey = Boolean(
@@ -164,7 +167,7 @@ export function ModelServiceForm({
     setValue((current) => ({
       ...current,
       ...patch,
-      ...(["minimax_video_v2", "kling_video", "bigmodel_video"].includes(patch.protocol ?? "")
+      ...(["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open"].includes(patch.protocol ?? "")
         ? ({
             connectionType: "api",
             authMode: "bearer",
@@ -508,6 +511,8 @@ export function ModelServiceForm({
                   ? t("models.service.noAuthPlaceholder")
                   : hasSavedKey
                     ? t("models.service.savedKeyPlaceholder")
+                    : value.protocol === "higgsfield_open"
+                      ? "KEY_ID:KEY_SECRET"
                     : t("models.service.apiKeyPlaceholder")
               }
               onChange={(event) => update({ apiKey: event.target.value })}
@@ -526,6 +531,9 @@ export function ModelServiceForm({
         </fieldset>
         {["minimax_video_v2", "kling_video", "bigmodel_video"].includes(value.protocol) && (
           <p className="cw-model-note">{t("models.service.minimaxNote")}</p>
+        )}
+        {value.protocol === "higgsfield_open" && (
+          <p className="cw-model-note">{t("models.service.higgsfieldNote")}</p>
         )}
         <ModelPicker
           modelPlaceholder={t("models.service.modelPlaceholder")}
@@ -578,6 +586,9 @@ export function ModelServiceForm({
         )}
         {score && (
           <p className="cw-model-note">{t("models.service.scoreNote")}</p>
+        )}
+        {bodies && (
+          <p className="cw-model-note">{t("models.service.bodiesNote")}</p>
         )}
       </div>
       <footer className="cw-model-editor-footer">

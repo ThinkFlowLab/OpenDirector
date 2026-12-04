@@ -44,14 +44,18 @@ type CreationActions = {
   onCreate: (kind: CanvasNodeKind) => void;
   onAssets: () => void;
   onUpload: () => void;
+  onImportUrl?: () => void;
 };
 
 export function CreationMenuContent({
   onCreate,
   onAssets,
   onUpload,
+  onImportUrl,
   allowedKinds,
-}: CreationActions & { allowedKinds?: readonly CanvasNodeKind[] }) {
+}: CreationActions & {
+  allowedKinds?: readonly CanvasNodeKind[];
+}) {
   const t = useT();
   return (
     <>
@@ -100,6 +104,12 @@ export function CreationMenuContent({
             <CanvasIcon name="rail-upload" size={18} />
             <span>{t("canvas.menu.localUpload")}</span>
           </button>
+          {onImportUrl && (
+            <button role="menuitem" onClick={onImportUrl}>
+              <CanvasIcon name="link" size={18} />
+              <span>{t("canvas.menu.importFromLink")}</span>
+            </button>
+          )}
         </>
       )}
     </>
@@ -200,9 +210,7 @@ export function CanvasCreationMenu({
         closeSubmenu();
         trigger.current?.focus();
       } else {
-        root.current
-          ?.closest<HTMLElement>(".cw-workspace")
-          ?.focus({ preventScroll: true });
+        root.current?.closest<HTMLElement>(".cw-workspace")?.focus({ preventScroll: true });
         close.current();
       }
     };
@@ -217,6 +225,9 @@ export function CanvasCreationMenu({
     onCreate: (kind: CanvasNodeKind) => run(() => actions.onCreate(kind)),
     onAssets: () => run(actions.onAssets),
     onUpload: () => run(actions.onUpload),
+    onImportUrl: actions.onImportUrl
+      ? () => run(actions.onImportUrl!)
+      : undefined,
   };
   const shortcuts = ["paste", "redo", "undo"].map((id) =>
     shortcutKeys(id as ShortcutId),
@@ -240,9 +251,7 @@ export function CanvasCreationMenu({
               closeSubmenu();
               trigger.current?.focus();
             } else {
-              root.current
-                ?.closest<HTMLElement>(".cw-workspace")
-                ?.focus({ preventScroll: true });
+              root.current?.closest<HTMLElement>(".cw-workspace")?.focus({ preventScroll: true });
               onClose();
             }
           } else menuKeys(event);

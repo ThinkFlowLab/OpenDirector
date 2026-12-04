@@ -2,6 +2,7 @@
  * both frame slots when the model declares a last frame (#83).
  * Uses the isolated creation_server.py; no remote generation.
  */
+import { addCanvasNode, collapseCanvasAssistant } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { launchBrowser } from "./engine.mjs";
 import { chooseGenerationModel } from "./model_picker.mjs";
@@ -67,6 +68,7 @@ try {
   await page
     .getByText("已保存到本机", { exact: true })
     .waitFor({ state: "attached" });
+  await collapseCanvasAssistant(page);
 
   // Two distinct real images, each uploaded as its own canvas node.
   for (const [index, color] of ["#d33", "#36c"].entries()) {
@@ -93,10 +95,7 @@ try {
 
   // A blank video node on the MiniMax model in first-last mode. The frame
   // pickers are left untouched: the connections alone must fill them.
-  await page
-    .getByRole("toolbar", { name: "画布创作工具" })
-    .getByRole("button", { name: "添加视频", exact: true })
-    .click();
+  await addCanvasNode(page, "视频");
   const created = await until(
     snapshot,
     (value) => value.canvasItems.length === 3,
@@ -193,6 +192,19 @@ try {
     (value) => value === images[1],
     "last frame after reload",
   );
+  await node(videoId).locator(".cw-node-title").click({ button: "right" });
+  await page.getByText("复制副本", { exact: true }).click();
+  const duplicated = await until(
+    snapshot,
+    (value) => value.references.filter((ref) => ref.active).length === 4,
+    "duplicate retained both frame inputs",
+  );
+  for (const [index, role] of ["first_frame", "last_frame"].entries()) {
+    const copied = duplicated.references.find((ref) =>
+      ref.active && ref.role === role &&
+      !saved.references.some((original) => original.id === ref.id));
+    assert.equal(copied?.source.id, images[index]);
+  }
   assert.deepEqual(errors, []);
   console.log("first/last frame connections ok");
 } catch (error) {

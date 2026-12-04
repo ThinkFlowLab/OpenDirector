@@ -1,7 +1,9 @@
 
 import { SaveQueue } from "../saveQueue.ts";
 import { useKeyPress, useReactFlow, type Edge } from "@xyflow/react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { readWorkspaceMode, saveWorkspaceMode, type WorkspaceMode } from "../workspaceMode";
+import { dismissModelSetup, needsFirstCanvasSetup } from "../ModelSetup";
 import { useNodeVersionCounts } from "../NodeVersionHistory";
 
 import { CreationEditorSession } from "../../backend/creationEditorSession";
@@ -20,8 +22,7 @@ import { validateNodeActionSource, type ResultSource } from "../linkedResults";
 import { newNodeGenerationSettings } from "../modelResolution.ts";
 import { preferredMediaModel } from "../agentPreferences.ts";
 import { type CanvasDocument, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../model";
-import { type CanvasFragment } from "../operations";
-import { type ClipboardMedia } from "../clipboardMedia.ts";
+import type { SharedCanvasClipboard } from "../sharedCanvasClipboard.ts";
 
 import { CanvasPointerGesture } from "../pointerGesture";
 import { type SubjectMediaSlot } from "../subjectMedia.ts";
@@ -83,7 +84,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     () => ({ projectId: doc.id, sources: liveCanvasSources(doc) }),
     [doc],
   );
-  const versionCounts = useNodeVersionCounts(doc.id);
+  const versionCounts = useNodeVersionCounts(doc.id, ready && !store.switching);
   const switchPending = useRef(false);
   const revealCreatedNodes = useRef<(nodes: CanvasNode[], allNodes: CanvasNode[]) => void>(() => {});
   const viewportMoving = useRef(false);
@@ -117,6 +118,24 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     }
   })();
   const { notifications, notify, dismiss } = useCanvasNotifications();
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => needsFirstCanvasSetup() ? "agent" : readWorkspaceMode());
+  const preferenceWarningShown = useRef(false);
+  const changeWorkspaceMode = (mode: WorkspaceMode) => {
+    if (mode !== workspaceMode) {
+      pointerGesture.current.cancel();
+      flowSurface.current?.cancel();
+      runtime.references?.cancel();
+      runtime.setMenu(null);
+      setWorkspaceMode(mode);
+    }
+    if (mode === "canvas" && needsFirstCanvasSetup()) dismissModelSetup("canvas");
+    const saved = saveWorkspaceMode(mode);
+    if (!saved && !preferenceWarningShown.current) {
+      preferenceWarningShown.current = true;
+      notify(t("workspaceModes.preferenceFailed"));
+    }
+    return saved;
+  };
   const editorOrigin = useRef<ResultSource | null>(null);
   const mediaPublications = useRef(
     new WeakMap<ResultSource, MediaPublication>(),
@@ -193,8 +212,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       ),
     [activeGenerations, doc.id, doc.nodes, jobs],
   );
-  const clipboard = useRef<CanvasFragment | null>(null);
-  const clipboardMedia = useRef<ClipboardMedia | null>(null);
+  const clipboard = useRef<SharedCanvasClipboard | null>(null);
   const pasting = useRef(false);
   const pasteCount = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -206,6 +224,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   } | null>(null);
   const referenceTarget = useRef<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const canvasRegion = useRef<HTMLDivElement>(null);
   const assistantLayout = useAssistantLayout(root, assistantOpen, () => {
     setAssistantOpen(false);
     requestAnimationFrame(() =>
@@ -213,7 +232,9 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
         ?.querySelector<HTMLButtonElement>(".cw-chat-button")
         ?.focus(),
     );
-  });
+  }, workspaceMode);
+  const assistantVisible = workspaceMode === "agent" || assistantOpen;
+  const canvasVisible = workspaceMode === "canvas" && (!assistantLayout.mobile || !assistantOpen);
   const toolbarElement = useRef<HTMLDivElement>(null);
   const composerElement = useRef<HTMLDivElement>(null);
   const focusSelection = (id: string) => {
@@ -243,7 +264,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     () => incomingNodes(doc, composerNodeId),
     [doc.nodes, doc.hiddenNodes, doc.edges, composerNodeId],
   );
-  const referenceAssets = useProjectMentionAssets(doc.id, ready);
+  const referenceAssets = useProjectMentionAssets(doc.id, ready && Boolean(composerNodeId));
   const actionSource = actionSession
     ? validateNodeActionSource(doc, actionSession)
     : null;
@@ -260,11 +281,13 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     [backendCatalog.models],
   );
 
-  const center = (): Point =>
-    flow.screenToFlowPosition({
-      x: window.innerWidth / 2 - (panel ? 150 : 0),
-      y: window.innerHeight * 0.32,
+  const center = (): Point => {
+    const bounds = canvasRegion.current?.getBoundingClientRect();
+    return flow.screenToFlowPosition({
+      x: (bounds?.left ?? 0) + (bounds?.width ?? window.innerWidth) / 2 - (panel ? 150 : 0),
+      y: (bounds?.top ?? 0) + (bounds?.height ?? window.innerHeight) * 0.32,
     });
+  };
   // A node freezes the dialog's model at creation. Changing the picker later
   // must not rewrite a model the viewer already has on the canvas, so this is
   // the only place the assistant selection is read.
@@ -346,7 +369,6 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   runtime.serviceRuns = serviceRuns;
   runtime.generationByNode = generationByNode;
   runtime.clipboard = clipboard;
-  runtime.clipboardMedia = clipboardMedia;
   runtime.pasting = pasting;
   runtime.pasteCount = pasteCount;
   runtime.fileInput = fileInput;
@@ -354,6 +376,11 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   runtime.uploadSource = uploadSource;
   runtime.referenceTarget = referenceTarget;
   runtime.root = root;
+  runtime.canvasRegion = canvasRegion;
+  runtime.workspaceMode = workspaceMode;
+  runtime.changeWorkspaceMode = changeWorkspaceMode;
+  runtime.assistantVisible = assistantVisible;
+  runtime.canvasVisible = canvasVisible;
   runtime.assistantLayout = assistantLayout;
   runtime.toolbarElement = toolbarElement;
   runtime.composerElement = composerElement;
