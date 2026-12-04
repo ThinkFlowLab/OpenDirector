@@ -201,6 +201,11 @@ export function videoActionInputError(
   )
     return tNow("errors.videoAction.structureReferenceDuration");
   if (
+    tool === "video-blockout" &&
+    (!Number.isFinite(duration) || duration <= 0 || duration > 30)
+  )
+    return tNow("errors.videoAction.blockoutDuration");
+  if (
     tool === "audio-separation" &&
     parameters.mode === "description" &&
     (typeof parameters.description !== "string" ||
