@@ -310,15 +310,19 @@ async def video_blockout(ctx: ToolContext):
         info = await blocking(media.video_info, raw)
         if not 0 < info['duration'] <= DEPTH_MAX_SECONDS + 0.05:
             raise ProjectError(f'视频脱模需要不超过 {DEPTH_MAX_SECONDS} 秒的素材，请先裁剪视频。', 422, code='tool_blockout_duration')
-        if info['duration'] * info['fps'] > DEPTH_MAX_FRAMES:
+        rate = await blocking(media.nominal_rate, raw, info['fps'])
+        if info['duration'] * rate > DEPTH_MAX_FRAMES:
             raise ProjectError(BLOCKOUT_FRAMES, 422, code='tool_blockout_frames')
         await ctx.progress('正在整理视频')
         width, height = _depth_size(info['width'], info['height'], BLOCKOUT_SHORT_EDGE)
-        path = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=info['fps'])
+        path = await blocking(media.constant_rate_picture, raw, work.path / 'clip.mp4', width=width, height=height, fps=rate)
         clip, frames = path.read_bytes(), await blocking(media.frame_count, path)
         if frames > DEPTH_MAX_FRAMES:
             raise ProjectError(BLOCKOUT_FRAMES, 422, code='tool_blockout_frames')
         source_frames = await blocking(media.frame_count, raw)
+        shown = await blocking(media.source_frame_map, raw, fps=rate)
+        if len(shown) != frames:
+            raise ProjectError(BLOCKOUT_MISALIGNED, 502, code='tool_blockout_misaligned')
         await ctx.progress('正在跟踪人物')
         tracks = await blocking(blockout.people_tracks, await ctx.track(clip, ('person',)))
         if sum(len(people) for people in tracks.frames) > BLOCKOUT_MAX_PEOPLE_FRAMES:
@@ -328,7 +332,8 @@ async def video_blockout(ctx: ToolContext):
             raise ProjectError(BLOCKOUT_MISALIGNED, 502, code='tool_blockout_misaligned')
         await ctx.progress('正在估计相机和场景')
         camera = await ctx.camera(clip, frames)
-        render = await blocking(blockout.BlockoutRender, tracks, camera, work.path / 'frames', fps=info['fps'], source_frames=source_frames)
+        render = await blocking(blockout.BlockoutRender, tracks, camera, work.path / 'frames', fps=rate, source_frames=source_frames,
+                                shown=shown)
         camera, intrinsics = render.capture, render.intrinsics
         await ctx.progress('正在重建三维人体')
         for part in blockout.body_chunks(tracks, camera.frame_indices, BLOCKOUT_BODIES_PER_REQUEST):
@@ -343,7 +348,7 @@ async def video_blockout(ctx: ToolContext):
             del bodies
         layout = await blocking(render.layout)
         size = (info['width'] - info['width'] % 2, info['height'] - info['height'] % 2)
-        data = await blocking(media.encode_frames, str(work.path / 'frames' / '%05d.png'), info['fps'], work.path / 'blockout.mp4',
+        data = await blocking(media.encode_frames, str(work.path / 'frames' / '%05d.png'), rate, work.path / 'blockout.mp4',
                               crf=BLOCKOUT_CRF, max_megabits=BLOCKOUT_MAX_MEGABITS, size=size)
     stem = PurePath(source.name).stem
     return [Output('video', data, 'mp4', f'{stem}-blockout'), Output('file', layout, 'json', f'{stem}-blockout-layout')]

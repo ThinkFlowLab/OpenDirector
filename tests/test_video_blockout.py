@@ -275,7 +275,28 @@ def test_blockout_puts_a_variable_frame_rate_source_on_a_constant_timeline_and_r
     assert video_facts(output_bytes(store, project_id, task, 0), tmp_path) == (WIDTH, HEIGHT, '12/1', FRAMES, False)
     record = json.loads(output_bytes(store, project_id, task, 1))
     assert (record['frames'], record['fps']) == (FRAMES, 12.0)
-    assert record['timeline'] == {'frameSeconds': 'frame / fps', 'sourceFrames': 6, 'resampled': True}
+    timeline = record['timeline']
+    assert (timeline['sourceFrames'], timeline['resampled']) == (6, True)
+    assert timeline['sourceFrameOf'] == [0, 1, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5]
+
+
+def test_blockout_records_a_resampled_timeline_when_the_frame_count_is_unchanged_but_the_gaps_are_not(project, tmp_path):
+    store, project_id, session = project
+    path = tmp_path / 'uneven.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={WIDTH}x{HEIGHT}:rate=24:duration=1',
+                    '-vf', "settb=1/2400,setpts='N/24/TB+eq(N\\,12)*0.7/24/TB'", processing._frame_sync_option(), 'passthrough',
+                    '-c:v', 'libx264', '-bf', '0', '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True)
+    assert processing.frame_count(path) == FRAMES and processing.video_info(path)['fps'] == 240
+    source = upload(store, project_id, session, 'uneven.mp4', path.read_bytes())
+    task = run(store, configure_blockout(store), httpx.MockTransport(services([])), project_id, session,
+               {'tool': 'video-blockout', 'sourceAssetIds': [source]})
+    assert task['status'] == 'succeeded', task['error']
+    record = json.loads(output_bytes(store, project_id, task, 1))
+    timeline = record['timeline']
+    assert (record['frames'], record['fps'], timeline['sourceFrames'], timeline['resampled']) == (FRAMES, 24.0, FRAMES, True)
+    shown = timeline['sourceFrameOf']
+    assert len(shown) == FRAMES and shown != list(range(FRAMES)) and shown == sorted(shown)
+    assert shown.count(11) == 2 and 12 not in shown
 
 
 @pytest.mark.parametrize(('last', 'refused'), [(2047, False), (2048, True)], ids=['2048-frames', '2049-frames'])

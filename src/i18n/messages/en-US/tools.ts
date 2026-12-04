@@ -288,7 +288,7 @@ export const tools = {
   "tools.blockout.description":
     "Rebuilds the source's camera, scene structure and people's motion as a 3D blockout: the scene as gray geometry and each person as a body model in one fixed color, rendered frame by frame from the source camera. Outputs a silent video with the source's frame rate and size, aligned with it by time (a constant-frame-rate clip keeps its frame count), plus a layout file with the cameras, scale and body parameters; up to 30 seconds; requires video tracking, Depth Anything 3 and SAM 3D Body models.",
   "tools.videoEditor.blockout.hint":
-    "Rebuilds the scene and people from the source camera: the scene as gray geometry and each person as a body model in one fixed color. Outputs a silent video aligned frame by frame with the source, and saves a layout file with the cameras and body parameters on the canvas. Use it as a reference video so generation follows the source's motion, pacing and camera.",
+    "Rebuilds the scene and people from the source camera: the scene as gray geometry and each person as a body model in one fixed color. Outputs a silent video on the source's timeline (a constant-frame-rate clip keeps its frame count), and saves a layout file with the cameras and body parameters on the canvas. Use it as a reference video so generation follows the source's motion, pacing and camera.",
   "tools.videoEditor.interpolation.fps": "Target frame rate",
   "tools.videoEditor.matting.mask": "Mask (white object on black)",
   "tools.videoEditor.composite.mask": "Mask video",

@@ -402,9 +402,9 @@ def _members(pairs) -> bytes:
 
 class BlockoutRender:
 
-    def __init__(self, tracks: Tracks, capture: CameraTrack, folder: Path, *, fps: float, source_frames: int):
+    def __init__(self, tracks: Tracks, capture: CameraTrack, folder: Path, *, fps: float, source_frames: int, shown: list[int]):
         self.tracks, self.capture, self.folder, self.fps = tracks, replace(capture, maps=b''), folder, fps
-        self.source_frames = source_frames
+        self.source_frames, self.shown = source_frames, shown
         self.width, self.height, self.count = tracks.width, tracks.height, len(tracks.frames)
         with np.load(io.BytesIO(capture.maps), allow_pickle=False) as values:
             self.depth, self.confidence = values['depth'], values['conf']
@@ -513,7 +513,8 @@ class BlockoutRender:
         head = [('format', LAYOUT_FORMAT), ('version', 1), ('frames', self.count), ('fps', self.fps), ('width', self.width),
                 ('height', self.height),
                 ('timeline', {'frameSeconds': 'frame / fps', 'sourceFrames': self.source_frames,
-                              'resampled': self.source_frames != self.count}),
+                              'resampled': self.shown != list(range(self.source_frames)),
+                              **({} if self.shown == list(range(self.source_frames)) else {'sourceFrameOf': self.shown})}),
                 ('camera', {'model': self.capture.model, 'axes': 'opencv', 'extrinsics': 'world_to_camera', 'world': 'first_frame_camera',
                             'unit': 'meter' if meters else 'depth_model_unit',
                             'metersPerDepthUnit': round(meters, 6) if meters else None,

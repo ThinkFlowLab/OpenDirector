@@ -253,11 +253,34 @@ def picture(source: Path, out: Path, *, width: int, height: int) -> Path:
     return out
 
 
+def source_frame_map(source: Path, *, fps: float) -> list[int]:
+    raw = _run(['ffmpeg', '-v', 'error', '-i', str(source), '-vf', f'scale=4:4,format=gray16le,geq=lum=N,fps={fps:.6f}', '-an',
+                _frame_sync_option(), 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'gray16le', '-'], timeout=600)
+    return [int.from_bytes(raw[offset:offset + 2], 'little') for offset in range(0, len(raw), 32)]
+
+
 def constant_rate_picture(source: Path, out: Path, *, width: int, height: int, fps: float) -> Path:
     _run(['ffmpeg', '-v', 'error', '-y', '-i', str(source),
           '-vf', f'scale={width}:{height},setsar=1,fps={fps:.6f},format=yuv420p', '-an',
           _frame_sync_option(), 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', str(out)])
     return out
+
+
+COMMON_RATES = (23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 120.0)
+
+
+def nominal_rate(path: Path, probed: float) -> float:
+    output = _run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time',
+                   '-of', 'csv=p=0', str(path)], timeout=300).decode()
+    times = sorted(float(line.split(',')[0]) for line in output.split() if line.split(',')[0] not in ('', 'N/A'))
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    if not gaps:
+        return probed
+    measured = 1 / gaps[len(gaps) // 4]
+    for rate in (probed, *COMMON_RATES):
+        if abs(rate - measured) <= 0.01 * measured:
+            return rate
+    return round(measured, 3)
 
 
 def frame_count(path: Path) -> int:

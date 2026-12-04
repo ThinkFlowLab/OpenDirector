@@ -11,6 +11,8 @@ import type { Locale } from "../i18n/types.ts";
 import type { CanvasToolDefinition, ToolField } from "./toolCatalog.ts";
 
 const EN: Record<string, string> = {
+  [translate("zh-CN", "tools.blockout.title")]: translate("en-US", "tools.blockout.title"),
+  [translate("zh-CN", "tools.blockout.description")]: translate("en-US", "tools.blockout.description"),
   "视频压缩": "Compress Video",
   "压缩档位": "Compression preset",
   "原分辨率 · 高画质": "Original resolution · High quality",
