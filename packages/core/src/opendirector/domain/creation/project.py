@@ -170,7 +170,6 @@ class ProjectSnapshot(Contract):
             if result.role == 'primary':
                 matched = job.asset == result.asset
             else:
-                # A job adopts one output and keeps any further files it produced.
                 matched = any(asset.id == result.asset.assetId and asset.provenance.jobId == job.id for asset in self.assets)
             if not matched:
                 raise ValueError('Result version must match the completed job and output')
