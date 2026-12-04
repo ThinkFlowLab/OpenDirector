@@ -209,10 +209,57 @@ try {
 
   assert.deepEqual(errors, []);
 
-  // Chromium inside the desktop shell has no browser-level shortcut table, so
-  // every registry entry reaches `useAppShortcuts` unchanged. The packaged app
-  // therefore needs no reserved keys or IPC path of its own.
-
+  const desktopContext = await browser.newContext({
+    locale: "zh-CN",
+    viewport: { width: 1500, height: 1000 },
+  });
+  const desktopPage = await desktopContext.newPage();
+  const desktopErrors = [];
+  desktopPage.on("pageerror", (error) => desktopErrors.push(error.message));
+  await desktopPage.addInitScript(() => {
+    window.opendirectorDesktop = {
+      setLocale() {},
+      registerSession() {},
+      setExporting() {},
+    };
+    localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+    localStorage.setItem("opendirector.desktop.sidebar.v1", "closed");
+    const mark = () => {
+      document.documentElement.dataset.desktopChrome = "";
+      document.documentElement.dataset.desktopPlatform = "win32";
+    };
+    if (document.documentElement) mark();
+    else document.addEventListener("readystatechange", mark, { once: true });
+  });
+  desktopPage.setDefaultTimeout(15000);
+  await desktopPage.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
+  await desktopPage.getByText("已保存到本机", { exact: true }).waitFor();
+  assert.equal(
+    await desktopPage.evaluate(() => {
+      const event = new KeyboardEvent("keydown", {
+        key: "k",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+    true,
+  );
+  await desktopPage.waitForFunction(
+    () => document.activeElement === document.querySelector(".od-sidebar-search"),
+    null,
+    { timeout: 15000 },
+  );
+  assert.equal(await desktopPage.locator(".cw-project-dropdown").count(), 0);
+  await desktopPage.keyboard.type("Short");
+  assert.equal(
+    await desktopPage.locator(".od-sidebar-search").inputValue(),
+    "Short",
+  );
+  assert.deepEqual(desktopErrors, []);
+  await desktopContext.close();
 } finally {
   await browser.close();
 }
