@@ -275,8 +275,17 @@ export async function smokeWindow({ window, host, getLocale }) {
   await window.webContents.executeJavaScript('window.opendirectorDesktop.setExporting(true)');
   await delay(50);
   window.close();
-  if (window.isVisible() || !(await host.inspect())) throw new Error('Closing a window stopped the Host');
+  await assertWindowClosedAndHostRunning(window, host);
   return result;
+}
+
+async function assertWindowClosedAndHostRunning(window, host) {
+  const deadline = performance.now() + 15_000;
+  while (performance.now() < deadline) {
+    if (!window.isVisible() && (await host.inspect())) return;
+    await delay(100);
+  }
+  throw new Error(`Closing a window stopped the Host (window visible: ${window.isVisible()})`);
 }
 
 async function assertClipboardReadDenied(window) {
@@ -316,6 +325,7 @@ async function assertFullscreen(window) {
   if (state.outcome !== 'entered') throw new Error(`Fullscreen request did not enter fullscreen: ${state.outcome}`);
   if (!state.entered) throw new Error('Fullscreen request did not make the element fullscreen');
   await waitFor(() => window.webContents.executeJavaScript('!document.fullscreenElement'), 'Fullscreen did not exit');
+  await waitFor(() => !window.isFullScreen(), 'Fullscreen did not exit the window');
 }
 
 async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
