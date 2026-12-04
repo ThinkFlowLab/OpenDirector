@@ -22,8 +22,9 @@ It accompanies the adapter probe in
    - `视频重配音` reveals target language, optional source language and the SRT
      picker (only assets with `application/x-subrip`).
    - `分轨` hides languages, subtitles and voices.
-   - `语音生成` / `参考生音频` show the voice input with the measured preset list
-     and a "可播放配音成片" toggle when a video is connected.
+   - `语音生成` shows the voice input with the measured preset list and a
+     "可播放配音成片" toggle when a video is connected; connected image,
+     audio and video nodes become references for the same operation.
 2. **Result card** — an audio node whose current asset is a video renders a
    playable video card instead of a waveform, with a duration reported back to
    the node metadata.

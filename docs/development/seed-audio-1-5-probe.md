@@ -49,9 +49,10 @@ transports and the result parsing.
 
 ## Scope of this adapter release
 
-- Accepted operations: `text2audio`, `reference` (image, audio, video and
-  audio+video references), `dubbing` (voice-only or with an audited SRT),
-  `separation` and playable re-voiced videos (`outputVideo`).
+- Accepted input shapes: `text2audio` with one image, up to six audio
+  references, or one video (including audio+video references), `dubbing`
+  (voice-only or with an audited SRT), `separation` and playable re-voiced
+  videos (`outputVideo`).
 - Dubbing accepts a target language and an optional source language, records
   both in the accepted execution, and returns the dubbed video, independent
   tracks plus target/source SRT and JSONL files.
