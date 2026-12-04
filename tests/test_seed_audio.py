@@ -588,9 +588,7 @@ def test_a_subtitle_without_storage_explains_the_transport_requirement(tmp_path)
     from opendirector.integrations.reference_inputs import generation_references
     ready = generation_references(store, task, config())
     assert ready['subtitle'] is not None
-    from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
     from opendirector_api.localization import ENGLISH_BY_CODE
-    assert 'audio_subtitle_transport' in CONTRACT_MESSAGES
     assert 'audio_subtitle_transport' in ENGLISH_BY_CODE
 def seed_dubbing_ready():
     return {'prompt': '', 'images': [], 'audios': [], 'videos': [b'\0\0\0\x18ftypmp42'], 'manifest': [],

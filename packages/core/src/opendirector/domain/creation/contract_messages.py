@@ -3,10 +3,6 @@ import re
 from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
-    'audio_subtitle_transport': (
-        '字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。',
-        'A subtitle file needs a fetchable address: configure object storage before dubbing with subtitles.',
-    ),
     'version_required': (
         'expectedVersions 缺少本命令修改对象的当前版本。请读取每个对象的当前版本（query object.get --object-id ID），'
         '并一次全部提供：expectedVersions += [{entries}]；CLI：{options}',
