@@ -291,7 +291,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return canvas.projection(project_id)
 
     @router.post('/projects/{project_id}/queries')
-    async def query(project_id: UUID, value: CreationQuery):
+    async def query(project_id: UUID, value: CreationQuery, request: Request):
         if value.projectId != project_id:
             raise ProjectError('查询不属于当前工程。')
         if value.type in {'pipeline.plan', 'pipeline.execution.get', 'pipeline.executions.list'}:
@@ -306,6 +306,8 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 return {'executions': await executor.history(project_id, value.groupId)}
             return await executor.status(project_id, value.objectId)
         result = await canvas.query(value)
+        if value.type == 'receipt.get':
+            return localized_receipt(request, CommandReceipt.model_validate(result))
         if value.type == 'asset.preview' and 'preview' in result:
             result['preview'].pop('path')
             result['preview']['url'] = f'/api/creation/projects/{project_id}/assets/{value.objectId}/preview'

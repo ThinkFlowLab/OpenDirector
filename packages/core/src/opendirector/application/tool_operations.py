@@ -17,7 +17,7 @@ from opendirector.application.tool_video_compression import PRESETS as COMPRESSI
 from opendirector.domain.image_presets import PRESETS, preset_instructions
 from opendirector.application.tool_video_recipes import (
     AUDIO_MODES, audio_separation, depth_capture, mask_composite, frame_interpolation, partial_reshoot,
-    subtitle_erasure, video_edit, video_matting, video_upscale,
+    structure_reference, subtitle_erasure, video_edit, video_matting, video_upscale,
 )
 
 # Editor previews and tool tasks import this helper from the catalog module.
@@ -111,4 +111,7 @@ TOOLS: dict[str, ToolSpec] = {item.id: item for item in [
              note='本地处理：保留内容视频在遮罩白色区域内的画面，其余变黑；可把遮罩内的明暗拉伸到完整范围（适合人物深度控制视频）。'),
     ToolSpec('video-depth-capture', ('video',), _needs('video.motion_capture'), depth_capture,
              note='逐帧估计景深，输出灰度深度视频（近处亮、远处暗），可作为视频生成的动作与结构参考；最长 30 秒。'),
+    ToolSpec('video-structure-reference', ('video',), _needs('video.matting', 'video.motion_capture'), structure_reference,
+             note='去除外观，只保留原片的动作、时序、机位和场景结构，作为以相同动作、节奏和机位重新生成视频的参考：'
+                  '场景渲染为灰色浮雕，跟踪到的对象（默认人物）各用一种纯色；输出与原片逐帧对齐的无声结构参考视频，最长 30 秒。'),
 ]}

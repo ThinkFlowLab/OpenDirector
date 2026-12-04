@@ -32,7 +32,7 @@ COLLECTIONS = {'canvas_item': 'canvasItems', 'generation_spec': 'generationSpecs
                'reference': 'references', 'editor_document': 'editorDocuments',
                'asset': 'assets', 'job': 'jobs', 'result': 'results'}
 DOWNSTREAM = {'text': {'text', 'image', 'video', 'motion'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject', 'motion'},
-              'video': {'text', 'video', 'timeline', 'subject', 'motion'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
+              'video': {'text', 'video', 'audio', 'timeline', 'subject', 'motion'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
               'subject': {'image', 'video', 'audio'}}
 
 
@@ -144,9 +144,10 @@ def reference_policy(spec, values, rules=None, *, selected_frame=False):
     frame_roles = set(rules.frameRoles) if rules and rules.frameRoles else {'first_frame'}
     for value in values:
         kind = value.asset.kind
-        # Speech reads its own text; only a music model that follows a recording takes one.
-        ignored = spec.kind == 'audio' and not (kind == 'audio' and spec.parameters.creationType == 'music'
-                                                and rules is not None and 'audio' in rules.allowedKinds)
+        accepted = rules is not None and kind in rules.allowedKinds and not (
+            (kind == 'image' and not rules.maxImages) or (kind == 'video' and not rules.maxVideos)
+            or (kind == 'audio' and not rules.maxAudios))
+        ignored = spec.kind == 'audio' and not (kind in {'image', 'video', 'audio'} and accepted)
         if spec.kind == 'video' and spec.parameters.videoMode == 'first_frame':
             ignored = kind not in {'text', 'image'} or kind == 'image' and (value.subjectRole is not None or not selected_frame or value.role not in frame_roles)
             if selected_frame and value.role in {'first_frame', 'last_frame'} and ignored:
@@ -984,7 +985,7 @@ class CreationCanvas:
                     key = (str(spec.modelConfigId), spec.kind)
                     if key not in public_models:
                         config = models.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
-                        public_models[key] = ModelConfigPublic.model_validate({k: v for k, v in config.items() if k != 'apiKey'} | {'inputRules': input_rules(config)})
+                        public_models[key] = ModelConfigPublic.from_service(config, input_rules(config))
                     model = public_models[key]
                     spec, references = current_generation_inputs(snapshot, spec, model.inputRules, visible)
                     for reference in references:
@@ -1022,6 +1023,8 @@ class CreationCanvas:
             return await self.wait_item_status(query.projectId, query.objectId, query.waitSeconds)
         if query.type == 'job.status':
             return await self.wait_jobs(query.projectId, query.objectIds, query.waitSeconds, query.until)
+        if query.type == 'receipt.get':
+            return to_jsonable_python(await asyncio.to_thread(self.projects.receipt, query.projectId, query.objectId))
         if query.type == 'asset.preview':
             target = self.projects.local.state_dir / 'previews' / str(query.projectId)
             return await asyncio.to_thread(CreationAssets(self.projects).preview, query.projectId, query.objectId, target)

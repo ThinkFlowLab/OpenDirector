@@ -251,6 +251,11 @@ class ModelConfigPublic(ModelConnection):
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Ephemeral observation, never persisted in project snapshots.')
 
+    @classmethod
+    def from_service(cls, config: dict, rules: InputRules) -> 'ModelConfigPublic':
+        return cls.model_validate({key: value for key, value in config.items()
+                                   if key not in {'apiKey', 'storage'}} | {'inputRules': rules})
+
 
 class ModelConfigWrite(ModelConnection):
     """Only the model-settings write boundary accepts a credential."""
