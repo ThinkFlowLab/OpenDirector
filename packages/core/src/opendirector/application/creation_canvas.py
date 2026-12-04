@@ -144,9 +144,10 @@ def reference_policy(spec, values, rules=None, *, selected_frame=False):
     frame_roles = set(rules.frameRoles) if rules and rules.frameRoles else {'first_frame'}
     for value in values:
         kind = value.asset.kind
-        # Speech reads its own text; only a music model that follows a recording takes one.
-        ignored = spec.kind == 'audio' and not (kind == 'audio' and spec.parameters.creationType == 'music'
-                                                and rules is not None and 'audio' in rules.allowedKinds)
+        accepted = rules is not None and kind in rules.allowedKinds and not (
+            (kind == 'image' and not rules.maxImages) or (kind == 'video' and not rules.maxVideos)
+            or (kind == 'audio' and not rules.maxAudios))
+        ignored = spec.kind == 'audio' and not (kind in {'image', 'video', 'audio'} and accepted)
         if spec.kind == 'video' and spec.parameters.videoMode == 'first_frame':
             ignored = kind not in {'text', 'image'} or kind == 'image' and (value.subjectRole is not None or not selected_frame or value.role not in frame_roles)
             if selected_frame and value.role in {'first_frame', 'last_frame'} and ignored:
