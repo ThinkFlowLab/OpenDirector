@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import re
 
 from opendirector.domain.input_rules import MAX_REFERENCES, input_rules
 from opendirector.domain.rule_facts import (
@@ -83,11 +84,50 @@ def reference_content(store, owner, message, *, manifest=None, overrides=None):
     return content
 
 
+_SRT_TIMING = re.compile(
+    r'^\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*'
+    r'(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})')
+
+
+def subtitle_cues(data, duration_ms):
+    """Parse an SRT file so the provider never has to reject a range it cannot reach."""
+    try:
+        text = data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        raise ProjectError('字幕文件需使用 UTF-8 编码。', 422, code='audio_subtitle_encoding') from None
+    cues = []
+    for line in text.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        match = _SRT_TIMING.match(line)
+        if not match:
+            continue
+        start = (int(match.group(1)) * 3_600_000 + int(match.group(2)) * 60_000
+                 + int(match.group(3)) * 1_000 + int(match.group(4).ljust(3, '0')[:3]))
+        end = (int(match.group(5)) * 3_600_000 + int(match.group(6)) * 60_000
+               + int(match.group(7)) * 1_000 + int(match.group(8).ljust(3, '0')[:3]))
+        cues.append((start, end))
+    if not cues:
+        raise ProjectError('字幕文件需为有效的 SRT，每条字幕需包含“开始 --> 结束”时间行。', 422,
+                           code='audio_subtitle_format')
+    if any(end < start for start, end in cues):
+        raise ProjectError('字幕条目的结束时间不能早于开始时间。', 422, code='audio_subtitle_range')
+    if any(later[0] <= earlier[0] for earlier, later in zip(cues, cues[1:])):
+        raise ProjectError('字幕条目的开始时间必须按顺序递增。', 422, code='audio_subtitle_order')
+    if duration_ms is not None and max(end for _, end in cues) > duration_ms + 500:
+        raise ProjectError('字幕时间轴超出视频时长，请改用与该视频对应的 SRT。', 422, code='audio_subtitle_range')
+    return cues
+
+
 def seed_audio_references(store, task, rules, result, overrides):
     total_ms = 0
-    operation = (task.get('parameters') or {}).get('taskType')
+    parameters = task.get('parameters') or {}
+    operation = parameters.get('taskType')
     dubbing = operation == 'dubbing'
     separating = operation == 'separation'
+    voice = parameters.get('voice')
+    if voice and operation not in {'text2audio', 'reference'}:
+        raise ProjectError('音色选择只用于文生音频或参考生音频；翻配沿用原片音色，分轨不选择音色。', 422,
+                           code='audio_voice_scope')
+    output_video = bool(parameters.get('output_video'))
     low_ms, high_ms = SEED_AUDIO_SEPARATION_MS if separating else SEED_AUDIO_REFERENCE_MS
     budget_ms = SEED_AUDIO_SEPARATION_TOTAL_MS if separating else SEED_AUDIO_REFERENCE_TOTAL_MS
     result['audio_role'] = 'separate_audio' if separating else 'reference_audio'
@@ -127,6 +167,7 @@ def seed_audio_references(store, task, rules, result, overrides):
             if len(result['videos']) >= rules['maxVideos']:
                 raise ProjectError('Seed Audio 1.5 一次只能引用一段视频。', 422, code='audio_reference_count')
             result['videos'].append(data)
+            result['videoDurationMs'] = duration
             result['manifest'].append({**entry, 'role': 'dubbing_video' if dubbing else 'reference_video'})
         else:
             raise ProjectError(f'“{meta["name"]}”：Seed Audio 1.5 不接受这个素材。', 422, code='audio_reference_mix')
@@ -135,13 +176,17 @@ def seed_audio_references(store, task, rules, result, overrides):
         if not dubbing or not result['videos']:
             raise ProjectError('字幕文件只在翻配视频时使用。', 422, code='audio_subtitle_scope')
         data, meta = store.asset(task['projectId'], str(subtitle_id))
-        text = data.decode('utf-8', 'replace')
-        if (meta.get('type') not in {'text/plain', 'application/x-subrip'} or len(data) > SEED_AUDIO_SUBTITLE_BYTES
-                or '-->' not in text):
+        if meta.get('type') not in {'text/plain', 'application/x-subrip'} or len(data) > SEED_AUDIO_SUBTITLE_BYTES:
             raise ProjectError('字幕文件需为不超过 2 MB 的 SRT。', 422, code='audio_subtitle_asset')
+        subtitle_cues(data, result.get('videoDurationMs'))
         result['subtitle'] = data
         result['manifest'].append({'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': 'text',
                                    'transmission': 'content', 'role': 'custom_subtitle'})
+    if voice and len(result['audios']) >= rules['maxAudios']:
+        raise ProjectError(f'音色与参考音频合计最多 {rules["maxAudios"]} 段。', 422, code='audio_reference_count')
+    if output_video and not (result['videos'] and operation in {'text2audio', 'reference'}):
+        raise ProjectError('可播放配音成片需要引用一段视频，并选择文生音频或参考生音频。', 422,
+                           code='audio_output_video_scope')
     if result['videos'] and result['images']:
         raise ProjectError('Seed Audio 1.5 的视频参考与图片参考不能同时使用。', 422, code='audio_reference_mix')
     if dubbing and result['audios']:
@@ -171,7 +216,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
     prompt = project_content(task['promptContent'], speech=kind == 'audio')[0] if task.get('promptContent') is not None else task['prompt']
-    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': []}
+    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
     if kind == 'text':
         result['content'] = reference_content(store, task['projectId'], {'text': task['prompt'], 'content': task.get('promptContent'), 'assets': [{'id': asset_id} for asset_id in task['referenceIds']]}, manifest=result['manifest'], overrides=overrides)
         request_size(result['content'], rules['requestBytes'])

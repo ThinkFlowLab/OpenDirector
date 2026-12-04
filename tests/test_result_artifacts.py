@@ -284,6 +284,12 @@ async def test_a_track_is_offered_as_a_version_but_a_subtitle_is_not(project):
     assert {row['asset'].name: (row['role'], row['track']) for row in listing['versions']} == {
         'Say hello.wav': ('primary', None),
         'Say hello-audio_track-speaker-0.wav': ('audio_track', 'speaker:0')}
+    # The node badge must count what the history dialog lists, not the subtitle.
+    assert CreationHistory(store).version_counts(pid)['counts'][str(target.id)] == len(listing['versions']) == 2
+    # Subtitles are reviewable side artifacts, never adoptable versions.
+    assert [(row['role'], row['variant'], row['asset'].name) for row in listing['artifacts']] == [
+        ('subtitle', 'target_srt', 'Say hello-subtitle-target_srt.srt')]
+    assert listing['artifacts'][0]['inputSnapshot'] is None
     track = next(row for row in listing['versions'] if row['role'] == 'audio_track')
     refused = send(store, pid, 'canvas.applyVersion', session=session,
                    versions=listing['expectedVersions'], itemId=target.id,

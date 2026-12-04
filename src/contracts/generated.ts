@@ -140,6 +140,7 @@ export interface AudioExecutionInput extends ContractInput {
   readonly subtitleAssetId?: string | null;
   readonly creationType?: "audio" | "music";
   readonly outputKind?: "audio" | "video" | null;
+  readonly outputVideo?: boolean;
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full" | null;
@@ -162,6 +163,7 @@ export interface AudioParametersInput extends ContractInput {
   readonly scoreMode?: "melody" | "full";
   readonly durationFromReference?: boolean | null;
   readonly taskType?: "text2audio" | "reference" | "separation" | "dubbing";
+  readonly outputVideo?: boolean;
   readonly speechRate?: number;
   readonly loudnessRate?: number;
   readonly pitchRate?: number;
@@ -2219,6 +2221,7 @@ export interface AudioExecution extends Contract {
   readonly subtitleAssetId?: string | null;
   readonly creationType?: "audio" | "music";
   readonly outputKind?: "audio" | "video" | null;
+  readonly outputVideo?: boolean;
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full" | null;
@@ -2241,6 +2244,7 @@ export interface AudioParameters extends Contract {
   readonly scoreMode?: "melody" | "full";
   readonly durationFromReference?: boolean | null;
   readonly taskType?: "text2audio" | "reference" | "separation" | "dubbing";
+  readonly outputVideo?: boolean;
   readonly speechRate?: number;
   readonly loudnessRate?: number;
   readonly pitchRate?: number;

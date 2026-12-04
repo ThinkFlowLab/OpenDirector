@@ -22,6 +22,7 @@ from opendirector.integrations.seed_audio import (audio_artifacts as seed_audio_
     dubbing_artifacts as seed_audio_dubbing_artifacts, dubbing_body as seed_audio_dubbing_body,
     request_body as seed_audio_body, video_type as seed_audio_video_type)
 from opendirector.integrations import tos_transfer
+from opendirector.media import processing as media
 from opendirector.media.probe import require_ffprobe
 
 
@@ -163,8 +164,8 @@ class VolcengineGeneration:
         suffix, data = await self.generate(config, task, submitted, result_ready=result_ready,
                                           extra_ready=extra_ready)
         if not extras:
-            return (GeneratedArtifact(suffix, data),)
-        produced = [GeneratedArtifact(suffix, data)]
+            return (GeneratedArtifact(suffix, data, track=task.get('primaryTrack')),)
+        produced = [GeneratedArtifact(suffix, data, track=task.get('primaryTrack'))]
         try:
             async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
                                          timeout=httpx.Timeout(240, connect=15), follow_redirects=False) as client:
@@ -178,6 +179,13 @@ class VolcengineGeneration:
             raise transport_failure('download') from None
         except (httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError):
             raise protocol_failure('download') from None
+        if (is_seed_audio(config['modelId']) and task.get('parameters', {}).get('taskType') == 'separation'
+                and not any((item.track or '').startswith('composite:') for item in produced)):
+            stems = [(item.data, item.suffix) for item in produced]
+            if len(stems) > 1:
+                produced.append(GeneratedArtifact(
+                    'mp3', await asyncio.to_thread(media.mix_audio, stems),
+                    role='audio_track', track='composite:0'))
         return tuple(produced)
 
     async def generate(self, config, task, submitted, *, result_ready=None, extra_ready=None):
@@ -277,19 +285,36 @@ class VolcengineGeneration:
                     payload = seed_audio_body(config, prompt, task["parameters"],
                                               prepared['images'], prepared['audios'],
                                               audio_role=prepared.get('audio_role', 'reference_audio'),
-                                              videos=videos)
+                                              videos=videos, voice=task["parameters"].get('voice'))
                     request_size(payload, prepared['rules']['requestBytes'])
                     async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
                                              headers=headers, json=payload) as response:
                         value = json.loads(await bounded(response, stage=stage, secrets=secrets))
                     stage = 'download'
-                    artifacts = seed_audio_artifacts(value)
+                    separating = task["parameters"].get("taskType") == "separation"
+                    artifacts = seed_audio_artifacts(value, separation=separating)
+                    if separating:
+                        task['primaryTrack'] = artifacts[0][4]
+                    audio_suffix = payload['output_format']
+                    output_video = bool(task["parameters"].get('output_video'))
+                    if output_video and not prepared['videos']:
+                        raise ProjectError("可播放配音成片需要引用一段视频。", 422, code="audio_output_video_scope")
+                    if output_video:
+                        if extra_ready:
+                            await extra_ready('audio_track', None, 'composite:0', audio_suffix, artifacts[0][1])
+                        audio = await self._download(client, artifacts[0][1], secrets=secrets)
+                        muxed = await asyncio.to_thread(media.replace_audio, prepared['videos'][0], audio,
+                                                        audio_suffix=audio_suffix)
+                        url = await self._publish_media(config, task["id"], muxed, "mp4", "video/mp4", noun="视频")
+                        if result_ready:
+                            await result_ready('mp4', url)
+                        return "mp4", muxed
                     if result_ready:
-                        await result_ready(payload['output_format'], artifacts[0][1])
+                        await result_ready(audio_suffix, artifacts[0][1])
                     if extra_ready:
                         for role, url, extra_suffix, variant, track in artifacts[1:]:
                             await extra_ready(role, variant, track, extra_suffix, url)
-                    return payload['output_format'], await self._download(client, artifacts[0][1], secrets=secrets)
+                    return audio_suffix, await self._download(client, artifacts[0][1], secrets=secrets)
                 if kind == "audio":
                     url = endpoint(config["url"], "/tts/unidirectional")
                     headers = {"X-Api-Key": config["apiKey"], "X-Api-Resource-Id": "seed-tts-2.0", "X-Api-Request-Id": str(uuid4())}

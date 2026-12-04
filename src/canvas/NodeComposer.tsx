@@ -63,6 +63,7 @@ import { resolveGenerationModel } from "./modelResolution.ts";
 import {
   AUDIO_TASKS,
   DUBBING_LANGUAGES,
+  SEED_AUDIO_VOICE_PRESETS,
   chosenAudioTask,
   declaredAudioTasks,
   needsTargetLanguage,
@@ -429,6 +430,13 @@ export function NodeComposer({
   const audioTask = chosenAudioTask(settings, audioTasks);
   const dubbing = audioTasks.length > 0 && audioTask === "dubbing";
   const subtitles = dubbing ? subtitleChoices(projectAssets) : [];
+  const seedAudio = config?.inputRules.profile === "seed-audio";
+  const voiceApplies =
+    seedAudio && audioTask !== "dubbing" && audioTask !== "separation";
+  const outputVideoAvailable =
+    seedAudio &&
+    (audioTask === "text2audio" || audioTask === "reference") &&
+    incomingNodes.some((node) => node.data.kind === "video");
   // YuE2-style music models can follow one connected recording.
   const musicReferences =
     music && Boolean(config?.inputRules.allowedKinds.includes("audio"));
@@ -1349,11 +1357,26 @@ export function NodeComposer({
                 )}
               </>
             )}
+            {outputVideoAvailable && (
+              <label className="cw-audio-toggle cw-duration-follow-control">
+                <span>{t("generation.outputVideo")}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.outputVideo)}
+                  disabled={running || optimizing}
+                  onChange={(event) =>
+                    updateSettings({
+                      outputVideo: event.target.checked || undefined,
+                    })
+                  }
+                />
+              </label>
+            )}
             {mode === "audio" &&
               backend &&
               !music &&
               !voiceLibrary &&
-              !config?.inputRules.audioTasks?.length && (
+              (seedAudio ? voiceApplies : !audioTasks.length) && (
               <input
                 aria-label={t(
                   voiceRequired
@@ -1363,19 +1386,34 @@ export function NodeComposer({
                 aria-required={voiceRequired || undefined}
                 required={voiceRequired}
                 value={settings.voiceName ?? ""}
+                list={seedAudio ? "cw-seed-audio-voices" : undefined}
                 placeholder={t(
-                  voiceRequired
-                    ? "generation.field.voiceIdPlaceholder"
-                    : "generation.field.defaultVoice",
+                  seedAudio
+                    ? "generation.field.seedVoicePlaceholder"
+                    : voiceRequired
+                      ? "generation.field.voiceIdPlaceholder"
+                      : "generation.field.defaultVoice",
                 )}
                 disabled={running || optimizing}
                 spellCheck={false}
                 onChange={(event) =>
                   updateSettings({
-                    voiceName: event.target.value.trim() || undefined,
+                    voiceName:
+                      event.target.value
+                        .trim()
+                        .replace(/^(?:speaker|file):\/\//, "") || undefined,
                   })
                 }
               />
+            )}
+            {seedAudio && voiceApplies && (
+              <datalist id="cw-seed-audio-voices">
+                {SEED_AUDIO_VOICE_PRESETS.map((voice) => (
+                  <option key={voice} value={voice}>
+                    {t(`generation.voice.seed.${voice}` as MessageKey)}
+                  </option>
+                ))}
+              </datalist>
             )}
             {reading && (!backend || voiceLibrary) && (
               <button

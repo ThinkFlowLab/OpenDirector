@@ -228,6 +228,10 @@ class CreationGeneration(GenerationRuntime):
                 params['source_language'] = intent['sourceLanguage']
             if intent.get('subtitleAssetId'):
                 params['subtitleAssetId'] = str(intent['subtitleAssetId'])
+            if intent.get('voice'):
+                params['voice'] = intent['voice']
+            if intent.get('outputVideo'):
+                params['output_video'] = True
         elif spec.kind == 'audio' and intent.get('voice'):
             params['voice' if config['protocol'] == 'openai' else 'speaker'] = intent['voice']
         if spec.kind == 'video':
@@ -313,7 +317,8 @@ class CreationGeneration(GenerationRuntime):
                         scoreMode=parameters.get('score_mode'), seed=parameters.get('seed'))
         if kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
             return dict(kind=kind, taskType=parameters['taskType'],
-                        outputKind='video' if parameters['taskType'] == 'dubbing' else None,
+                        outputKind='video' if parameters['taskType'] == 'dubbing' or parameters.get('output_video') else None,
+                        outputVideo=bool(parameters.get('output_video')), voice=parameters.get('voice'),
                         format=parameters.get('output_format', 'mp3'), sampleRate=parameters.get('sample_rate'),
                         speechRate=parameters.get('speech_rate'), loudnessRate=parameters.get('loudness_rate'),
                         pitchRate=parameters.get('pitch_rate'),
@@ -680,7 +685,7 @@ class CreationGeneration(GenerationRuntime):
                 if same_selection or own_batch:
                     additional = self._additional_item(current, item, asset, current_job)
             result = ResultVersion(id=uuid5(job.id, 'result'), projectId=job.projectId, specId=spec.id, jobId=job.id,
-                asset=asset_ref(asset), inputFingerprint=job.inputFingerprint)
+                asset=asset_ref(asset), inputFingerprint=job.inputFingerprint, track=task.get('primaryTrack'))
             extra_results = tuple(ResultVersion(id=uuid5(job.id, f"result:{record['role']}:{record.get('variant') or ''}:{record.get('track') or ''}"),
                 projectId=job.projectId, specId=spec.id, jobId=job.id, inputFingerprint=job.inputFingerprint,
                 role=record['role'], variant=record.get('variant'), track=record.get('track'),

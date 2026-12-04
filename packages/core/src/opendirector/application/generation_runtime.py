@@ -246,8 +246,15 @@ class GenerationRuntime(ABC):
                 if task.get('externalTaskId'):
                     details = details.model_copy(update={'message': task['error']})
             else:
-                details = GenerationFailure(category='local' if stage in {'save', 'adopt'} else 'provider', stage=stage,
-                    message=task['error'], suggestion='请检查本地项目、磁盘和采用状态，保留已有结果。' if stage in {'save', 'adopt'} else '请核对原任务和模型服务后再处理。')
+                # A 422 ProjectError is a local input refusal (for example an
+                # audited SRT outside the video), not a provider failure.
+                refused_input = stage not in {'save', 'adopt'} and getattr(failure, 'status', None) == 422
+                details = GenerationFailure(
+                    category='local' if stage in {'save', 'adopt'} else 'input' if refused_input else 'provider',
+                    stage=stage, message=task['error'],
+                    suggestion='请检查本地项目、磁盘和采用状态，保留已有结果。' if stage in {'save', 'adopt'}
+                    else '请调整提示词、参数或参考素材后重新提交。' if refused_input
+                    else '请核对原任务和模型服务后再处理。')
             task['errorDetails'] = details.model_dump(mode='json')
         except Exception:
             # Do not leak provider responses, signed download URLs or credentials.

@@ -123,14 +123,12 @@ def node_versions(projects, project_id, item_id, *, assets):
     family = version_family(item, snapshot, indexed_bindings(facts))
     read_media = assets.snapshot_media_reader(snapshot, resolved_path=path) if item.kind != 'video' else None
     models = {}
-    rows = []
+    rows, artifacts = [], []
     for asset in reversed(snapshot.assets):
         evidence = family.get(asset.id)
         if evidence is None:
             continue
         parent = evidence.get('result')
-        if parent is not None and parent.role != 'primary' and asset.kind != item.kind:
-            continue
         asset_id = asset.id
         available = True
         try:
@@ -147,16 +145,24 @@ def node_versions(projects, project_id, item_id, *, assets):
             key = job.inputSnapshot.model.model_dump_json()
             if key not in models:
                 models[key] = available_model(projects, job.inputSnapshot.model) is not None
-        rows.append(dict(asset=asset, source='generated' if job else asset.provenance.source,
+        row = dict(asset=asset, source='generated' if job else asset.provenance.source,
             role=getattr(parent, 'role', 'primary') if job else None,
             variant=getattr(parent, 'variant', None) if job else None,
             track=getattr(parent, 'track', None) if job else None,
             available=available, commandId=evidence['commandId'], resultId=evidence['result'].id if job else None,
             jobId=job.id if job else None, createdAt=job.createdAt if job else None, inputSnapshot=job.inputSnapshot if job else None,
+            targetLanguage=getattr(job.inputSnapshot.spec.parameters, 'targetLanguage', None) if job else None,
             modelAvailable=models[key] if job else None,
-            currentReferencesDiffer=bool(job and not evidence['retained'] and current_references_differ(snapshot, job.inputSnapshot))))
+            currentReferencesDiffer=bool(job and not evidence['retained'] and current_references_differ(snapshot, job.inputSnapshot)))
+        if parent is not None and parent.role != 'primary' and asset.kind != item.kind:
+            # Side artifacts such as subtitles cannot replace the node output,
+            # but the history dialog still lists them for review.
+            row['inputSnapshot'] = None
+            artifacts.append(row)
+        else:
+            rows.append(row)
     current = current_asset(snapshot, item)
-    return deepcopy(dict(item=item, versions=rows, currentAssetId=current.id if current else None,
+    return deepcopy(dict(item=item, versions=rows, artifacts=artifacts, currentAssetId=current.id if current else None,
         blockingJobIds=blocking_version_jobs(snapshot, item),
         eventCursor=snapshot.eventCursor,
         expectedVersions=[dict(objectType=kind, id=obj.id, revision=obj.revision)

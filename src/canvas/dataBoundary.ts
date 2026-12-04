@@ -53,6 +53,7 @@ const SETTINGS_KEYS = [
   "audioCreationType",
   "audioMode",
   "audioTask",
+  "outputVideo",
   "targetLanguage",
   "sourceLanguage",
   "subtitleAssetId",
@@ -154,6 +155,8 @@ export function isGenerationSettings(
         DUBBING_LANGUAGES.includes(
           value.sourceLanguage as (typeof DUBBING_LANGUAGES)[number],
         ))) &&
+    (value.outputVideo === undefined ||
+      typeof value.outputVideo === "boolean") &&
     (value.subtitleAssetId === undefined || nonempty(value.subtitleAssetId)) &&
     optionalString(value.voiceName) &&
     (value.voiceSelection === undefined ||

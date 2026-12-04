@@ -74,6 +74,7 @@ export interface GenerationSettings {
   audioCreationType?: "audio" | "music";
   audioMode?: "unified" | "tts";
   audioTask?: "text2audio" | "dubbing" | "separation" | "reference";
+  outputVideo?: boolean;
   targetLanguage?: string;
   sourceLanguage?: string;
   subtitleAssetId?: string;

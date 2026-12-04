@@ -31,6 +31,16 @@ export type DubbingLanguage = (typeof DUBBING_LANGUAGES)[number];
 
 export const SUBTITLE_MIME = "application/x-subrip";
 
+/** Doubao TTS 2.0 preset voices accepted by Seed Audio through speaker://. */
+export const SEED_AUDIO_VOICE_PRESETS = [
+  "zh_female_vv_uranus_bigtts",
+  "zh_female_xiaohe_uranus_bigtts",
+  "zh_male_m191_uranus_bigtts",
+  "zh_male_liufei_uranus_bigtts",
+  "zh_female_shuangkuaisisi_uranus_bigtts",
+  "zh_female_tianmeitaozi_uranus_bigtts",
+] as const;
+
 const known = new Set<string>(AUDIO_TASKS);
 const languages = new Set<string>(DUBBING_LANGUAGES);
 
@@ -51,6 +61,7 @@ export function chosenAudioTask(
 
 export interface AudioTaskParameters {
   taskType?: AudioTask;
+  outputVideo?: boolean;
   targetLanguage?: DubbingLanguage;
   sourceLanguage?: DubbingLanguage;
   subtitleAssetId?: string;
@@ -61,7 +72,12 @@ export function audioTaskParameters(
   declared?: readonly string[],
 ): AudioTaskParameters {
   const task = chosenAudioTask(settings, declared);
-  if (task === "text2audio") return {};
+  const outputVideo =
+    settings.outputVideo === true &&
+    (task === "text2audio" || task === "reference")
+      ? { outputVideo: true }
+      : {};
+  if (task === "text2audio") return outputVideo;
   const target =
     settings.targetLanguage && languages.has(settings.targetLanguage)
       ? { targetLanguage: settings.targetLanguage as DubbingLanguage }
@@ -76,6 +92,7 @@ export function audioTaskParameters(
       : {};
   return {
     taskType: task,
+    ...outputVideo,
     ...(task === "dubbing" ? target : {}),
     ...(task === "dubbing" ? source : {}),
     ...subtitle,

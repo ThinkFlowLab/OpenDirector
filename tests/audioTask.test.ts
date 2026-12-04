@@ -88,6 +88,25 @@ test("only dubbing asks the provider for a language and a subtitle", () => {
   });
 });
 
+test("a playable re-voice is requested only for speech or voice-reference tasks", () => {
+  assert.deepEqual(
+    audioTaskParameters({ audioTask: "text2audio", outputVideo: true }),
+    { outputVideo: true },
+  );
+  assert.deepEqual(
+    audioTaskParameters({ audioTask: "reference", outputVideo: true }),
+    { taskType: "reference", outputVideo: true },
+  );
+  assert.deepEqual(
+    audioTaskParameters({ audioTask: "dubbing", outputVideo: true }),
+    { taskType: "dubbing" },
+  );
+  assert.deepEqual(
+    audioTaskParameters({ audioTask: "text2audio" }),
+    {},
+  );
+});
+
 test("a project offers only its subtitle files for dubbing", () => {
   assert.deepEqual(
     subtitleChoices([

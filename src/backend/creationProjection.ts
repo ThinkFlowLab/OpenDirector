@@ -902,6 +902,7 @@ export class CreationProjection {
                     audioCreationType: spec.parameters.creationType,
                     audioMode: spec.parameters.mode,
                     audioTask: spec.parameters.taskType,
+                    outputVideo: spec.parameters.outputVideo ?? undefined,
                     targetLanguage: spec.parameters.targetLanguage ?? undefined,
                     sourceLanguage: spec.parameters.sourceLanguage ?? undefined,
                     subtitleAssetId:

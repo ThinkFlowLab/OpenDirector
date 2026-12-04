@@ -18,8 +18,27 @@ export function artifactRoleKey(version: ArtifactVersion): MessageKey | null {
     : null;
 }
 
+const DETAILS: Record<string, MessageKey> = {
+  "speaker": "canvasNodes.version.artifact.speaker",
+  "sfx": "canvasNodes.version.artifact.sfx",
+  "bgm": "canvasNodes.version.artifact.bgm",
+  "composite": "canvasNodes.version.artifact.composite",
+  "target_srt": "canvasNodes.version.artifact.target_subtitle",
+  "target_jsonl": "canvasNodes.version.artifact.target_jsonl",
+  "source_srt": "canvasNodes.version.artifact.source_subtitle",
+  "source_jsonl": "canvasNodes.version.artifact.source_jsonl",
+};
+
 export function artifactDetail(version: ArtifactVersion): string {
   return version.track ?? version.variant ?? "";
+}
+
+/** Localized name for a known provider track or subtitle scope, raw text otherwise. */
+export function artifactDetailKey(version: ArtifactVersion): MessageKey | null {
+  if (version.track) {
+    return DETAILS[version.track.split(":", 1)[0]] ?? null;
+  }
+  return version.variant ? (DETAILS[version.variant] ?? null) : null;
 }
 
 export function adoptableVersion(version: ArtifactVersion): boolean {

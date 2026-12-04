@@ -162,17 +162,22 @@ export function serviceAudioSettings(
   // "the voice belongs to another service" and leave no control to replace it,
   // so drop it here rather than waiting for a model switch to do the same.
   const unified = Boolean(config.inputRules.audioTasks?.length);
+  const seedAudio = config.inputRules.profile === "seed-audio";
   const unusable =
-    unified ||
+    (unified && !seedAudio) ||
     (!config.inputRules.voiceLibrary && Boolean(settings.voiceSelection));
   const tasks = declaredAudioTasks(config.inputRules.audioTasks);
   const task = chosenAudioTask(settings, tasks);
   const dubbing = task === "dubbing";
+  const voiceApplies = seedAudio && !dubbing && task !== "separation";
   return {
     ...settings,
     audioCreationType: music ? "music" : "audio",
     audioMode: unified ? "unified" : "tts",
     audioTask: tasks.length ? task : undefined,
+    ...(dubbing || task === "separation"
+      ? { outputVideo: undefined }
+      : {}),
     ...(dubbing
       ? {}
       : {
@@ -180,6 +185,10 @@ export function serviceAudioSettings(
           sourceLanguage: undefined,
           subtitleAssetId: undefined,
         }),
+    ...(seedAudio &&
+    (!voiceApplies || !isServiceVoice(settings.voiceName))
+      ? { voiceName: undefined }
+      : {}),
     ...(unusable ? { voiceSelection: undefined, voiceName: undefined } : {}),
     ...(music && !(seconds >= MUSIC_SECONDS.min && seconds <= MUSIC_SECONDS.max)
       ? { durationSeconds: MUSIC_SECONDS.initial }

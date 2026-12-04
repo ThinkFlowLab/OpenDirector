@@ -98,6 +98,9 @@ class AudioParameters(Contract):
     taskType: Literal['text2audio', 'reference', 'separation', 'dubbing'] = Field(
         default='text2audio', exclude_if=lambda value: value == 'text2audio',
         description='Audio operation; the adapter derives outgoing reference roles from it.')
+    outputVideo: bool = Field(
+        default=False, exclude_if=lambda value: value is False,
+        description='Mux speech generated from a video reference back onto that video as a playable re-voiced file.')
     speechRate: Annotated[int, Field(strict=True, ge=-50, le=100)] = Field(
         default=0, exclude_if=lambda value: value == 0, description='Speaking-rate percentage offset.')
     loudnessRate: Annotated[int, Field(strict=True, ge=-50, le=100)] = Field(
@@ -126,6 +129,8 @@ class AudioParameters(Contract):
             return self
         if self.subtitleAssetId is not None:
             raise ValueError('Separation takes no subtitle file')
+        if self.outputVideo:
+            raise ValueError('Separation returns audio tracks, not a video')
         for name in ('speechRate', 'loudnessRate', 'pitchRate'):
             if getattr(self, name):
                 raise ValueError('Separation takes no speech, loudness or pitch adjustment')
@@ -140,6 +145,8 @@ class AudioParameters(Contract):
             raise ValueError('Language selection applies to dubbing only')
         if self.subtitleAssetId is not None and self.taskType != 'dubbing':
             raise ValueError('A subtitle asset applies to dubbing only')
+        if self.outputVideo and self.taskType == 'dubbing':
+            raise ValueError('Dubbing already returns a video')
         return self
 
     @model_validator(mode='after')
@@ -337,6 +344,8 @@ class AudioExecution(Contract):
     creationType: Literal['audio', 'music'] = Field(default='audio', exclude_if=lambda value: value == 'audio', description='Speech or music creation mode.')
     outputKind: Literal['audio', 'video'] | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Media the provider delivers when it differs from the model kind, as a re-voiced video does.')
+    outputVideo: bool = Field(default=False, exclude_if=lambda value: value is False,
+        description='Whether the accepted intent muxed speech back onto its referenced video.')
     # Legacy, see AudioParameters.instrumental.
     instrumental: bool = Field(default=False, exclude_if=lambda value: value is False, description='Legacy explicit instrumental choice retained for stored records.')
     # A music model may end the piece earlier than this cap.

@@ -331,6 +331,17 @@ def test_dubbing_artifacts_keep_the_video_track_and_subtitle_order():
                          ('subtitle', 'https://a/original.srt', 'srt', 'source_srt', None))
 
 
+def test_dubbing_artifacts_store_the_source_subtitle_list():
+    artifacts = dubbing_artifacts({'content': {
+        'video_url': 'https://a/dubbed.mp4',
+        'subtitles': [{'format': 'srt', 'url': 'https://a/en.srt'}],
+        'subtitles_source': [{'format': 'srt', 'url': 'https://a/zh.srt'},
+                             {'format': 'jsonl', 'url': 'https://a/zh.jsonl'}]}})
+    assert artifacts[1:] == (('subtitle', 'https://a/en.srt', 'srt', 'target_srt', None),
+                             ('subtitle', 'https://a/zh.srt', 'srt', 'source_srt', None),
+                             ('subtitle', 'https://a/zh.jsonl', 'jsonl', 'source_jsonl', None))
+
+
 def test_dubbing_requests_the_subtitles_it_stores():
     body = dubbing_body({'modelId': MODEL}, 'https://a/in.mp4',
                         {'target_language': 'en', 'source_language': 'zh'})
@@ -404,7 +415,8 @@ def test_dubbing_carries_a_custom_subtitle_url(tmp_path):
     ready = dubbing_ready(store, owner, [video])
     body = dubbing_body(config(), 'https://storage.example/od/clip.mp4',
                         {'target_language': 'en'}, 'https://storage.example/od/lines.srt')
-    assert body['dubbing_config']['custom_subtitle'] == {'url': 'https://storage.example/od/lines.srt'}
+    assert body['dubbing_config']['custom_subtitle'] == {'url': 'https://storage.example/od/lines.srt',
+                                                         'format': 'srt'}
     assert ready['subtitle'] is None
 
 
@@ -448,7 +460,81 @@ def test_a_subtitle_that_is_not_srt_is_refused(tmp_path):
     from opendirector.integrations.reference_inputs import generation_references
     with pytest.raises(ProjectError) as failure:
         generation_references(store, task, config())
-    assert failure.value.code == 'audio_subtitle_asset'
+    assert failure.value.code == 'audio_subtitle_format'
+
+
+def test_srt_cues_accept_utf8_bom_dots_and_coordinates():
+    from opendirector.integrations.reference_inputs import subtitle_cues
+    cues = subtitle_cues(b'\xef\xbb\xbf1\r\n00:00:00.500 --> 00:00:01.25 X1:0 X2:100\r\n'
+                         b'2\r\n00:00:01,250 --> 00:00:02,000\r\n', 2500)
+    assert cues == [(500, 1250), (1250, 2000)]
+
+
+def test_srt_range_checks_every_cue_not_only_the_last():
+    from opendirector.integrations.reference_inputs import subtitle_cues
+    with pytest.raises(ProjectError) as failure:
+        subtitle_cues(b'1\n00:00:00,000 --> 00:00:05,000\n\n'
+                      b'2\n00:00:01,000 --> 00:00:02,000\n', 4000)
+    assert failure.value.code == 'audio_subtitle_range'
+
+
+def test_srt_with_invalid_utf8_is_refused():
+    from opendirector.integrations.reference_inputs import subtitle_cues
+    with pytest.raises(ProjectError) as failure:
+        subtitle_cues(b'1\n00:00:00,000 --> 00:00:01,000\n\xff\n', 2000)
+    assert failure.value.code == 'audio_subtitle_encoding'
+
+
+def test_srt_cues_must_be_ordered_and_inside_the_video(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    srt = {'id': str(UUID(int=64)), 'name': '台词.srt', 'type': 'text/plain', 'kind': 'text',
+           'fingerprint': 'fixture'}
+    original = store.asset
+    bodies = {
+        'audio_subtitle_order': b'1\n00:00:02,000 --> 00:00:03,000\n\n'
+                                b'2\n00:00:01,000 --> 00:00:02,000\n',
+        'audio_subtitle_range': b'1\n00:00:00,000 --> 00:00:07,000\n',
+    }
+    for code, body in bodies.items():
+        store.asset = lambda project_id, asset_id, body=body: (body, srt) \
+            if asset_id == srt['id'] else original(project_id, asset_id)
+        task = dubbing_task(owner, [video])
+        task['parameters']['subtitleAssetId'] = srt['id']
+        from opendirector.integrations.reference_inputs import generation_references
+        with pytest.raises(ProjectError) as failure:
+            generation_references(store, task, config())
+        assert failure.value.code == code
+
+
+def test_voice_selection_is_refused_for_dubbing(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    with pytest.raises(ProjectError) as failure:
+        dubbing_ready(store, owner, [video], voice='zh_female_vv_uranus_bigtts')
+    assert failure.value.code == 'audio_voice_scope'
+
+
+def test_a_playable_revoice_video_needs_a_video_reference(tmp_path):
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    task = {'kind': 'audio', 'projectId': owner, 'prompt': '“照着台词重新配音。”',
+            'referenceIds': [voice['id']],
+            'parameters': {'mode': 'unified', 'creationType': 'audio', 'taskType': 'text2audio',
+                           'output_video': True}}
+    from opendirector.integrations.reference_inputs import generation_references
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
+    assert failure.value.code == 'audio_output_video_scope'
+
+
+def test_a_playable_revoice_video_accepts_one_video_reference(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    task = {'kind': 'audio', 'projectId': owner, 'prompt': '“照着台词重新配音。”',
+            'referenceIds': [video['id']],
+            'parameters': {'mode': 'unified', 'creationType': 'audio', 'taskType': 'text2audio',
+                           'output_video': True}}
+    from opendirector.integrations.reference_inputs import generation_references
+    ready = generation_references(store, task, config())
+    assert ready['videos'] == [b'private'] and ready['videoDurationMs'] == 6000
+    assert [entry['role'] for entry in ready['manifest']] == ['reference_video']
 
 
 def test_separation_accepts_a_minute_of_audio_reference(tmp_path):
@@ -550,6 +636,103 @@ async def test_a_video_reference_is_published_before_the_request(monkeypatch):
                                        'audio_url': {'url': 'data:audio/wav;base64,AAAA'}}
 
 
+def ffmpeg_bytes(*arguments):
+    return subprocess.run(['ffmpeg', '-v', 'error', *arguments], capture_output=True, check=True).stdout
+
+
+def test_a_voice_reference_uses_the_registered_scheme():
+    assert request_body(config(), '台词', {'output_format': 'mp3'},
+                        voice='zh_female_vv_uranus_bigtts')['content'][1] == {
+        'type': 'audio_url', 'role': 'reference_audio',
+        'audio_url': {'url': 'speaker://zh_female_vv_uranus_bigtts'}}
+    assert request_body(config(), '台词', {'output_format': 'mp3'},
+                        voice='file-v-20260825114827-6zgrb')['content'][1]['audio_url'] == {
+        'url': 'file://file-v-20260825114827-6zgrb'}
+
+
+@pytest.mark.anyio
+async def test_a_video_reference_can_return_a_playable_revoice(tmp_path, monkeypatch):
+    from opendirector.integrations import volcengine as module
+    path = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=160x90:d=1',
+                    '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(path)], check=True)
+    video = path.read_bytes()
+    speech = ffmpeg_bytes('-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', '1',
+                          '-threads', '1', '-f', 'mp3', 'pipe:1')
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=speech, headers={'content-type': 'audio/mpeg'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'content': {'audios': [
+            {'url': 'http://fixture.invalid/api/v3/voice.mp3'}]}})
+
+    ready = {'prompt': '“照着台词重新配音。”', 'images': [], 'audios': [], 'videos': [video],
+             'manifest': [], 'subtitle': None, 'continueFrom': None, 'continueSize': None,
+             'control': None, 'guides': [], 'videoDurationMs': 1000, 'audio_role': 'reference_audio',
+             'rules': input_rules({**config(), 'kind': 'audio'})}
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: ready)
+    published = []
+
+    async def publish(configuration, task_id, data, suffix, content_type, *, noun='素材'):
+        published.append((suffix, content_type))
+        return 'https://storage.example/od/revoiced.mp4'
+
+    monkeypatch.setattr(VolcengineGeneration, '_publish_media', staticmethod(publish))
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    task = {'id': 'job', 'kind': 'audio', 'projectId': 'p', 'prompt': '“照着台词重新配音。”',
+            'referenceIds': ['asset'], 'parameters': {
+                'taskType': 'text2audio', 'output_format': 'mp3', 'output_video': True}}
+    produced = await provider.generate_all({**config(), 'apiKey': 'fixture-key'}, task,
+                                           lambda external_id: None)
+    assert published == [('mp4', 'video/mp4'), ('mp4', 'video/mp4')]
+    assert [(item.suffix, item.role, item.track) for item in produced] == [
+        ('mp4', 'primary', None), ('mp3', 'audio_track', 'composite:0')]
+    revoiced = tmp_path / 'revoiced.mp4'
+    revoiced.write_bytes(produced[0].data)
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type',
+                            '-of', 'json', str(revoiced)], capture_output=True, check=True)
+    assert {stream['codec_type'] for stream in json.loads(probe.stdout)['streams']} == {'video', 'audio'}
+    assert posted[0]['content'][1]['type'] == 'video_url'
+
+
+@pytest.mark.anyio
+async def test_separation_stems_are_mixed_into_a_composite_track(tmp_path, monkeypatch):
+    from opendirector.integrations import volcengine as module
+    stems = {
+        'speaker': ffmpeg_bytes('-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
+                                '-t', '0.4', '-threads', '1', '-f', 'mp3', 'pipe:1'),
+        'sfx': ffmpeg_bytes('-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=44100',
+                            '-t', '0.4', '-threads', '1', '-f', 'mp3', 'pipe:1'),
+        'bgm': ffmpeg_bytes('-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=44100',
+                            '-t', '0.4', '-threads', '1', '-f', 'mp3', 'pipe:1'),
+    }
+
+    def handler(request):
+        if request.method == 'GET':
+            name = str(request.url).rsplit('/', 1)[-1].split('.')[0]
+            return httpx.Response(200, content=stems[name], headers={'content-type': 'audio/mpeg'})
+        return httpx.Response(200, json={'content': {'audios': [
+            {'url': f'http://fixture.invalid/api/v3/{name}.mp3', 'type': name}
+            for name in ('speaker', 'sfx', 'bgm')]}})
+
+    ready = {'prompt': '', 'images': [], 'audios': ['data:audio/wav;base64,AAAA'], 'videos': [],
+             'manifest': [], 'subtitle': None, 'continueFrom': None, 'continueSize': None,
+             'control': None, 'guides': [], 'videoDurationMs': None, 'audio_role': 'separate_audio',
+             'rules': input_rules({**config(), 'kind': 'audio'})}
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: ready)
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    task = {'id': 'job', 'kind': 'audio', 'projectId': 'p', 'prompt': '',
+            'referenceIds': ['asset'], 'parameters': {'taskType': 'separation', 'output_format': 'mp3'}}
+    produced = await provider.generate_all({**config(), 'apiKey': 'fixture-key'}, task,
+                                           lambda external_id: None)
+    assert [(item.role, item.track) for item in produced] == [
+        ('primary', 'speaker:0'), ('audio_track', 'sfx:0'), ('audio_track', 'bgm:0'),
+        ('audio_track', 'composite:0')]
+    assert produced[-1].data
+
+
 def test_separation_refuses_more_than_six_minutes_in_one_clip(tmp_path):
     store, owner, _, _, _ = reference_store(tmp_path)
     too_long = {'id': str(UUID(int=71)), 'name': '长访谈.wav', 'type': 'audio/wav', 'kind': 'audio',
@@ -574,6 +757,16 @@ def test_six_tracks_come_back_as_one_primary_and_five_tracks():
     assert [(a[0], a[4]) for a in artifacts[1:]] == [
         ('audio_track', 'speaker:0'), ('audio_track', 'speaker:1'), ('audio_track', 'sfx:0'),
         ('audio_track', 'bgm:0'), ('audio_track', 'composite:0')]
+
+
+def test_separation_keeps_the_stem_identity_of_the_adopted_result():
+    value = {'content': {'audios': [{'url': 'https://a/voice.wav', 'type': 'speaker'},
+                                    {'url': 'https://a/voice-2.wav', 'type': 'speaker'},
+                                    {'url': 'https://a/sfx.wav', 'type': 'sfx'}]}}
+    artifacts = audio_artifacts(value, separation=True)
+    assert [(a[0], a[4]) for a in artifacts] == [
+        ('primary', 'speaker:0'), ('audio_track', 'speaker:1'), ('audio_track', 'sfx:0')]
+    assert [a[4] for a in audio_artifacts(value)] == [None, 'speaker:0', 'sfx:0']
 
 
 def test_a_subtitle_without_storage_explains_the_transport_requirement(tmp_path):

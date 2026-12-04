@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   adoptableVersion,
   artifactDetail,
+  artifactDetailKey,
   artifactRoleKey,
 } from "../src/canvas/artifactLabel.ts";
 
@@ -27,4 +28,29 @@ test("a side artifact of one job is named, and only the primary is adopted", () 
   assert.equal(artifactDetail({ role: "audio_track", track: "speaker:0" }), "speaker:0");
   assert.equal(artifactDetail({ role: "subtitle", variant: "target_srt" }), "target_srt");
   assert.equal(artifactDetail({ role: "subtitle" }), "");
+
+  assert.equal(
+    artifactDetailKey({ role: "audio_track", track: "speaker:0" }),
+    "canvasNodes.version.artifact.speaker",
+  );
+  assert.equal(
+    artifactDetailKey({ role: "audio_track", track: "sfx:1" }),
+    "canvasNodes.version.artifact.sfx",
+  );
+  assert.equal(
+    artifactDetailKey({ role: "audio_track", track: "composite:0" }),
+    "canvasNodes.version.artifact.composite",
+  );
+  assert.equal(
+    artifactDetailKey({ role: "subtitle", variant: "target_srt" }),
+    "canvasNodes.version.artifact.target_subtitle",
+  );
+  assert.equal(
+    artifactDetailKey({ role: "subtitle", variant: "source_jsonl" }),
+    "canvasNodes.version.artifact.source_jsonl",
+  );
+  assert.equal(
+    artifactDetailKey({ role: "audio_track", track: "unknown:0" }),
+    null,
+  );
 });

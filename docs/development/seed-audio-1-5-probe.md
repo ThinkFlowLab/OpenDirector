@@ -40,24 +40,52 @@ transports and the result parsing.
   dubbed video plus tracks and subtitles, so a job stores every file it
   produced under `(role, variant, track)` in a single commit. The adopted output
   stays the primary one; `result.select` refuses to adopt a sibling, and the
-  job projection lists the rest. Which subtitle entries a live dubbing response
-  actually carries is still unverified, so a missing entry never fails a job
-  that delivered its video.
+  job projection lists the rest. A live dubbing response was observed carrying
+  both target and source SRT and JSONL; a response that omits one of them still
+  never fails a job that delivered its video.
 - The service is synchronous, so a failed submission has no task id to resume:
   the existing `submission_unknown → review` rule stays correct and nothing is
   resubmitted automatically.
 
 ## Scope of this adapter release
 
-- Accepted: `text2audio` through the existing composer and the shared
-  `generation.submit` command, with `speechRate`, `loudnessRate`, `pitchRate`,
-  `outputFormat` and `sampleRate` fixed in the accepted job.
-- The composer renders the operation mode only; the prosody offsets are
-  reachable through the command contract (and therefore the agent), not yet
-  through dedicated controls.
-- Not accepted yet: track separation (`taskType=separation` is refused with
-  `audio_task_unsupported`), and custom voices beyond the reference-audio path.
-  Each needs a separate change, as the probe explains.
+- Accepted operations: `text2audio`, `reference` (image, audio, video and
+  audio+video references), `dubbing` (voice-only or with an audited SRT),
+  `separation` and playable re-voiced videos (`outputVideo`).
+- Dubbing accepts a target language and an optional source language, records
+  both in the accepted execution, and returns the dubbed video, independent
+  tracks plus target/source SRT and JSONL files.
+- `separation` keeps the first provider stem's identity (`speaker:0`) and adds
+  a locally mixed `composite:0` track when the provider does not return one.
+- Preset voices use `speaker://`; registered Files voices use `file://`. The
+  composer offers the measured preset list and accepts a registered voice ID.
+- `outputVideo` muxes generated speech back onto the referenced video without
+  re-encoding the picture, so an audio node can show a playable result.
+- Prosody offsets and sample rate remain reachable through the command
+  contract (and therefore the agent), not through dedicated controls.
+- The SRT is validated locally before upload: UTF-8, timing lines, ordered
+  starts, end >= start and every cue inside the referenced video. A refused
+  subtitle is reported as an input failure with specific bilingual guidance,
+  before any provider request.
+
+## Live verification on 2026-12-05
+
+Every row is a fresh `generation.submit` through the business service, using
+model `doubao-seed-audio-1-5-261128` and the 19.8 s acceptance video.
+
+| Scenario | Parameters | Result |
+| --- | --- | --- |
+| English translation | `taskType=dubbing`, `targetLanguage=en` | video 19.876 s, composite track 19.776 s, six English target cues and six Chinese source cues |
+| Japanese version | same source video, `targetLanguage=ja` | video 19.876 s, six Japanese cues; リーマン予想 / 100万ドル / 1/2の直線 |
+| Korean version | same source video, `targetLanguage=ko` | video 19.876 s, six Korean cues; 리만 가설 / 100만 달러 / 1/2 선 |
+| Audited SRT dubbing | `targetLanguage=en`, `subtitleAssetId` = approved SRT | returned target SRT matches the audited file cue for cue (the provider appends one trailing blank line); video and track durations match |
+| Track separation | `taskType=separation` | `speaker:0`, `sfx:0`, `bgm:0` and a derived `composite:0`, all 19.8 s |
+| Prompt 1 re-dub | `text2audio`, video reference, Prompt 1, `outputVideo=true` | full 2475-character prompt sent with the video; playable 19.767 s MP4 with the picture copied and generated speech muxed; 19.2–19.8 s tail measures −66.1 dB mean (silent ending); independent composite track preserved |
+
+The exact per-scenario receipts and media live outside the repository under
+`/tmp/seed-evidence/scenarios`; the automated regressions are
+`tests/test_seed_audio.py`, `tests/test_agent_seed_audio.py` and
+`tests/test_result_artifacts.py`.
 
 ## Measured output matrix
 

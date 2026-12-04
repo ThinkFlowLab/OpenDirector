@@ -1394,6 +1394,12 @@
             "description": "Media the provider delivers when it differs from the model kind, as a re-voiced video does.",
             "title": "Outputkind"
           },
+          "outputVideo": {
+            "default": false,
+            "description": "Whether the accepted intent muxed speech back onto its referenced video.",
+            "title": "Outputvideo",
+            "type": "boolean"
+          },
           "instrumental": {
             "default": false,
             "description": "Legacy explicit instrumental choice retained for stored records.",
@@ -1680,6 +1686,12 @@
             ],
             "title": "Tasktype",
             "type": "string"
+          },
+          "outputVideo": {
+            "default": false,
+            "description": "Mux speech generated from a video reference back onto that video as a playable re-voiced file.",
+            "title": "Outputvideo",
+            "type": "boolean"
           },
           "speechRate": {
             "default": 0,
@@ -21780,6 +21792,12 @@
             "description": "Media the provider delivers when it differs from the model kind, as a re-voiced video does.",
             "title": "Outputkind"
           },
+          "outputVideo": {
+            "default": false,
+            "description": "Whether the accepted intent muxed speech back onto its referenced video.",
+            "title": "Outputvideo",
+            "type": "boolean"
+          },
           "instrumental": {
             "default": false,
             "description": "Legacy explicit instrumental choice retained for stored records.",
@@ -22076,6 +22094,12 @@
             ],
             "title": "Tasktype",
             "type": "string"
+          },
+          "outputVideo": {
+            "default": false,
+            "description": "Mux speech generated from a video reference back onto that video as a playable re-voiced file.",
+            "title": "Outputvideo",
+            "type": "boolean"
           },
           "speechRate": {
             "default": 0,

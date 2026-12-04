@@ -116,6 +116,19 @@ test("Kling content-policy rejection remains explicit in both languages", () => 
   assert.match(generationFailureMessage(value), /内容政策/);
 });
 
+test("local subtitle refusals keep their specific guidance in both languages", () => {
+  const value = failure({
+    category: "input",
+    message: "字幕时间轴超出视频时长，请改用与该视频对应的 SRT。",
+  });
+  setActiveLocale("en-US");
+  assert.match(generationFailureMessage(value), /subtitle timeline/i);
+  assert.match(generationFailureMessage(value), /referenced video/i);
+  setActiveLocale("zh-CN");
+  assert.match(generationFailureMessage(value), /字幕时间轴/);
+  assert.match(generationFailureMessage(value), /对应的 SRT/);
+});
+
 test("submission unknown failures remain explicit", () => {
   setActiveLocale("en-US");
   assert.equal(
