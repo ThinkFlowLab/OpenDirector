@@ -130,13 +130,11 @@ test("a node already referenced by the composer is not staged a second time", ()
     staged.map((item) => item.nodeId),
     [text.id, image.id],
   );
-  // The composer holds the text node (chip) and an asset bound to the image node.
   const referenced = new Set([text.id, image.id!]);
   assert.deepEqual(unreferencedPendingItems(staged, referenced), []);
   assert.deepEqual(
     unreferencedPendingItems(staged, new Set([text.id])).map((item) => item.nodeId),
     [image.id],
   );
-  // Identity of the staged batch is untouched: dedupe never mutates input.
   assert.equal(staged.length, 2);
 });

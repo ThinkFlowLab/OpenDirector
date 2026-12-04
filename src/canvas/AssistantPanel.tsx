@@ -131,8 +131,6 @@ export function AssistantPanel({
     selectionRequest,
   );
   const pending = pendingReferences.pending;
-  // Clicking a node on the canvas restages it even when the composer already
-  // holds that reference; the tray only offers what the prompt does not contain.
   const referencedNodeIds = new Set<string>();
   for (const part of value.draftContent ?? [])
     if (part.type === "reference" && part.nodeId) referencedNodeIds.add(part.nodeId);
