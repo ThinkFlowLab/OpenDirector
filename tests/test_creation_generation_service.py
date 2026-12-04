@@ -193,6 +193,12 @@ async def test_image_preset_freezes_the_instructions_for_the_available_inputs(
             assert job.inputSnapshot.presetPrompt == expected
             assert after.generationSpecs[0].prompt == user_prompt
             assert after.generationSpecs[0].promptContent == content
+            from opendirector.application.creation_impact import CreationImpact
+            from opendirector.domain.creation.commands import GenerationImpactQuery
+            impact = CreationImpact(store, availability=runner.availability, assets=runner.assets).query(
+                GenerationImpactQuery(type='generation.impact', queryId=uuid4(), projectId=pid, rootSpecIds=(spec.id,)))
+            item = next(item for item in impact.items if item.specId == spec.id)
+            assert (item.inputState, item.reuseState) == ('equal', 'reusable')
         assert len(provider.calls) == 2
         for call in provider.calls:
             assert len(call['referenceIds']) == int(bool(with_reference))

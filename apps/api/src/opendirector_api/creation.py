@@ -88,7 +88,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     router = APIRouter(prefix='/api/creation', tags=['Unified creation projects'])
     reference_checks = asyncio.Semaphore(2)
     assets = CreationAssets(projects)
-    canvas = CreationCanvas(projects)
+    canvas = CreationCanvas(projects, availability=getattr(generation, 'availability', None), assets=assets)
     history = CreationHistory(projects, assets=assets)
     timeline_packages = CreationTimelinePackages(projects)
     video_compat = CreationVideoCompatibility(projects)

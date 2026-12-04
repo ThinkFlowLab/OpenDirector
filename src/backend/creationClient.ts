@@ -7,6 +7,8 @@ import type {
   CommandInput,
   CommandReceipt,
   GenerationSpec,
+  GenerationImpactReport,
+  GenerationImpactQueryInput,
   Job,
   ObjectVersion,
   ProjectEvent,
@@ -363,6 +365,23 @@ export class CreationClient {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+  generationImpact(
+    rootSpecIds: readonly string[],
+    options: ReadOptions & { maxNodes?: number } = {},
+  ): Promise<GenerationImpactReport> {
+    const query: GenerationImpactQueryInput = {
+      type: "generation.impact",
+      queryId: crypto.randomUUID(),
+      projectId: this.id,
+      rootSpecIds: [...rootSpecIds],
+      ...(options.maxNodes !== undefined ? { maxNodes: options.maxNodes } : {}),
+    };
+    return resilientRead(
+      (signal) => request<GenerationImpactReport>(`${creationPath(this.id)}/queries`, {
+        ...json("POST", query), signal,
+      }), options,
+    );
   }
   async command<T extends CommandInput["type"]>(
     type: T,

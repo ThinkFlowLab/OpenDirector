@@ -23,12 +23,11 @@ from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem,
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import CommandReceipt, command_fingerprint
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.generation import (DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
+from opendirector.domain.creation.generation import (DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec, freeze_input_snapshot, transmitted_assets,
                                                      reference_music_seconds, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
-from opendirector.domain.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.minimax_speech import is_minimax_speech
 from opendirector.domain.projects import ProjectError
@@ -93,15 +92,6 @@ def new_seed():
     the same take whenever the same request is generated again.
     """
     return secrets.randbelow(2**31)
-
-
-def transmitted_assets(references):
-    """Keep the first transmitted binding for each asset, in request order."""
-    assets = {}
-    for reference in references:
-        if reference.transmission != 'context_only':
-            assets.setdefault(reference.asset.assetId, reference)
-    return assets
 
 
 class CreationGeneration(GenerationRuntime):
@@ -436,15 +426,9 @@ class CreationGeneration(GenerationRuntime):
                 if reference.transmission != 'context_only':
                     self.assets.reference_available(command.projectId, reference.asset.assetId)
             self.provider.validate(spec.kind, config)
-            preset = preset_prompt(
-                spec.parameters.preset, spec.parameters.faceEmphasis,
-                tuple(reference.sourceTitle or reference.name for reference in transmitted_assets(resolved).values()
-                      if reference.asset.kind == 'image'),
-            ) if spec.kind == 'image' else None
-            snapshot = InputSnapshot(spec=spec.model_copy(update={'currentResultId': None}),
-                model=ModelSnapshot(modelConfigId=public.id, inputRules=public.inputRules,
-                    **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')}),
-                references=resolved, presetPrompt=preset)
+            snapshot = freeze_input_snapshot(spec,
+                ModelSnapshot(modelConfigId=public.id, inputRules=public.inputRules,
+                    **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')}), references=resolved)
             # Use the same rendering, protocol validation and parameter resolver
             # as the established adapters, with immutable media from the facade.
             stub = Job(id=uuid5(command.commandId, 'job'), projectId=command.projectId, inputSnapshot=snapshot,

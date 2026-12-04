@@ -1,8 +1,8 @@
 """Localized user-facing errors for the local HTTP boundary.
 
-Domain code keeps its Chinese copy for CLI and Agent traces. The HTTP boundary
-chooses an English message from the stable error code when the caller asks for
-English, so a missing translation never leaks Chinese into an English UI.
+Feature catalogs supply new display copy; older errors still carry their own
+Chinese fallback for CLI and Agent traces. The HTTP boundary chooses English
+from the stable error code when requested, with generic-code fallbacks.
 """
 import re
 
@@ -13,6 +13,7 @@ from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
+from opendirector.domain.creation.impact_messages import IMPACT_ERROR_EN
 from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
@@ -20,6 +21,7 @@ from opendirector.domain.capability_messages import english_capability_message, 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    **IMPACT_ERROR_EN,
     'video_compression_preset': 'Choose a valid compression preset.',
     'video_compression_source': 'Select one video to compress.',
     **ASSET_DOWNLOAD_ENGLISH,

@@ -12,6 +12,8 @@ import json
 
 # Storage/structure guard. Provider budgets are checked separately.
 MAX_REFERENCES = 64
+# Combined retained Job identities and timeline consumers; independent of the graph edge limit.
+GENERATION_IMPACT_EVIDENCE_LIMIT = 20000
 TEXT_REFERENCE_BYTES = 64 * 1024
 # Chat and agent image references, and the browser fallback when a payload
 # omits imageBytes. Adapter profiles publish their own imageBytes.

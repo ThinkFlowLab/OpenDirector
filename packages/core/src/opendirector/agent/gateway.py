@@ -14,6 +14,7 @@ from opendirector.agent.context import AgentEvent, RunContext
 from opendirector.agent.tools import AgentTools, tools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS
+from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
 from opendirector.domain.rule_facts import MAX_REFERENCES
 
@@ -172,6 +173,8 @@ class ToolGateway:
                         codes.append(issue['type'])
                 error = '; '.join(messages)
                 return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error)
+            except ContractError as failure:
+                return ToolResult(value={'error': str(failure), 'code': failure.issue.code}, error=str(failure))
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
                 details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
