@@ -435,7 +435,7 @@ export function NodeComposer({
     seedAudio && audioTask !== "dubbing" && audioTask !== "separation";
   const outputVideoAvailable =
     seedAudio &&
-    (audioTask === "text2audio" || audioTask === "reference") &&
+    audioTask === "text2audio" &&
     incomingNodes.some((node) => node.data.kind === "video");
   // YuE2-style music models can follow one connected recording.
   const musicReferences =
@@ -1259,8 +1259,6 @@ export function NodeComposer({
                     <option value="unified">
                       {t("generation.audioMode.unified")}
                     </option>
-                    {/* A unified adapter publishes its operations and rejects
-                        text reading outright, so do not offer it there. */}
                     {!config?.inputRules.audioTasks?.length && (
                       <option value="tts">
                         {t("generation.audioMode.tts")}

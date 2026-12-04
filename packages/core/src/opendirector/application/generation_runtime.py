@@ -115,6 +115,16 @@ class GenerationRuntime(ABC):
             suffix, data = await self.provider.generate(config, task, submitted)
         return (GeneratedArtifact(suffix, data),)
 
+    async def _resume_artifacts(self, config, task, cache, primary):
+        if not hasattr(self.provider, 'resume_artifacts'):
+            return ()
+        if await asyncio.to_thread(cache.artifacts):
+            return ()
+        records = await asyncio.to_thread(cache.artifact_locators)
+        if not records:
+            return ()
+        return await self.provider.resume_artifacts(config, task, records, primary=primary)
+
     async def _run(self, task, pinned, config, mode='submit'):
         stage = 'save'
         cache = gateway().results(pinned, task['id'])
@@ -179,6 +189,7 @@ class GenerationRuntime(ABC):
                         stage = 'download'
                         metadata = cache.metadata()
                         suffix, data = await self.provider.resume_result(config, metadata['suffix'], metadata['url'])
+                        extras = await self._resume_artifacts(config, task, cache, GeneratedArtifact(suffix, data))
                     else:
                         stage = 'poll' if task.get('externalTaskId') else 'submit'
                         task['phase'] = stage
@@ -188,6 +199,7 @@ class GenerationRuntime(ABC):
                         extras = produced[1:]
                 elif cached:
                     suffix, data = cached
+                    extras = await self._resume_artifacts(config, task, cache, GeneratedArtifact(suffix, data))
                 # Preserve complete bytes before catalog/link writes. Cancellation
                 # waits for local commit; recovery reconciles partial commits.
                 with anyio.CancelScope(shield=True):
@@ -195,13 +207,14 @@ class GenerationRuntime(ABC):
                         raise asyncio.CancelledError()
                     self.committing.add(task["id"])
                     stage = 'save'
-                    if asset is None and cached is None:
+                    if asset is None and (cached is None or extras):
                         task['phase'] = 'save'
                         if extras:
                             await asyncio.to_thread(cache.save_artifacts, [
                                 {'role': item.role, 'variant': item.variant, 'track': item.track,
                                  'suffix': item.suffix, 'data': item.data} for item in extras])
-                        await asyncio.to_thread(cache.save, suffix, data)
+                        if cached is None:
+                            await asyncio.to_thread(cache.save, suffix, data)
                         await save()
                     try:
                         asset = await asyncio.to_thread(self._commit_output, task, pinned, suffix if asset is None else None, data if asset is None else None)

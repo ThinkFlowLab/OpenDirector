@@ -350,6 +350,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   })),
 ];
 
+/** Seed Audio fetches remote references, so its account also needs object storage. */
+export function needsObjectStorage(
+  protocol: ModelConfig["protocol"],
+  modelIds: readonly string[],
+): boolean {
+  return (
+    protocol === "volcengine" &&
+    modelIds.includes("doubao-seed-audio-1-5-261128")
+  );
+}
+
 export function providerPresetFor(model: ModelConfig): string {
   const url = model.url.replace(/\/+$/, "");
   const candidates = PROVIDER_PRESETS.filter(

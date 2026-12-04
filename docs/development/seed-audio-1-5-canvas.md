@@ -18,6 +18,15 @@ It accompanies the adapter probe in
 
 ## 2. Canvas prototype (walkable)
 
+### Account setup
+
+The `ark-content` preset uploads video and subtitle inputs to a TOS bucket the
+provider can read. The model-service form shows an **Object storage** section
+(Access Key, Secret Key, Bucket, Region) for this model. Filling all four
+enables video dubbing, video references and playable re-voice uploads; speech
+generation works without it. Reopening the service loads the saved bucket and
+region, and blank key fields keep the stored credentials.
+
 1. **Audio node composer** — a Seed Audio service shows the operation select.
    - `视频重配音` reveals target language, optional source language and the SRT
      picker (only assets with `application/x-subrip`).
@@ -63,6 +72,9 @@ It accompanies the adapter probe in
 - A subtitle outside the video is refused locally and shown as an input
   failure with the same specific guidance in both locales, not as a generic
   provider failure.
+- If the video downloads but one sibling artifact does not, retrying the job
+  resumes the primary and the recorded sibling locators without resubmitting
+  the provider request; the recovered artifacts are saved beside the primary.
 - Automated coverage: `tests/audioTask.test.ts`, `tests/backendRules.test.ts`,
   `tests/artifactLabel.test.ts`, `tests/generationFailureText.test.ts`,
   `tests/test_generation_errors.py`, `tests/test_result_artifacts.py`,

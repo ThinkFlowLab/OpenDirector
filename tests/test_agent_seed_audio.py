@@ -16,6 +16,7 @@ from opendirector.agent.tools import AgentTools
 from opendirector.application.creation_canvas import asset_ref
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.integrations import volcengine as module
+from opendirector.infrastructure.creation_projects import object_index
 from opendirector.infrastructure.model_configs import ModelConfigs
 from test_creation_canvas_service import project, send, ver  # noqa: F401
 from test_creation_generation_service import anyio_backend  # noqa: F401
@@ -138,6 +139,26 @@ async def test_the_assistant_dubs_a_video_into_the_target_language(project, tmp_
     names = sorted(a.name for a in after.assets if a.provenance.jobId == job.id)
     assert names == ['Make an output-audio_track-composite-0.mp3', 'Make an output-subtitle-target_srt.srt',
                      'Make an output.mp4'], names
+
+
+@pytest.mark.anyio
+async def test_the_audio_node_adopts_the_dubbed_video_its_own_job_produced(project, tmp_path, monkeypatch):
+    runner, store, pid, session, turn, _, after = await dubbed(project, tmp_path, monkeypatch)
+    try:
+        job = job_of(after, turn)
+        primary = next(a for a in after.assets if a.id == job.asset.assetId)
+        item = next(i for i in after.canvasItems if i.kind == 'audio')
+        expected = [ver(kind, obj) for (kind, _), obj in object_index(after).items()]
+        receipt = send(store, pid, 'canvas.applyVersion', session=session, versions=expected,
+                       itemId=item.id, asset=asset_ref(primary), referencePolicy='follow_current')
+        assert receipt.status == 'applied', receipt
+        applied = next(i for i in store.snapshot(pid).canvasItems if i.id == item.id)
+        spec = next(s for s in store.snapshot(pid).generationSpecs
+                    if s.id == applied.binding.objectRef.id)
+        adopted = next(r for r in after.results if r.asset.assetId == primary.id and r.role == 'primary')
+        assert spec.currentResultId == adopted.id
+    finally:
+        await runner.close()
 
 
 @pytest.mark.anyio

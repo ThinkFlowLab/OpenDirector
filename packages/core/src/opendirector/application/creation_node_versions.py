@@ -175,7 +175,11 @@ def read_version_media(history, before, payload, bindings):
         raise ContractError('reference_invalid', '该素材不属于此节点的历史版本。', payload.asset.assetId)
     assets = history.assets
     asset = assets._reference(before, payload.asset)
-    if asset.kind != item.kind:
+    job = evidence.get('job')
+    result = evidence.get('result')
+    playable = (item.kind == 'audio' and asset.kind == 'video' and job is not None
+                and job.inputSnapshot.spec.kind == 'audio' and getattr(result, 'role', 'primary') == 'primary')
+    if asset.kind != item.kind and not playable:
         raise ContractError('invalid_input', '历史素材类型与节点不匹配。', item.id)
     read_media = assets.snapshot_media_reader(before)
     stream, _ = read_media(asset.id)

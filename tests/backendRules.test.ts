@@ -536,7 +536,7 @@ test("Seed Audio keeps a reusable voice and clears fields that do not apply", ()
       maxVideos: 1,
       maxAudios: 6,
       videoModes: [],
-      audioTasks: ["text2audio", "reference", "dubbing", "separation"],
+      audioTasks: ["text2audio", "dubbing", "separation"],
       outputFormats: ["mp3", "wav"],
     }),
     url: "https://ark.cn-beijing.volces.com/api/v3",

@@ -4,7 +4,6 @@ export const AUDIO_TASKS = [
   "text2audio",
   "dubbing",
   "separation",
-  "reference",
 ] as const;
 export type AudioTask = (typeof AUDIO_TASKS)[number];
 
@@ -51,11 +50,21 @@ export function chosenAudioTask(
   settings: Partial<GenerationSettings>,
   declared?: readonly string[],
 ): AudioTask {
-  if (declared === undefined) return settings.audioTask ?? "text2audio";
+  if (declared === undefined)
+    return settings.audioTask === "dubbing" ||
+      settings.audioTask === "separation"
+      ? settings.audioTask
+      : "text2audio";
   const available = declaredAudioTasks(declared);
   if (!available.length) return "text2audio";
   const chosen = settings.audioTask;
-  return chosen && available.includes(chosen) ? chosen : available[0];
+  if (
+    chosen === "text2audio" ||
+    chosen === "dubbing" ||
+    chosen === "separation"
+  )
+    return available.includes(chosen) ? chosen : available[0];
+  return available[0];
 }
 
 export interface AudioTaskParameters {
@@ -72,8 +81,7 @@ export function audioTaskParameters(
 ): AudioTaskParameters {
   const task = chosenAudioTask(settings, declared);
   const outputVideo =
-    settings.outputVideo === true &&
-    (task === "text2audio" || task === "reference")
+    settings.outputVideo === true && task === "text2audio"
       ? { outputVideo: true }
       : {};
   if (task === "text2audio") return outputVideo;

@@ -65,6 +65,30 @@ export interface ModelConfigInput {
   videoCapabilities?: VideoCapabilities | null;
 }
 
+export interface ModelStorageInput {
+  accessKey: string;
+  secretKey: string;
+  bucket: string;
+  region: string;
+}
+
+export interface ModelStorageState {
+  bucket: string | null;
+  region: string | null;
+  configured: boolean;
+}
+
+export function readModelStorage(configId: string) {
+  return request<ModelStorageState>(`/model-services/${configId}/storage`);
+}
+
+export function saveModelStorage(configId: string, value: ModelStorageInput) {
+  return request<ModelStorageState>(
+    `/model-services/${configId}/storage`,
+    json("POST", value),
+  );
+}
+
 export function discoverModels(value: ModelConfigInput, configId?: string) {
   return request<{ models: string[] }>(
     "/model-configs/discover",

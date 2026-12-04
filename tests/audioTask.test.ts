@@ -12,7 +12,6 @@ import { setActiveLocale } from "../src/i18n/messages.ts";
 const seedAudio = (
   tasks: (
     | "text2audio"
-    | "reference"
     | "separation"
     | "dubbing"
   )[],
@@ -60,6 +59,13 @@ test("a model only offers the operations it publishes, in its own order", () => 
   assert.equal(chosenAudioTask({ audioTask: "dubbing" }), "dubbing");
 });
 
+test("a persisted operation the model does not publish falls back to speech", () => {
+  assert.equal(
+    chosenAudioTask({ audioTask: "reference" } as never),
+    "text2audio",
+  );
+});
+
 test("only dubbing asks the provider for a language and a subtitle", () => {
   assert.deepEqual(
     audioTaskParameters({ audioTask: "text2audio", targetLanguage: "en" }),
@@ -88,14 +94,10 @@ test("only dubbing asks the provider for a language and a subtitle", () => {
   });
 });
 
-test("a playable re-voice is requested only for speech or voice-reference tasks", () => {
+test("a playable re-voice is requested only for speech", () => {
   assert.deepEqual(
     audioTaskParameters({ audioTask: "text2audio", outputVideo: true }),
     { outputVideo: true },
-  );
-  assert.deepEqual(
-    audioTaskParameters({ audioTask: "reference", outputVideo: true }),
-    { taskType: "reference", outputVideo: true },
   );
   assert.deepEqual(
     audioTaskParameters({ audioTask: "dubbing", outputVideo: true }),

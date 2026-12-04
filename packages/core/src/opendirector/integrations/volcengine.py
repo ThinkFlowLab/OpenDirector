@@ -159,29 +159,54 @@ class VolcengineGeneration:
         extras = []
 
         async def extra_ready(role, variant, track, suffix, url):
-            extras.append((role, variant, track, suffix, url))
+            extras.append({'role': role, 'variant': variant, 'track': track, 'suffix': suffix, 'url': url})
+            if recovery_cache is not None:
+                await asyncio.to_thread(recovery_cache.save_artifact_locators, list(extras))
 
         suffix, data = await self.generate(config, task, submitted, result_ready=result_ready,
                                           extra_ready=extra_ready)
         if not extras:
             return (GeneratedArtifact(suffix, data, track=task.get('primaryTrack')),)
         produced = [GeneratedArtifact(suffix, data, track=task.get('primaryTrack'))]
+        produced.extend(await self._download_artifacts(config, extras))
+        if (is_seed_audio(config['modelId']) and task.get('parameters', {}).get('taskType') == 'separation'
+                and not any((item.track or '').startswith('composite:') for item in produced)):
+            stems = [(item.data, item.suffix) for item in produced]
+            if len(stems) > 1:
+                produced.append(GeneratedArtifact(
+                    'mp3', await asyncio.to_thread(media.mix_audio, stems),
+                    role='audio_track', track='composite:0'))
+        return tuple(produced)
+
+    async def _download_artifacts(self, config, records):
+        from opendirector.integrations.providers import GeneratedArtifact
+
+        produced = []
         try:
             async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
                                          timeout=httpx.Timeout(240, connect=15), follow_redirects=False) as client:
-                for role, variant, track, extra_suffix, url in extras:
+                for record in records:
                     produced.append(GeneratedArtifact(
-                        extra_suffix, await self._download(client, url, secrets=(config['apiKey'],)),
-                        role=role, variant=variant, track=track))
+                        record['suffix'], await self._download(client, record['url'], secrets=(config['apiKey'],)),
+                        role=record['role'], variant=record.get('variant'), track=record.get('track')))
         except httpx.TimeoutException:
             raise transport_failure('download', timeout=True) from None
         except httpx.HTTPError:
             raise transport_failure('download') from None
         except (httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError):
             raise protocol_failure('download') from None
-        if (is_seed_audio(config['modelId']) and task.get('parameters', {}).get('taskType') == 'separation'
+        return produced
+
+    async def resume_artifacts(self, config, task, records, *, primary=None):
+        from opendirector.integrations.providers import GeneratedArtifact
+
+        if not records:
+            return ()
+        produced = await self._download_artifacts(config, records)
+        if (primary is not None and is_seed_audio(config['modelId'])
+                and task.get('parameters', {}).get('taskType') == 'separation'
                 and not any((item.track or '').startswith('composite:') for item in produced)):
-            stems = [(item.data, item.suffix) for item in produced]
+            stems = [(primary.data, primary.suffix)] + [(item.data, item.suffix) for item in produced]
             if len(stems) > 1:
                 produced.append(GeneratedArtifact(
                     'mp3', await asyncio.to_thread(media.mix_audio, stems),
@@ -366,7 +391,10 @@ class VolcengineGeneration:
             raise ProjectError(f"{noun}上传失败，请检查对象存储配置后重试。", 502,
                                code=f"seed_audio_{error.code}") from error
         finally:
-            os.unlink(path)
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
         return tos_transfer.presign(storage["bucket"], storage["region"], key,
                                     storage["accessKey"], storage["secretKey"], expires=3600)
 

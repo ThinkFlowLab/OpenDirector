@@ -76,6 +76,17 @@ export const models = {
   "models.service.showKey": "Show key",
   "models.service.hide": "Hide",
   "models.service.show": "Show",
+  "models.service.storage": "Object storage",
+  "models.service.storageNote":
+    "Video dubbing, translation dubbing and video references upload the source for the provider to fetch. Media is uploaded only when all four fields are filled; leave them all empty to use speech generation only.",
+  "models.service.storageConfiguredNote":
+    "Object storage is saved. Leave Access Key / Secret Key blank to keep the stored values; Bucket and Region can be changed on their own.",
+  "models.service.storageAccessKey": "Access Key",
+  "models.service.storageSecretKey": "Secret Key",
+  "models.service.storageBucket": "Bucket",
+  "models.service.storageRegion": "Region",
+  "models.service.storageIncomplete":
+    "Fill in the access key, secret key, bucket and region together, or leave all four empty.",
   "models.service.urlNote":
     "Enter the API base URL provided by your service.",
   "models.service.beijingWorkspaceUrl":

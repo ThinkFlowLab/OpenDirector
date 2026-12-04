@@ -28,6 +28,16 @@ def _artifact_key(role, variant, track):
     return '-'.join(parts)
 
 
+def _locator_url(url):
+    if not isinstance(url, str):
+        raise ValueError('Locator is not a URL.')
+    parts = urlsplit(url)
+    if (parts.scheme not in {'http', 'https'} or not parts.hostname
+            or parts.username or parts.password or len(url) > 16384):
+        raise ValueError('Locator is not a URL.')
+    return url
+
+
 class GenerationResults:
     def __init__(self, directory, task_id):
         self.root = child(Path(directory), '.generation-results')
@@ -138,6 +148,41 @@ class GenerationResults:
             prepared.append({key: value for key, value in identity.items() if value is not None})
         self._prepare()
         write_json(child(self.directory, 'artifacts.json'), {'artifacts': prepared})
+
+    def artifact_locators(self):
+        path = child(self.directory, 'artifact-locators.json')
+        if not path.exists():
+            return ()
+        try:
+            records = read_json(path)['artifacts']
+            if not isinstance(records, list):
+                raise TypeError()
+            for record in records:
+                if not isinstance(record, dict) or not isinstance(record.get('role'), str) or not record['role']:
+                    raise TypeError()
+                _artifact_key(record['role'], record.get('variant'), record.get('track'))
+                if record.get('suffix') not in ARTIFACT_SUFFIXES:
+                    raise ValueError()
+                _locator_url(record.get('url'))
+            return tuple(records)
+        except (KeyError, TypeError, ValueError):
+            raise ProjectError('生成恢复缓存无效，请保留原文件并核对任务。', 409) from None
+
+    def save_artifact_locators(self, records):
+        prepared = []
+        for record in records:
+            identity = {'role': record.get('role'), 'variant': record.get('variant'), 'track': record.get('track'),
+                        'suffix': record.get('suffix'), 'url': record.get('url')}
+            if identity['suffix'] not in ARTIFACT_SUFFIXES:
+                raise ProjectError('生成产物的文件类型无法保存到项目。', 415)
+            try:
+                _artifact_key(identity['role'], identity['variant'], identity['track'])
+                _locator_url(identity['url'])
+            except ValueError:
+                raise ProjectError('生成产物的标识无效，无法保存到项目。', 409) from None
+            prepared.append({key: value for key, value in identity.items() if value is not None})
+        self._prepare()
+        write_json(child(self.directory, 'artifact-locators.json'), {'artifacts': prepared})
 
     def save(self, suffix, data):
         if len(data) > MAX_ASSET_BYTES:

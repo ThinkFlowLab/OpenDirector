@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   PROVIDER_PRESETS,
+  needsObjectStorage,
   providerPresetFor,
 } from "../src/canvas/providerPresets.ts";
 
@@ -42,6 +43,13 @@ test("Seed Audio 1.5 has its own content-generation preset", () => {
   assert.deepEqual(content.kinds, ["audio"]);
   assert.deepEqual(content.modelsByKind?.audio, ["doubao-seed-audio-1-5-261128"]);
   assert.notEqual(content.url, ark.url);
+});
+
+test("only the Seed Audio content model asks the account for object storage", () => {
+  assert.equal(needsObjectStorage("volcengine", ["doubao-seed-audio-1-5-261128"]), true);
+  assert.equal(needsObjectStorage("volcengine", ["seed-tts-2.0"]), false);
+  assert.equal(needsObjectStorage("openai", ["doubao-seed-audio-1-5-261128"]), false);
+  assert.equal(needsObjectStorage("volcengine", []), false);
 });
 
 test("the base URL decides which Ark preset a connection belongs to", () => {

@@ -6,15 +6,17 @@ The live-service facts behind these expectations are recorded in
 import asyncio
 import json
 import subprocess
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 
 from opendirector.domain.creation.generation import AudioGenerationSpec, validate_generation
 from opendirector.domain.creation.models import InputRules, ModelConfigPublic
+from opendirector.domain.generation import GenerationError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.generation_results import GenerationResults
 from opendirector.integrations.seed_audio import (audio_artifacts, dubbing_artifacts, dubbing_body,
     request_body, video_type)
 from opendirector.integrations.volcengine import VolcengineGeneration
@@ -845,6 +847,63 @@ async def test_a_configured_account_lets_the_service_fetch_the_video(tmp_path, m
     assert posted[0]['content'][0] == {'type': 'video_url', 'role': 'dubbing_video',
                                        'video_url': {'url': f'https://tos.example/{key}'}}
     assert posted[0]['dubbing_config'] == {'target_language': 'en'}
+
+
+@pytest.mark.anyio
+async def test_a_failed_extra_download_is_resumed_without_reposting(tmp_path, monkeypatch):
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    video = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'color=c=teal:s=64x48:d=0.2', '-c:v', 'libx264',
+                            '-pix_fmt', 'yuv420p', '-movflags', 'frag_keyframe+empty_moov',
+                            '-f', 'mp4', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    mix = b'\xff\xfb\x90\x00composite'
+    target = b'1\n00:00:00,000 --> 00:00:01,000\nHello\n'
+    source = '1\n00:00:00,000 --> 00:00:01,000\n你好\n'.encode()
+    healthy = False
+    posted = []
+
+    def handler(request):
+        if request.method == 'POST':
+            posted.append(json.loads(request.content))
+            return httpx.Response(200, json={'content': {
+                'video_url': 'http://fixture.invalid/api/v3/dubbed.mp4',
+                'audios': [{'url': 'http://fixture.invalid/api/v3/mix.mp3', 'type': 'composite'}],
+                'subtitles': [{'format': 'srt', 'url': 'http://fixture.invalid/api/v3/target.srt'}],
+                'subtitles_source': [{'format': 'srt', 'url': 'http://fixture.invalid/api/v3/source.srt'}]}})
+        name = request.url.path.rsplit('/', 1)[-1]
+        if name == 'mix.mp3':
+            return httpx.Response(200, content=mix, headers={'content-type': 'audio/mpeg'})
+        if not healthy:
+            raise httpx.ReadTimeout('subtitle download failed', request=request)
+        return httpx.Response(200, content=target if name == 'target.srt' else source,
+                              headers={'content-type': 'application/x-subrip'})
+
+    account, _ = configured_storage(tmp_path, monkeypatch)
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0,
+                                    retry_delays=(0, 0))
+    cache = GenerationResults(tmp_path, str(uuid4()))
+    with pytest.raises(GenerationError):
+        await provider.generate_all(account, seed_dubbing_task(), lambda external_id: None,
+                                    recovery_cache=cache)
+    assert len(posted) == 1
+    locators = cache.artifact_locators()
+    assert [(record['role'], record.get('variant'), record.get('track')) for record in locators] == [
+        ('audio_track', None, 'composite:0'), ('subtitle', 'target_srt', None),
+        ('subtitle', 'source_srt', None)]
+    assert not cache.artifacts()
+
+    healthy = True
+    produced = await provider.resume_artifacts(account, seed_dubbing_task(), locators,
+                                               primary=GeneratedArtifact('mp4', video))
+    assert [(item.role, item.variant, item.track) for item in produced] == [
+        ('audio_track', None, 'composite:0'), ('subtitle', 'target_srt', None),
+        ('subtitle', 'source_srt', None)]
+    cache.save_artifacts([{'role': item.role, 'variant': item.variant, 'track': item.track,
+                           'suffix': item.suffix, 'data': item.data} for item in produced])
+    assert [record['role'] for record in cache.artifacts()] == ['audio_track', 'subtitle', 'subtitle']
+    assert len(posted) == 1
 
 
 @pytest.mark.anyio
