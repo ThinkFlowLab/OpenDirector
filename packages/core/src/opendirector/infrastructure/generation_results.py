@@ -210,7 +210,7 @@ class GenerationResults:
         # Remove only this task's cache after the durable success receipt.
         for record in self.artifacts():
             self.artifact_file(record).unlink(missing_ok=True)
-        for name in ('output', 'result.json', 'submission.json', 'artifacts.json'):
+        for name in ('output', 'result.json', 'submission.json', 'artifacts.json', 'artifact-locators.json'):
             child(self.directory, name).unlink(missing_ok=True)
         for directory in (self.directory, self.root):
             try:

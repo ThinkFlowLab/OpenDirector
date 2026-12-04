@@ -159,12 +159,16 @@ def test_artifact_index_survives_a_restart_and_clears_with_the_task(tmp_path):
     cache = GenerationResults(tmp_path, task)
     cache.save_artifacts([{'role': 'subtitle', 'variant': 'target_srt', 'track': None, 'suffix': 'srt',
                            'data': '1\n00:00:00,000 --> 00:00:01,000\nHallo\n'.encode()}])
+    cache.save_artifact_locators([{'role': 'audio_track', 'variant': None, 'track': 'speaker:0',
+                                   'suffix': 'wav', 'url': 'https://example.com/speaker.wav'}])
     reopened = GenerationResults(tmp_path, task)
     record, = reopened.artifacts()
     assert (record['role'], record['variant'], record['suffix']) == ('subtitle', 'target_srt', 'srt')
     assert reopened.artifact_file(record).read_text() == '1\n00:00:00,000 --> 00:00:01,000\nHallo\n'
+    assert len(reopened.artifact_locators()) == 1
     reopened.clear()
     assert reopened.artifacts() == ()
+    assert reopened.artifact_locators() == ()
     assert not reopened.artifact_file(record).exists()
 
 
