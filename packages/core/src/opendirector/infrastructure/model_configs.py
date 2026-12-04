@@ -21,11 +21,13 @@ STORAGE_KEYS = ("accessKey", "secretKey", "bucket", "region")
 
 def storage_settings(storage, *, existing=None):
     if not isinstance(storage, dict) or set(storage) - set(STORAGE_KEYS):
-        raise ProjectError("对象存储设置无效，请检查 Access Key、Secret Key、Bucket 和 Region。", 409)
+        raise ProjectError("对象存储设置无效，请检查 Access Key、Secret Key、Bucket 和 Region。", 409,
+                           code="model_storage_invalid")
     merged = {**(existing or {}), **{key: value.strip() for key, value in storage.items()
                                      if isinstance(value, str) and value.strip()}}
     if set(merged) != set(STORAGE_KEYS):
-        raise ProjectError("对象存储需要同时填写 Access Key、Secret Key、Bucket 和 Region。", 409)
+        raise ProjectError("对象存储需要同时填写 Access Key、Secret Key、Bucket 和 Region。", 409,
+                           code="model_storage_incomplete")
     return merged
 
 
