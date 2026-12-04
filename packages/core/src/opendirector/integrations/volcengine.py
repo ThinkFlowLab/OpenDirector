@@ -18,7 +18,7 @@ from opendirector.domain.generation import GenerationError
 from opendirector.integrations.chat_completions import ChatCompletions, chat_payload
 from opendirector.integrations.reference_inputs import generation_references, request_size
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
-from opendirector.integrations.seed_audio import (artifact_urls as seed_audio_artifacts, is_seed_audio,
+from opendirector.integrations.seed_audio import (audio_artifacts as seed_audio_artifacts, is_seed_audio,
     dubbing_artifacts as seed_audio_dubbing_artifacts, dubbing_body as seed_audio_dubbing_body,
     request_body as seed_audio_body)
 from opendirector.integrations import tos_transfer
@@ -147,7 +147,36 @@ class VolcengineGeneration:
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
-    async def generate(self, config, task, submitted, *, result_ready=None):
+    async def generate_all(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
+        """Collect the files beside the primary one instead of dropping them."""
+        from opendirector.integrations.providers import GeneratedArtifact
+
+        extras = []
+
+        async def extra_ready(role, variant, track, suffix, url):
+            extras.append((role, variant, track, suffix, url))
+
+        suffix, data = await self.generate(config, task, submitted, result_ready=result_ready,
+                                          extra_ready=extra_ready)
+        if not extras:
+            return (GeneratedArtifact(suffix, data),)
+        produced = [GeneratedArtifact(suffix, data)]
+        try:
+            async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
+                                         timeout=httpx.Timeout(240, connect=15), follow_redirects=False) as client:
+                for role, variant, track, extra_suffix, url in extras:
+                    produced.append(GeneratedArtifact(
+                        extra_suffix, await self._download(client, url, secrets=(config['apiKey'],)),
+                        role=role, variant=variant, track=track))
+        except httpx.TimeoutException:
+            raise transport_failure('download', timeout=True) from None
+        except httpx.HTTPError:
+            raise transport_failure('download') from None
+        except (httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError):
+            raise protocol_failure('download') from None
+        return tuple(produced)
+
+    async def generate(self, config, task, submitted, *, result_ready=None, extra_ready=None):
         kind = task["kind"]
         if kind == "text":
             return await self._text(config, task)
@@ -257,8 +286,11 @@ class VolcengineGeneration:
                     stage = 'download'
                     artifacts = seed_audio_dubbing_artifacts(value)
                     if result_ready:
-                        await result_ready('mp4', artifacts[0][1])
-                    return "mp4", await self._download(client, artifacts[0][1], secrets=secrets)
+                        await result_ready(artifacts[0][2], artifacts[0][1])
+                    if extra_ready:
+                        for role, url, extra_suffix, variant, track in artifacts[1:]:
+                            await extra_ready(role, variant, track, extra_suffix, url)
+                    return artifacts[0][2], await self._download(client, artifacts[0][1], secrets=secrets)
                 if kind == "audio" and is_seed_audio(config["modelId"]):
                     payload = seed_audio_body(config, prompt, task["parameters"],
                                               prepared['images'], prepared['audios'])
@@ -267,10 +299,13 @@ class VolcengineGeneration:
                                              headers=headers, json=payload) as response:
                         value = json.loads(await bounded(response, stage=stage, secrets=secrets))
                     stage = 'download'
-                    urls = seed_audio_artifacts(value)
+                    artifacts = seed_audio_artifacts(value)
                     if result_ready:
-                        await result_ready(payload['output_format'], urls[0])
-                    return payload['output_format'], await self._download(client, urls[0], secrets=secrets)
+                        await result_ready(payload['output_format'], artifacts[0][1])
+                    if extra_ready:
+                        for role, url, extra_suffix, variant, track in artifacts[1:]:
+                            await extra_ready(role, variant, track, extra_suffix, url)
+                    return payload['output_format'], await self._download(client, artifacts[0][1], secrets=secrets)
                 if kind == "audio":
                     url = endpoint(config["url"], "/tts/unidirectional")
                     headers = {"X-Api-Key": config["apiKey"], "X-Api-Resource-Id": "seed-tts-2.0", "X-Api-Request-Id": str(uuid4())}

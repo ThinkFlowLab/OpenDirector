@@ -177,11 +177,11 @@ def test_artifact_identity_cannot_leave_the_cache_directory(tmp_path):
 
 @pytest.mark.anyio
 async def test_a_provider_without_fan_out_still_delivers_one_file():
-    class Single(Provider):
+    class Single(GenerationProviders):
         async def generate(self, config, task, submitted, **kwargs):
             return 'md', b'Actual generated text'
 
-    produced = await GenerationProviders.generate_all(Single(), None, {}, None)
+    produced = await Single(None).generate_all(None, {}, None)
     assert [(item.role, item.suffix, item.data) for item in produced] == [('primary', 'md', b'Actual generated text')]
 
 

@@ -29,16 +29,20 @@ transports and the result parsing.
   1.5 gets its own `ark-content` preset on `/api/v3`. `VolcengineGeneration.validate`
   refuses the wrong base with `seed_audio_base_url` instead of forwarding a
   confusing 404.
-- **Video references and video dubbing are out of scope here.** Inline video is
-  rejected and a project asset has no public URL. Implementing either needs a
-  publishing step first; the adapter therefore publishes only operations whose
-  inputs a project can supply today (`text2audio`).
+- **A video reference must be published before the request.** Inline video is
+  rejected, so dubbing uploads the project asset through the configured TOS
+  storage and presigns it. Without that storage the adapter refuses the
+  submission instead of sending an unusable `data:` URL.
 - **Results are parsed by `content.audios[]`, not `audio_url`.** A response
   without a usable URL is a protocol failure, so it is never reported as a
   completed job.
-- **One artifact is one file.** Multi-track separation returns several URLs in
-  one response, which the current one-asset job model cannot store; that is a
-  separate change.
+- **One call can produce several files.** Subtitle dubbing answers with the
+  dubbed video plus tracks and subtitles, so a job stores every file it
+  produced under `(role, variant, track)` in a single commit. The adopted output
+  stays the primary one; `result.select` refuses to adopt a sibling, and the
+  job projection lists the rest. Which subtitle entries a live dubbing response
+  actually carries is still unverified, so a missing entry never fails a job
+  that delivered its video.
 - The service is synchronous, so a failed submission has no task id to resume:
   the existing `submission_unknown → review` rule stays correct and nothing is
   resubmitted automatically.
@@ -51,8 +55,9 @@ transports and the result parsing.
 - The composer renders the operation mode only; the prosody offsets are
   reachable through the command contract (and therefore the agent), not yet
   through dedicated controls.
-- Not accepted: references, separation, dubbing, multi-artifact results and
-  custom voices. Each needs a separate change, as the probe explains.
+- Not accepted yet: track separation (`taskType=separation` is refused with
+  `audio_task_unsupported`), and custom voices beyond the reference-audio path.
+  Each needs a separate change, as the probe explains.
 
 ## Measured output matrix
 

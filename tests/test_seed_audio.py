@@ -15,7 +15,7 @@ from opendirector.domain.creation.generation import AudioGenerationSpec, validat
 from opendirector.domain.creation.models import InputRules, ModelConfigPublic
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
-from opendirector.integrations.seed_audio import (artifact_urls, dubbing_artifacts, dubbing_body,
+from opendirector.integrations.seed_audio import (audio_artifacts, dubbing_artifacts, dubbing_body,
     request_body)
 from opendirector.integrations.volcengine import VolcengineGeneration
 from test_creation_contracts import entity, model as public_model
@@ -85,13 +85,15 @@ def test_request_body_carries_only_the_accepted_prosody_controls():
 
 def test_incomplete_artifact_lists_are_rejected():
     with pytest.raises(ValueError):
-        artifact_urls({'content': {'audios': []}})
+        audio_artifacts({'content': {'audios': []}})
     with pytest.raises(ValueError):
-        artifact_urls({'content': {'audios': [{}]}})
-    with pytest.raises(KeyError):
-        artifact_urls({'content': {}})
-    assert artifact_urls({'content': {'audios': [{'url': 'https://a/1.mp3'},
-                                                 {'url': 'https://a/2.mp3'}]}}) == ('https://a/1.mp3', 'https://a/2.mp3')
+        audio_artifacts({'content': {'audios': [{}]}})
+    with pytest.raises(ValueError):
+        audio_artifacts({'content': {}})
+    assert audio_artifacts({'content': {'audios': [{'url': 'https://a/1.mp3'},
+                                                  {'url': 'https://a/2.wav', 'type': 'speaker'}]}}) == (
+        ('primary', 'https://a/1.mp3', 'mp3', None, None),
+        ('audio_track', 'https://a/2.wav', 'wav', None, 'speaker:0'))
 
 
 def test_agent_plan_base_is_refused_before_any_request():
@@ -271,17 +273,67 @@ def test_dubbing_carries_the_video_and_language_without_text(tmp_path):
     assert body['content'] == [{'type': 'video_url', 'role': 'dubbing_video',
                                 'video_url': {'url': 'https://storage.example/od/clip.mp4'}}]
     assert body['dubbing_config'] == {'target_language': 'zh', 'source_language': 'en'}
-    assert body['include'] == ['video_url', 'subtitles.srt']
+    assert body['include'] == ['video_url', 'subtitles.srt', 'subtitles.jsonl',
+                               'subtitles_source.srt', 'subtitles_source.jsonl']
     assert 'text' not in body
 
 
 def test_dubbing_artifacts_keep_the_video_track_and_subtitle_order():
     artifacts = dubbing_artifacts({'content': {'video_url': 'https://a/dubbed.mp4',
-                                               'audios': [{'url': 'https://a/track.wav'}],
-                                               'subtitles': [{'format': 'srt', 'url': 'https://a/line.srt'}]}})
-    assert artifacts == (('dubbed_video', 'https://a/dubbed.mp4'),
-                         ('audio_track', 'https://a/track.wav'),
-                         ('subtitle', 'https://a/line.srt'))
+                                               'audios': [{'url': 'https://a/track.wav', 'type': 'speaker'},
+                                                          {'url': 'https://a/music.mp3', 'type': 'bgm'}],
+                                               'subtitles': [{'format': 'srt', 'url': 'https://a/line.srt'},
+                                                             {'source': 'source', 'url': 'https://a/original.srt'}]}})
+    assert artifacts == (('primary', 'https://a/dubbed.mp4', 'mp4', None, None),
+                         ('audio_track', 'https://a/track.wav', 'wav', None, 'speaker:0'),
+                         ('audio_track', 'https://a/music.mp3', 'mp3', None, 'bgm:0'),
+                         ('subtitle', 'https://a/line.srt', 'srt', 'target_srt', None),
+                         ('subtitle', 'https://a/original.srt', 'srt', 'source_srt', None))
+
+
+def test_dubbing_requests_the_subtitles_it_stores():
+    body = dubbing_body({'modelId': MODEL}, 'https://a/in.mp4',
+                        {'target_language': 'en', 'source_language': 'zh'})
+    assert body['include'] == ['video_url', 'subtitles.srt', 'subtitles.jsonl',
+                               'subtitles_source.srt', 'subtitles_source.jsonl']
+    artifacts = dubbing_artifacts({'content': {'video_url': 'https://a/dubbed.mp4', 'subtitles': [
+        {'format': 'srt', 'url': 'https://a/line.srt'}, {'format': 'jsonl', 'url': 'https://a/line.jsonl'},
+        {'source': 'source', 'format': 'jsonl', 'url': 'https://a/plain.jsonl'}]}})
+    assert artifacts[1:] == (('subtitle', 'https://a/line.srt', 'srt', 'target_srt', None),
+                             ('subtitle', 'https://a/line.jsonl', 'jsonl', 'target_jsonl', None),
+                             ('subtitle', 'https://a/plain.jsonl', 'jsonl', 'source_jsonl', None))
+
+
+@pytest.mark.anyio
+async def test_a_provider_track_lands_beside_the_adopted_audio(project):
+    store, pid, _ = project
+    audio = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'sine=frequency=440:sample_rate=44100', '-t', '0.3',
+                            '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=audio, headers={'content-type': 'audio/mpeg'})
+        return httpx.Response(200, json={'id': '0218', 'model': MODEL,
+            'content': {'audios': [{'url': 'http://fixture.invalid/api/v3/mix.mp3'},
+                                   {'url': 'http://fixture.invalid/api/v3/speaker.wav', 'type': 'speaker'}]}})
+    runner, target, spec_id = setup(
+        project, 'audio', dict(mode='unified', creationType='audio', outputFormat='mp3', taskType='text2audio'),
+        handler, protocol='volcengine', model=MODEL, url=CONTENT_BASE)
+
+    try:
+        _, receipt = await submit(project, runner, target, spec_id)
+        assert receipt.status == 'accepted', receipt
+        await done(runner)
+        snapshot = store.snapshot(pid)
+    finally:
+        await runner.close()
+    job = snapshot.jobs[-1]
+    assert job.status == 'succeeded', job.errorDetails
+    names = sorted(a.name for a in snapshot.assets if a.provenance.jobId == job.id)
+    assert names == ['Make an output-audio_track-speaker-0.wav', 'Make an output.mp3'], names
+    assert [r.role for r in snapshot.results if r.jobId == job.id] == ['primary', 'audio_track']
+    assert [r.track for r in snapshot.results if r.jobId == job.id] == [None, 'speaker:0']
 
 
 def test_dubbing_requires_a_dubbed_video_in_the_response():
