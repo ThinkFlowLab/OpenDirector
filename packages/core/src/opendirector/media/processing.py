@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 import subprocess
 import tempfile
 from fractions import Fraction
@@ -281,6 +282,11 @@ def frame_times(path: Path) -> list[float]:
     return sorted(float(line.split(',')[0]) for line in output.split() if line.split(',')[0] not in ('', 'N/A'))
 
 
+def _on_grid(times: list[float], rate: float) -> bool:
+    offset = sorted(time - index / rate for index, time in enumerate(times))[len(times) // 2]
+    return all(round((time - offset) * rate) == index for index, time in enumerate(times))
+
+
 def nominal_rate(times: list[float], probed: float) -> tuple[float, bool]:
     gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
     if not gaps:
@@ -288,13 +294,16 @@ def nominal_rate(times: list[float], probed: float) -> tuple[float, bool]:
     gap = gaps[len(gaps) // 4]
     steady = [g for g in gaps if abs(g - gap) <= 0.15 * gap]
     measured = len(steady) / sum(steady)
-    regular = [rate for rate in (probed, *COMMON_RATES)
-               if all(round((time - times[0]) * rate) == index for index, time in enumerate(times))]
+    regular = [rate for rate in (probed, *COMMON_RATES) if _on_grid(times, rate)]
     if regular:
         middle, mean = (len(times) - 1) / 2, sum(times) / len(times)
-        fitted = sum((index - middle) ** 2 for index in range(len(times))) / sum(
-            (index - middle) * (time - mean) for index, time in enumerate(times))
-        return min(regular, key=lambda rate: abs(rate - fitted)), True
+        spread = sum((index - middle) ** 2 for index in range(len(times)))
+        step = sum((index - middle) * (time - mean) for index, time in enumerate(times)) / spread
+        residual = sum((time - mean - step * (index - middle)) ** 2 for index, time in enumerate(times))
+        uncertainty = math.sqrt(residual / max(len(times) - 2, 1) / spread) / step ** 2
+        if probed in regular and abs(probed - 1 / step) <= 3 * uncertainty:
+            return probed, True
+        return min(regular, key=lambda rate: abs(rate - 1 / step)), True
     matches = [rate for rate in (probed, *COMMON_RATES) if abs(rate - measured) <= 0.01 * measured]
     if matches:
         return (probed if probed in matches else min(matches, key=lambda rate: abs(rate - measured))), False

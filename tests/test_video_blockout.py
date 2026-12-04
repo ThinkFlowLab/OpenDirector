@@ -3,6 +3,7 @@ import base64
 import gc
 import io
 import json
+import math
 import subprocess
 import tracemalloc
 
@@ -327,6 +328,12 @@ def test_a_regular_source_takes_the_rate_its_timestamps_fit_best_whatever_the_co
     assert processing.nominal_rate(times, probed) == (rate, True)
 
 
+@pytest.mark.parametrize('jitter', [0.008, 0.010])
+def test_a_jittered_source_keeps_the_rate_its_container_states_when_no_other_fits_clearly_better(jitter):
+    times = [index / 30 + jitter * math.sin(index * 2.4 + 1) for index in range(124)]
+    assert processing.nominal_rate(times, 30.0) == (30.0, True)
+
+
 @pytest.mark.parametrize('rate', ['24', '30000/1001'])
 def test_a_regular_source_is_retimed_with_every_frame(tmp_path, rate):
     path = tmp_path / 'long.mp4'
@@ -337,19 +344,20 @@ def test_a_regular_source_is_retimed_with_every_frame(tmp_path, rate):
     assert regular and processing.frame_count(out) == 124
 
 
-@pytest.mark.parametrize('jitter', [0.005, 0.012])
-def test_blockout_keeps_every_frame_of_a_constant_rate_clip_with_jittered_timestamps(project, tmp_path, jitter):
+@pytest.mark.parametrize(('rate', 'jitter', 'phase'), [(30, 0.005, 0), (30, 0.012, 0), (30, 0.012, 1), (60, 0.005, 1)],
+                         ids=['30-5ms', '30-12ms', '30-12ms-first-frame-off', '60-5ms-first-frame-off'])
+def test_blockout_keeps_every_frame_of_a_constant_rate_clip_with_jittered_timestamps(project, tmp_path, rate, jitter, phase):
     store, project_id, session = project
     path = tmp_path / 'jittered.mkv'
-    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={WIDTH}x{HEIGHT}:rate=30', '-frames:v', str(FRAMES),
-                    '-vf', f"settb=1/1000,setpts='(N/30+{jitter}*sin(N*2.4))/TB'", processing._frame_sync_option(), 'passthrough',
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={WIDTH}x{HEIGHT}:rate={rate}', '-frames:v', str(FRAMES),
+                    '-vf', f"settb=1/1000,setpts='(N/{rate}+{jitter}*sin(N*2.4+{phase}))/TB'", processing._frame_sync_option(), 'passthrough',
                     '-c:v', 'libx264', '-bf', '0', '-pix_fmt', 'yuv420p', str(path)], check=True, capture_output=True)
     source = upload(store, project_id, session, 'jittered.mkv', path.read_bytes())
     task = run(store, configure_blockout(store), httpx.MockTransport(services([])), project_id, session,
                {'tool': 'video-blockout', 'sourceAssetIds': [source]})
     assert task['status'] == 'succeeded', task['error']
     record = json.loads(output_bytes(store, project_id, task, 1))
-    assert (record['frames'], record['fps'], record['timeline']['resampled']) == (FRAMES, 30.0, False)
+    assert (record['frames'], record['fps'], record['timeline']['resampled']) == (FRAMES, rate, False)
 
 
 @pytest.mark.parametrize(('last', 'refused'), [(2047, False), (2048, True)], ids=['2048-frames', '2049-frames'])
