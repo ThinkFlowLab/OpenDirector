@@ -4,6 +4,8 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
@@ -133,7 +135,16 @@ try {
     if (kind === "node") {
       const box = await card(fixture.target).boundingBox();
       origin = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    } else origin = { x: 1580, y: 780 };
+    } else {
+      origin = await page.locator(".react-flow__pane").evaluate((pane) => {
+        const box = pane.getBoundingClientRect();
+        for (const [dx, dy] of [[180, 220], [180, 350], [250, 220]]) {
+          const point = { x: box.right - dx, y: box.bottom - dy };
+          if (document.elementFromPoint(point.x, point.y) === pane) return point;
+        }
+        throw new Error("No empty canvas point for the pan sample");
+      });
+    }
     await page.evaluate(() => {
       window.__perfFrames = [];
       window.__perfLong = [];
@@ -201,7 +212,7 @@ try {
       top,
     });
     await fs.writeFile(
-      `/tmp/opendirector-drag-${label}-${kind}.cpuprofile`,
+      join(tmpdir(), `opendirector-drag-${label}-${kind}.cpuprofile`),
       JSON.stringify(profile),
     );
   }
