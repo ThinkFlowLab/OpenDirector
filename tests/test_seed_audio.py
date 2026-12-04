@@ -421,7 +421,46 @@ def test_separation_accepts_a_minute_of_audio_reference(tmp_path):
     from opendirector.integrations.reference_inputs import generation_references
     ready = generation_references(store, task, config())
     assert len(ready['audios']) == 1
-    assert [entry['role'] for entry in ready['manifest']] == ['reference_audio']
+    assert ready['audio_role'] == 'separate_audio'
+    assert [entry['role'] for entry in ready['manifest']] == ['separate_audio']
+
+
+def test_a_voice_reference_keeps_the_reference_audio_role(tmp_path):
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    ready = prepared(store, owner, [voice])
+    assert ready['audio_role'] == 'reference_audio'
+    assert request_body(config(), ready['prompt'], {'output_format': 'mp3'}, ready['images'],
+                        ready['audios'], audio_role=ready['audio_role'])['content'][1]['role'] == 'reference_audio'
+
+
+@pytest.mark.anyio
+async def test_the_separation_job_sends_the_prepared_audio_role(monkeypatch):
+    from opendirector.integrations import volcengine as module
+    audio = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                            '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=audio, headers={'content-type': 'audio/mpeg'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'id': '0219', 'model': MODEL,
+            'content': {'audios': [{'url': 'http://fixture.invalid/api/v3/vocal.mp3', 'type': 'speaker'}]}})
+
+    ready = {'prompt': '分出人声与配乐。', 'images': [], 'audios': ['data:audio/wav;base64,AAAA'],
+             'videos': [], 'manifest': [], 'subtitle': None, 'continueFrom': None,
+             'continueSize': None, 'control': None, 'guides': [], 'audio_role': 'separate_audio',
+             'rules': input_rules({**config(), 'kind': 'audio'})}
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: ready)
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    task = {'kind': 'audio', 'projectId': 'p', 'prompt': '分出人声与配乐。', 'referenceIds': ['asset'],
+            'parameters': {'taskType': 'separation', 'output_format': 'mp3'}}
+    suffix, _ = await provider.generate({**config(), 'apiKey': 'fixture-key'}, task, lambda external_id: None)
+    assert suffix == 'mp3'
+    assert posted[0]['content'][1] == {'type': 'audio_url', 'role': 'separate_audio',
+                                       'audio_url': {'url': 'data:audio/wav;base64,AAAA'}}
 
 
 def test_separation_refuses_more_than_six_minutes_in_one_clip(tmp_path):
@@ -466,3 +505,70 @@ def test_a_subtitle_without_storage_explains_the_transport_requirement(tmp_path)
     from opendirector_api.localization import ENGLISH_BY_CODE
     assert 'audio_subtitle_transport' in CONTRACT_MESSAGES
     assert 'audio_subtitle_transport' in ENGLISH_BY_CODE
+def seed_dubbing_ready():
+    return {'prompt': '', 'images': [], 'audios': [], 'videos': [b'\0\0\0\x18ftypmp42'], 'manifest': [],
+            'subtitle': None, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [],
+            'audio_role': 'reference_audio', 'rules': input_rules({**config(), 'kind': 'audio'})}
+
+
+def seed_dubbing_task():
+    return {'kind': 'audio', 'projectId': 'p', 'id': 'job', 'prompt': '',
+            'parameters': {'taskType': 'dubbing', 'target_language': 'en', 'output_format': 'mp4'}}
+
+
+def configured_storage(tmp_path, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.integrations import volcengine as module
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('audio', CONTENT_BASE, MODEL, 'fixture-key', protocol='volcengine', auth_mode='bearer')
+    configs.save_storage(saved['id'], {'accessKey': 'ak', 'secretKey': 'sk', 'bucket': 'bucket-a',
+                                       'region': 'cn-beijing'})
+    uploaded = []
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: seed_dubbing_ready())
+    monkeypatch.setattr(module.tos_transfer, 'put', lambda configuration, bucket, region, key, path,
+                        access_key, secret_key, **kwargs: uploaded.append((bucket, key)))
+    monkeypatch.setattr(module.tos_transfer, 'presign',
+                        lambda bucket, region, key, access_key, secret_key, expires=0: f'https://tos.example/{key}')
+    return configs.resolve(saved['id'], 'audio'), uploaded
+
+
+@pytest.mark.anyio
+async def test_a_configured_account_lets_the_service_fetch_the_video(tmp_path, monkeypatch):
+    dubbed = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                             'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                             '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                            capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=dubbed, headers={'content-type': 'video/mp4'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'content': {'video_url': 'http://fixture.invalid/api/v3/dubbed.mp4',
+            'audios': [{'url': 'http://fixture.invalid/api/v3/mix.mp3', 'type': 'composite'}]}})
+
+    account, uploaded = configured_storage(tmp_path, monkeypatch)
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    suffix, _ = await provider.generate(account, seed_dubbing_task(), lambda external_id: None)
+    assert suffix == 'mp4'
+    (bucket, key), = uploaded
+    assert bucket == 'bucket-a' and key.startswith('od/job/') and key.endswith('.mp4')
+    assert posted[0]['content'][0] == {'type': 'video_url', 'role': 'dubbing_video',
+                                       'video_url': {'url': f'https://tos.example/{key}'}}
+    assert posted[0]['dubbing_config'] == {'target_language': 'en'}
+
+
+@pytest.mark.anyio
+async def test_dubbing_refuses_before_any_request_without_an_account(tmp_path, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.integrations import volcengine as module
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('audio', CONTENT_BASE, MODEL, 'fixture-key', protocol='volcengine', auth_mode='bearer')
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: seed_dubbing_ready())
+    posted = []
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(
+        lambda request: posted.append(request)), poll_interval=0)
+    with pytest.raises(ProjectError) as failure:
+        await provider.generate(configs.resolve(saved['id'], 'audio'), seed_dubbing_task(), lambda external_id: None)
+    assert failure.value.code == 'seed_audio_storage'
+    assert posted == []

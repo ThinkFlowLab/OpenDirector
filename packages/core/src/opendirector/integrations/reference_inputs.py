@@ -90,6 +90,7 @@ def seed_audio_references(store, task, rules, result, overrides):
     separating = operation == 'separation'
     low_ms, high_ms = SEED_AUDIO_SEPARATION_MS if separating else SEED_AUDIO_REFERENCE_MS
     budget_ms = SEED_AUDIO_SEPARATION_TOTAL_MS if separating else SEED_AUDIO_REFERENCE_TOTAL_MS
+    result['audio_role'] = 'separate_audio' if separating else 'reference_audio'
     for data, meta, source_kind in references(store, task['projectId'], task['referenceIds'], overrides):
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': source_kind, 'transmission': 'content'}
         if source_kind == 'image':
@@ -112,7 +113,7 @@ def seed_audio_references(store, task, rules, result, overrides):
             if len(result['audios']) >= rules['maxAudios'] or total_ms > budget_ms:
                 raise ProjectError(f'参考音频最多 {rules["maxAudios"]} 段、合计不超过 {budget_ms // 1000} 秒。', 422, code='audio_reference_count')
             result['audios'].append(data_uri(data, 'audio/wav' if meta['type'] == 'audio/x-wav' else meta['type']))
-            result['manifest'].append({**entry, 'role': 'reference_audio'})
+            result['manifest'].append({**entry, 'role': result['audio_role']})
         elif source_kind == 'video' and dubbing:
             duration = meta.get('durationMs')
             low, high = SEED_AUDIO_DUBBING_MS

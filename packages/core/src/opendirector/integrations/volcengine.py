@@ -295,7 +295,8 @@ class VolcengineGeneration:
                     return artifacts[0][2], await self._download(client, artifacts[0][1], secrets=secrets)
                 if kind == "audio" and is_seed_audio(config["modelId"]):
                     payload = seed_audio_body(config, prompt, task["parameters"],
-                                              prepared['images'], prepared['audios'])
+                                              prepared['images'], prepared['audios'],
+                                              audio_role=prepared.get('audio_role', 'reference_audio'))
                     request_size(payload, prepared['rules']['requestBytes'])
                     async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
                                              headers=headers, json=payload) as response:
