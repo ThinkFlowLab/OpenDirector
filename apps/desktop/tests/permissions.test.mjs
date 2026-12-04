@@ -13,7 +13,7 @@ test('The application page receives the permissions its controls use', () => {
   }
 });
 
-test('A clipboard write without user activation stays denied', () => {
+test('Clipboard reads stay denied while sanitized writes are granted', () => {
   assert.equal(permissionGranted('clipboard-read', app), false);
   assert.equal(permissionGranted('clipboard-read', 'opendirector://app/canvas'), false);
   assert.equal(permissionGranted('clipboard-sanitized-write', app), true);

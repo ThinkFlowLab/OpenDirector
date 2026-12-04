@@ -18,11 +18,11 @@ node apps/desktop/scripts/smoke.mjs /absolute/path/to/packaged/OpenDirector
 
 运行时准备复用现有构建后端生成 Python wheel，包含前端、技能和实际 OpenCode 可执行文件；将 wheel 和依赖安装到私有独立 Python，验证 CLI 帮助及两个媒体程序，并将平台写入 `runtime/manifest.json`。不会修改系统 Python。提供对应平台可分发的媒体程序及许可证；依赖包管理器外部动态库的系统二进制不能直接作为便携运行时。
 
-冒烟检查使用临时数据目录启动打包程序，连接内置 OpenCode，选择画布模式，并通过欢迎页导入 WAV。测试使用无需调用模型服务的本地媒体模型配置。随后拖入本地 MP4、PNG 和 WAV 文件，重开工程确认素材和节点已保存，检查 API 鉴权、渲染隔离和中英文切换，并确认隐藏窗口后 Host 仍在运行。设置 `OPENDIRECTOR_DESKTOP_SMOKE_CLIPBOARD=1` 时，冒烟还断言点击激活的复制确实写入系统剪贴板、无用户激活的写入被拒绝；默认关闭，避免在日常运行中改写开发机的剪贴板。全屏断言在每次冒烟中都会执行。该检查不代表已完成 Agent 辅助创作、导出质量、签名或未测试平台的验收。
+冒烟检查使用临时数据目录启动打包程序，连接内置 OpenCode，选择画布模式，并通过欢迎页导入 WAV。测试使用无需调用模型服务的本地媒体模型配置。随后拖入本地 MP4、PNG 和 WAV 文件，重开工程确认素材和节点已保存，检查 API 鉴权、渲染隔离和中英文切换，并确认隐藏窗口后 Host 仍在运行。设置 `OPENDIRECTOR_DESKTOP_SMOKE_CLIPBOARD=1` 时，冒烟还断言点击激活的复制确实写入系统剪贴板、渲染进程读取剪贴板被拒绝；默认关闭，避免在日常运行中改写开发机的剪贴板。全屏断言在每次冒烟中都会执行。该检查不代表已完成 Agent 辅助创作、导出质量、签名或未测试平台的验收。
 
 实时轨迹用例为合成的测试轮次提供运行标志。轨迹窗口从打包的 Host 增量读取数据并显示追加的轨迹记录。
 
-界面中的复制操作使用 `navigator.clipboard.writeText`，媒体播放器使用 `requestFullscreen`，两者都受渲染进程权限约束。桌面壳因此只授予这些调用实际申请的名称，其余渲染进程权限继续默认拒绝（见 [`permissions.mjs`](../../apps/desktop/src/permissions.mjs)）。权限名称要在实际 Electron 构建里实测，不能从 Chromium 源码推导，并且要按用户激活方式分别实测：Electron 45 里脚本调用的写入申请 `clipboard-read`，也就是同时能打开 `navigator.clipboard.readText` 的读写名称，而同一段写入由点击触发时申请 `clipboard-sanitized-write`；桌面壳只授予点击路径的名称，开启剪贴板断言的冒烟会检查脚本路径以 `NotAllowedError` 被拒且剪贴板内容不变。全屏是同一类问题的反面：拒绝 `automatic-fullscreen` 或 `fullscreen` 会让申请 Promise 一直不落地，按钮看起来毫无反应而不是报错，因此冒烟也断言全屏申请能落地、能进入、能退出。普通浏览器页面同样不能替代这些检查，因为 Chrome 自己会授予写入权限，只有实际安装包的冒烟运行能覆盖桌面壳的权限策略。写入申请的权限名称来自 Chromium 共用的权限代码，不随平台变化；某个平台的系统剪贴板和窗口服务行为是否一致，只有在该平台跑一次安装包冒烟才能确认。
+界面中的复制操作使用 `navigator.clipboard.writeText`，媒体播放器使用 `requestFullscreen`，两者都受渲染进程权限约束。桌面壳因此只授予这些调用实际申请的名称，其余渲染进程权限继续默认拒绝（见 [`permissions.mjs`](../../apps/desktop/src/permissions.mjs)）。权限名称要在实际 Electron 构建里实测，不能从 Chromium 源码推导；剪贴板调用还要在断言实际运行的状态下检查：Electron 45 里脚本调用的写入申请 `clipboard-read`，也就是同时能打开 `navigator.clipboard.readText` 的读写名称，而同一段写入由点击触发时申请 `clipboard-sanitized-write`。桌面壳只授予点击路径的名称，安装包冒烟检查点击激活的复制确实写入系统剪贴板、`readText` 以 `NotAllowedError` 被拒。冒烟在进行这些检查前会强制窗口获得焦点，而在获得焦点的窗口里，被授予的名称同样允许无用户激活的写入，因此冒烟不断言脚本写入被拒绝。全屏是同一类问题的反面：拒绝 `automatic-fullscreen` 或 `fullscreen` 会让申请 Promise 一直不落地，按钮看起来毫无反应而不是报错，因此冒烟也断言全屏申请能落地、能进入、能退出。普通浏览器页面同样不能替代这些检查，因为 Chrome 自己会授予写入权限，只有实际安装包的冒烟运行能覆盖桌面壳的权限策略。写入申请的权限名称来自 Chromium 共用的权限代码，不随平台变化；某个平台的系统剪贴板和窗口服务行为是否一致，只有在该平台跑一次安装包冒烟才能确认。
 
 ## 终端命令
 

@@ -84,7 +84,7 @@ export async function smokeWindow({ window, host, getLocale }) {
   await waitFor(() => window.isFocused(), 'Desktop window could not take focus before search');
   if (process.env.OPENDIRECTOR_DESKTOP_SMOKE_CLIPBOARD === '1') {
     await waitFor(() => window.webContents.executeJavaScript('document.hasFocus()'), 'Renderer did not take document focus before the clipboard check');
-    await assertClipboardDenied(window);
+    await assertClipboardReadDenied(window);
     await assertClipboardWrite(window, 'opendirector-smoke-click', true);
   }
   await window.webContents.executeJavaScript("document.querySelector('.od-sidebar-search-toggle').click()");
@@ -267,13 +267,7 @@ export async function smokeWindow({ window, host, getLocale }) {
   return result;
 }
 
-async function assertClipboardDenied(window) {
-  const before = await clipboard.readText();
-  const outcome = await window.webContents.executeJavaScript(
-    `navigator.clipboard.writeText('opendirector-smoke-denied').then(() => 'granted', error => error.name)`, false);
-  if (outcome !== 'NotAllowedError') throw new Error('A clipboard write without user activation was not denied');
-  const after = await clipboard.readText();
-  if (after !== before) throw new Error('A denied clipboard write changed the system clipboard');
+async function assertClipboardReadDenied(window) {
   const read = await window.webContents.executeJavaScript(
     `navigator.clipboard.readText().then(() => 'granted', error => error.name)`, false);
   if (read !== 'NotAllowedError') throw new Error('A clipboard read was not denied');
