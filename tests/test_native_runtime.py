@@ -341,6 +341,9 @@ def test_codex_reconnect_does_not_end_turn():
 def test_an_event_matches_its_runtime_contract():
     assert native.event_like('opencode', {'type': 'text', 'part': {'text': ''}})
     assert not native.event_like('opencode', {'type': 'text'})
+    assert not native.event_like('opencode', {'type': 'text', 'part': {}})
+    assert not native.event_like('opencode', {'type': 'text', 'part': {'text': None}})
+    assert not native.event_like('opencode', {'type': 'text', 'part': {'text': 3}})
     assert not native.event_like('opencode', {'type': 'info', 'message': 'telemetry disabled'})
     assert native.event_like('codex', {'type': 'item.completed', 'item': {
         'type': 'agent_message', 'text': ''}})
@@ -1015,6 +1018,29 @@ def test_a_malformed_claude_assistant_event_keeps_the_turn_running(tmp_path, mon
     diagnostics = [event['native']['stdout'] for event in stored
                    if event.get('native', {}).get('type') == 'diagnostic' and 'stdout' in event['native']]
     assert any('"assistant"' in text for text in diagnostics)
+
+
+def test_a_malformed_opencode_text_event_keeps_the_turn_running(tmp_path, monkeypatch):
+    events = _plain_line_run(tmp_path, monkeypatch,
+        'import json\n'
+        'print(json.dumps({"type": "text", "part": {"text": 3}}), flush=True)\n'
+        'print(json.dumps({"type": "text", "sessionID": "s-1", '
+        '"part": {"text": "done"}}), flush=True)\n')
+    assert [event['text'] for event in events if event['type'] == 'delta'] == ['done']
+    [trace] = (tmp_path / 'agent-runs').glob('*.opencode.jsonl')
+    stored = [json.loads(line) for line in trace.read_text(encoding='utf-8').splitlines()]
+    diagnostics = [event['native']['stdout'] for event in stored
+                   if event.get('native', {}).get('type') == 'diagnostic' and 'stdout' in event['native']]
+    assert any('"part"' in text for text in diagnostics)
+
+
+def test_a_malformed_opencode_text_event_is_not_counted_as_parsed(tmp_path, monkeypatch):
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch,
+            'import json\n'
+            'print(json.dumps({"type": "text", "part": {}}), flush=True)\n')
+    assert caught.value.code == 'agent_cli_output_invalid'
+    assert '"part"' in str(caught.value)
 
 
 def test_a_truncated_plain_line_is_redacted_before_it_is_trimmed(tmp_path, monkeypatch):

@@ -218,7 +218,8 @@ def event_like(runtime: str, raw: dict) -> bool:
             and (part.get('type') != 'text' or isinstance(part.get('text'), str))
             for part in content)
     if runtime == 'opencode' and kind == 'text':
-        return isinstance(raw.get('part'), dict)
+        part = raw.get('part')
+        return isinstance(part, dict) and isinstance(part.get('text'), str)
     if runtime == 'pi' and kind.startswith('message_'):
         return isinstance(raw.get('message'), dict)
     if runtime == 'antigravity' and kind == 'step_update':
@@ -239,7 +240,9 @@ def text_events(runtime: str, raw: dict) -> list[dict]:
     if kind in {'error', 'turn.failed'} or kind == 'result' and raw.get('is_error'):
         raise ProjectError(f'{runtime} 运行失败，请检查登录、模型或原生轨迹。', 502)
     if runtime == 'opencode' and kind == 'text':
-        return [{'type': 'delta', 'text': (raw.get('part') or {}).get('text', '')}]
+        part = raw.get('part')
+        text = part.get('text') if isinstance(part, dict) else None
+        return [{'type': 'delta', 'text': text}] if isinstance(text, str) else []
     if runtime == 'codex' and kind == 'item.completed' and (raw.get('item') or {}).get('type') == 'agent_message':
         return [{'type': 'delta', 'text': (raw.get('item') or {}).get('text', '')}]
     if runtime == 'codex' and (sources := search_sources(raw)):
