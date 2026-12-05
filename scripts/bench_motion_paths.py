@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -610,26 +611,105 @@ def probe_video_file(video_path: Path) -> dict[str, Any]:
 
 
 def load_reopened_disk_snapshot(project_dir: Path, project_id: str | None) -> dict[str, Any] | None:
-    if not project_id:
+    reopened_pair = load_reopened_disk_project(project_dir, project_id)
+    return reopened_pair[0] if reopened_pair is not None else None
+
+
+def motion_data_digest(data: Any) -> str:
+    normalized = data if isinstance(data, dict) else {}
+    return hashlib.sha256(json.dumps(normalized, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def file_sha256_fingerprint(file_path: Path) -> str:
+    hasher = hashlib.sha256()
+    with file_path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return f"sha256:{hasher.hexdigest()}"
+
+
+def extract_main_chat_publish_receipt(sse_records: list[dict[str, Any]]) -> dict[str, Any] | None:
+    found: dict[str, Any] | None = None
+    for row in sse_records:
+        ev = row.get("event")
+        if not isinstance(ev, dict):
+            continue
+        etype = ev.get("type")
+        if etype == "tool" and ev.get("status") == "complete" and ev.get("name") == "opendirector motion render":
+            args = ev.get("arguments")
+            if isinstance(args, dict) and "publishItemId" in args and not is_followup_enrichment_rpc("opendirector motion render", args):
+                raw_res = ev.get("result")
+                parsed = json.loads(raw_res) if isinstance(raw_res, str) and raw_res.strip().startswith("{") else raw_res
+                if isinstance(parsed, dict) and parsed.get("commandId"):
+                    found = parsed
+        elif etype == "end":
+            conv = ev.get("conversation") if isinstance(ev.get("conversation"), dict) else {}
+            for msg in conv.get("messages") or []:
+                if not isinstance(msg, dict):
+                    continue
+                for tool_item in msg.get("tools") or []:
+                    if not isinstance(tool_item, dict):
+                        continue
+                    args = tool_item.get("arguments")
+                    if (
+                        tool_item.get("name") == "opendirector motion render"
+                        and tool_item.get("status") == "complete"
+                        and isinstance(args, dict)
+                        and "publishItemId" in args
+                        and not is_followup_enrichment_rpc("opendirector motion render", args)
+                    ):
+                        raw_res = tool_item.get("result")
+                        try:
+                            parsed = json.loads(raw_res) if isinstance(raw_res, str) else raw_res
+                        except ValueError:
+                            parsed = None
+                        if isinstance(parsed, dict) and parsed.get("commandId"):
+                            found = parsed
+    return found
+
+
+def load_reopened_disk_project(
+    project_dir: Path,
+    project_id: str | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+    if not (project_dir / "project.json").is_file():
+        return None
+    resolved_id = str(project_id or "").strip()
+    if not resolved_id:
+        try:
+            resolved_id = str(json.loads((project_dir / "project.json").read_text(encoding="utf-8")).get("id") or "")
+        except (OSError, ValueError):
+            return None
+    if not resolved_id:
         return None
     if project_dir.parent.name != "projects":
         return None
     repo_root = project_dir.parent.parent
-    if not (repo_root / ".opendirector").is_dir():
+    if not (project_dir.parent / ".opendirector").is_dir() and not (repo_root / ".opendirector").is_dir():
         return None
     from uuid import UUID
 
     from opendirector.infrastructure.creation_projects import CreationProjects
     from opendirector.infrastructure.local_projects import LocalProjects
 
-    reopened = CreationProjects(LocalProjects(repo_root)).snapshot(UUID(str(project_id)))
-    return reopened.model_dump(mode="json")
+    try:
+        uid = UUID(resolved_id)
+        store = CreationProjects(LocalProjects(repo_root))
+        reopened = store.snapshot(uid).model_dump(mode="json")
+        history_records = [rec.model_dump(mode="json") for rec in store.history(uid)]
+    except Exception:
+        return None
+    return reopened, history_records
 
 
 def verify_project_deliverables(
-    snapshot: dict[str, Any],
+    snapshot: dict[str, Any] | None,
     project_dir: Path,
     *,
+    publish_receipt: dict[str, Any] | None = None,
+    require_publish_receipt: bool = True,
+    expected_editor_id: str | None = None,
+    expected_item_id: str | None = None,
     expected_duration: float = 30.0,
     duration_tolerance: float = 0.5,
     expected_width: int = 1920,
@@ -637,38 +717,160 @@ def verify_project_deliverables(
     expected_fps: float = 30.0,
     expected_codec: str = "h264",
 ) -> dict[str, Any]:
+    project_meta = snapshot.get("project") if isinstance(snapshot, dict) and isinstance(snapshot.get("project"), dict) else {}
+    reopened_pair = load_reopened_disk_project(project_dir, project_meta.get("id"))
+    if reopened_pair is None:
+        return {
+            "passed": False,
+            "failures": ["disk_reopen_failed"],
+            "motion": {},
+            "video": {},
+            "publishBinding": {},
+        }
+
     failures: list[str] = []
-    project_meta = snapshot.get("project") if isinstance(snapshot.get("project"), dict) else {}
-    reopened = load_reopened_disk_snapshot(project_dir, project_meta.get("id"))
-    effective_snapshot = reopened if reopened is not None else snapshot
+    effective_snapshot, commit_records = reopened_pair
     canvas_items = effective_snapshot.get("canvasItems") or []
     editor_docs = effective_snapshot.get("editorDocuments") or []
     assets = effective_snapshot.get("assets") or []
 
+    items_by_id = {str(item.get("id")): item for item in canvas_items if isinstance(item, dict)}
     editors_by_id = {str(doc.get("id")): doc for doc in editor_docs if isinstance(doc, dict)}
     assets_by_id = {str(asset.get("id")): asset for asset in assets if isinstance(asset, dict)}
 
-    motion_items = [
-        item
-        for item in canvas_items
-        if isinstance(item, dict)
-        and item.get("kind") == "motion"
-        and item.get("visible", True)
-        and isinstance(item.get("binding"), dict)
-        and item["binding"].get("role") == "editor"
+    applied_publishes = [
+        rec
+        for rec in commit_records
+        if isinstance(rec, dict)
+        and isinstance(rec.get("command"), dict)
+        and rec["command"].get("type") == "canvas.publishMedia"
+        and isinstance(rec.get("receipt"), dict)
+        and rec["receipt"].get("status") == "applied"
     ]
-    selected_motion_item: dict[str, Any] | None = None
-    selected_motion_doc: dict[str, Any] | None = None
-    for item in motion_items:
-        obj_ref = item["binding"].get("objectRef") or {}
-        doc = editors_by_id.get(str(obj_ref.get("id") or ""))
-        if doc and doc.get("kind") == "motion":
-            selected_motion_item = item
-            selected_motion_doc = doc
-            break
+
+    pub_record: dict[str, Any] | None = None
+    if publish_receipt is not None:
+        req_cmd_id = str(publish_receipt.get("commandId") or "").strip()
+        if not req_cmd_id or publish_receipt.get("status") not in {None, "applied"}:
+            failures.append("invalid_publish_receipt")
+        else:
+            pub_record = next(
+                (rec for rec in applied_publishes if str(rec["command"].get("commandId") or "") == req_cmd_id),
+                None,
+            )
+            if pub_record is None:
+                failures.append("publish_receipt_not_in_disk_history")
+    else:
+        if require_publish_receipt:
+            failures.append("missing_publish_receipt")
+        pub_record = applied_publishes[0] if applied_publishes else None
+        if pub_record is None:
+            failures.append("missing_applied_publish_receipt")
 
     motion_facts: dict[str, Any] = {}
-    if selected_motion_item is None or selected_motion_doc is None:
+    video_facts: dict[str, Any] = {}
+    binding_facts: dict[str, Any] = {}
+
+    if pub_record is None:
+        has_visible_motion = any(
+            isinstance(item, dict)
+            and item.get("kind") == "motion"
+            and item.get("visible", True)
+            and isinstance(item.get("binding"), dict)
+            and item["binding"].get("role") == "editor"
+            for item in canvas_items
+        )
+        has_visible_video = any(
+            isinstance(item, dict)
+            and item.get("kind") == "video"
+            and item.get("visible", True)
+            and isinstance(item.get("binding"), dict)
+            and item["binding"].get("role") == "material"
+            for item in canvas_items
+        )
+        if not has_visible_motion:
+            failures.append("missing_editable_motion_node_or_document")
+        if not has_visible_video:
+            failures.append("missing_published_video_node_or_asset")
+        return {
+            "passed": False,
+            "failures": failures,
+            "motion": motion_facts,
+            "video": video_facts,
+            "publishBinding": binding_facts,
+        }
+
+    cmd = pub_record["command"]
+    payload = cmd.get("payload") if isinstance(cmd.get("payload"), dict) else {}
+    rec_receipt = pub_record["receipt"]
+    changed_map = {
+        (str(entry.get("objectType") or ""), str(entry.get("id") or "")): entry.get("revision")
+        for entry in (rec_receipt.get("changed") or [])
+        if isinstance(entry, dict)
+    }
+
+    source_item_id = str(payload.get("itemId") or "")
+    source_editor_id = str(payload.get("sourceEditorId") or "")
+    frozen_cmd_doc = payload.get("document") if isinstance(payload.get("document"), dict) else {}
+    frozen_editor_id = str(frozen_cmd_doc.get("id") or "")
+    frozen_editor_rev = frozen_cmd_doc.get("revision")
+    outputs = [out for out in (payload.get("outputs") or []) if isinstance(out, dict)]
+    video_out = next(
+        (out for out in outputs if isinstance(out.get("asset"), dict) and out["asset"].get("kind") == "video"),
+        outputs[0] if outputs else None,
+    )
+    output_item_id = str(video_out.get("itemId") or "") if video_out else ""
+    out_asset_ref = (video_out.get("asset") or {}) if video_out and isinstance(video_out.get("asset"), dict) else {}
+    published_asset_id = str(out_asset_ref.get("assetId") or "")
+    published_fingerprint = str(out_asset_ref.get("fingerprint") or "")
+    expected_source_rev = next(
+        (
+            ver.get("revision")
+            for ver in (cmd.get("expectedVersions") or [])
+            if isinstance(ver, dict)
+            and ver.get("objectType") == "editor_document"
+            and str(ver.get("id") or "") == source_editor_id
+        ),
+        None,
+    )
+
+    if publish_receipt is not None:
+        for receipt_key, committed_val in (
+            ("sourceItemId", source_item_id),
+            ("sourceEditorId", source_editor_id),
+            ("editorId", source_editor_id),
+            ("executionDocumentId", frozen_editor_id),
+            ("outputItemId", output_item_id),
+            ("assetId", published_asset_id),
+        ):
+            if publish_receipt.get(receipt_key) is not None and str(publish_receipt.get(receipt_key)) != committed_val:
+                failures.append(f"publish_receipt_field_mismatch:{receipt_key}")
+
+    if expected_editor_id and source_editor_id != str(expected_editor_id):
+        failures.append(f"published_editor_mismatch:{source_editor_id}!={expected_editor_id}")
+    if expected_item_id and source_item_id != str(expected_item_id):
+        failures.append(f"published_motion_item_mismatch:{source_item_id}!={expected_item_id}")
+
+    if (
+        ("editor_document", frozen_editor_id) not in changed_map
+        or ("canvas_item", output_item_id) not in changed_map
+        or ("asset", published_asset_id) not in changed_map
+    ):
+        failures.append("publish_receipt_changed_objects_incomplete")
+
+    selected_motion_item = items_by_id.get(source_item_id)
+    selected_motion_doc = editors_by_id.get(source_editor_id)
+    frozen_doc = editors_by_id.get(frozen_editor_id)
+
+    motion_item_bound = (
+        selected_motion_item is not None
+        and selected_motion_item.get("kind") == "motion"
+        and selected_motion_item.get("visible", True)
+        and isinstance(selected_motion_item.get("binding"), dict)
+        and selected_motion_item["binding"].get("role") == "editor"
+        and str((selected_motion_item["binding"].get("objectRef") or {}).get("id") or "") == source_editor_id
+    )
+    if not motion_item_bound or selected_motion_doc is None or selected_motion_doc.get("kind") != "motion":
         failures.append("missing_editable_motion_node_or_document")
     else:
         data = selected_motion_doc.get("data") or {}
@@ -678,10 +880,16 @@ def verify_project_deliverables(
         script = str(web.get("script") or "")
         duration = float(data.get("duration") or 0.0)
         clip_ids = [m[0] or m[1] for m in _CLIP_ID_RE.findall(html)]
+        live_rev = selected_motion_doc.get("revision")
+        if not isinstance(expected_source_rev, int) or not isinstance(live_rev, int) or live_rev < expected_source_rev:
+            failures.append(f"source_editor_revision_mismatch:{live_rev}<{expected_source_rev}")
+        live_digest = motion_data_digest(data)
         motion_facts = {
             "itemId": selected_motion_item.get("id"),
             "editorId": selected_motion_doc.get("id"),
-            "revision": selected_motion_doc.get("revision"),
+            "revision": live_rev,
+            "publishedSourceRevision": expected_source_rev,
+            "dataDigest": live_digest,
             "duration": duration,
             "width": data.get("width"),
             "height": data.get("height"),
@@ -696,38 +904,71 @@ def verify_project_deliverables(
         if abs(duration - expected_duration) > duration_tolerance:
             failures.append(f"motion_duration_mismatch:{duration}")
 
-    video_items = [
-        item
-        for item in canvas_items
-        if isinstance(item, dict)
-        and item.get("kind") == "video"
-        and item.get("visible", True)
-        and isinstance(item.get("binding"), dict)
-        and item["binding"].get("role") == "material"
-    ]
-    selected_video_item: dict[str, Any] | None = None
-    selected_video_asset: dict[str, Any] | None = None
-    for item in reversed(video_items):
-        obj_ref = item["binding"].get("objectRef") or {}
-        asset = assets_by_id.get(str(obj_ref.get("assetId") or ""))
-        if asset and asset.get("kind") == "video":
-            selected_video_item = item
-            selected_video_asset = asset
-            break
+        if frozen_doc is None or frozen_doc.get("kind") != "motion" or frozen_doc.get("revision") != frozen_editor_rev:
+            failures.append("missing_frozen_execution_document")
+        else:
+            frozen_digest = motion_data_digest(frozen_doc.get("data"))
+            cmd_doc_digest = motion_data_digest(frozen_cmd_doc.get("data"))
+            binding_facts = {
+                "commandId": str(cmd.get("commandId") or ""),
+                "eventCursor": rec_receipt.get("eventCursor"),
+                "sourceItemId": source_item_id,
+                "sourceEditorId": source_editor_id,
+                "publishedSourceRevision": expected_source_rev,
+                "frozenEditorId": frozen_editor_id,
+                "frozenEditorRevision": frozen_editor_rev,
+                "frozenDataDigest": frozen_digest,
+                "outputItemId": output_item_id,
+                "assetId": published_asset_id,
+                "assetFingerprint": published_fingerprint,
+            }
+            if frozen_digest != cmd_doc_digest:
+                failures.append("frozen_document_digest_mismatch")
+            if live_digest != frozen_digest:
+                failures.append("editable_motion_diverged_from_published_snapshot")
 
-    video_facts: dict[str, Any] = {}
-    if selected_video_item is None or selected_video_asset is None:
+    selected_video_item = items_by_id.get(output_item_id)
+    selected_video_asset = assets_by_id.get(published_asset_id)
+    video_item_bound = (
+        selected_video_item is not None
+        and selected_video_item.get("kind") == "video"
+        and selected_video_item.get("visible", True)
+        and isinstance(selected_video_item.get("binding"), dict)
+        and selected_video_item["binding"].get("role") == "material"
+        and str((selected_video_item["binding"].get("objectRef") or {}).get("assetId") or "") == published_asset_id
+        and str((selected_video_item["binding"].get("objectRef") or {}).get("fingerprint") or "") == published_fingerprint
+    )
+    if not video_item_bound or selected_video_asset is None or selected_video_asset.get("kind") != "video":
         failures.append("missing_published_video_node_or_asset")
     else:
+        provenance = selected_video_asset.get("provenance") if isinstance(selected_video_asset.get("provenance"), dict) else {}
+        if (
+            provenance.get("source") != "rendered"
+            or str(provenance.get("sourceItemId") or "") != source_item_id
+            or str(provenance.get("editorDocumentId") or "") != frozen_editor_id
+            or provenance.get("editorRevision") != frozen_editor_rev
+        ):
+            failures.append("video_provenance_binding_mismatch")
+        if str(selected_video_asset.get("fingerprint") or "") != published_fingerprint:
+            failures.append("video_asset_fingerprint_mismatch")
         rel_path = str(selected_video_asset.get("path") or "")
         file_path = (project_dir / rel_path).resolve() if rel_path else Path()
-        probe = probe_video_file(file_path) if rel_path else {"ok": False, "reason": "empty_asset_path"}
-        provenance = selected_video_asset.get("provenance") or {}
+        if not rel_path or not file_path.is_file():
+            probe = {"ok": False, "reason": "missing_or_empty_file"}
+            failures.append("video_file_missing")
+        else:
+            disk_fp = file_sha256_fingerprint(file_path)
+            if disk_fp != published_fingerprint:
+                failures.append(f"video_disk_bytes_fingerprint_mismatch:{disk_fp}!={published_fingerprint}")
+            probe = probe_video_file(file_path)
         meta = selected_video_asset.get("metadata") or {}
         video_facts = {
             "itemId": selected_video_item.get("id"),
             "assetId": selected_video_asset.get("id"),
+            "fingerprint": selected_video_asset.get("fingerprint"),
             "provenanceSource": provenance.get("source"),
+            "provenanceEditorId": provenance.get("editorDocumentId"),
+            "provenanceEditorRevision": provenance.get("editorRevision"),
             "metadataDurationSeconds": meta.get("durationSeconds"),
             "probe": probe,
         }
@@ -745,15 +986,12 @@ def verify_project_deliverables(
             if not isinstance(probed_dur, (int, float)) or abs(float(probed_dur) - expected_duration) > duration_tolerance:
                 failures.append(f"video_duration_mismatch:{probed_dur}")
 
-    disk_project_file = project_dir / "project.json"
-    if not disk_project_file.is_file():
-        failures.append("missing_persisted_project_json")
-
     return {
         "passed": len(failures) == 0,
         "failures": failures,
         "motion": motion_facts,
         "video": video_facts,
+        "publishBinding": binding_facts,
     }
 
 
@@ -879,19 +1117,20 @@ def build_sanitized_archive(
     workspace_root: Path | None = None,
 ) -> Path:
     summary_path = output_dir / "summary.json"
+    experiment_path = output_dir / "experiment.json"
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        if summary_path.is_file():
-            raw_summary = summary_path.read_text(encoding="utf-8")
-            archive.writestr(
-                "summary.json",
-                sanitize_text(
-                    raw_summary,
-                    secrets_to_scrub=secrets_to_scrub,
-                    workspace_root=workspace_root,
-                    bench_root=output_dir,
-                ),
-            )
+        for root_doc in (experiment_path, summary_path):
+            if root_doc.is_file():
+                archive.writestr(
+                    root_doc.name,
+                    sanitize_text(
+                        root_doc.read_text(encoding="utf-8"),
+                        secrets_to_scrub=secrets_to_scrub,
+                        workspace_root=workspace_root,
+                        bench_root=output_dir,
+                    ),
+                )
         runs_dir = output_dir / "runs"
         if runs_dir.is_dir():
             for trial_dir in sorted(p for p in runs_dir.iterdir() if p.is_dir()):
@@ -1137,6 +1376,84 @@ def execute_project_command(
     return data
 
 
+def build_experiment_spec(
+    *,
+    commit_sha: str,
+    model_meta: dict[str, Any],
+    thinking: str,
+    runtime: str,
+    prompt: str,
+) -> dict[str, Any]:
+    return {
+        "schemaVersion": 1,
+        "commitSha": str(commit_sha),
+        "prompt": str(prompt),
+        "thinking": str(thinking),
+        "runtime": str(runtime),
+        "model": {
+            "id": str(model_meta.get("id") or ""),
+            "modelId": str(model_meta.get("modelId") or ""),
+            "host": model_meta.get("host"),
+            "inputModalities": list(model_meta.get("inputModalities") or []),
+        },
+        "canvas": {
+            "width": 1920,
+            "height": 1080,
+            "fps": 30,
+            "expectedDurationSeconds": 30.0,
+        },
+    }
+
+
+def compute_experiment_fingerprint(spec: dict[str, Any]) -> str:
+    canonical = json.dumps(spec, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def prepare_experiment_manifest(
+    output_dir: Path,
+    spec: dict[str, Any],
+    *,
+    resume: bool,
+) -> str:
+    fingerprint = compute_experiment_fingerprint(spec)
+    manifest_path = output_dir / "experiment.json"
+    runs_dir = output_dir / "runs"
+    existing_trial_files = sorted(runs_dir.glob("*/trial_result.json")) if runs_dir.is_dir() else []
+
+    if resume:
+        if manifest_path.is_file():
+            saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if saved.get("fingerprint") != fingerprint or saved.get("spec") != spec:
+                raise ValueError(
+                    f"Cannot --resume: experiment configuration mismatch ({saved.get('fingerprint')} != {fingerprint})"
+                )
+        elif existing_trial_files:
+            raise ValueError("Cannot --resume: existing trial_result.json files lack experiment.json manifest")
+        for trial_file in existing_trial_files:
+            cached = json.loads(trial_file.read_text(encoding="utf-8"))
+            cached_fp = cached.get("experimentFingerprint")
+            if cached_fp != fingerprint:
+                raise ValueError(
+                    f"Cannot --resume: cached {trial_file.parent.name} fingerprint mismatch ({cached_fp} != {fingerprint})"
+                )
+    elif existing_trial_files:
+        if manifest_path.is_file():
+            saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if saved.get("fingerprint") != fingerprint:
+                raise ValueError(
+                    "Output directory already contains trials from a different experiment configuration; choose a fresh --output-dir"
+                )
+        else:
+            raise ValueError("Output directory already contains trial results without experiment.json; choose a fresh --output-dir")
+
+    manifest_path.write_text(
+        json.dumps({"fingerprint": fingerprint, "spec": spec}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return fingerprint
+
+
 def run_main_chat_trial(
     *,
     base_url: str,
@@ -1147,6 +1464,7 @@ def run_main_chat_trial(
     thinking: str,
     prompt: str,
     runtime: str = "default",
+    experiment_fingerprint: str | None = None,
     timeout_seconds: float = 1500.0,
 ) -> dict[str, Any]:
     trial_dir.mkdir(parents=True, exist_ok=True)
@@ -1208,7 +1526,12 @@ def run_main_chat_trial(
         model_records=load_jsonl(model_src),
         timing_ledger=timing_ledger,
     )
-    deliverables = verify_project_deliverables(snapshot, project_dir)
+    publish_receipt = extract_main_chat_publish_receipt(sse_records)
+    deliverables = verify_project_deliverables(
+        snapshot,
+        project_dir,
+        publish_receipt=publish_receipt,
+    )
     if deliverables["passed"] and deliverables["video"].get("assetId"):
         asset_id = deliverables["video"]["assetId"]
         asset_entry = next((a for a in snapshot.get("assets", []) if a.get("id") == asset_id), None)
@@ -1221,6 +1544,7 @@ def run_main_chat_trial(
     result = {
         "path": "main_chat",
         "trial": trial_index,
+        "experimentFingerprint": experiment_fingerprint,
         "projectId": project_id,
         "turnId": turn_id,
         "runtime": runtime,
@@ -1248,6 +1572,7 @@ def run_motion_director_trial(
     model_config_id: str,
     thinking: str,
     prompt: str,
+    experiment_fingerprint: str | None = None,
     timeout_seconds: float = 900.0,
 ) -> dict[str, Any]:
     trial_dir.mkdir(parents=True, exist_ok=True)
@@ -1271,6 +1596,7 @@ def run_motion_director_trial(
         setup_span: tuple[float, float] | None = None
         save_span: tuple[float, float] | None = None
         publish_span: tuple[float, float] | None = None
+        publish_receipt: dict[str, Any] | None = None
         chat_started = setup_start
         chat_ended = setup_start
         latest_web = initial_web
@@ -1449,6 +1775,9 @@ def run_motion_director_trial(
                     },
                 )
                 pub_resp.raise_for_status()
+                pub_json = pub_resp.json()
+                if isinstance(pub_json, dict):
+                    publish_receipt = pub_json
                 publish_span = (pub_start, now_epoch())
         except Exception as exc:
             http_error = f"{type(exc).__name__}: {exc}"
@@ -1469,7 +1798,13 @@ def run_motion_director_trial(
         save_span=save_span,
         publish_span=publish_span,
     )
-    deliverables = verify_project_deliverables(snapshot, project_dir)
+    deliverables = verify_project_deliverables(
+        snapshot,
+        project_dir,
+        publish_receipt=publish_receipt,
+        expected_editor_id=editor_id,
+        expected_item_id=item_id,
+    )
     if deliverables["passed"] and deliverables["video"].get("assetId"):
         asset_id = deliverables["video"]["assetId"]
         asset_entry = next((a for a in snapshot.get("assets", []) if a.get("id") == asset_id), None)
@@ -1482,6 +1817,7 @@ def run_motion_director_trial(
     result = {
         "path": "motion_director",
         "trial": trial_index,
+        "experimentFingerprint": experiment_fingerprint,
         "projectId": project_id,
         "editorId": editor_id,
         "itemId": item_id,
@@ -1489,6 +1825,7 @@ def run_motion_director_trial(
         "prompt": prompt,
         "succeeded": succeeded,
         "httpError": http_error,
+        "publishReceipt": publish_receipt,
         "rawSpans": {
             "wallStartedAt": wall_started_at,
             "wallEndedAt": wall_ended_at,
@@ -1567,6 +1904,19 @@ def command_run(options: argparse.Namespace) -> int:
         if name not in {"main_chat", "motion_director"}:
             raise ValueError(f"Unsupported benchmark path: {name}")
 
+    experiment_spec = build_experiment_spec(
+        commit_sha=env_meta["commitSha"],
+        model_meta=model_meta,
+        thinking=options.thinking,
+        runtime=options.runtime,
+        prompt=options.prompt,
+    )
+    experiment_fp = prepare_experiment_manifest(
+        output_dir,
+        experiment_spec,
+        resume=bool(options.resume),
+    )
+
     server_proc: subprocess.Popen[str] | None = None
     server_log_handle = None
     base_url = options.base_url
@@ -1575,9 +1925,16 @@ def command_run(options: argparse.Namespace) -> int:
         if options.projects_root
         else isolated_root / "projects"
     )
+    runs_dir = output_dir / "runs"
+    pending_dispatches = [
+        (trial_idx, path_name)
+        for trial_idx in range(1, options.runs + 1)
+        for path_name in selected_paths
+        if not (options.resume and (runs_dir / f"{path_name}-run-{trial_idx:02d}" / "trial_result.json").is_file())
+    ]
 
     try:
-        if not base_url:
+        if not base_url and pending_dispatches:
             port = pick_free_port()
             base_url = f"http://127.0.0.1:{port}"
             env = dict(os.environ)
@@ -1595,7 +1952,6 @@ def command_run(options: argparse.Namespace) -> int:
             wait_for_server(base_url, server_proc)
 
         all_trials: list[dict[str, Any]] = []
-        runs_dir = output_dir / "runs"
         for trial_idx in range(1, options.runs + 1):
             for path_name in selected_paths:
                 trial_dir = runs_dir / f"{path_name}-run-{trial_idx:02d}"
@@ -1609,6 +1965,7 @@ def command_run(options: argparse.Namespace) -> int:
                         flush=True,
                     )
                     continue
+                assert base_url is not None
                 print(f"[bench] starting {path_name} run {trial_idx}/{options.runs} ...", flush=True)
                 if path_name == "motion_director":
                     res = run_motion_director_trial(
@@ -1619,6 +1976,7 @@ def command_run(options: argparse.Namespace) -> int:
                         model_config_id=model_meta["id"],
                         thinking=options.thinking,
                         prompt=options.prompt,
+                        experiment_fingerprint=experiment_fp,
                     )
                 else:
                     res = run_main_chat_trial(
@@ -1630,6 +1988,7 @@ def command_run(options: argparse.Namespace) -> int:
                         thinking=options.thinking,
                         prompt=options.prompt,
                         runtime=options.runtime,
+                        experiment_fingerprint=experiment_fp,
                     )
                 all_trials.append(res)
                 print(
@@ -1640,6 +1999,7 @@ def command_run(options: argparse.Namespace) -> int:
                 )
 
                 partial_summary = {
+                    "experimentFingerprint": experiment_fp,
                     "environment": env_meta,
                     "model": model_meta,
                     "thinking": options.thinking,
@@ -1656,6 +2016,25 @@ def command_run(options: argparse.Namespace) -> int:
                     json.dumps(partial_summary, ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
+
+        final_summary = {
+            "experimentFingerprint": experiment_fp,
+            "environment": env_meta,
+            "model": model_meta,
+            "thinking": options.thinking,
+            "prompt": options.prompt,
+            "runtime": options.runtime,
+            "runsPerPath": options.runs,
+            "byPath": {
+                p: summarize_path_results([t for t in all_trials if t["path"] == p])
+                for p in selected_paths
+            },
+            "trials": all_trials,
+        }
+        (output_dir / "summary.json").write_text(
+            json.dumps(final_summary, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
         if options.archive_path:
             build_sanitized_archive(
@@ -1678,16 +2057,25 @@ def command_run(options: argparse.Namespace) -> int:
     return 0
 
 
-def reanalyze_trial_dir(trial_dir: Path, projects_root: Path) -> dict[str, Any]:
+def reanalyze_trial_dir(
+    trial_dir: Path,
+    projects_root: Path,
+    *,
+    experiment_fingerprint: str | None = None,
+) -> dict[str, Any]:
     result_path = trial_dir / "trial_result.json"
     trial = json.loads(result_path.read_text(encoding="utf-8"))
     path_name = trial["path"]
     trial_idx = int(trial["trial"])
     raw_spans = trial.get("rawSpans") if isinstance(trial.get("rawSpans"), dict) else {}
     old_timing = trial.get("timing") if isinstance(trial.get("timing"), dict) else {}
+    publish_receipt: dict[str, Any] | None = None
+    expected_editor_id: str | None = None
+    expected_item_id: str | None = None
 
     if path_name == "main_chat":
         sse_records = load_jsonl(trial_dir / "assistant.sse.jsonl")
+        publish_receipt = extract_main_chat_publish_receipt(sse_records)
         opencode_records = load_jsonl(trial_dir / "opencode.jsonl")
         model_records = load_jsonl(trial_dir / "model.jsonl")
         timing_path = trial_dir / "timing.json"
@@ -1734,6 +2122,10 @@ def reanalyze_trial_dir(trial_dir: Path, projects_root: Path) -> dict[str, Any]:
     else:
         sse_records = load_jsonl(trial_dir / "motion_director.sse.jsonl")
         project_dir = resolve_project_dir(projects_root, str(trial.get("projectId") or ""), f"bench-motion-director-{trial_idx}")
+        if isinstance(trial.get("publishReceipt"), dict):
+            publish_receipt = trial["publishReceipt"]
+        expected_editor_id = str(trial.get("editorId") or "") or None
+        expected_item_id = str(trial.get("itemId") or "") or None
         if isinstance(raw_spans.get("wallStartedAt"), (int, float)) and isinstance(raw_spans.get("wallEndedAt"), (int, float)):
             wall_started_at = float(raw_spans["wallStartedAt"])
             wall_ended_at = float(raw_spans["wallEndedAt"])
@@ -1791,10 +2183,17 @@ def reanalyze_trial_dir(trial_dir: Path, projects_root: Path) -> dict[str, Any]:
             publish_span=publish_span,
         )
 
-    if (project_dir / "project.json").is_file():
-        reopened = load_reopened_disk_snapshot(project_dir, str(trial.get("projectId") or ""))
-        if reopened is not None:
-            trial["deliverables"] = verify_project_deliverables(reopened, project_dir)
+    if experiment_fingerprint is not None:
+        trial["experimentFingerprint"] = experiment_fingerprint
+    must_have_receipt = path_name == "main_chat" or isinstance(trial.get("publishReceipt"), dict)
+    trial["deliverables"] = verify_project_deliverables(
+        {"project": {"id": trial.get("projectId")}},
+        project_dir,
+        publish_receipt=publish_receipt,
+        require_publish_receipt=must_have_receipt,
+        expected_editor_id=expected_editor_id,
+        expected_item_id=expected_item_id,
+    )
     err_field = trial["timing"].get("turnError") if path_name == "main_chat" else trial["timing"].get("streamError")
     trial["succeeded"] = trial.get("httpError") is None and err_field is None and bool(trial["deliverables"].get("passed"))
     result_path.write_text(json.dumps(trial, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1808,21 +2207,37 @@ def command_reanalyze(options: argparse.Namespace) -> int:
         if options.projects_root
         else output_dir / "isolated-root" / "projects"
     )
+    summary_path = output_dir / "summary.json"
+    existing_summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
+    experiment_fp: str | None = None
+    if isinstance(existing_summary.get("environment"), dict) and isinstance(existing_summary.get("model"), dict):
+        spec = build_experiment_spec(
+            commit_sha=str(existing_summary["environment"].get("commitSha") or "unknown"),
+            model_meta=existing_summary["model"],
+            thinking=str(existing_summary.get("thinking") or "low"),
+            runtime=str(existing_summary.get("runtime") or "default"),
+            prompt=str(existing_summary.get("prompt") or DEFAULT_PROMPT),
+        )
+        experiment_fp = compute_experiment_fingerprint(spec)
+        (output_dir / "experiment.json").write_text(
+            json.dumps({"fingerprint": experiment_fp, "spec": spec}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     runs_dir = output_dir / "runs"
     trials: list[dict[str, Any]] = []
     if runs_dir.is_dir():
         for trial_dir in sorted(p for p in runs_dir.iterdir() if p.is_dir() and (p / "trial_result.json").is_file()):
-            trials.append(reanalyze_trial_dir(trial_dir, projects_root))
+            trials.append(reanalyze_trial_dir(trial_dir, projects_root, experiment_fingerprint=experiment_fp))
     trials.sort(key=lambda item: (int(item.get("trial") or 0), 0 if item.get("path") == "motion_director" else 1))
-    summary_path = output_dir / "summary.json"
-    existing_summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
     seen_paths: list[str] = []
     for item in trials:
         pname = str(item.get("path") or "")
         if pname and pname not in seen_paths:
             seen_paths.append(pname)
     updated_summary = {
+        **({"experimentFingerprint": experiment_fp} if experiment_fp is not None else {}),
         **existing_summary,
+        **({"experimentFingerprint": experiment_fp} if experiment_fp is not None else {}),
         "byPath": {
             pname: summarize_path_results([t for t in trials if t.get("path") == pname])
             for pname in seen_paths

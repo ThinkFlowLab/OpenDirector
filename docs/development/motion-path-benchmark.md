@@ -6,15 +6,24 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) observed t
 
 All trials ran sequentially against an isolated local API server (`OPENDIRECTOR_ROOT`) provisioned from the same commit and model configuration, with no pre-installed user skills and no concurrent workloads:
 
-- **Commit:** `9f24de145389dab2186944d6fcc79acee5492dad` (`origin/main` when the 3x2 live trials ran; automated checks re-verified after rebasing onto `728b40774628307f315a2b29c466237a8c434a11`)
+- **Commit:** `9f24de145389dab2186944d6fcc79acee5492dad` (`origin/main` when the 3x2 live trials ran; automated checks re-verified on the PR branch)
 - **Environment:** Apple Silicon macOS (`Darwin 27.2.0 arm64`), Python `3.12.9`, Node.js `v24.22.2`, FFmpeg `8.0.1`, local headless Chrome/Chromium Web Motion renderer
 - **Model & reasoning:** `deepseek-flash` (`api.deepseek.com`, `inputModalities: ["text", "image"]`), `thinking="low"` on both paths so both send identical upstream wire reasoning settings (`thinking: {"type": "enabled"}`, `reasoning_effort: "low"`)
 - **Prompt:** `做个OpenDirector 30s的动效动画`
 - **Initial project & inputs:** Fresh empty project per trial (`assets=[]`, `canvasItems=[]`, `editorDocuments=[]`), `1920x1080` at `30fps`
-- **Harnesses & versions:**
-  - `motion_director`: Built-in `stream_motion_director_chat` (`MAX_AGENT_STEPS=12`), preceded by `creation.batch` (`editor.create` + `canvas.show`) and followed by `editor.save` plus `/api/creation/motion/publish-prepare` -> `/render-jobs` -> `/render-jobs/{id}/publish`
-  - `main_chat`: `default` runtime backed by bundled `opencode-ai` `1.19.5` (`NativeRuntime` + `ModelGateway` + `cli_transport`)
-- **Shared completion condition:** Both an editable `motion` `editorDocument` (`duration` within `30.0 ± 0.5s`, non-empty `web.html`, bound to a visible `motion` `canvasItem`) and a published `video` `canvasItem` backed by a decodable `1920x1080` `30fps` H.264 MP4 asset (`30.0 ± 0.5s`) are committed to disk and verified through a fresh `CreationProjects` store plus `ffprobe`.
+- **Shared completion & binding condition:** Reopening the project from disk via a fresh `CreationProjects` instance (without falling back to the HTTP snapshot) confirms an applied `canvas.publishMedia` commit matching the returned publish receipt (`commandId`, `sourceItemId`, `sourceEditorId`, frozen `executionDocumentId` + canonical `data` SHA-256 digest, `outputItemId`, and `assetId`), where the visible editable `motion` `editorDocument` (`30.0 ± 0.5s`, non-empty `web.html`) matches the frozen execution snapshot digest and the visible `video` `canvasItem` points to an on-disk MP4 matching both the recorded SHA-256 fingerprint and `ffprobe` (`1920x1080`, `30fps`, `h264`, `30.0 ± 0.5s`).
+
+### Side-by-side path parameters & discovery version
+
+| Dimension | `motion_director` | `main_chat` (`default` runtime) |
+| --- | --- | --- |
+| Harness & loop | Built-in `stream_motion_director_chat` (`MAX_AGENT_STEPS=12` + 1 synthesis wrap-up) | Bundled `opencode-ai` `1.19.5` (`NativeRuntime` + `ModelGateway` + `cli_transport`) |
+| Wire reasoning (`thinking="low"`) | `thinking={"type": "enabled"}`, `reasoning_effort="low"` | `thinking={"type": "enabled"}`, `reasoning_effort="low"` |
+| Default UI `thinking="auto"` mapping (reference) | `_motion_thinking` -> `"off"` (`thinking={"type": "disabled"}`) | `chat_payload` -> `thinking={"type": "enabled"}`, `reasoning_effort="high"` |
+| Effective output `max_tokens` | `65536` at `low`/`medium` (`32768` at `off`/`auto`, `131072` at `high`), `reserve_reasoning=True` | `8192` (`CHAT_MAX_TOKENS`), `reserve_reasoning=False` |
+| Tool & CLI discovery surface | In-process `MOTION_DIRECTOR_TOOLS` + `read_motion_skill` (`packages/agent/motion-skills/motion-director`) | `opendirector` CLI at `9f24de145389dab2186944d6fcc79acee5492dad` (`builtin_skills()` exposes `packages/agent/skills` only; `opendirector motion skills` hints at `.opendirector/motion-skills`; recorded prior to `#612`, `#662`, and `#664` CLI additions) |
+| Frame inspection & MP4 render | Warm headless Chrome `inspect_frames`, then 1 post-chat `editor.save` + `publish-prepare` + `render-jobs` + `publish` | Subprocess `opendirector motion inspect` and `opendirector motion render` (`--publish-item-id` commits `canvas.publishMedia`) |
+| Resume guard | Credential-free `experiment.json` SHA-256 fingerprint (`commitSha`, `prompt`, `thinking`, `runtime`, `model`, `canvas`) checked before server/provider dispatch | Same `experiment.json` SHA-256 fingerprint |
 
 ## Reproducing the benchmark
 
@@ -86,11 +95,11 @@ Reopening each isolated repository through a fresh `CreationProjects` store and 
 
 ## Bottleneck diagnosis and candidate follow-ups
 
-The traces isolate four concrete causes behind both the `2.53x` controlled slowdown (`494.2s` vs `195.5s` mean at `thinking="low"`) and the larger ~17-minute uncontrolled gap under default UI settings:
+Because `motion_director` and `main_chat` differ simultaneously across harness loop, effective output token budget (`65536` vs `8192`), skill/CLI discovery surface, and render cadence, the `2.53x` (`494.2s` vs `195.5s` mean) end-to-end difference reflects the combined multi-factor path delta rather than the isolated gain of any single mechanism. The traces locate where wall time accumulated and define candidate hypotheses to validate one factor at a time:
 
 1. **Multi-turn orchestration & `max_tokens=8192` ceiling (`model`: `+121.4s` mean; caused `main_chat` trial 1 failure):**
    - `ModelGateway` uses `CHAT_MAX_TOKENS = 8192` without `reserve_reasoning=True`, whereas `MotionGeneration` grants `deepseek-flash` `32768` (`off`/`auto`), `65536` (`low`/`medium`), and `131072` (`high`) output tokens.
-   - In `main_chat` trial 1, request `40be830322c67e1d` streamed for `52.07s` (`2.57 MB` SSE) attempting to write the full 30s `MotionDocument` payload in one `bash` call, hit `finish_reason="length"` at `8192` tokens, and exited with zero deliverables. Successful `main_chat` runs decomposed the task into `50–75` sequential model requests (`11.0–19.0 MB` total SSE bytes) versus `8–13` requests in `motion_director`.
+   - In `main_chat` trial 1, request `40be830322c67e1d` streamed for `52.07s` (`2.57 MB` SSE) and exhausted all `8192` tokens inside `reasoning_content` (`output=0`) while planning the single-pass 30s `MotionDocument` write, hitting `finish_reason="length"` before emitting a tool call and exiting with zero deliverables (`main_chat` trial 3 also hit `finish_reason="length"` twice mid-output before recovering across later turns). Successful `main_chat` runs decomposed the task into `50–75` sequential model requests (`11.0–19.0 MB` total SSE bytes) versus `8–13` requests in `motion_director`.
    - Under default UI `thinking="auto"` (not pinned to `"low"`), `chat_payload` maps `api.deepseek.com` `"auto"` to `thinking={"type": "enabled"}, reasoning_effort="high"` (`max_tokens=8192`), while `_motion_thinking` maps `deepseek-flash` `"auto"` to `"off"` (`thinking={"type": "disabled"}, max_tokens=32768`), further amplifying latency and token truncation when `"auto"` is left selected.
 2. **Inaccessible built-in `motion-director` skill and non-existent `skillsDir` hint (`cliDiscoveryAndExec`: `+84.3s` mean; `137.4s` in trial 3):**
    - `builtin_skills()` exposes `packages/agent/skills` and omits `packages/agent/motion-skills/motion-director`. Meanwhile, `opendirector motion skills` lists `motion-director` alongside `skillsDir: "<repo>/.opendirector/motion-skills"` (the empty user-override path) with no CLI subcommand to read built-in motion skill files.
@@ -98,14 +107,16 @@ The traces isolate four concrete causes behind both the `2.53x` controlled slowd
 3. **Repeated full 900-frame MP4 renders during self-review (`renderAndPublish`: `+54.0s` mean; `2–3` full renders vs `1`):**
    - `motion_director` verifies layout and motion exclusively with warm-Chrome `inspect_frames` (`1.1–2.7s` across `2–4` calls) and renders the 900-frame MP4 once (`59.6–64.2s`) when publishing.
    - `main_chat` executed `2` full `opendirector motion render` passes in trial 2 (`48.39s` draft + `48.13s` publish = `96.8s`) and `3` full passes in trial 3 (`44.82s` + `44.32s` + `45.17s` = `134.6s`), rendering intermediate MP4 drafts before final publication.
-4. **Harness SSE/SQLite delta-persistence overhead on large reasoning streams (`unattributed`: `56.6s` in trial 2, `11.8s` in trial 3):**
-   - In `main_chat` trial 2, after request `f74f69d9bec41a58` streamed `7846` reasoning tokens across `7844` SSE chunks (`2.46 MB` of SSE frames), `48.1s` elapsed inside OpenCode's local event/SQLite persistence and snapshot bookkeeping outside both `ModelGateway` upstream HTTP time and child `bash` execution.
+4. **Unattributed wall-clock residual (`unattributed`: `56.6s` in trial 2, `11.8s` in trial 3, `4.5s` in failed trial 1 vs `0.000–0.001s` in `motion_director`):**
+   - `56.6s` and `11.8s` are unattributed wall-clock residuals outside `model`, `cliDiscoveryAndExec`, `inspectFrames`, and `renderAndPublish`; this bucket combines harness startup, inter-step scheduling, and client-side event handling without separate sub-timers (it does not isolate persistence time).
+   - In `main_chat` trial 2, the largest unattributed gap (`48.1s`) occurred between `ModelGateway` finishing request `f74f69d9bec41a58` (`7846` reasoning tokens across `7844` SSE chunks, `2.46 MB`) and the next child `bash` invocation. Whether OpenCode SSE/SQLite delta persistence or worktree snapshotting dominates that gap is an **unverified hypothesis** pending dedicated sub-stage timers or a controlled same-workload A/B test.
 
 ### Candidate optimization hypotheses (to be validated individually against this baseline)
 
 1. Expose `motion-director` (or a CLI `opendirector motion skill-read` command and accurate built-in path) plus compact `MotionDocument` / `canvas.show` templates to Main Chat so zero filesystem searches or `--help-field` walks are needed.
 2. Align `ModelGateway` output token headroom and `thinking="auto"` defaults for `deepseek-flash` with `MotionGeneration` so single-pass composition writes do not hit the `8192`-token truncation cliff.
 3. Instruct Main Chat's motion workflow to iterate with `opendirector motion inspect` and run `opendirector motion render --publish-item-id` once at final delivery.
+4. Add sub-stage timers (or run a controlled same-workload A/B test) around OpenCode SSE ingestion, SQLite persistence, and worktree snapshot bookkeeping to quantify how much of `unattributed` comes from persistence versus harness startup and inter-step scheduling.
 
 ## Limitations
 

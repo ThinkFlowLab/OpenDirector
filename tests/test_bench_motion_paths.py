@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+from uuid import UUID, uuid4
 import zipfile
+
+import pytest
 
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "bench_motion_paths.py"
@@ -317,31 +322,105 @@ def test_analyze_motion_director_traces_counts_one_model_step_per_multi_tool_bat
     assert report["stages"]["unattributed"] == 0.0
 
 
-def test_verify_project_deliverables_checks_motion_document_and_published_video(tmp_path, monkeypatch):
-    project_dir = tmp_path / "p1"
-    assets_dir = project_dir / "assets"
-    assets_dir.mkdir(parents=True)
-    (project_dir / "project.json").write_text("{}", encoding="utf-8")
-    mp4_file = assets_dir / "out.mp4"
-    mp4_file.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+def _write_test_mp4(target: Path, color: str = "0x0B1120") -> Path:
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        subprocess.run(
+            [
+                ffmpeg_bin,
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c={color}:s=1920x1080:r=30:d=30",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                str(target),
+            ],
+            check=True,
+        )
+    else:
+        target.write_bytes(b"\x00\x00\x00\x18ftypmp42" + color.encode("ascii"))
+    return target
 
-    monkeypatch.setattr(
-        bench,
-        "probe_video_file",
-        lambda path: {
-            "ok": True,
-            "probed": True,
-            "bytes": 12345,
-            "codec": "h264",
-            "width": 1920,
-            "height": 1080,
-            "fps": 30.0,
-            "durationSeconds": 30.0,
-            "hasAudio": False,
-        },
+
+def _create_motion_node(projects, project_id: UUID, session: str, editor_id: UUID, item_id: UUID, html: str, duration: float = 30.0):
+    from opendirector.domain.creation.commands import parse_command
+
+    web = {**bench.default_empty_web_doc(1920, 1080), "html": html}
+    cmd = parse_command(
+        {
+            "commandId": uuid4(),
+            "projectId": project_id,
+            "type": "creation.batch",
+            "payload": {
+                "operations": [
+                    {
+                        "type": "editor.create",
+                        "payload": {
+                            "document": {
+                                "id": editor_id,
+                                "projectId": project_id,
+                                "kind": "motion",
+                                "data": {
+                                    "width": 1920,
+                                    "height": 1080,
+                                    "fps": 30,
+                                    "duration": duration,
+                                    "web": web,
+                                },
+                            }
+                        },
+                    },
+                    {
+                        "type": "canvas.show",
+                        "payload": {
+                            "item": {
+                                "id": item_id,
+                                "projectId": project_id,
+                                "kind": "motion",
+                                "title": "Motion Node",
+                                "position": {"x": 120.0, "y": 120.0},
+                                "width": 352.0,
+                                "height": 198.0,
+                                "binding": {
+                                    "role": "editor",
+                                    "objectRef": {
+                                        "objectType": "editor_document",
+                                        "id": editor_id,
+                                        "kind": "motion",
+                                    },
+                                },
+                            }
+                        },
+                    },
+                ]
+            },
+        }
     )
+    receipt = projects.execute(cmd, session=session, source="ui")
+    assert receipt.status == "applied"
 
-    valid_snapshot = {
+
+def test_verify_project_deliverables_checks_motion_document_and_published_video(tmp_path, monkeypatch):
+    from opendirector.application.creation_media_publication import publish_rendered_motion_mp4
+    from opendirector.domain.creation.commands import parse_command
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    from opendirector.infrastructure.local_projects import LocalProjects
+
+    orphan_dir = tmp_path / "orphan-project"
+    (orphan_dir / "assets").mkdir(parents=True)
+    (orphan_dir / "project.json").write_text("{}", encoding="utf-8")
+    (orphan_dir / "assets" / "out.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    unpersisted_snapshot = {
+        "project": {"id": str(uuid4())},
         "canvasItems": [
             {
                 "id": "item-motion",
@@ -360,17 +439,13 @@ def test_verify_project_deliverables_checks_motion_document_and_published_video(
             {
                 "id": "ed-motion",
                 "kind": "motion",
-                "revision": 2,
+                "revision": 1,
                 "data": {
                     "width": 1920,
                     "height": 1080,
                     "fps": 30,
                     "duration": 30.0,
-                    "web": {
-                        "html": '<div data-clip-id="act-1">OpenDirector</div>',
-                        "css": "#stage {}",
-                        "script": "",
-                    },
+                    "web": {"html": '<div data-clip-id="act-1">OpenDirector</div>', "css": "", "script": ""},
                 },
             }
         ],
@@ -384,24 +459,197 @@ def test_verify_project_deliverables_checks_motion_document_and_published_video(
             }
         ],
     }
-    ok_res = bench.verify_project_deliverables(valid_snapshot, project_dir)
-    assert ok_res["passed"] is True
+    no_reopen_res = bench.verify_project_deliverables(unpersisted_snapshot, orphan_dir, require_publish_receipt=False)
+    assert no_reopen_res["passed"] is False
+    assert "disk_reopen_failed" in no_reopen_res["failures"]
+
+    mp4_a = _write_test_mp4(tmp_path / "render-a.mp4", "0x0B1120")
+    mp4_b = _write_test_mp4(tmp_path / "render-b.mp4", "0x1E3A8A")
+    if not shutil.which("ffmpeg"):
+        monkeypatch.setattr(
+            bench,
+            "probe_video_file",
+            lambda path: {
+                "ok": True,
+                "probed": True,
+                "bytes": path.stat().st_size,
+                "codec": "h264",
+                "width": 1920,
+                "height": 1080,
+                "fps": 30.0,
+                "durationSeconds": 30.0,
+                "hasAudio": False,
+            },
+        )
+
+    repo_root = tmp_path / "repo"
+    projects = CreationProjects(LocalProjects(repo_root))
+
+    pid_ok = uuid4()
+    session_ok = str(uuid4())
+    editor_a = uuid4()
+    item_a = uuid4()
+    projects.execute(
+        parse_command({"type": "project.create", "projectId": pid_ok, "commandId": uuid4(), "payload": {"name": "proj-ok"}})
+    )
+    projects.open(pid_ok, session_ok)
+    dir_ok = bench.resolve_project_dir(projects.root, str(pid_ok), "proj-ok")
+    _create_motion_node(projects, pid_ok, session_ok, editor_a, item_a, '<div data-clip-id="act-1">OpenDirector A</div>')
+    rcpt_a, meta_a = publish_rendered_motion_mp4(
+        projects,
+        pid_ok,
+        item_id=item_a,
+        editor_id=editor_a,
+        mp4_path=mp4_a,
+        command_id=uuid4(),
+        title="Motion A.mp4",
+        session=session_ok,
+        source="ui",
+    )
+    pub_receipt_a = {**rcpt_a.model_dump(mode="json"), **meta_a}
+    snap_ok = projects.snapshot(pid_ok).model_dump(mode="json")
+
+    ok_res = bench.verify_project_deliverables(
+        snap_ok,
+        dir_ok,
+        publish_receipt=pub_receipt_a,
+        expected_editor_id=str(editor_a),
+        expected_item_id=str(item_a),
+    )
+    assert ok_res["passed"] is True, ok_res["failures"]
     assert ok_res["motion"]["clipCount"] == 1
-    assert ok_res["video"]["provenanceSource"] == "rendered"
+    assert ok_res["publishBinding"]["sourceEditorId"] == str(editor_a)
+    assert ok_res["publishBinding"]["assetId"] == pub_receipt_a["assetId"]
+    assert ok_res["video"]["provenanceEditorId"] == ok_res["publishBinding"]["frozenEditorId"]
 
-    wrong_duration_snapshot = json.loads(json.dumps(valid_snapshot))
-    wrong_duration_snapshot["editorDocuments"][0]["data"]["duration"] = 8.0
-    bad_res = bench.verify_project_deliverables(wrong_duration_snapshot, project_dir)
-    assert bad_res["passed"] is False
-    assert any(reason.startswith("motion_duration_mismatch") for reason in bad_res["failures"])
+    missing_rcpt = bench.verify_project_deliverables(snap_ok, dir_ok, publish_receipt=None)
+    assert missing_rcpt["passed"] is False
+    assert "missing_publish_receipt" in missing_rcpt["failures"]
 
+    pid_cross = uuid4()
+    session_cross = str(uuid4())
+    ed_target = uuid4()
+    item_target = uuid4()
+    ed_foreign = uuid4()
+    item_foreign = uuid4()
+    projects.execute(
+        parse_command(
+            {"type": "project.create", "projectId": pid_cross, "commandId": uuid4(), "payload": {"name": "proj-cross"}}
+        )
+    )
+    projects.open(pid_cross, session_cross)
+    dir_cross = bench.resolve_project_dir(projects.root, str(pid_cross), "proj-cross")
+    _create_motion_node(projects, pid_cross, session_cross, ed_target, item_target, '<div data-clip-id="t1">Target 30s</div>')
+    _create_motion_node(projects, pid_cross, session_cross, ed_foreign, item_foreign, '<div data-clip-id="f1">Foreign 30s</div>')
+    rcpt_foreign, meta_foreign = publish_rendered_motion_mp4(
+        projects,
+        pid_cross,
+        item_id=item_foreign,
+        editor_id=ed_foreign,
+        mp4_path=mp4_b,
+        command_id=uuid4(),
+        title="Foreign 30s.mp4",
+        session=session_cross,
+        source="ui",
+    )
+    pub_receipt_foreign = {**rcpt_foreign.model_dump(mode="json"), **meta_foreign}
+    snap_cross = projects.snapshot(pid_cross).model_dump(mode="json")
+
+    wrong_editor = bench.verify_project_deliverables(
+        snap_cross,
+        dir_cross,
+        publish_receipt=pub_receipt_foreign,
+        expected_editor_id=str(ed_target),
+        expected_item_id=str(item_target),
+    )
+    assert wrong_editor["passed"] is False
+    assert any(r.startswith("published_editor_mismatch:") for r in wrong_editor["failures"])
+
+    tampered_receipt = {**pub_receipt_foreign, "sourceEditorId": str(ed_target), "editorId": str(ed_target)}
+    tampered_res = bench.verify_project_deliverables(snap_cross, dir_cross, publish_receipt=tampered_receipt)
+    assert tampered_res["passed"] is False
+    assert "publish_receipt_field_mismatch:sourceEditorId" in tampered_res["failures"]
+
+    hide_cmd = parse_command(
+        {
+            "commandId": uuid4(),
+            "projectId": pid_cross,
+            "type": "canvas.hide",
+            "expectedVersions": [{"objectType": "canvas_item", "id": item_foreign, "revision": 1}],
+            "payload": {"itemId": item_foreign},
+        }
+    )
+    assert projects.execute(hide_cmd, session=session_cross, source="ui").status == "applied"
+    snap_hidden_foreign = projects.snapshot(pid_cross).model_dump(mode="json")
+    hidden_source_res = bench.verify_project_deliverables(
+        snap_hidden_foreign,
+        dir_cross,
+        publish_receipt=pub_receipt_foreign,
+    )
+    assert hidden_source_res["passed"] is False
+    assert "missing_editable_motion_node_or_document" in hidden_source_res["failures"]
+
+    save_diverge = parse_command(
+        {
+            "commandId": uuid4(),
+            "projectId": pid_ok,
+            "type": "editor.save",
+            "expectedVersions": [{"objectType": "editor_document", "id": editor_a, "revision": 1}],
+            "payload": {
+                "document": {
+                    "id": editor_a,
+                    "projectId": pid_ok,
+                    "kind": "motion",
+                    "revision": 1,
+                    "data": {
+                        "width": 1920,
+                        "height": 1080,
+                        "fps": 30,
+                        "duration": 8.0,
+                        "web": {**bench.default_empty_web_doc(1920, 1080), "html": '<div data-clip-id="act-2">Edited</div>'},
+                    },
+                }
+            },
+        }
+    )
+    assert projects.execute(save_diverge, session=session_ok, source="ui").status == "applied"
+    snap_diverged = projects.snapshot(pid_ok).model_dump(mode="json")
+    diverged_res = bench.verify_project_deliverables(snap_diverged, dir_ok, publish_receipt=pub_receipt_a)
+    assert diverged_res["passed"] is False
+    assert "editable_motion_diverged_from_published_snapshot" in diverged_res["failures"]
+    assert any(r.startswith("motion_duration_mismatch:") for r in diverged_res["failures"])
+
+    pid_codec = uuid4()
+    session_codec = str(uuid4())
+    ed_codec = uuid4()
+    item_codec = uuid4()
+    projects.execute(
+        parse_command(
+            {"type": "project.create", "projectId": pid_codec, "commandId": uuid4(), "payload": {"name": "proj-codec"}}
+        )
+    )
+    projects.open(pid_codec, session_codec)
+    dir_codec = bench.resolve_project_dir(projects.root, str(pid_codec), "proj-codec")
+    _create_motion_node(projects, pid_codec, session_codec, ed_codec, item_codec, '<div data-clip-id="c1">Codec</div>')
+    rcpt_codec, meta_codec = publish_rendered_motion_mp4(
+        projects,
+        pid_codec,
+        item_id=item_codec,
+        editor_id=ed_codec,
+        mp4_path=mp4_a,
+        command_id=uuid4(),
+        title="Codec.mp4",
+        session=session_codec,
+        source="ui",
+    )
+    pub_receipt_codec = {**rcpt_codec.model_dump(mode="json"), **meta_codec}
     monkeypatch.setattr(
         bench,
         "probe_video_file",
         lambda path: {
             "ok": True,
             "probed": True,
-            "bytes": 12345,
+            "bytes": path.stat().st_size,
             "codec": "vp9",
             "width": 1280,
             "height": 720,
@@ -410,11 +658,125 @@ def test_verify_project_deliverables_checks_motion_document_and_published_video(
             "hasAudio": False,
         },
     )
-    bad_spec = bench.verify_project_deliverables(valid_snapshot, project_dir)
+    bad_spec = bench.verify_project_deliverables(
+        projects.snapshot(pid_codec).model_dump(mode="json"),
+        dir_codec,
+        publish_receipt=pub_receipt_codec,
+    )
     assert bad_spec["passed"] is False
     assert "video_codec_mismatch:vp9" in bad_spec["failures"]
     assert "video_dimensions_mismatch:1280x720" in bad_spec["failures"]
     assert "video_fps_mismatch:24.0" in bad_spec["failures"]
+
+
+def test_command_run_resume_rejects_config_changes_before_provider_dispatch(tmp_path, monkeypatch):
+    source_root = tmp_path / "src-repo"
+    cfg_dir = source_root / ".opendirector"
+    cfg_dir.mkdir(parents=True)
+    secret = "sk-resume-secret-token-987654321"
+    (cfg_dir / "models.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "services": {"svc-1": {"url": "https://api.deepseek.com/v1", "apiKey": secret}},
+                "models": [
+                    {
+                        "id": "cfg-flash",
+                        "kind": "agent",
+                        "providerId": "svc-1",
+                        "modelId": "deepseek-flash",
+                        "inputModalities": ["text", "image"],
+                    },
+                    {
+                        "id": "cfg-chat",
+                        "kind": "agent",
+                        "providerId": "svc-1",
+                        "modelId": "deepseek-chat",
+                        "inputModalities": ["text"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    current_sha = {"value": "commit-111111"}
+    monkeypatch.setattr(
+        bench,
+        "collect_environment_metadata",
+        lambda root: {"commitSha": current_sha["value"], "pythonVersion": "3.12"},
+    )
+
+    out_dir = tmp_path / "bench-resume"
+    dispatched = {"count": 0}
+
+    def fake_motion_trial(**kwargs):
+        assert (out_dir / "experiment.json").is_file()
+        dispatched["count"] += 1
+        result = {
+            "path": "motion_director",
+            "trial": kwargs["trial_index"],
+            "experimentFingerprint": kwargs["experiment_fingerprint"],
+            "succeeded": True,
+            "deliverables": {"passed": True, "failures": []},
+            "timing": {"endToEndSeconds": 12.0, "stages": {k: 2.4 for k in bench.STAGE_KEYS}, "counts": {}},
+        }
+        kwargs["trial_dir"].mkdir(parents=True, exist_ok=True)
+        (kwargs["trial_dir"] / "trial_result.json").write_text(json.dumps(result), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(bench, "run_motion_director_trial", fake_motion_trial)
+
+    def make_opts(**overrides):
+        defaults = {
+            "output_dir": str(out_dir),
+            "source_root": str(source_root),
+            "runs": 1,
+            "paths": "motion_director",
+            "model": "deepseek-flash",
+            "thinking": "low",
+            "runtime": "default",
+            "prompt": bench.DEFAULT_PROMPT,
+            "base_url": "http://127.0.0.1:9",
+            "projects_root": None,
+            "archive_path": None,
+            "resume": False,
+        }
+        defaults.update(overrides)
+        return argparse.Namespace(**defaults)
+
+    assert bench.command_run(make_opts()) == 0
+    assert dispatched["count"] == 1
+    manifest_raw = (out_dir / "experiment.json").read_text(encoding="utf-8")
+    assert secret not in manifest_raw
+
+    def forbid_dispatch(*args, **kwargs):
+        raise AssertionError("provider or server must not be invoked on rejected or satisfied --resume")
+
+    monkeypatch.setattr(bench.subprocess, "Popen", forbid_dispatch)
+    monkeypatch.setattr(bench, "wait_for_server", forbid_dispatch)
+    monkeypatch.setattr(bench, "run_motion_director_trial", forbid_dispatch)
+    monkeypatch.setattr(bench, "run_main_chat_trial", forbid_dispatch)
+
+    assert bench.command_run(make_opts(resume=True, base_url=None)) == 0
+
+    for bad_override in (
+        {"prompt": "做个15s的动效动画"},
+        {"thinking": "high"},
+        {"model": "deepseek-chat"},
+        {"runtime": "codex"},
+    ):
+        with pytest.raises(ValueError, match="experiment configuration mismatch"):
+            bench.command_run(make_opts(resume=True, runs=2, base_url=None, **bad_override))
+
+    current_sha["value"] = "commit-222222"
+    with pytest.raises(ValueError, match="experiment configuration mismatch"):
+        bench.command_run(make_opts(resume=True, runs=2, base_url=None))
+    current_sha["value"] = "commit-111111"
+
+    (out_dir / "experiment.json").unlink()
+    with pytest.raises(ValueError, match="experiment.json"):
+        bench.command_run(make_opts(resume=True, runs=2, base_url=None))
 
 
 def test_probe_video_file_requires_ffprobe(tmp_path, monkeypatch):
@@ -437,6 +799,10 @@ def test_build_sanitized_archive_redacts_secrets_paths_and_raw_model_payloads(tm
     (workspace / ".git").write_text(f"gitdir: {parent_repo / '.git' / 'worktrees' / 'pr'}\n", encoding="utf-8")
     monkeypatch.setattr(bench.Path, "home", classmethod(lambda cls: fake_home))
 
+    (out_dir / "experiment.json").write_text(
+        json.dumps({"fingerprint": "fp-1", "spec": {"commitSha": "abc", "prompt": bench.DEFAULT_PROMPT}}),
+        encoding="utf-8",
+    )
     (out_dir / "summary.json").write_text(
         json.dumps({"workspace": str(workspace), "note": f"Bearer {secret_key}"}),
         encoding="utf-8",
@@ -510,6 +876,7 @@ def test_build_sanitized_archive_redacts_secrets_paths_and_raw_model_payloads(tm
 
     with zipfile.ZipFile(zip_file, "r") as zf:
         names = set(zf.namelist())
+        assert "experiment.json" in names
         assert "summary.json" in names
         assert "runs/main_chat-run-01/model.redacted.jsonl" in names
         assert "runs/main_chat-run-01/opencode.sanitized.jsonl" in names
@@ -707,4 +1074,5 @@ def test_project_setup_and_motion_save_against_fastapi_app(tmp_path):
         assert cli_proc.returncode == 0, cli_proc.stderr
         reanalyzed = json.loads((run_dir / "trial_result.json").read_text(encoding="utf-8"))
         assert reanalyzed["timing"]["counts"]["modelRequests"] == 2
+        assert "missing_applied_publish_receipt" in reanalyzed["deliverables"]["failures"]
         assert "missing_published_video_node_or_asset" in reanalyzed["deliverables"]["failures"]
