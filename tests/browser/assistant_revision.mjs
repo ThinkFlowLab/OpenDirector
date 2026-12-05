@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
 import { launchBrowser } from "./engine.mjs";
-
-mkdirSync("/tmp/evidence/424", { recursive: true });
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = {
@@ -115,7 +112,6 @@ try {
   await editButton.click();
   await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true }).waitFor();
   assert.equal(await editorText(), "第一版：海边短片");
-  await panel.screenshot({ path: "/tmp/evidence/424/editing-zh-CN.png" });
 
   await panel.getByRole("button", { name: "取消编辑", exact: true }).click();
   assert.equal(await editorText(), "");
@@ -157,7 +153,6 @@ try {
     0,
     "a completed reply cannot be revised",
   );
-  await panel.screenshot({ path: "/tmp/evidence/424/revised-zh-CN.png" });
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
   console.log(JSON.stringify({ passed: true, checks: 12 }));
 } finally {
