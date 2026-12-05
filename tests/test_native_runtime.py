@@ -1005,6 +1005,23 @@ def test_a_truncated_plain_line_is_redacted_before_it_is_trimmed(tmp_path, monke
     assert '[redacted]' in str(caught.value)
 
 
+def test_multiple_plain_lines_keep_only_the_first_for_the_exit_reason(tmp_path, monkeypatch):
+    source = ('import sys\n'
+        'sys.stdin.read()\n'
+        'print("first warning", flush=True)\n'
+        'print("second warning", flush=True)\n'
+        'sys.exit(1)\n')
+    with pytest.raises(ProjectError) as caught:
+        _plain_line_run(tmp_path, monkeypatch, source)
+    assert '进程退出' in str(caught.value)
+    assert 'first warning' in str(caught.value)
+    assert 'second warning' not in str(caught.value)
+    [trace] = (tmp_path / 'agent-runs').glob('*.opencode.jsonl')
+    stored = trace.read_text(encoding='utf-8')
+    assert 'first warning' in stored
+    assert 'second warning' in stored
+
+
 def test_the_stored_trace_redacts_a_truncated_stderr(tmp_path, monkeypatch):
     source = ('import sys\n'
         'sys.stdin.read()\n'

@@ -181,8 +181,8 @@ def limited(text: str, config, token: str = '', limit: int = 200) -> str:
     return redacted(text, config, token)[:limit]
 
 
-def cli_detail(lines: list[str], config, token: str = '') -> str:
-    return f' CLI 输出：{limited(lines[0], config, token)}' if lines else ''
+def cli_detail(detail: str | None, config, token: str = '') -> str:
+    return f' CLI 输出：{limited(detail, config, token)}' if detail else ''
 
 
 EVENT_TYPES = {
@@ -405,7 +405,7 @@ class NativeRuntime:
                 async def output():
                     try:
                         reported_session = None
-                        plain, parsed = [], False
+                        plain, parsed = None, False
                         if runtime == 'deepseek':
                             async def observe(raw):
                                 await queue.put({'native': raw})
@@ -425,9 +425,11 @@ class NativeRuntime:
                                     if text is None and raw is None:
                                         continue
                                     text = text if text is not None else json.dumps(raw, ensure_ascii=False)
-                                    plain.append(text)
+                                    diagnostic = limited(text, config, token, 2000)
+                                    if plain is None:
+                                        plain = diagnostic
                                     await queue.put({'native': {'type': 'diagnostic',
-                                        'stdout': limited(text, config, token, 2000)}})
+                                        'stdout': diagnostic}})
                                     continue
                                 parsed = True
                                 previous_session = reported_session
