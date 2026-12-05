@@ -834,6 +834,7 @@ try {
     const downloaded = await page.request.get(`${base}/api${root}/assets/${assets[0].id}/content`, { headers });
     assert.ok(downloaded.ok());
     assert.deepEqual(await downloaded.body(), bytes);
+    assert.equal(fileChoosers, choosersBefore + 1, "no second chooser opens before the upload completes");
   }
   // Exercise the desktop project's sidebar alongside the same chat components.
   await page.setViewportSize({ width: 1720, height: 900 });
