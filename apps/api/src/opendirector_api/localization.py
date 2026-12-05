@@ -288,6 +288,8 @@ def localized_error_for_language(
             return translated
     if code == 'command_conflict' and chinese == '该工程标识已经使用。':
         return 'This project ID is already in use.'
+    if code == 'invalid_input' and chinese == '对象标识已存在。':
+        return 'This object ID is already in use.'
     if code == 'invalid_input' and chinese == '聊天引用超过数量上限，请移除部分引用。':
         return 'The chat reference limit was exceeded. Remove some references and retry.'
     if code == 'invalid_input' and chinese == '视频裁切需要视频来源节点。':

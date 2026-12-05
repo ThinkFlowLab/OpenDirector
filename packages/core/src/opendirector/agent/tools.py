@@ -84,6 +84,7 @@ Source assets are read-only. Never edit project storage directly; use the opendi
 Use opendirector asset download with the saved asset ID and revision to inspect original bytes in the execution directory.
 Register execution files with opendirector asset import FILE --kind KIND before referring to them as project assets.
 For independently processed clips, register each execution file and add a material node. The video trim command publishes its own output asset and node. For Motion canvas nodes, publish rendered MP4s with opendirector motion render --publish-item-id so the video node stays linked to its source Motion node.
+Use opendirector timeline create to deliver a new editable timeline on the canvas.
 A timeline of source ranges is not a substitute for requested independent media assets.
 Successful generation results are already registered project assets. Inspect them using their existing asset identity and canvas item. Do not publish inspection copies or extracted inspection frames, or add another canvas item for the same delivery unless the user requests it. Publish newly created deliverables after editing or processing.
 A command receipt is execution evidence, not quality approval. Preserve user constraints.
@@ -285,6 +286,9 @@ def command_help(schema: dict, path: str, project_id: UUID) -> dict:
             spec['purpose'] = 'generation'
             item['kind'] = spec['kind']
             item['binding'] = {'role': 'generation', 'objectRef': {'id': spec['id']}}
+        if command == 'timeline.create':
+            example['payload']['document']['id'] = str(uuid5(project_id, 'example:timeline-document'))
+            example['payload']['itemId'] = str(uuid5(project_id, 'example:timeline-node'))
         if command == 'generation.submit':
             example['payload']['originItemId'] = str(project_id)
         model = COMMANDS[command]

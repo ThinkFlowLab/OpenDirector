@@ -13,9 +13,9 @@ from opendirector.application.creation_assets import CreationAssets
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
-from opendirector.domain.creation.commands import CanvasShow, Query, ReferenceWrite, SpecWrite
+from opendirector.domain.creation.commands import CanvasShow, EditorWrite, Query, ReferenceWrite, SpecWrite
 from opendirector.domain.creation.generation import FollowingSource, ResolvedReference
-from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, VideoCanvasItem
+from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, TimelineCanvasItem, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
@@ -520,6 +520,14 @@ class CreationCanvas:
         if kind == 'canvas.publishMedia':
             from .creation_media_publication import publish_media
             publish_media(self, data, payload)
+        elif kind == 'timeline.create':
+            if any(item['id'] == str(payload.itemId) for item in data['canvasItems']):
+                raise ContractError('invalid_input', '对象标识已存在。', payload.itemId)
+            self._mutate(data, 'editor.create', EditorWrite(document=payload.document))
+            item = TimelineCanvasItem(id=payload.itemId, projectId=payload.document.projectId,
+                kind='timeline', title=payload.title, position=payload.position,
+                binding=dict(role='editor', objectRef=dict(id=payload.document.id, kind='timeline')))
+            self._mutate(data, 'canvas.show', CanvasShow(item=item))
         elif kind == 'timeline.publishRender':
             self._publish_render(data, payload)
         elif kind == 'canvas.createGeneration':
