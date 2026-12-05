@@ -884,8 +884,20 @@ def test_cancel_native_process_group(tmp_path, monkeypatch, runtime):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert_process_exited(pid)
-        assert_process_exited(int(child_marker.read_text()))
+        async def exited(process: int):
+            # The group signal is synchronous, but the grandchild is reaped by
+            # init/like a different process; under CI load that can lag.
+            deadline = monotonic() + 5
+            while True:
+                try:
+                    assert_process_exited(process)
+                    return
+                except BaseException:
+                    if monotonic() >= deadline:
+                        raise
+                    await asyncio.sleep(.05)
+        await exited(pid)
+        await exited(int(child_marker.read_text()))
     asyncio.run(check())
 
 
