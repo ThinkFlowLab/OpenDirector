@@ -287,7 +287,7 @@ class Conversations:
         return queued
 
     def dispatch(self, project_id: UUID, session: str | None = None,
-                 agent_session: str | None = None) -> dict | None:
+                 agent_session: str | None = None, *, predecessor: str | None = None) -> dict | None:
         """Start the oldest queued message as this turn's user message.
 
         Dispatching takes the same lock as starting a run, so the project slot
@@ -308,7 +308,8 @@ class Conversations:
             if pending is None:
                 return None
             if agent_session is not None:
-                self.projects.local.start_agent_session(db, project_id, directory, agent_session)
+                self.projects.local.start_agent_session(
+                    db, project_id, directory, agent_session, predecessor=predecessor)
             index = value['messages'].index(pending)
             pending['status'] = 'complete'
             reply_id = str(uuid5(UUID(pending['id']), 'assistant'))
@@ -923,7 +924,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     # The queue was admitted by the browser. Authorize its
                     # successor under the still-live project lease of this turn.
                     dispatched = None if chain.stopped else await asyncio.to_thread(
-                        conversations.dispatch, project_id, run_session, next_session)
+                        conversations.dispatch, project_id, run_session, next_session,
+                        predecessor=run_session)
                     if dispatched is None:
                         # Keep admission closed until the empty chain releases
                         # its lease and synchronously leaves the active slot.
@@ -1012,6 +1014,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             raise ProjectError('这轮回复已结束，请重新读取对话。', 404)
         return StreamingResponse(chain.events.follow(after), media_type='text/event-stream')
 
+    def refuse_foreign_agent_turn(project_id):
+        with projects.local.transaction() as db:
+            if projects.local.active_agent_session(db, project_id):
+                raise ProjectError('当前工程已有回复正在执行。', 409, code='agent_turn_active')
+
     @router.post('/turns')
     async def turn(project_id: UUID, value: Turn, x_opendirector_session: UUID = Header(),
                    accept_language: str | None = Header(default=None, alias='Accept-Language')):
@@ -1019,6 +1026,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         async with admission.setdefault(project_id, asyncio.Lock()):
             if project_id in active:
                 raise ProjectError('当前工程已有回复正在执行。', 409)
+            await asyncio.to_thread(refuse_foreign_agent_turn, project_id)
             plan = await prepare(project_id, value, session, accept_language)
             run_session = str(uuid4())
             try:
@@ -1026,6 +1034,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     begin=plan['message'], conversation_id=value.conversationId,
                     before_begin=revalidate(plan), agent_session=run_session)
             except ProjectError as failure:
+                if failure.code == 'agent_turn_active':
+                    raise
                 # The message points at a thread that is no longer the active one.
                 # Clients of this endpoint read that from the stream, so report it
                 # where they already look instead of as a bare status code.
@@ -1055,6 +1065,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 chain.events.put({'type': 'queued', 'message': queued})
                 return JSONResponse({'queued': queued, 'chainId': str(chain.id),
                                      'turnId': str(chain.turn)}, status_code=202)
+            await asyncio.to_thread(refuse_foreign_agent_turn, project_id)
             check = revalidate(plan)
             if check is not None:
                 await asyncio.to_thread(check)
