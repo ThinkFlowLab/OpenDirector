@@ -1,4 +1,5 @@
 import { validTimelineText } from "./timelineText.ts";
+import { DUBBING_LANGUAGES } from "./audioTask.ts";
 
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
 import { parseImageCrop } from "./imageCrop.ts";
@@ -52,6 +53,11 @@ const SETTINGS_KEYS = [
   "referenceMediaUrls",
   "audioCreationType",
   "audioMode",
+  "audioTask",
+  "outputVideo",
+  "targetLanguage",
+  "sourceLanguage",
+  "subtitleAssetId",
   "voiceName",
   "voiceSelection",
   "lyrics",
@@ -141,6 +147,24 @@ export function isGenerationSettings(
     (value.audioMode === undefined ||
       value.audioMode === "unified" ||
       value.audioMode === "tts") &&
+    (value.audioTask === undefined ||
+      value.audioTask === "text2audio" ||
+      value.audioTask === "dubbing" ||
+      value.audioTask === "separation" ||
+      value.audioTask === "reference") &&
+    (value.targetLanguage === undefined ||
+      (typeof value.targetLanguage === "string" &&
+        DUBBING_LANGUAGES.includes(
+          value.targetLanguage as (typeof DUBBING_LANGUAGES)[number],
+        ))) &&
+    (value.sourceLanguage === undefined ||
+      (typeof value.sourceLanguage === "string" &&
+        DUBBING_LANGUAGES.includes(
+          value.sourceLanguage as (typeof DUBBING_LANGUAGES)[number],
+        ))) &&
+    (value.outputVideo === undefined ||
+      typeof value.outputVideo === "boolean") &&
+    (value.subtitleAssetId === undefined || nonempty(value.subtitleAssetId)) &&
     optionalString(value.voiceName) &&
     (value.voiceSelection === undefined ||
       (record(value.voiceSelection) &&

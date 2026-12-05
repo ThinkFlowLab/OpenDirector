@@ -19,6 +19,7 @@ const EN_NAMES: Record<string, string> = {
   "MOSS 开放平台": "MOSS Open Platform",
   "火山方舟 / Agent Plan": "Volcano Ark / Agent Plan",
   "OpenDev 视频": "OpenDev video",
+  "火山方舟 / 内容生成": "Volcano Ark / Content Generation",
   "vLLM-Omni 图片接口": "vLLM-Omni image API",
   "vLLM-Omni 语音合成接口": "vLLM-Omni speech synthesis API",
   "vLLM-Omni 音乐生成接口": "vLLM-Omni music generation API",
@@ -329,6 +330,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "bearer",
     modelsByKind: { video: ["doubao-seedance-2-0-260128"] },
   },
+  {
+    id: "ark-content",
+    logoOrganization: "ByteDance-Seed",
+    name: "火山方舟 / 内容生成",
+    kinds: ["audio"],
+    url: "https://ark.cn-beijing.volces.com/api/v3",
+    protocol: "volcengine",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { audio: ["doubao-seed-audio-1-5-261128"] },
+  },
   ...(
     [
       ["vllm-omni-image", "vLLM-Omni 图片接口", "openai", ["image"]],
@@ -364,16 +376,28 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   })),
 ];
 
+export function needsObjectStorage(
+  protocol: ModelConfig["protocol"],
+  modelIds: readonly string[],
+): boolean {
+  return (
+    protocol === "volcengine" &&
+    modelIds.includes("doubao-seed-audio-1-5-261128")
+  );
+}
+
 export function providerPresetFor(model: ModelConfig): string {
   const url = model.url.replace(/\/+$/, "");
-  const apiPresets = PROVIDER_PRESETS.filter(
+  const candidates = PROVIDER_PRESETS.filter(
     (preset) =>
       preset.connectionType === "api" &&
       preset.protocol !== "openai" &&
       preset.protocol === model.protocol &&
       preset.kinds.includes(model.kind),
   );
-  const explicit = apiPresets.find((preset) => preset.url === url) ?? apiPresets[0];
+  const explicit =
+    candidates.find((preset) => preset.url.replace(/\/+$/, "") === url) ??
+    candidates[0];
   if (explicit) return explicit.id;
   const deployed = PROVIDER_PRESETS.find(
     (preset) =>
