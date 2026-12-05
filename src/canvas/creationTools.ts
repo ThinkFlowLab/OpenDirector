@@ -1,7 +1,7 @@
 import type { MessageKey } from "../i18n/types";
 import type { CanvasNodeKind } from "./model.ts";
 
-/** Keep the creation menu and the left rail in the same order. */
+/** Shared node types and labels for canvas creation menus. */
 export const CANVAS_CREATION_TOOLS: readonly {
   kind: CanvasNodeKind;
   labelKey: MessageKey;
@@ -13,6 +13,7 @@ export const CANVAS_CREATION_TOOLS: readonly {
   { kind: "video", labelKey: "canvas.kind.video", icon: "video" },
   { kind: "audio", labelKey: "canvas.kind.audio", icon: "audio" },
   { kind: "timeline", labelKey: "canvas.kind.timeline", icon: "timeline" },
+  { kind: "motion", labelKey: "canvas.kind.motion", icon: "motion" },
   { kind: "subject", labelKey: "canvas.kind.subject", icon: "subject" },
   {
     kind: "tool",

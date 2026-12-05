@@ -12,7 +12,7 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-Protocol = Literal['openai', 'volcengine', 'higgsfield_open', 'bigmodel_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score']
+Protocol = Literal['openai', 'volcengine', 'higgsfield_open', 'bigmodel_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies']
 
 
 class Session(Model):
@@ -24,6 +24,10 @@ class AssetSource(Model):
     projectId: UUID
     assetId: UUID
     fingerprint: str | None = Field(default=None, max_length=128, description='Expected source content; a different one is refused.')
+
+
+class UrlSource(Model):
+    url: str = Field(min_length=1, max_length=2048)
 
 
 class ModelConnection(Model):

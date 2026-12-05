@@ -5,7 +5,9 @@ import { SearchableSelect } from "./SearchableSelect";
 import { providerLabel } from "./providerPresets";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { assetSource } from "../backend/assetSource.ts";
 import {
+  assetKind,
   normalizeContent,
   presetOnlyContent,
   type ReferenceContent,
@@ -416,6 +418,16 @@ export function NodeComposer({
     incomingCount: incomingNodes.length,
     mode,
   });
+  const fixedReferences = mode === "video" ? referenceControls?.pinned : undefined;
+  const promptContent = selectedNode.data.promptContent;
+  const fixedReferenceIds = fixedReferences?.length && promptContent
+    ? new Set(promptContent.flatMap((part) =>
+        part.type === "reference" && part.binding === "asset" ? [part.referenceId] : [],
+      ))
+    : undefined;
+  const visibleFixedReferences = fixedReferences?.filter((asset) =>
+    !fixedReferenceIds || fixedReferenceIds.has(asset.referenceId),
+  ) ?? [];
   const followsReference = Boolean(
     config && hasMusicReference(settings, incomingNodes, config),
   );
@@ -429,6 +441,15 @@ export function NodeComposer({
   const frameCandidates = incomingNodes.filter(
     (node) => node.data.kind === "image",
   );
+  const pinnableFrames =
+    mode === "video" &&
+    backend &&
+    frameCandidates.length > 0 &&
+    (settings.videoMode ?? "reference") === "reference" &&
+    ((config?.inputRules.maxKeyframes ?? 0) > 0 ||
+      frameCandidates.some((node) =>
+        settings.pinnedFrames?.some((frame) => frame.nodeId === node.id),
+      ));
   const serviceSeconds = backendDurations(config);
   const duration =
     backend && mode === "video"
@@ -694,19 +715,71 @@ export function NodeComposer({
             </TooltipButton>
           </div>
         )}
-        {referenceVisibility.showStrip && (
+        {pinnableFrames && (
+          <div className="cw-keyframes" aria-label={t("generation.keyframes.title")}>
+            <span className="cw-keyframes-title">{t("generation.keyframes.title")}</span>
+            {frameCandidates.map((node) => {
+              const pinned = settings.pinnedFrames?.find((frame) => frame.nodeId === node.id);
+              const usable = node.data.src && node.data.assetState !== "missing";
+              const name = node.data.title || t("generation.keyframes.untitled");
+              return (
+                <label
+                  key={node.id}
+                  className={`cw-keyframe${pinned ? " is-pinned" : ""}`}
+                  title={name}
+                >
+                  <span className="cw-frame-thumbnail">
+                    {usable ? (
+                      <AssetMedia as="img" src={node.data.src!} alt={name} draggable={false} />
+                    ) : (
+                      <CanvasIcon name="plus" size={20} />
+                    )}
+                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    max={settings.durationSeconds}
+                    step={0.1}
+                    value={pinned?.seconds ?? ""}
+                    placeholder={t("generation.keyframes.placeholder")}
+                    aria-label={t("generation.keyframes.time", { title: name })}
+                    disabled={running || !usable}
+                    onChange={(event) => {
+                      const text = event.target.value.trim();
+                      const seconds = Number(text);
+                      const others = (settings.pinnedFrames ?? []).filter((frame) => frame.nodeId !== node.id);
+                      const next =
+                        text === "" || !Number.isFinite(seconds) || seconds < 0
+                          ? others
+                          : [...others, { nodeId: node.id, seconds }];
+                      updateSettings({ pinnedFrames: next.length ? next : undefined });
+                    }}
+                  />
+                  <span className="cw-keyframe-unit">{t("generation.keyframes.unit")}</span>
+                </label>
+              );
+            })}
+            {frameCandidates.some((node) => settings.pinnedFrames?.some((frame) => frame.nodeId === node.id)) && (
+              <small className="cw-keyframes-note">{t("generation.keyframes.lossless")}</small>
+            )}
+          </div>
+        )}
+        {(referenceVisibility.showStrip || visibleFixedReferences.length > 0) && (
           <div className="cw-reference-strip">
-            <TooltipButton
-              type="button"
-              className="cw-add-reference"
-              disabled={running || optimizing}
-              onClick={() => mentions.current?.openUpload()}
-              aria-label={t("generation.reference.add")}
-              label={t("generation.reference.add")}
-            >
-              <CanvasIcon name="plus" size={20} />
-            </TooltipButton>
-            {incomingNodes.map((node) => (
+            {referenceVisibility.showStrip && (
+              <TooltipButton
+                type="button"
+                className="cw-add-reference"
+                disabled={running || optimizing}
+                onClick={() => mentions.current?.openUpload()}
+                aria-label={t("generation.reference.add")}
+                label={t("generation.reference.add")}
+              >
+                <CanvasIcon name="plus" size={20} />
+              </TooltipButton>
+            )}
+            {referenceVisibility.showStrip && incomingNodes.map((node) => (
               <ReferenceThumbnail
                 key={node.id}
                 node={node}
@@ -720,6 +793,21 @@ export function NodeComposer({
                   role: generationReferenceRole(node, t),
                   title: node.data.title,
                 })}${referenceIssue(node) ? ` · ${referenceIssue(node)}` : ""}`}
+              />
+            ))}
+            {referenceControls && visibleFixedReferences.map((asset) => (
+              <ReferenceThumbnail
+                key={asset.referenceId}
+                media={{
+                  name: asset.name,
+                  kind: assetKind(asset),
+                  imageSrc: assetSource(referenceControls.projectId, asset.id),
+                }}
+                title={`${asset.name} ${t("assistant.reference.pinned")}`}
+                disabled={running || optimizing}
+                removalDisabled={running || optimizing}
+                onInsert={() => mentions.current?.insertPinned(asset)}
+                onRemove={() => mentions.current?.removePinned(asset.referenceId)}
               />
             ))}
           </div>
