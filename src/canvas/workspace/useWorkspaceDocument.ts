@@ -601,9 +601,13 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
           const known = new Set(
             (projection.basis?.canvasItems ?? []).map((item) => item.id),
           );
+          // A due pre-refresh save still closes over the old canvas. Cancel it
+          // before advancing CAS, and publish the matching history before a
+          // foreground caller can flush the previous rendered document.
+          invalidateScheduledAutosave();
           projection.baseline = merged;
           projection.basis = snapshot;
-          setHistory((history) => ({ ...history, present: merged }));
+          flushSync(() => setHistory((history) => ({ ...history, present: merged })));
           const created = next.nodes.filter((node) => !known.has(node.id));
           if (created.length) requestAnimationFrame(() => {
             // Installing the refresh restarts this listener. Its viewport work

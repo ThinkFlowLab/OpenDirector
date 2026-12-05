@@ -6,6 +6,7 @@ from pydantic import Field, model_serializer, model_validator
 
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
 from .base import Contract, Fingerprint, MediaKind, NonNegative, Positive, PositiveInt, ProjectEntity, Revision
+from .director_output import DirectorRenderEvidence
 from .models import ModelSnapshot
 
 
@@ -47,9 +48,13 @@ class MediaMetadata(Contract):
     height: PositiveInt | None = Field(default=None, description='Height in pixels.')
     durationSeconds: Positive | None = Field(default=None, description='Duration in seconds.')
     frameRate: Positive | None = Field(default=None, description='Video frames per second.')
+    frameCount: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Number of video frames reported by the media container.')
     hasAudio: bool | None = Field(default=None, description='Whether the media contains an audio stream.')
     sampleRate: PositiveInt | None = Field(default=None, description='Audio samples per second.')
     channels: PositiveInt | None = Field(default=None, description='Audio channel count.')
+    selfContained: bool | None = Field(default=None, description='Whether a model container embeds all its buffers and images.')
+    animationNames: tuple[str, ...] | None = Field(default=None, description='Animation clip names declared by a parsed model container, in document order.')
     videoCodec: str | None = Field(default=None, min_length=1, max_length=64, description='Primary video stream codec name.')
     audioCodecs: tuple[str, ...] | None = Field(default=None, description='Audio stream codec names in stream order.')
 
@@ -102,6 +107,8 @@ class AssetProvenance(Contract):
     sourceItemId: UUID | None = Field(default=None, description='Source canvas item ID.')
     editorDocumentId: UUID | None = Field(default=None, description='Editable document ID.')
     editorRevision: Revision | None = Field(default=None, description='Expected editable document revision.')
+    directorRender: DirectorRenderEvidence | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Frozen Director video output evidence and source version.')
     sources: tuple[AssetRef, ...] = Field(default=(), description='Ordered source asset versions.')
     inputFingerprint: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$', description='Fingerprint of the fixed execution input.')
     agentRunId: UUID | None = Field(default=None, description='Agent turn ID.')
@@ -121,6 +128,8 @@ class AssetProvenance(Contract):
         if self.source == 'agent_written' and (self.agentRunId is None or
                 not ((self.modelSnapshot is not None and self.modelSnapshot.kind == 'agent') or self.agentRuntime is not None)):
             raise ValueError('Agent-written documents require a run and an agent model or native runtime')
+        if self.directorRender is not None and self.source != 'rendered':
+            raise ValueError('Only rendered assets carry Director output evidence')
         if self.source in {'edited', 'rendered'} and (self.editorDocumentId is None or self.editorRevision is None):
             raise ValueError('Edited outputs require their source document version')
         if (self.editorDocumentId is None) != (self.editorRevision is None):

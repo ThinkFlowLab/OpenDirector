@@ -4,18 +4,20 @@ import shlex
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
+from pydantic import ConfigDict, Field, FiniteFloat, TypeAdapter, create_model, model_validator
 from pydantic_core import PydanticCustomError
 
 from .assets import AssetRef, MediaMetadata
-from .base import CanvasColor, Contract, Digest, GenerationKind, MediaKind, NonNegative, ObjectVersion, Point, Positive, Revision, digest, unique
+from .base import CanvasColor, Contract, Digest, GenerationKind, Identifier, MediaKind, NonNegative, ObjectVersion, Point, Positive, PositiveInt, Revision, digest, unique
 from .segment_run import SegmentRunPlan
 from .canvas import GroupAssembly, CanvasItem
 from .contract_messages import contract_error, contract_text, kebab
-from .editors import EditorDocument
+from .editors import CameraMoveClip, DirectorDocument, DirectorDocumentWrite, EditorDocument, EditorDocumentWrite
 from .pipeline import PipelineCachePolicy, PipelineScope
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
+from opendirector.domain.storyboard_errors import StoryboardIssueCode
 from .generation import GenerationSpec, Job, PromptPart, Reference
+from .director_output import DirectorOutputPlan
 
 
 class ProjectCreate(Contract):
@@ -300,6 +302,9 @@ class CanvasPublishMedia(Contract):
     source: AssetRef | None = Field(default=None, description='Input source or recorded provenance.')
     sourceEditorId: UUID | None = Field(default=None, description='Source editable document ID.')
     document: EditorDocument = Field(description='Editable document owned by this operation.')
+    directorPlan: DirectorOutputPlan | None = Field(default=None, description='Frozen Director video output plan, when publishing a stage video.')
+    directorAcceptedAt: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Project event cursor fixed when the browser accepted a Director video render.')
     outputs: tuple[MediaPublicationOutput, ...] = Field(min_length=1, max_length=50, description='Ordered published media outputs.')
 
     @model_validator(mode='after')
@@ -308,6 +313,15 @@ class CanvasPublishMedia(Contract):
         unique([output.asset.assetId for output in self.outputs], 'output asset IDs')
         if self.document.kind not in {'media_edit', 'director', 'motion'}:
             raise ValueError('Local publication requires a media edit, director, or motion snapshot')
+        has_director_video = self.document.kind == 'director' and any(
+            output.asset.kind == 'video' for output in self.outputs
+        )
+        if has_director_video and self.directorPlan is None:
+            raise ValueError('Director video publications require a frozen output plan. 导演视频发布需要冻结的输出计划。')
+        if self.directorAcceptedAt is not None and self.directorPlan is None:
+            raise ValueError('An accepted Director version requires an output plan. 导演预演接受版本需要输出计划。')
+        if self.document.kind != 'director' and self.directorPlan is not None:
+            raise ValueError('Only Director publications can carry an output plan. 只有导演发布才能携带输出计划。')
         return self
 
 
@@ -393,7 +407,119 @@ class ResultSelect(Contract):
 
 
 class EditorWrite(Contract):
-    document: EditorDocument = Field(description='Editable document owned by this operation.')
+    document: EditorDocumentWrite = Field(description='Editable document owned by this operation.')
+
+
+class DirectorApply(Contract):
+    document: DirectorDocumentWrite = Field(description='Authoritative Director Stage document applied atomically.')
+
+
+class DirectorStoryboardAppend(Contract):
+    documentId: UUID = Field(description='Director Stage document that receives the Storyboard block.')
+    cameraId: Identifier = Field(description='Existing stage camera the new block references.')
+    blockId: Identifier = Field(description='Stable identity of the new Storyboard block; it must not be in use.')
+
+
+class CameraMoveReplacementReview(Contract):
+    version: int = Field(ge=1, description="Document revision reviewed before explicitly approving replacement.")
+    basis: str = Field(min_length=64, max_length=64, description="Exact impact basis returned by director.cameraMove.preview; includes recipe, curve transitions and affected range.")
+
+
+class DirectorCameraMovePut(Contract):
+    documentId: UUID = Field(description='Director Stage document to edit.')
+    cameraId: Identifier = Field(description='Explicit existing destination camera; preview selection does not choose it.')
+    clip: CameraMoveClip = Field(description='Complete recipe, inserted or updated by stable ID on this camera.')
+    replacementReview: CameraMoveReplacementReview | None = Field(default=None, description='Explicit approval of the exact expanded impact returned by preview. Omit to reject conflicting animation.')
+    applyStartingComposition: bool = Field(default=False, description='Explicitly set the first move camera static baseline to its starting composition, including pre-move framing. Rejects animated channels and later moves; unrelated lens animation is preserved.')
+
+
+class DirectorCameraMoveRetime(Contract):
+    documentId: UUID = Field(description='Director Stage document to edit.')
+    cameraId: Identifier = Field(description='Owning camera.')
+    clipId: Identifier = Field(description='Existing movement; identity, geometry and normalized path are preserved.')
+    edge: Literal['move', 'left', 'right'] = Field(description='Move start preserving duration, stretch left keeping end, or stretch right keeping start. Never trims or ripples.')
+    time: FiniteFloat = Field(description='Requested absolute start (move/left) or end (right), in seconds. Out-of-bounds and overlap reject atomically.')
+    snapToFrame: bool = Field(default=True, description='Snap the edited endpoint to the current FPS grid. Changing FPS alone never retimes a movement.')
+
+
+class DirectorCameraMoveDelete(Contract):
+    documentId: UUID = Field(description='Director Stage document to edit.')
+    cameraId: Identifier = Field(description='Owning camera.')
+    clipId: Identifier = Field(description='Existing movement to remove atomically.')
+
+
+class DirectorCameraMoveConvert(DirectorCameraMoveDelete):
+    """Materialize only owned channels; remove recipe in the same transaction."""
+
+
+class DirectorCameraDelete(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the camera.')
+    cameraId: Identifier = Field(description='Camera to delete with its Storyboard blocks.')
+
+
+class DirectorStoryboardDelete(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    blockId: Identifier = Field(description='Storyboard block to delete.')
+
+
+class DirectorStoryboardReorder(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    blockIds: tuple[Identifier, ...] = Field(description='Every Storyboard block ID exactly once, in the desired order.')
+
+
+class DirectorStoryboardResize(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    blockId: Identifier = Field(description='Block that owns the boundary on its right.')
+    duration: Annotated[float, Field(strict=True, allow_inf_nan=False)] = Field(
+        description='New duration of that block in seconds; must leave the Storyboard continuous and within the timeline.')
+
+
+class DirectorStoryboardBlock(Contract):
+    id: Identifier = Field(description='Stable block identity.')
+    cameraId: Identifier = Field(description='Stage camera the block references.')
+    order: Annotated[int, Field(strict=True, ge=0)] = Field(description='Position in the stored Storyboard, starting at zero.')
+    start: NonNegative = Field(description='Block start in seconds, as stored.')
+    duration: Positive = Field(description='Block duration in seconds, as stored.')
+
+
+class DirectorSetDuration(Contract):
+    documentId: UUID = Field(description='Director Stage document whose main timeline will change.')
+    duration: Positive = Field(description='Requested main timeline duration in seconds.')
+
+
+class DirectorDurationResult(Contract):
+    documentId: UUID = Field(description='Director Stage document whose main timeline was evaluated.')
+    requestedDuration: Positive = Field(description='Main timeline duration requested in seconds.')
+    appliedDuration: Positive = Field(description='Main timeline duration applied in seconds.')
+    clampReason: Literal['storyboard_end'] | None = Field(description='Stable reason for a limited duration, or null.')
+
+
+class DirectorStoryboardState(Contract):
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    version: Revision = Field(description='Current revision of the Director Stage document.')
+    storyboardEnd: NonNegative = Field(description='End of the last block in seconds; zero when the Storyboard is empty.')
+    canAppend: bool = Field(description='Whether a block can be appended in the main-timeline time that remains.')
+    cannotAppendReason: StoryboardIssueCode | None = Field(default=None, description='Stable reason no block can be appended; null when one can.')
+    blocks: tuple[DirectorStoryboardBlock, ...] = Field(description='Storyboard blocks in stored order, reported as stored.')
+
+
+DirectorStoryboardOperation = Literal[
+    'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize',
+    'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
+]
+
+
+class DirectorStoryboardResult(Contract):
+    operationIndex: Annotated[int, Field(strict=True, ge=0)] = Field(description='Zero-based position in the command or batch.')
+    operation: DirectorStoryboardOperation = Field(description='Storyboard or related operation evaluated.')
+    documentId: UUID = Field(description='Director Stage document that owns the Storyboard.')
+    version: Revision = Field(description='Committed document revision for the enclosing transaction.')
+    blocks: tuple[DirectorStoryboardBlock, ...] = Field(description='Block identities, order and stored times after this operation, before subsequent batch operations.')
+    affectedBlockIds: tuple[Identifier, ...] = Field(description='New or changed surviving block IDs, in resulting order.')
+    removedBlockIds: tuple[Identifier, ...] = Field(description='Removed block IDs, in their previous order.')
+    blockId: Identifier | None = Field(default=None, description='Block explicitly targeted by the operation, when applicable.')
+    cameraId: Identifier | None = Field(default=None, description='Camera explicitly targeted by the operation, when applicable.')
+    appendLimitReason: Literal['storyboard_tail'] | None = Field(default=None, description='Stable reason a new block is shorter than the default duration, or null.')
 
 
 class HistoryReplay(Contract):
@@ -429,9 +555,9 @@ class CommandBase(Contract):
             raise ValueError('Submission version differs from expected spec version')
         if self.type == 'timeline.publishRender' and payload.expectedOutputRevision is not None and versions[('canvas_item', payload.outputId)] != payload.expectedOutputRevision:
             raise ValueError('Output revision differs from its expected version')
-        if self.type in {'generationSpec.update', 'editor.save', 'reference.update', 'reference.restore'}:
+        if self.type in {'generationSpec.update', 'editor.save', 'director.apply', 'reference.update', 'reference.restore'}:
             obj = (payload.spec if self.type == 'generationSpec.update' else
-                   payload.document if self.type == 'editor.save' else payload.reference)
+                   payload.document if self.type in {'editor.save', 'director.apply'} else payload.reference)
             if versions[required[0]] != obj.revision:
                 raise ValueError('Payload version differs from its expected version')
         return self
@@ -440,13 +566,19 @@ class CommandBase(Contract):
     def required_versions(self) -> list[tuple[str, UUID]]:
         payload = self.payload
         required = []
-        if self.type in {'project.rename', 'project.trash', 'project.restore'}:
+        if self.type == 'creation.batch':
+            created = {op.payload.document.id for op in payload.operations if op.type == 'editor.create'}
+            required = list(dict.fromkeys(
+                ('editor_document', op.payload.documentId) for op in payload.operations
+                if op.type in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}
+                and op.payload.documentId not in created))
+        elif self.type in {'project.rename', 'project.trash', 'project.restore'}:
             required = [('project', self.projectId)]
         elif self.type in {'group.saveRunPlan', 'group.publishRun'}:
             required = [('canvas_item', payload.groupId)]
         elif self.type == 'canvas.publishMedia':
             required = [('canvas_item', payload.itemId), *[('asset', o.asset.assetId) for o in payload.outputs]]
-            if payload.sourceEditorId:
+            if payload.sourceEditorId and not (payload.directorPlan and payload.directorAcceptedAt):
                 required.append(('editor_document', payload.sourceEditorId))
         elif self.type in {'canvas.applyEdit', 'timeline.publishRender'}:
             required = [('canvas_item', payload.itemId), ('asset', payload.asset.assetId), ('editor_document', payload.editorId)]
@@ -478,6 +610,10 @@ class CommandBase(Contract):
             required = [('generation_spec', payload.specId)]
         elif self.type == 'editor.save':
             required = [('editor_document', payload.document.id)]
+        elif self.type == 'director.apply':
+            required = [('editor_document', payload.document.id)]
+        elif self.type in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert', 'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set'}:
+            required = [('editor_document', payload.documentId)]
         return required
 
     def parse_required_versions(self) -> list[tuple[str, UUID]]:
@@ -550,6 +686,17 @@ _COMMANDS = (
     ('ResultSelectCommand', 'result.select', ResultSelect, 'Adopt an existing generation result.'),
     ('EditorCreateCommand', 'editor.create', EditorWrite, 'Create an editable document.'),
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
+    ('DirectorCameraMovePutCommand', 'director.cameraMove.put', DirectorCameraMovePut, 'Create or update an editable camera movement by stable ID on an explicitly named camera.'),
+    ('DirectorCameraMoveRetimeCommand', 'director.cameraMove.retime', DirectorCameraMoveRetime, 'Move or stretch the complete normalized camera path without trimming or rippling other content.'),
+    ('DirectorCameraMoveConvertCommand', 'director.cameraMove.convert', DirectorCameraMoveConvert, 'Atomically convert a recipe to ordinary editable keys on owned channels, preserving sampled motion and boundary holds; undo restores the same recipe identity.'),
+    ('DirectorCameraMoveDeleteCommand', 'director.cameraMove.delete', DirectorCameraMoveDelete, 'Delete one movement and its derived influence; undo restores the recipe.'),
+    ('DirectorApplyCommand', 'director.apply', DirectorApply, 'Apply an authoritative Director Stage document atomically.'),
+    ('DirectorStoryboardAppendCommand', 'director.storyboard.append', DirectorStoryboardAppend, 'Append an existing camera to the end of the continuous Director Stage Storyboard.'),
+    ('DirectorStoryboardReorderCommand', 'director.storyboard.reorder', DirectorStoryboardReorder, 'Reorder the continuous Storyboard by block ID, preserving durations and camera references.'),
+    ('DirectorStoryboardResizeCommand', 'director.storyboard.resize', DirectorStoryboardResize, 'Resize the given block and shift all subsequent blocks, preserving their durations.'),
+    ('DirectorStoryboardDeleteCommand', 'director.storyboard.delete', DirectorStoryboardDelete, 'Delete a Storyboard block and shift later blocks without changing their durations.'),
+    ('DirectorSetDurationCommand', 'director.duration.set', DirectorSetDuration, 'Set the Director Stage main timeline duration, preserving the Storyboard and animation.'),
+    ('DirectorCameraDeleteCommand', 'director.camera.delete', DirectorCameraDelete, 'Delete a non-final Director Stage camera and its Storyboard blocks atomically.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
     ('HistoryRedoCommand', 'history.redo', HistoryReplay, 'Reapply an undone command.'),
 )
@@ -562,7 +709,8 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.createGeneration', 'canvas.show', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'result.select', 'generationSpec.setPrompt'}
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'director.apply', 'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete', 'director.duration.set',
+                'result.select', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),
                     payload=(payload, Field(description=description)))
@@ -594,7 +742,9 @@ def command_fingerprint(command: Command) -> str:
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
-IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
+from opendirector.domain.camera_move_errors import CameraMoveIssueCode
+
+IssueCode = Literal[CameraMoveIssueCode, TimelineIssueCode, StoryboardIssueCode, 'invalid_input', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'image_quality_unsupported',
                     'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
@@ -618,7 +768,15 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 've
                     'voice_name_taken', 'voice_provider_quota']
 
 
+class CameraMoveConflictIdentity(Contract):
+    cameraId: str = Field(description='Stable camera identity owning the invalid movement.')
+    clipId: str = Field(description='Stable invalid movement identity.')
+
+
 class ContractIssue(Contract):
+    cameraMoveConflicts: tuple[CameraMoveConflictIdentity, ...] = Field(default=(),
+        exclude_if=lambda value: not value,
+        description='All invalid movement identities for a timing rejection; no movement was altered.')
     code: IssueCode = Field(description='Stable error or issue code.')
     message: str = Field(min_length=1, max_length=500, description='Human-readable issue description.')
     objectId: UUID | None = Field(default=None, description='Target business object ID.')
@@ -642,6 +800,8 @@ class CommandReceipt(Contract):
     changed: tuple[ObjectVersion, ...] = Field(default=(), description='Business objects changed by the operation.')
     jobIds: tuple[UUID, ...] = Field(default=(), description='Generation jobs associated with this operation.')
     issues: tuple[ContractIssue, ...] = Field(default=(), description='Validation or execution issues.')
+    directorDurations: tuple[DirectorDurationResult, ...] = Field(default=(), exclude_if=lambda value: not value, description='Director main timeline results in operation order.')
+    directorStoryboard: tuple[DirectorStoryboardResult, ...] = Field(default=(), exclude_if=lambda value: not value, description='Storyboard outcomes in command operation order.')
     eventCursor: int | None = Field(default=None, strict=True, ge=0, description='Latest committed project event cursor.')
     canvasPlacements: tuple[CanvasPlacementReceipt, ...] = Field(default=(), exclude_if=lambda value: not value,
         description='Final persisted geometry for explicit canvas placement operations.')
@@ -651,7 +811,7 @@ class CommandReceipt(Contract):
     @model_validator(mode='after')
     def outcome(self):
         unique(self.jobIds, 'receipt job IDs')
-        if self.status == 'rejected' and (self.changed or self.jobIds or not self.issues):
+        if self.status == 'rejected' and (self.changed or self.jobIds or self.directorStoryboard or not self.issues):
             raise ValueError('Rejected commands need issues and cannot claim changes')
         if self.status == 'accepted' and not self.jobIds:
             raise ValueError('Accepted background work needs a task receipt')
@@ -712,6 +872,28 @@ class AssetPreviewQuery(QueryBase):
     objectId: UUID = Field(description='Asset ID.')
 
 
+class DirectorCameraMovePresetsQuery(QueryBase):
+    type: Literal['director.cameraMove.presets'] = Field(description='Discover versioned camera-move presets, parameters, units and channel ownership without editing the project.')
+
+
+class DirectorCameraMovePreviewQuery(QueryBase):
+    type: Literal['director.cameraMove.preview'] = Field(description='Validate a complete recipe without a write or session switch. Returns per-channel seams (clipId, time, actual, expected, tolerance) and explicit alignedClip proposals. Apply a selected proposal with put; edit and explicitly align multiple recipes atomically with editor.save and expectedVersions. Manual-anchor seams never rewrite curves.')
+    objectId: UUID = Field(description='Director Stage document ID.')
+    cameraId: Identifier = Field(description='Explicit destination camera.')
+    clip: CameraMoveClip = Field(description='Proposed new recipe or replacement of the same clip ID.')
+    applyStartingComposition: bool = Field(default=False, description='Preview the explicit static baseline adjustment with the movement, without writing.')
+
+
+class DirectorCameraMovesQuery(QueryBase):
+    type: Literal['director.cameraMove.get'] = Field(description='Read persisted camera movement recipes and their explicit owning cameras.')
+    objectId: UUID = Field(description='Director Stage document ID.')
+
+
+class DirectorStoryboardQuery(QueryBase):
+    type: Literal['director.storyboard.get'] = Field(description='Read the stored Director Stage Storyboard and whether a block can be appended.')
+    objectId: UUID = Field(description='Director Stage document ID.')
+
+
 class ReceiptQuery(QueryBase):
     type: Literal['receipt.get'] = Field(description='Read the persisted receipt for a command ID or current-turn operation ID.')
     objectId: UUID = Field(description='Command ID or operation ID to inspect.')
@@ -737,7 +919,7 @@ class PipelineExecutionsQuery(QueryBase):
 
 
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
-                  CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
+                  CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | DirectorCameraMovePresetsQuery | DirectorCameraMovesQuery | DirectorCameraMovePreviewQuery | DirectorStoryboardQuery | ReceiptQuery | PipelinePlanQuery |
                   PipelineExecutionQuery | PipelineExecutionsQuery, Field(discriminator='type')]
 
 

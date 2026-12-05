@@ -1,0 +1,199 @@
+.cw-inspector-section {
+  min-width: 0;
+  margin: 12px 0;
+}
+.cw-inspector-section .cw-inspector-section-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px;
+  color: var(--inspector-text, #eeeeee);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.cw-inspector-section .cw-inspector-section-toggle:hover,
+.cw-inspector-section .cw-inspector-section-toggle:focus-visible {
+  background: var(--inspector-hover, #252525);
+}
+/* A corner turned into a chevron. Five pixels with a 1.5-pixel stroke keeps
+ * it about as tall as the capitals of the title beside it, and legible; the
+ * nudge centres the drawn lines, which sit left of the box they are in. */
+.cw-inspector-section-chevron {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-right: 1.5px solid var(--inspector-muted, #a9a9a9);
+  border-bottom: 1.5px solid var(--inspector-muted, #a9a9a9);
+  transform: rotate(-45deg) translate(-0.5px, 0.5px);
+  transition: transform 120ms ease;
+}
+.cw-inspector-section-chevron[data-expanded="true"] {
+  transform: rotate(45deg) translate(-0.5px, -0.5px);
+}
+.cw-inspector-section-content {
+  min-width: 0;
+}
+.cw-inspector-property-list {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  container-type: inline-size;
+}
+.cw-inspector-property-row {
+  display: grid;
+  min-width: 0;
+  min-height: 32px;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 46%);
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--inspector-muted, #a5a5a5);
+  font-size: 11px;
+}
+.cw-inspector-property-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-inspector-property-control {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+}
+.cw-inspector-property-control
+  > :is(input:not([type="checkbox"], [type="color"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--inspector-control-border, #3a3a3a);
+  border-radius: 5px;
+  color: var(--inspector-text, #e5e5e5);
+  background: var(--inspector-control, #1d1d1d);
+  font-size: 11px;
+}
+.cw-inspector-color-control {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 3px 7px;
+  border: 1px solid var(--inspector-control-border, #3a3a3a);
+  border-radius: 5px;
+  color: var(--inspector-text, #e5e5e5);
+  background: var(--inspector-control, #1d1d1d);
+}
+.cw-inspector-color-control:focus-within,
+.cw-inspector-property-control > :is(input, select, textarea):focus-visible {
+  border-color: var(--inspector-focus, #6e6e6e);
+  outline: 2px solid var(--inspector-focus, #6e6e6e);
+  outline-offset: 1px;
+}
+.cw-inspector-property-row .cw-inspector-color-control input[type="color"] {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.cw-inspector-property-row
+  .cw-inspector-color-control
+  input[type="color"]:focus-visible {
+  outline: none;
+}
+.cw-inspector-color-value {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-inspector-property-row .cw-inspector-toggle {
+  appearance: none;
+  position: relative;
+  width: 28px;
+  min-width: 28px;
+  height: 16px;
+  margin: 0;
+  border: 1px solid var(--inspector-control-border, #4a4a4a);
+  border-radius: 999px;
+  background: var(--inspector-control, #292929);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+.cw-inspector-property-row .cw-inspector-toggle::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--inspector-muted, #a9a9a9);
+  content: "";
+  transition:
+    background 120ms ease,
+    transform 120ms ease;
+}
+.cw-inspector-property-row .cw-inspector-toggle:checked {
+  border-color: var(--inspector-toggle-active, #d8d8d8);
+  background: var(--inspector-toggle-active, #d8d8d8);
+}
+.cw-inspector-property-row .cw-inspector-toggle:checked::after {
+  background: var(--inspector-toggle-thumb, #202020);
+  transform: translateX(12px);
+}
+.cw-inspector-property-row .cw-inspector-toggle:focus-visible {
+  outline: 2px solid var(--inspector-focus, #8c8c8c);
+  outline-offset: 2px;
+}
+.cw-inspector-property-row .cw-inspector-toggle:disabled,
+.cw-inspector-property-row:has(:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.cw-inspector-compound-property {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin-top: 4px;
+}
+.cw-inspector-compound-label {
+  color: var(--inspector-muted, #a5a5a5);
+  font-size: 10px;
+}
+
+@container (max-width: 190px) {
+  .cw-inspector-property-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 2px 0;
+  }
+  .cw-inspector-property-control {
+    justify-content: stretch;
+  }
+  .cw-inspector-property-control > .cw-inspector-toggle {
+    margin-left: auto;
+  }
+}

@@ -12,6 +12,7 @@ import {
   nodePorts,
   referenceIssue,
   connectedCreationKinds,
+  UNANCHORED_KINDS,
 } from "../src/canvas/connectionPolicy.ts";
 import {
   copySelection,
@@ -51,6 +52,7 @@ test("interactive reference policy enforces ports and source capabilities while 
   assert.deepEqual(nodePorts("subject"), { source: true, target: true });
   assert.deepEqual(nodePorts("tool"), { source: true, target: false });
   assert.deepEqual(nodePorts("stack"), { source: false, target: false });
+  assert.deepEqual(nodePorts("external"), { source: false, target: false });
   for (const [a, b] of [
     [image, stack],
     [stack, image],
@@ -72,6 +74,16 @@ test("interactive reference policy enforces ports and source capabilities while 
   assert.equal(doc.edges.length, 1);
   assert.equal(referenceIssue(doc, text!.id, image!.id), null);
   assert.equal(canAddReference(doc, image!.id, video!.id), true);
+});
+
+test("node frames keep both edge anchors for every kind but the Director Stage node and group", () => {
+  // Deliberately wider than `nodePorts`: a timeline is no reference source and a stack
+  // is neither, yet the `timeline-pending:` and `publication:` edges start at a
+  // timeline and projectCanvasStacks redraws a folded member's edges to its stack.
+  // Deriving the anchors from the reference policy dropped all of those edges.
+  assert.deepEqual(UNANCHORED_KINDS, ["group", "external"]);
+  assert.equal(nodePorts("timeline").source, false);
+  assert.deepEqual(nodePorts("stack"), { source: false, target: false });
 });
 
 test("reference capacity counts inputs but never charges provenance against the target", () => {

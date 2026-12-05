@@ -281,7 +281,7 @@ test("new domains participate in no-op detection and one-step undo/redo without 
   assert.equal(history.past.length, 0);
   const next = structuredClone(document);
   next.nodes[1]!.data.timeline!.tracks[0]!.clips[0]!.outPoint = 3;
-  next.nodes[4]!.data.localStage!.objects[0]!.position.x = 5;
+  next.nodes[4]!.data.localStage!.background = "#102030";
   next.nodes[0]!.data.taskDraft!.parameters.aspect = "16:9";
   next.nodes[0]!.data.layers!.layers[0]!.opacity = 0.4;
   history = recordChange(history, next);

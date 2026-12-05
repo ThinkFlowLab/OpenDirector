@@ -241,6 +241,9 @@ export const errors = {
   "errors.backend.resultCandidate": "Result kept as a candidate",
   "errors.backend.mediaEmpty": "The media has no readable content.",
   "errors.backend.mediaReadFailed": "Could not read the media.",
+  "errors.backend.directorAssetMissing":
+    "The director stage contains an imported asset without a registered project asset.",
+  "errors.backend.directorStageTitle": "Director stage",
   "errors.backend.unsupportedGeneration":
     "This node does not support generation settings.",
   "errors.backend.assemblyMissing":
@@ -255,6 +258,8 @@ export const errors = {
     "The pinned reference version is missing or its content changed.",
   "errors.backend.savingResult":
     "The result is being saved. Try again shortly.",
+  "errors.backend.mediaPreparationPending":
+    "An earlier media publication is still preparing. Retry it before changing the output.",
   "errors.backend.editSourceUnsaved": "The edit source has not been saved.",
   "errors.backend.notDirectorStage":
     "This is not a publishable director stage.",
@@ -412,6 +417,7 @@ export const errors = {
     "The node was updated and this edit conflicts with the new version. Export the unsaved copy, then load the server version to review it.",
   "errors.backend.editChangedAfterSave":
     "The edit was saved, but its content changed afterwards. The draft is kept; reopen it to check the latest version.",
+  "errors.backend.deliveryUnresolved": "Delivery is unresolved for operation {operation}. Keep this draft and retry the same operation to reconcile its original receipt; do not start a replacement operation.",
   "errors.backend.priorEditSaved":
     "The previous edit save was confirmed. This draft has not been submitted; review it and apply again.",
   "errors.backend.mediaFallback": "Media",

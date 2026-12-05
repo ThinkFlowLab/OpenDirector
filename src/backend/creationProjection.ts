@@ -28,10 +28,12 @@ import {
   type GenerationSettings,
 } from "../canvas/model.ts";
 import { tNow } from "../i18n/messages.ts";
+import { translateNow } from "../canvas/assistantTranslate.ts";
 import {
   createLocalStage,
   parseLocalStageValue,
 } from "../canvas/stageDocument.ts";
+import { assertStageStoryboard } from "../canvas/stageStoryboard.ts";
 import { mediaBlobDataUrl } from "../canvas/localMediaRuntime.ts";
 import { generationContentPatch } from "../canvas/generationReferenceContent.ts";
 import { assemblyResource, staleAssembly } from "../canvas/editorAssembly.ts";
@@ -56,9 +58,38 @@ import {
 import { copyMotionWebDoc, type MotionWebDoc } from "../canvas/motion/motionWebDoc.ts";
 import { sanitizeMotionChatHistory } from "../canvas/motion/motionPresets.ts";
 
+/**
+ * Stage object names are free display text; the backend upload name must
+ * stay path-free, control-free and within its 255-character limit. The cut
+ * counts code points, never splitting a surrogate pair.
+ */
+export function stageUploadTitle(name: string, format: string): string {
+  const safe =
+    Array.from(name.replace(/[/\\\u0000-\u001f]+/g, "_").trim())
+      .slice(0, 250)
+      .join("") || tNow("editors.stage.ui.objectGltf");
+  return `${safe}.${format}`;
+}
+
 /** Every comparison here is over a document that carries its media inline, so
  * it reads the values instead of serializing both sides to compare strings. */
 const same = sameJsonValue;
+
+/**
+ * A Director Stage enters or changes the project only with a continuous Storyboard.
+ *
+ * This is the frontend write boundary for editor.create and director.apply: a
+ * discontinuous Storyboard is refused with the localized reason before a command exists,
+ * and the backend validates the same rule again when the command is applied.
+ */
+function checkDirectorStoryboard(document: EditorDocumentInput): void {
+  if (document.kind !== "director") return;
+  // The command payload may omit the block list, which then means none.
+  assertStageStoryboard(
+    { ...document.data, shots: document.data.shots ?? [] },
+    translateNow,
+  );
+}
 
 /** Retained links are compared field by field: the snapshot keeps the original
  * relation, and the server skips a connection whose value did not change. */
@@ -156,6 +187,9 @@ export class CreationProjection {
     fileBytes?: boolean;
     identity?: string;
     fresh?: boolean;
+    /** A publication persists this handle before uploading so a reload can
+     * retry the same staged bytes instead of creating a new asset identity. */
+    uploadHandle?: string;
     previous?: AssetRef;
     /** Archive provenance: the backend records an imported source instead of
      * treating the upload as a plain user file. */
@@ -212,7 +246,10 @@ export class CreationProjection {
         const name = /\.[\w]+$/.test(resource.title)
           ? resource.title
           : `${resource.title}.${suffix}`;
-        const handle = this.importHandles.get(key) ?? crypto.randomUUID();
+        const handle =
+          resource.uploadHandle ??
+          this.importHandles.get(key) ??
+          crypto.randomUUID();
         this.importHandles.set(key, handle);
         return this.client.importBlob(
           blob,
@@ -460,14 +497,43 @@ export class CreationProjection {
           },
         };
       case "director":
-        return {
-          external: { externalType: "director-stage" },
-          localStage: parseLocalStageValue({
-            format: "opendirector-local-stage",
-            version: 2,
-            ...doc.data,
-          }),
-        };
+        {
+          const objects = doc.data.objects.map((object) => {
+            const source =
+              object.kind === "gltf" && object.asset
+                ? assetSource(this.client.id, object.asset.assetId)
+                : undefined;
+            const thumbnailSource = object.thumbnailAsset
+              ? assetSource(this.client.id, object.thumbnailAsset.assetId)
+              : undefined;
+            return {
+              ...object,
+              ...(source ? { source } : {}),
+              ...(thumbnailSource ? { thumbnailSource } : {}),
+            };
+          });
+          const stills = doc.data.stills.map((asset) => ({
+            // Drawer-local identity; the contract stores the order itself.
+            id: asset.assetId,
+            asset,
+            src: assetSource(this.client.id, asset.assetId),
+          }));
+          return {
+            external: { externalType: "director-stage" },
+            localStage: parseLocalStageValue(
+              {
+                format: "opendirector-local-stage",
+                version: 2,
+                ...doc.data,
+                objects,
+              },
+              translateNow,
+            ),
+            stills,
+            // The newest still is the canvas poster when its preview reference is usable.
+            ...(stills.at(-1)?.src ? { src: stills.at(-1)!.src } : {}),
+          };
+        }
       case "layers":
         return {
           layers: {
@@ -731,6 +797,14 @@ export class CreationProjection {
           // Export records this so an imported generation node can be rebuilt
           // with real provenance instead of a fabricated one.
           const evidence = asset.provenance;
+          // Only director publications mark a stage preview; timeline renders
+          // share the 'rendered' source but are ordinary composition outputs.
+          const stagePreviewDoc =
+            evidence.source === "rendered" && evidence.editorDocumentId
+              ? snapshot.editorDocuments.find(
+                  (doc) => doc.id === evidence.editorDocumentId,
+                )
+              : undefined;
           node.data.generationProvenance = {
             source: evidence.source,
             ...(evidence.jobId ? { jobId: evidence.jobId } : {}),
@@ -742,6 +816,9 @@ export class CreationProjection {
               : {}),
             ...(evidence.editorRevision != null
               ? { editorRevision: evidence.editorRevision }
+              : {}),
+            ...(stagePreviewDoc?.kind === "director"
+              ? { stagePreview: true }
               : {}),
           };
           node.data.media = {
@@ -1437,12 +1514,93 @@ export class CreationProjection {
         };
       }
       case "director": {
+        const stage = parseLocalStageValue(
+          node.data.localStage ?? createLocalStage(),
+          translateNow,
+        );
+        const objects = await Promise.all(
+          stage.objects.map(async (object) => {
+            const {
+              source: _source,
+              asset: _asset,
+              thumbnailAsset: _thumbnailAsset,
+              thumbnailCapture,
+              thumbnailSource: _thumbnailSource,
+              role: _role,
+              format: _format,
+              animationNames: _animationNames,
+              hasAnimation: _hasAnimation,
+              ...base
+            } = object;
+            const thumbnailAsset =
+              _thumbnailAsset ??
+              (thumbnailCapture
+                ? await this.importResource({
+                    kind: "image",
+                    title: `${node.data.title ?? tNow("errors.backend.directorStageTitle")}-${object.name}-thumbnail`,
+                    src: thumbnailCapture,
+                  })
+                : undefined);
+            if (object.kind !== "gltf")
+              return {
+                ...base,
+                ...(thumbnailAsset ? { thumbnailAsset } : {}),
+              };
+            const asset =
+              object.asset ??
+              (object.source
+                ? await this.importResource({
+                    kind: "file",
+                    title: stageUploadTitle(object.name, object.format!),
+                    src: object.source,
+                  })
+                : undefined);
+            if (!asset)
+              throw new Error(tNow("errors.backend.directorAssetMissing"));
+            return {
+              ...base,
+              asset,
+              ...(thumbnailAsset ? { thumbnailAsset } : {}),
+              role: object.role,
+              format: object.format,
+              animationNames: object.animationNames,
+              hasAnimation: object.hasAnimation,
+            };
+          }),
+        );
+        // Captures import in list order so the drawer keeps its sequence;
+        // items without new bytes keep their pinned asset identity.
+        // Byte-identical captures collapse to their first pin so one asset
+        // never backs two drawer entries.
+        const seenFingerprints = new Set<string>();
+        const stills = (
+          await Promise.all(
+            (node.data.stills ?? []).map((item) =>
+              item.capture
+                ? this.importResource({
+                    kind: "image",
+                    title: node.data.title ?? "director-stage",
+                    src: item.capture,
+                    fresh: true,
+                  })
+                : item.asset,
+            ),
+          )
+        ).filter((still): still is NonNullable<typeof still> => {
+          if (!still || seenFingerprints.has(still.fingerprint)) return false;
+          seenFingerprints.add(still.fingerprint);
+          return true;
+        });
         const {
           format: _format,
           version: _version,
           ...data
-        } = node.data.localStage ?? createLocalStage();
-        return { ...common, kind, data };
+        } = stage;
+        return {
+          ...common,
+          kind,
+          data: { ...data, objects, stills },
+        };
       }
       case "image_crop": {
         const crop = node.data.imageCrop!;
@@ -1759,12 +1917,15 @@ export class CreationProjection {
           [...document.nodes, ...(document.hiddenNodes ?? [])],
           materializedAssets,
         );
-        if (!current)
+        // Checked here, where the write is produced: a stored stage that is merely on the
+        // canvas is not written and must not block a save of something else.
+        if (!current) {
+          checkDirectorStoryboard(doc);
           operations.push({
             type: "editor.create",
             payload: { document: doc },
           });
-        else {
+        } else {
           const previous = await this.editorInput(
             old ?? node,
             kind as EditorDocument["kind"],
@@ -1773,11 +1934,13 @@ export class CreationProjection {
             [...this.baseline.nodes, ...(this.baseline.hiddenNodes ?? [])],
           );
           if (!same(doc, previous)) {
+            checkDirectorStoryboard(doc);
             expect("editor_document", current);
-            operations.push({
-              type: "editor.save",
-              payload: { document: doc },
-            });
+            operations.push(
+              doc.kind === "director"
+                ? { type: "director.apply", payload: { document: doc } }
+                : { type: "editor.save", payload: { document: doc } },
+            );
           }
         }
         binding = {

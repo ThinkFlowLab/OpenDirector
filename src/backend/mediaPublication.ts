@@ -1,6 +1,7 @@
 import type {
   CanvasItem,
   CanvasPublishMediaInput,
+  DirectorOutputPlanInput,
   EditorDocument,
   ProjectSnapshot,
   MediaEditData,
@@ -30,7 +31,20 @@ type Delivery = {
   key: string;
   payload: CanvasPublishMediaInput;
   versions: ReturnType<typeof objectVersion>[];
+  /** Stable slots are written before the first upload, so a failed later
+   * upload can resume without changing the already-imported outputs. */
+  prepared?: DeliverySlot[];
   anchor?: { item: CanvasItem; commandId: string };
+};
+
+type DeliverySlot = {
+  itemId: string;
+  title: string;
+  position: { x: number; y: number };
+  width: number;
+  height: number;
+  uploadHandle: string;
+  asset?: CanvasPublishMediaInput["outputs"][number]["asset"];
 };
 
 /** Only command delivery is retained locally; output bytes are owned project assets. */
@@ -83,7 +97,11 @@ export class MediaPublication {
       /* The open session still owns its original delivery. */
     }
   }
-  async publish(outputs: readonly LinkedMediaResult[], task?: CanvasToolTask) {
+  async publish(
+    outputs: readonly LinkedMediaResult[],
+    task?: CanvasToolTask,
+    directorPlan?: DirectorOutputPlanInput,
+  ) {
     if (this.active) throw Error(tNow("errors.backend.savingResult"));
     this.active = true;
     try {
@@ -93,6 +111,7 @@ export class MediaPublication {
           tool: task?.tool,
           parameters: task?.parameters,
           selection: task?.selection,
+          directorPlan,
         }),
       );
       const key = [
@@ -102,6 +121,12 @@ export class MediaPublication {
         .join("");
       if (this.confirmed === key) return this.confirmedIds;
       const resolvingPrevious = !!this.pending && this.pending.key !== key;
+      if (
+        resolvingPrevious &&
+        this.pending?.prepared &&
+        this.pending.payload.outputs.length < this.pending.prepared.length
+      )
+        throw Error(tNow("errors.backend.mediaPreparationPending"));
       if (!this.pending && this.rejected?.key === key) {
         this.pending = { ...this.rejected, id: crypto.randomUUID() };
         this.remember();
@@ -134,7 +159,9 @@ export class MediaPublication {
             inputConnections: [],
           };
           sourceEditorId = original.id;
-          versions.push(objectVersion("editor_document", original));
+          // Accepted video publication validates its historical source; the
+          // current canvas version still protects binding and locks.
+          if (!directorPlan) versions.push(objectVersion("editor_document", original));
         } else if (item.kind === "motion" && item.binding.role === "editor") {
           const editorId = item.binding.objectRef.id;
           const original = this.basis.editorDocuments.find(
@@ -206,44 +233,85 @@ export class MediaPublication {
           x: start.x + item.width + 100,
           y: start.y,
         });
-        const published = [];
-        for (const [index, output] of outputs.entries()) {
-          const asset = await this.projection.importResource({
-            ...output,
-            identity: `publication:${document.id}:${index}`,
-            fresh: true,
-          });
-          versions.push(
-            objectVersion("asset", {
-              id: asset.assetId,
-              revision: asset.revision,
-            }),
-          );
-          published.push({
-            itemId: crypto.randomUUID(),
-            asset,
-            title: output.title,
-            position: placed[index]!.position,
-            width: placed[index]!.width,
-            height: placed[index]!.height,
-          });
-        }
         this.pending = {
           id: crypto.randomUUID(),
           key,
           versions,
+          prepared: outputs.map((output, index) => {
+            const placement = placed[index]!;
+            return {
+              itemId: crypto.randomUUID(),
+              title: output.title,
+              position: placement.position,
+              width: placement.width,
+              height: placement.height,
+              uploadHandle: crypto.randomUUID(),
+            };
+          }),
           ...(this.unplaced && { anchor: { item: this.unplaced, commandId: crypto.randomUUID() } }),
           payload: {
             itemId: item.id,
             source: source ? assetReference(source) : null,
             ...(sourceEditorId ? { sourceEditorId } : {}),
             document,
-            outputs: published,
+            ...(directorPlan ? { directorPlan, directorAcceptedAt: this.basis.eventCursor } : {}),
+            outputs: [],
           },
         };
         this.remember();
       }
-      const delivery = this.pending;
+      let delivery = this.pending;
+      if (!delivery) throw Error(tNow("errors.backend.savingResult"));
+      const prepared = delivery.prepared;
+      if (prepared) {
+        if (outputs.length !== prepared.length)
+          throw Error(tNow("errors.backend.mediaPreparationPending"));
+        for (
+          let index = delivery.payload.outputs.length;
+          index < prepared.length;
+          index++
+        ) {
+          const slot = prepared[index]!;
+          const output = outputs[index]!;
+          const asset = await this.projection.importResource({
+            ...output,
+            identity: `publication:${delivery.payload.document.id}:${index}`,
+            fresh: true,
+            uploadHandle: slot.uploadHandle,
+          });
+          delivery = {
+            ...delivery,
+            versions: [
+              ...delivery.versions,
+              objectVersion("asset", {
+                id: asset.assetId,
+                revision: asset.revision,
+              }),
+            ],
+            payload: {
+              ...delivery.payload,
+              outputs: [
+                ...delivery.payload.outputs,
+                {
+                  itemId: slot.itemId,
+                  asset,
+                  title: slot.title,
+                  position: slot.position,
+                  width: slot.width,
+                  height: slot.height,
+                },
+              ],
+            },
+          };
+          this.pending = delivery;
+          this.remember();
+        }
+      }
+      if (
+        delivery.prepared &&
+        delivery.payload.outputs.length !== delivery.prepared.length
+      )
+        throw Error(tNow("errors.backend.mediaPreparationPending"));
       if (delivery.anchor) {
         // A/V publication records a durable source item. Create it only once the
         // user has produced outputs, and atomically keep it off the canvas.
@@ -255,7 +323,10 @@ export class MediaPublication {
             { type: "canvas.hide", payload: { itemId: item.id } },
           ] }, [objectVersion("asset", { id: source.assetId, revision: source.revision })], undefined, commandId);
         } catch (error) {
-          if (error instanceof CreationCommandError) delivery.anchor.commandId = crypto.randomUUID();
+          if (error instanceof CreationCommandError) {
+            delivery.anchor.commandId = crypto.randomUUID();
+            this.remember();
+          }
           throw error;
         }
         // New objects start at revision 1, even across multiple operations in

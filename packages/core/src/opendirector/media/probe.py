@@ -84,6 +84,8 @@ def probe_file(file: Path, kind: str, *, include_container=False, include_codecs
             fps = float(numerator) / float(denominator) if float(denominator) else None
             if fps is not None and (not math.isfinite(fps) or fps < 0):
                 raise ValueError()
+            if include_container and (count := str(stream.get("nb_frames", ""))).isdigit() and int(count) > 0:
+                common["frameCount"] = int(count)
             return {**common, "width": stream["width"], "height": stream["height"], "frameRate": fps or None,
                     "hasAudio": any(item.get("codec_type") == "audio" for item in value["streams"])}
         return {**common, "sampleRate": int(stream["sample_rate"]), "channels": stream["channels"]}

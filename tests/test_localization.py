@@ -153,3 +153,41 @@ def test_another_window_is_not_reported_as_busy_storage() -> None:
     assert localized_error(request("zh-CN"), chinese=chinese, status=409, code="project_open_elsewhere") == chinese
     english = localized_error(request("en-US"), chinese=chinese, status=409, code="project_open_elsewhere")
     assert "another window" in english and "busy" not in english
+
+
+def test_storyboard_rejections_localize_by_code_without_mixing_languages() -> None:
+    import re
+    from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES
+
+    for code, (chinese, english) in STORYBOARD_MESSAGES.items():
+        # The code selects the catalog copy; whatever the raise point carried is not shown.
+        assert localized_error(request("zh-CN"), chinese="过期文案", status=422, code=code) == chinese
+        assert localized_error(request("en-US"), chinese="过期文案", status=422, code=code) == english
+        # One language per message: never a Chinese and an English sentence concatenated.
+        assert not re.search(r"[A-Za-z]{2,}", chinese), code
+        assert not re.search(r"[\u4e00-\u9fff]", english), code
+    assert localized_error(request("en-US"), chinese="过期文案", status=422, code="storyboard_internal_gap") == (
+        "Storyboard blocks cannot leave gaps; start each block where the previous one ends."
+    )
+    assert localized_error(request("zh-CN"), chinese="过期文案", status=422, code="storyboard_exhausted") == (
+        "主时间轴已没有可用时长，无法再添加分镜块。"
+    )
+    # A code the catalog does not know still falls through to the ordinary status copy.
+    assert localized_error(
+        request("en-US"), chinese="过期文案", status=422, code="storyboard_unknown"
+    ) == "The request could not be applied to the current project state."
+
+
+def test_storyboard_rejections_use_the_same_language_rule_as_every_other_error() -> None:
+    from opendirector.domain.storyboard_errors import STORYBOARD_MESSAGES
+
+    code = 'storyboard_exhausted'
+    chinese, english = STORYBOARD_MESSAGES[code]
+    # Any language that is not Chinese reads English; the catalog does not decide by itself.
+    assert localized_error(request('fr-FR'), chinese='过期文案', status=422, code=code) == english
+    # No language at all is not a request for English.
+    assert localized_error(request(''), chinese='过期文案', status=422, code=code) == chinese
+    assert localized_error_for_language(None, chinese='过期文案', status=422, code=code) == chinese
+    for language in ('zh-CN', 'zh-Hant', 'en-US', 'EN-us', 'de-DE,de;q=0.9', 'fr-FR', ''):
+        expected = english if wants_english(request(language)) else chinese
+        assert localized_error(request(language), chinese='过期文案', status=422, code=code) == expected, language

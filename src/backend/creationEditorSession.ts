@@ -1,10 +1,18 @@
-import type { CanvasItem, ProjectSnapshot } from "../contracts/generated.ts";
+import type {
+  BatchPayloadInput,
+  CanvasItem,
+  ProjectSnapshot,
+} from "../contracts/generated.ts";
 import type { CanvasDocument, CanvasNodeData } from "../canvas/model.ts";
 import { applyCommand } from "../canvas/model.ts";
 import { updateStack } from "../canvas/operations.ts";
+import { ApiError } from "./api.ts";
 import {
   CreationClient,
   CreationCommandError,
+  CreationDeliveryUnknownError,
+  CreationEditSupersededError,
+  CreationPriorOperationResolvedError,
   objectVersion,
 } from "./creationClient.ts";
 import { rememberPendingPlacement } from "./pendingMediaPlacement.ts";
@@ -81,9 +89,12 @@ export class CreationEditorSession {
       /* Do not invalidate a business operation on preference failure. */
     }
   }
-  async apply(data: Partial<CanvasNodeData>) {
+  async apply(
+    data: Partial<CanvasNodeData>,
+    afterDraft?: BatchPayloadInput["operations"][number],
+  ) {
     if (this.active) throw new Error(tNow("errors.backend.editSaving"));
-    const key = JSON.stringify(data);
+    const key = JSON.stringify(afterDraft ? { data, afterDraft } : data);
     const resolvingPrevious = !!this.pending && this.pending.key !== key;
     this.active = true;
     try {
@@ -114,6 +125,7 @@ export class CreationEditorSession {
           )
             plan.versions.push(version);
         }
+        if (afterDraft) plan.operations.push(afterDraft);
         if (!plan.operations.length) {
           plan.operations.push({
             type: "canvas.update",
@@ -163,9 +175,7 @@ export class CreationEditorSession {
       if (superseded) {
         this.pending = undefined;
         this.storePending();
-        throw new Error(
-          tNow("errors.backend.editChangedAfterSave"),
-        );
+        throw new CreationEditSupersededError();
       }
       this.projection.baseline = document;
       this.projection.basis = this.projection.client.snapshot;
@@ -173,16 +183,24 @@ export class CreationEditorSession {
       this.storePending();
       this.unplaced = undefined;
       if (resolvingPrevious)
-        throw new Error(
-          tNow("errors.backend.priorEditSaved"),
-        );
+        throw new CreationPriorOperationResolvedError(receipt);
+      return receipt;
     } catch (error) {
       // Only a definitive rejection releases the operation. Its version basis
       // remains unchanged: retrying must not silently overwrite a newer edit.
-      if (error instanceof CreationCommandError) {
+      // This session treats these transport-level 4xx statuses as definitive,
+      // so a delivery refused at the HTTP boundary (for example one prepared
+      // by an older schema) is not replayed forever from stored state.
+      if (
+        error instanceof CreationCommandError ||
+        (error instanceof ApiError &&
+          [400, 401, 403, 413, 422].includes(error.status ?? 0))
+      ) {
         this.pending = undefined;
         this.storePending();
       }
+      if(this.pending && error instanceof ApiError)
+        throw new CreationDeliveryUnknownError(this.pending.id,error);
       throw error;
     } finally {
       this.active = false;

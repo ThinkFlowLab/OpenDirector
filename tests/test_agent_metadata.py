@@ -1,5 +1,7 @@
 """CI gate for discoverable tool and command descriptions."""
 import json
+import subprocess
+import sys
 from uuid import uuid4
 
 from pydantic import Field, JsonValue, create_model
@@ -39,6 +41,12 @@ def test_all_exposed_tools_have_metadata():
     for tool in tools():
         function = tool['function']
         assert function['description'].strip(), function['name']
+
+
+def test_cli_imports_without_invalid_help_examples():
+    result = subprocess.run([sys.executable, '-c', 'import opendirector.cli'],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize('description', ['', ' \n\t'])

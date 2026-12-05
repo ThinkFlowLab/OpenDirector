@@ -260,6 +260,39 @@ Editable JSON describes the timeline within the same project and does not embed 
 
 Keep the page and editor open while rendering. Closing the editor or canceling stops the current render. MP4 rendering requires the browser; the assistant cannot render a final video after the browser is closed.
 
+### Direct the stage: the Director View, cameras and presets
+
+The main viewport of the Director Stage is your own view of the stage as the director. Dragging the view changes only the angle you look from: it changes no camera and adds nothing to undo. **Reset view** returns to where the stage opened.
+
+Every camera is a rig in the scene with two ends: its body and its viewpoint. Click either end to select it, in the viewport or in the object tree, and drag it with the move tool. Dragging the viewpoint changes where that camera looks. A selected camera can be moved, but not rotated or scaled.
+
+To add a camera, click a preset on the **Cameras** tab, then click a character or an object in the viewport. The new camera is placed beside it with the preset's framing, is selected, and the preview shows it. Press `Esc` to cancel. Clicking empty space places nothing. The presets are unavailable until the stage has a character or an object.
+
+To see what a camera sees, use the drop-down on the camera-preview frame: it chooses the Storyboard or one camera. Drag the frame by its handle and collapse it with its switch. The viewfinder shows the same choice full size, and the right pane of a split view has tabs of its own. Selecting a camera in the object tree does not change what the camera preview shows.
+
+The camera-preview frame takes the shape of the camera's own aspect ratio, and the stage's when it shows the Storyboard.
+
+
+### Animate frame roll
+
+In **Cameras**, choose the destination camera and **Roll**. Review composition, enter an angle from −180° to 180°, then set timing and preview before applying. Positive roll matches the static camera tilt: with a horizontal view, 30° dynamic roll plus 15° static roll produces 45° inclination. Roll captures the starting up vector once, rotates it around the current view axis, and applies static tilt afterward. Timing edits preserve that capture; resampling explicitly replaces it.
+
+Only the up channel belongs to roll. Position, target and lens remain editable and animated independently; an old recipe composition never replaces those later edits unless you explicitly edit its starting composition. The resulting orientation also holds after the interval. Zero or collinear viewing/up vectors reject; conservative full-path checks may also reject an unproven path, in which case simplify independent position/target animation. Preview, camera helpers, thumbnails, playback and browser MP4 rendering use the same orientation. Applied moves can be reopened, changed and undone. The assistant uses the same preset catalog and `director.cameraMove.put` command, with a signed `angle` and captured `baselineUp`.
+
+### Arrange a Director Stage Storyboard
+
+The Storyboard is the **Shots** row of the Director Stage timeline: blocks that each show one camera, laid end to end from zero. Choose **+** on that row to add a camera as a new block at the end. The new block is selected and the playhead moves to where it starts.
+
+Hold a block and drag it sideways to change the order. The pointer is an open hand over a block and closes when you press. Only the block you hold moves with the pointer, and it stops at the row's edges; the other blocks, the playhead and the preview stay as they are. Where letting go would change the order, a thick white line across the row stands where the block would be inserted: before the block that would then follow it, or at the end of the last block when it would come last. A block carried as far as it will go, to either edge of the row, is inserted last or first. Dragging the edge between two blocks moves the cut and shifts the blocks after it to stay end to end; dragging the end of the last block changes where the Storyboard ends.
+
+Let go and the blocks are arranged in the new order at once. Every block keeps its camera and its length, and the playhead moves to where the block you dragged now starts. The new order is saved as one step, so one undo takes it back. Let go where the order would not change, or press `Esc` while dragging, and the block returns to its place with nothing changed.
+
+### Export a Director Stage Storyboard
+
+In the Director Stage, choose **Render preview MP4** and select **Storyboard**. The video starts at zero, cuts directly between cameras, and ends with the last block. The first output frame at or after a cut uses the next block's camera. Changing the output frame rate leaves the saved cut times intact. Camera and subject animation continue on the same timeline even if a camera appears in several blocks.
+
+If a shorter **Stage duration** would cut through the Storyboard, the stage ends at the last block. The editor shows the requested and applied durations. Storyboard blocks and keyframes keep their saved times.
+
 ## Save, back up, and download
 
 - Use a node's download control to save its asset.

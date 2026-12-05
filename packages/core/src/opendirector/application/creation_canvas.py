@@ -13,12 +13,15 @@ from opendirector.application.creation_assets import CreationAssets
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
-from opendirector.domain.creation.commands import CanvasShow, Query, ReferenceWrite, SpecWrite
+from opendirector.domain.creation.commands import CanvasShow, DirectorStoryboardResult, Query, ReferenceWrite, SpecWrite
 from opendirector.domain.creation.generation import FollowingSource, ResolvedReference
 from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
+from opendirector.domain.creation.storyboard import (
+    STORYBOARD_DEFAULT_SECONDS, appended_block, delete_storyboard_blocks, normalize_storyboard_time, pack_storyboard,
+    storyboard_blocks, storyboard_end, storyboard_issue, storyboard_rejection, storyboard_state)
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -310,14 +313,59 @@ class CreationCanvas:
         return self.assets.reference_available(asset.projectId, asset.id)
 
     def execute(self, command, *, session=None, source='ui'):
-        return self.projects.commit(command, lambda before: self.apply(before, command), session=session, source=source)
+        durations, storyboard = [], []
+        return self.projects.commit(
+            command, lambda before: self.apply(before, command, durations=durations, storyboard=storyboard),
+            session=session, source=source, director_durations=durations, director_storyboard=storyboard,
+        )
 
-    def apply(self, before, command):
+    def apply(self, before, command, *, durations=None, storyboard=None):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
-        for operation in operations:
-            if operation.type != 'canvas.applyEdit':
-                self._mutate(data, operation.type, operation.payload)
+        storyboard_evidence = []
+        approved = {}
+        for index, operation in enumerate(operations):
+            kind, payload = operation.type, operation.payload
+            if kind == 'canvas.applyEdit':
+                continue
+            observes_storyboard = storyboard is not None and (
+                kind.startswith('director.storyboard.') or kind in {'director.duration.set', 'director.camera.delete'})
+            if observes_storyboard:
+                document = self._get(data, 'editor_document', payload.documentId)
+                old_shots = storyboard_blocks(document['data']['shots']) if document['kind'] == 'director' else ()
+            if kind == 'director.duration.set':
+                duration = self._set_director_duration(data, payload)
+                if durations is not None:
+                    durations.append(duration)
+            else:
+                self._mutate(data, kind, payload)
+            if kind=='director.cameraMove.put' and payload.replacementReview is not None:
+                from copy import deepcopy
+                from opendirector.domain.creation.camera_moves import controlled_channels
+                document=self._get(data,'editor_document',payload.documentId)
+                camera=next(c for c in document['data']['cameras'] if c['id']==payload.cameraId)
+                recipe=next(c for c in camera['moveClips'] if c['id']==payload.clip.id)
+                approved[(str(payload.documentId),payload.cameraId,payload.clip.id)]=dict(clip=deepcopy(recipe),channels={channel:deepcopy(camera['channels'][channel]) for channel in controlled_channels(recipe)})
+            if observes_storyboard:
+                blocks = storyboard_blocks(document['data']['shots'])
+                old_by_id = {block.id: block for block in old_shots}
+                new_ids = {block.id for block in blocks}
+                limit = kind == 'director.storyboard.append' and blocks[-1].duration < STORYBOARD_DEFAULT_SECONDS
+                storyboard_evidence.append(dict(
+                    operationIndex=index, operation=kind, documentId=payload.documentId, blocks=blocks,
+                    affectedBlockIds=tuple(block.id for block in blocks if old_by_id.get(block.id) != block),
+                    removedBlockIds=tuple(block.id for block in old_shots if block.id not in new_ids),
+                    blockId=getattr(payload, 'blockId', None), cameraId=getattr(payload, 'cameraId', None),
+                    appendLimitReason='storyboard_tail' if limit else None,
+                ))
+        # Compare the transaction's original curves too: splitting erasure and
+        # recipe introduction into batch operations must not evade review.
+        from opendirector.domain.creation.camera_moves import validate_replacement_transition
+        previous_documents = {str(d.id): d.model_dump(mode='json') for d in before.editorDocuments}
+        for document in data['editorDocuments']:
+            prior = previous_documents.get(str(document['id']))
+            if prior and document['kind']=='director':
+                validate_replacement_transition(prior,document,approved)
         # Publish against the final document in this atomic batch.
         published = set()
         for operation in operations:
@@ -371,7 +419,31 @@ class CreationCanvas:
                 if actual.kind in {'video', 'audio'} and actual.metadata.durationSeconds is None:
                     raise ContractError('invalid_input', '请先读取视频或音频的实际时长，再添加到目标节点。', value.sourceId)
                 self._available(actual)
+        if storyboard_evidence:
+            versions = {doc.id: doc.revision for doc in result.editorDocuments}
+            storyboard.extend(DirectorStoryboardResult(version=versions[evidence['documentId']], **evidence)
+                              for evidence in storyboard_evidence)
         return result
+
+    def _set_director_duration(self, data, payload):
+        document = self._get(data, 'editor_document', payload.documentId)
+        if document['kind'] != 'director':
+            raise ContractError('role_restricted', '请选择导演预演文档。 Select a Director Stage document.', payload.documentId)
+        self._editable_document(data, payload.documentId)
+        stage = document['data']
+        issue = storyboard_issue(stage['shots'], stage['duration'], [camera['id'] for camera in stage['cameras']],
+                                 object_id=payload.documentId)
+        if issue is not None:
+            raise issue
+        # Preserve both the effective cut endpoint and the original interval's
+        # stored bounds when clamping a legacy document.
+        raw_end = max((shot['start'] + shot['duration'] for shot in stage['shots']), default=0)
+        applied = max(payload.duration, storyboard_end(stage['shots']), raw_end)
+        from opendirector.domain.creation.camera_moves import validate_camera_moves
+        validate_camera_moves({**stage, 'duration': applied}, document['id'])
+        stage['duration'] = applied
+        return dict(documentId=payload.documentId, requestedDuration=payload.duration, appliedDuration=applied,
+                    clampReason='storyboard_end' if applied > payload.duration else None)
 
     def _apply_edit(self, data, payload, before, command):
         item = self._editable(data, payload.itemId)
@@ -434,6 +506,24 @@ class CreationCanvas:
             raise ContractError('missing_object', '业务对象不存在。', object_id)
         return obj
 
+    @staticmethod
+    def _validate_director_locks(old, new):
+        """Reject edits to locked stage objects before the document is mutated."""
+        if old.get('kind') != 'director' or new.get('kind') != 'director':
+            raise ContractError('role_restricted', 'director.apply 只能保存 Director Stage 文档。 director.apply only accepts Director Stage documents.', UUID(str(old['id'])))
+        previous = {str(item['id']): item for item in old['data'].get('objects', [])}
+        following = {str(item['id']): item for item in new['data'].get('objects', [])}
+        for object_id, item in previous.items():
+            if not item.get('locked'):
+                continue
+            next_item = following.get(object_id)
+            if next_item is None:
+                raise ContractError('role_restricted', 'Locked stage objects cannot be removed. 已锁定的舞台对象不能删除。')
+            unlocked_only = dict(next_item)
+            unlocked_only['locked'] = True
+            if unlocked_only != item:
+                raise ContractError('role_restricted', 'Locked stage objects cannot be modified; unlock in a separate command first. 已锁定的舞台对象不能修改，请先单独解锁。')
+
     @classmethod
     def _editable(cls, data, item_id, *, unlocking=False):
         item = cls._get(data, 'canvas_item', item_id)
@@ -447,6 +537,37 @@ class CreationCanvas:
                 raise ContractError('role_restricted', '节点或所属分组已锁定。', item_id)
             current = cls._get(data, 'canvas_item', current['parentId']) if current['parentId'] else None
         return item
+
+    @classmethod
+    def _editable_document(cls, data, document_id):
+        """Every canvas item bound to a document, or carrying it as an attached editor, must be editable."""
+        for item in data['canvasItems']:
+            binding = item['binding']
+            ref = binding.get('objectRef') or binding.get('draftSpec')
+            attached = any(str(editor['id']) == str(document_id) for editor in item.get('editors', []))
+            if (ref and str(ref.get('id')) == str(document_id)) or attached:
+                cls._editable(data, item['id'])
+
+    @staticmethod
+    def _write_director(document):
+        """The Director Stage write boundary.
+
+        Block times are normalized to milliseconds once, here, as the document enters
+        project state; the continuity rule then judges exactly what will be stored. Reads
+        and unrelated commands never pass through, so older stored values stay as they are.
+        """
+        stage = document['data']
+        from opendirector.domain.creation.camera_moves import normalize_camera_moves, validate_camera_moves
+        normalize_camera_moves(stage)
+        validate_camera_moves(stage, document['id'])
+        stage['shots'] = [
+            {**shot, 'start': normalize_storyboard_time(shot['start']),
+             'duration': normalize_storyboard_time(shot['duration'])}
+            for shot in stage['shots']]
+        issue = storyboard_issue(stage['shots'], stage['duration'], [camera['id'] for camera in stage['cameras']],
+                                 object_id=UUID(str(document['id'])))
+        if issue is not None:
+            raise issue
 
     @staticmethod
     def _placement_lookup(items, moves=None):
@@ -476,19 +597,21 @@ class CreationCanvas:
         from opendirector.domain.creation.editors import timeline_duration
         item = self._editable(data, payload.itemId)
         if item['kind'] != 'timeline' or item['binding']['objectRef']['id'] != str(payload.editorId):
-            raise ContractError('reference_invalid', '合成来源不是当前时间线。', payload.itemId)
+            raise ContractError('reference_invalid', 'The composite source is not the current timeline. 合成来源不是当前时间线。', payload.itemId)
         snapshot = ProjectSnapshot.model_validate(data)
         doc = next(d for d in snapshot.editorDocuments if d.id == payload.editorId)
         self._validate_timeline(doc, snapshot)
         output = self.assets._reference(snapshot, payload.asset)
-        if output.kind != 'video' or output.provenance.source != 'upload' or any(r.assetId == output.id for r in asset_references(snapshot)):
-            raise ContractError('role_restricted', '合成输出必须是尚未发布的视频素材。', output.id)
+        # Browser sessions upload renders; agents register them through
+        # artifact.publish. Either way the render must be fresh and unused.
+        if output.kind != 'video' or output.provenance.source not in {'upload', 'agent_written'} or any(r.assetId == output.id for r in asset_references(snapshot)):
+            raise ContractError('role_restricted', 'The composite output must be a video asset that has not been published yet. 合成输出必须是尚未发布的视频素材。', output.id)
         if any(r.assetId == output.id for record in self.projects.history(snapshot.project.id) for r in asset_references(record.snapshot)):
-            raise ContractError('role_restricted', '合成输出已有历史用途，不能改写来源。', output.id)
+            raise ContractError('role_restricted', 'The composite output already has historical uses, so its provenance cannot be rewritten. 合成输出已有历史用途，不能改写来源。', output.id)
         duration = timeline_duration(doc.data)
         meta = output.metadata
         if (meta.width, meta.height) != (doc.data.width, doc.data.height) or meta.durationSeconds is None or abs(meta.durationSeconds - duration) > max(.15, 2 / doc.data.fps):
-            raise ContractError('invalid_input', '合成视频的实际尺寸或时长与时间线不一致。', output.id)
+            raise ContractError('invalid_input', "The composite video's actual size or duration does not match the timeline. 合成视频的实际尺寸或时长与时间线不一致。", output.id)
         sources = timeline_source_refs(doc.data)
         for ref in (*sources, payload.asset):
             self._available(self.assets._reference(snapshot, ref))
@@ -496,25 +619,28 @@ class CreationCanvas:
         existing = next((i for i in snapshot.canvasItems if i.id == payload.outputId), None)
         if existing is not None:
             if payload.expectedOutputRevision is None:
-                raise ContractError('revision_conflict', '输出节点已存在，请提供其当前版本。', payload.outputId)
+                raise ContractError('revision_conflict', 'The output item already exists; provide its current revision. 输出节点已存在，请提供其当前版本。', payload.outputId)
             target = self._editable(data, payload.outputId)
             previous = current_asset(snapshot, existing)
             if (existing.kind != 'video' or existing.binding.role != 'material' or previous is None
                     or previous.provenance.source != 'rendered' or previous.provenance.editorDocumentId != doc.id
                     or previous.provenance.sourceItemId not in {None, payload.itemId}):
-                raise ContractError('role_restricted', '输出节点不属于当前时间线。', payload.outputId)
+                raise ContractError('role_restricted', 'The output item does not belong to the current timeline. 输出节点不属于当前时间线。', payload.outputId)
             target['binding'] = dict(role='material', objectRef=payload.asset.model_dump(mode='json'))
         else:
             result = VideoCanvasItem(id=payload.outputId, projectId=snapshot.project.id, kind='video', title=payload.title,
                 position=payload.position, binding=dict(role='material', objectRef=payload.asset))
             data['canvasItems'].append(result.model_dump(mode='json'))
+        # The asset changes origin, not history: what the agent run recorded stays with it.
+        origin = asset['provenance']
         asset['provenance'] = dict(source='rendered', sourceItemId=str(payload.itemId),
                                   editorDocumentId=str(doc.id), editorRevision=doc.revision,
-                                  sources=[ref.model_dump(mode='json') for ref in sources])
+                                  sources=[ref.model_dump(mode='json') for ref in sources],
+                                  **{key: origin[key] for key in ('agentRunId', 'agentRuntime', 'modelSnapshot') if origin.get(key) is not None})
 
     def _mutate(self, data, kind, payload):
         value = payload.model_dump(mode='json', exclude_unset=True)
-        if kind in {'editor.create', 'editor.save'} and payload.document.kind == 'timeline':
+        if kind in {'editor.create', 'editor.save', 'director.apply'} and payload.document.kind == 'timeline':
             self._validate_timeline(payload.document, ProjectSnapshot.model_validate(data))
         if kind == 'canvas.publishMedia':
             from .creation_media_publication import publish_media
@@ -535,21 +661,141 @@ class CreationCanvas:
                 raise ContractError('invalid_input', '对象标识已存在。', UUID(obj['id']))
             if key == 'spec' and obj['currentResultId'] is not None:
                 raise ContractError('invalid_input', '新配置不能指定生成结果。')
+            if obj['kind'] == 'director':
+                self._write_director(obj)
             data[collection].append(obj)
-        elif kind in {'generationSpec.update', 'editor.save'}:
+        elif kind in {'generationSpec.update', 'editor.save', 'director.apply'}:
             key, object_type = ('spec', 'generation_spec') if kind.startswith('generation') else ('document', 'editor_document')
             obj = getattr(payload, key).model_dump(mode='json')
             old = self._get(data, object_type, obj['id'])
+            if kind in {'editor.save', 'director.apply'} and payload.document.kind == 'director':
+                self._validate_director_locks(old, obj)
             immutable = ('kind', 'purpose', 'currentResultId') if key == 'spec' else ('kind',)
             if any(obj[field] != old[field] for field in (*immutable, 'projectId')):
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
-            for item in data['canvasItems']:
-                binding = item['binding']
-                ref = binding.get('objectRef') or binding.get('draftSpec')
-                attached = any(str(editor['id']) == str(obj['id']) for editor in item.get('editors', []))
-                if (ref and str(ref.get('id')) == str(obj['id'])) or attached:
-                    self._editable(data, item['id'])
+            self._editable_document(data, obj['id'])
+            if obj['kind'] == 'director':
+                self._write_director(obj)
             old.update(obj)
+        elif kind in {'director.cameraMove.put', 'director.cameraMove.retime', 'director.cameraMove.delete', 'director.cameraMove.convert'}:
+            document = self._get(data, 'editor_document', payload.documentId)
+            if document['kind'] != 'director':
+                raise ContractError('role_restricted', '请选择导演台文档。', payload.documentId)
+            self._editable_document(data, payload.documentId)
+            camera = next((camera for camera in document['data']['cameras'] if camera['id'] == payload.cameraId), None)
+            if camera is None:
+                raise storyboard_rejection('director_camera_unknown', payload.documentId)
+            clips = camera.get('moveClips', [])
+            if kind == 'director.cameraMove.put':
+                clip = payload.clip.model_dump(mode='json')
+                from opendirector.domain.creation.camera_moves import replacement_basis, replace_animation, primitive_issue
+                from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
+                impact, basis = replacement_basis(camera, clip, document['data']['duration'], payload.applyStartingComposition)
+                if payload.replacementReview is not None:
+                    if payload.replacementReview.version != document['revision'] or payload.replacementReview.basis != basis:
+                        raise ContractError('camera_move_review_stale', CAMERA_MOVE_MESSAGES['camera_move_review_stale'][0], payload.documentId)
+                    invalid=primitive_issue(clip)
+                    if invalid:
+                        raise ContractError(invalid, CAMERA_MOVE_MESSAGES[invalid][0], payload.documentId)
+                    replace_animation(camera, clip, impact)
+                if payload.applyStartingComposition:
+                    from opendirector.domain.creation.camera_moves import apply_starting_composition
+                    from opendirector.domain.camera_move_errors import CAMERA_MOVE_MESSAGES
+                    issue = apply_starting_composition(camera, clip)
+                    if issue:
+                        raise ContractError(issue[0], CAMERA_MOVE_MESSAGES[issue[0]][0], payload.documentId)
+                camera['moveClips'] = [clip if item['id'] == clip['id'] else item for item in clips]
+                if not any(item['id'] == clip['id'] for item in clips):
+                    camera['moveClips'].append(clip)
+            elif kind == 'director.cameraMove.convert':
+                from opendirector.domain.creation.camera_moves import convert_camera_move
+                convert_camera_move(camera, payload.clipId, document['data']['duration'])
+            elif kind == 'director.cameraMove.retime':
+                from opendirector.domain.creation.camera_moves import retime_camera_move
+                if not any(item['id'] == payload.clipId for item in clips):
+                    raise ContractError('missing_object', '运镜不存在。', payload.documentId)
+                camera['moveClips'] = [retime_camera_move(item, payload.edge, payload.time,
+                    document['data']['fps'], payload.snapToFrame) if item['id'] == payload.clipId else item for item in clips]
+            else:
+                if not any(item['id'] == payload.clipId for item in clips):
+                    raise ContractError('missing_object', '运镜不存在。', payload.documentId)
+                camera['moveClips'] = [item for item in clips if item['id'] != payload.clipId]
+            if not camera['moveClips']:
+                camera.pop('moveClips', None)
+            self._write_director(document)
+        elif kind in {'director.storyboard.append', 'director.storyboard.reorder', 'director.storyboard.resize', 'director.storyboard.delete', 'director.camera.delete'}:
+            document = self._get(data, 'editor_document', payload.documentId)
+            if document['kind'] != 'director':
+                raise ContractError('role_restricted', '只能编辑 Director Stage 文档的分镜。', payload.documentId)
+            self._editable_document(data, payload.documentId)
+            stage = document['data']
+            camera_ids = [camera['id'] for camera in stage['cameras']]
+            if kind != 'director.storyboard.append':
+                stored = storyboard_issue(stage['shots'], stage['duration'], camera_ids, object_id=payload.documentId)
+                if stored is not None:
+                    raise stored
+                shots_by_id = {shot['id']: shot for shot in stage['shots']}
+                if kind == 'director.storyboard.reorder':
+                    if len(payload.blockIds) != len(shots_by_id) or set(payload.blockIds) != shots_by_id.keys():
+                        raise storyboard_rejection('storyboard_order_invalid', payload.documentId)
+                    shots = [shots_by_id[identity] for identity in payload.blockIds]
+                elif kind == 'director.storyboard.delete':
+                    if payload.blockId not in shots_by_id:
+                        raise storyboard_rejection('storyboard_block_unknown', payload.documentId)
+                    shots = delete_storyboard_blocks(stage['shots'], {payload.blockId})
+                elif kind == 'director.camera.delete':
+                    if payload.cameraId not in camera_ids:
+                        raise storyboard_rejection('director_camera_unknown', payload.documentId)
+                    if len(camera_ids) == 1:
+                        raise storyboard_rejection('director_camera_required', payload.documentId)
+                    removed = {shot['id'] for shot in stage['shots'] if shot['cameraId'] == payload.cameraId}
+                    shots = delete_storyboard_blocks(stage['shots'], removed)
+                    camera_ids.remove(payload.cameraId)
+                else:
+                    if payload.blockId not in shots_by_id:
+                        raise storyboard_rejection('storyboard_block_unknown', payload.documentId)
+                    # Reject grossly oversized input before multiplying in normalization.
+                    if payload.duration > stage['duration'] + 0.001:
+                        raise storyboard_rejection('storyboard_exceeds_duration', payload.documentId)
+                    if payload.duration < 0.0005:
+                        raise storyboard_rejection('storyboard_duration_invalid', payload.documentId)
+                    shots_by_id[payload.blockId] = {
+                        **shots_by_id[payload.blockId], 'duration': normalize_storyboard_time(payload.duration)}
+                    shots = shots_by_id.values()
+                packed = pack_storyboard(shots)
+                issue = storyboard_issue(packed, stage['duration'], camera_ids, object_id=payload.documentId)
+                if issue is not None:
+                    raise issue
+                stage['shots'] = packed
+                if kind == 'director.camera.delete':
+                    stage['cameras'] = [camera for camera in stage['cameras'] if camera['id'] != payload.cameraId]
+                if stage['activeCameraId'] not in camera_ids:
+                    stage['activeCameraId'] = camera_ids[0]
+                if not packed and stage['cameraSource'] == 'storyboard':
+                    stage['cameraSource'] = 'camera'
+                    stage['activeCameraId'] = camera_ids[0]
+                return
+            if payload.cameraId not in camera_ids:
+                raise storyboard_rejection('storyboard_camera_unknown', payload.documentId)
+            # The payload contract already requires a non-blank identity; the service keeps
+            # the rule itself so an internal caller cannot append an unnamed block.
+            if not payload.blockId.strip():
+                raise storyboard_rejection('storyboard_block_invalid', payload.documentId)
+            if any(shot['id'] == payload.blockId for shot in stage['shots']):
+                raise storyboard_rejection('storyboard_block_exists', payload.documentId)
+            # A stored track that is not continuous is reported as it is, never repaired by appending to it.
+            stored = storyboard_issue(stage['shots'], stage['duration'], camera_ids, object_id=payload.documentId)
+            if stored is not None:
+                raise stored
+            placement = appended_block(stage['shots'], stage['duration'])
+            if placement is None:
+                raise storyboard_rejection('storyboard_exhausted', payload.documentId)
+            shots = [*stage['shots'],
+                     dict(id=payload.blockId, cameraId=payload.cameraId, start=placement[0], duration=placement[1])]
+            issue = storyboard_issue(shots, stage['duration'], camera_ids, object_id=payload.documentId)
+            if issue is not None:
+                raise issue
+            stage['shots'] = shots
         elif kind in {'canvas.layoutRuns', 'canvas.layoutPipelines'}:
             pass  # The commit arranges the authoritative canvas after validating edits.
         elif kind == 'canvas.show':
@@ -1036,6 +1282,61 @@ class CreationCanvas:
         if query.type == 'asset.usage':
             assets = [a for a in snapshot.assets if query.objectId is None or a.id == query.objectId]
             return [history.usage(snapshot, a.id) for a in assets[query.offset:query.offset+query.limit]]
+        if query.type == 'director.cameraMove.presets':
+            from opendirector.domain.creation.camera_moves import CAMERA_MOVE_PRESETS
+            return CAMERA_MOVE_PRESETS
+        if query.type == 'director.cameraMove.preview':
+            from opendirector.domain.creation.camera_moves import camera_move_issue, normalize_camera_moves, controlled_channels, dolly_pose, seam_details
+            document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
+            if document is None or document.kind != 'director':
+                raise ContractError('missing_object', '导演台文档不存在。', query.objectId)
+            stage = document.data.model_dump(mode='json')
+            camera = next((camera for camera in stage['cameras'] if camera['id'] == query.cameraId), None)
+            if camera is None:
+                raise storyboard_rejection('director_camera_unknown', query.objectId)
+            from copy import deepcopy
+            from opendirector.domain.creation.camera_moves import apply_starting_composition
+            previous_camera = deepcopy(camera)
+            previous_pose = deepcopy(camera['pose'])
+            from opendirector.domain.creation.camera_moves import replacement_basis, replace_animation
+            proposed = query.clip.model_dump(mode='json')
+            impact, basis = replacement_basis(camera, proposed, stage['duration'], query.applyStartingComposition)
+            replacement_stage = deepcopy(stage)
+            replacement_camera = next(c for c in replacement_stage['cameras'] if c['id']==query.cameraId)
+            from opendirector.domain.creation.camera_moves import primitive_issue
+            replacement_primitive_issue=primitive_issue(proposed)
+            if replacement_primitive_issue is None:
+                replace_animation(replacement_camera, proposed, impact)
+            replacement_composition_issue = apply_starting_composition(replacement_camera, proposed) if query.applyStartingComposition else None
+            replacement_camera['moveClips'] = [c for c in replacement_camera.get('moveClips',[]) if c['id']!=proposed['id']] + [proposed]
+            replacement_issue = (replacement_primitive_issue,proposed["id"]) if replacement_primitive_issue else replacement_composition_issue or camera_move_issue(normalize_camera_moves(replacement_stage))
+            composition_issue = apply_starting_composition(camera, query.clip.model_dump(mode='json')) if query.applyStartingComposition else None
+            composition_changed = previous_camera != camera
+            camera['moveClips'] = [clip for clip in camera.get('moveClips', []) if clip['id'] != query.clip.id]
+            camera['moveClips'].append(query.clip.model_dump(mode='json'))
+            issue = composition_issue or camera_move_issue(normalize_camera_moves(stage))
+            return dict(seams=seam_details(camera), rejectedClipId=None if issue is None else issue[1], impact=impact, replacement=dict(canApply=replacement_issue is None, reason=None if replacement_issue is None else replacement_issue[0], review=dict(version=document.revision,basis=basis)), documentId=str(document.id), version=document.revision, canApply=issue is None,
+                        reason=None if issue is None else issue[0], affectedClipId=query.clip.id,
+                        controlledChannels=controlled_channels(query.clip.model_dump(mode='json')),
+                        startingComposition=dict(before=previous_pose, after=camera['pose']) if query.applyStartingComposition else None,
+                        preservedChannels=[name for name in ('position','target','up') if name not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose.get(name) == camera['pose'].get(name) and previous_camera['channels'][name] == camera['channels'][name]] + (['focalLength'] if 'focalLength' not in controlled_channels(query.clip.model_dump(mode='json')) and previous_pose['fov'] == camera['pose']['fov'] and previous_camera['channels']['focalLength'] == camera['channels']['focalLength'] else []),
+                        coupledLens=dict(startFov=query.clip.startingPose.fov,endFov=dolly_pose(query.clip.model_dump(mode='json'),1)['fov'],unit='deg',anchor=query.clip.parameters.anchor.model_dump(mode='json'),distance=query.clip.parameters.distance) if issue is None and query.clip.presetId=='dolly-zoom' else None,
+                        affectedRange=dict(start=0 if composition_changed else query.clip.start, end=stage['duration']))
+        if query.type == 'director.cameraMove.get':
+            document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
+            if document is None or document.kind != 'director':
+                raise ContractError('missing_object', '导演台文档不存在。', query.objectId)
+            return dict(documentId=str(document.id), version=document.revision,
+                        cameras=[dict(cameraId=camera.id, clips=[clip.model_dump(mode='json') for clip in camera.moveClips]) for camera in document.data.cameras])
+        if query.type == 'director.storyboard.get':
+            document = next((doc for doc in snapshot.editorDocuments if doc.id == query.objectId), None)
+            if document is None:
+                raise ContractError('missing_object', '业务对象不存在。', query.objectId)
+            if document.kind != 'director':
+                raise ContractError('role_restricted', '只有 Director Stage 文档包含分镜。', query.objectId)
+            return storyboard_state(
+                document.id, document.revision, [shot.model_dump(mode='json') for shot in document.data.shots],
+                document.data.duration, [camera.id for camera in document.data.cameras])
         def find(state):
             for (kind, object_id), value in object_index(state).items():
                 if (object_id == query.objectId

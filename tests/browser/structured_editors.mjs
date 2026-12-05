@@ -99,6 +99,16 @@ try {
       .click();
     await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
   }
+  /** The camera section only renders for a selected camera row. */
+  async function selectStageCamera() {
+    await page
+      .locator(".cw-stage-right-tree [role=group]")
+      .last()
+      .locator('[role="treeitem"] button')
+      .first()
+      .click();
+    await page.getByLabel("Camera name", { exact: true }).waitFor();
+  }
   await page.goto(url);
   await saved();
   for (const kind of ["tool", "stack", "stage"]) {
@@ -109,17 +119,23 @@ try {
       await page
         .getByRole("button", { name: "Next stacked item", exact: true })
         .click();
-    if (kind === "stage")
+    if (kind === "stage") {
+      await selectStageCamera();
       await page.getByLabel("Camera name", { exact: true }).fill("Saved camera");
+    }
     const before = await state();
     let blocked = true;
     const commands = [];
     const route = async (r) => {
       const body = r.request().postDataJSON();
       commands.push(body);
+      // Text-like editors save through editor.save; the stage board reaches
+      // its saved form through a single director.apply operation.
       if (
         blocked &&
-        body.payload?.operations?.some((op) => op.type === "editor.save")
+        body.payload?.operations?.some((op) =>
+          ["editor.save", "editor.create", "director.apply"].includes(op.type),
+        )
       )
         return r.fulfill({
           status: 422,
@@ -183,11 +199,13 @@ try {
           .activeIndex,
         1,
       );
-    if (kind === "stage")
+    if (kind === "stage") {
+      await selectStageCamera();
       assert.equal(
         await page.getByLabel("Camera name", { exact: true }).inputValue(),
         "Saved camera",
       );
+    }
     assert.deepEqual(
       (await state()).editorDocuments,
       committed.editorDocuments,
@@ -288,9 +306,18 @@ try {
       client.install(injected);
     }, { id: f.id, stageId: f.stage });
     await page.waitForFunction(() => window.__stageProjection.held() === 1);
+    // The console opens in static mode; the timeline transport with the stage
+    // duration lives in dynamic mode.
+    await page.getByRole("button", { name: "Dynamic", exact: true }).click();
     await page.getByLabel("Stage duration", { exact: true }).fill("0.5");
+    await page.getByLabel("Stage duration", { exact: true }).press("Enter");
     await page
       .getByRole("button", { name: "Render preview MP4", exact: true })
+      .click();
+    // The render button opens the export dialog; the render starts on Export.
+    await page
+      .getByRole("dialog", { name: "Export video" })
+      .getByRole("button", { name: "Export", exact: true })
       .click();
     await page
       .getByRole("button", { name: "Add preview video to canvas", exact: true })

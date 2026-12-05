@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import {
   CreationClient,
@@ -145,6 +146,53 @@ test("failed output preparation retains successful imports and retries the same 
   );
 });
 
+test("reloading during output preparation resumes only the unfinished slot", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "sessionStorage",
+  );
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => saved.get(k) ?? null,
+      setItem: (k: string, v: string) => saved.set(k, v),
+      removeItem: (k: string) => saved.delete(k),
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  });
+  const { client, snapshot, item } = setup(t);
+  t.mock.restoreAll();
+  const handles: string[] = [];
+  const reference = assetReference(
+    snapshot.assets.find((candidate) => candidate.kind === "image")!,
+  );
+  client.importBlob = async (_blob, _name, _kind, handle) => {
+    handles.push(handle!);
+    if (handles.length === 2) throw Error("lost import reply");
+    return { ...reference, assetId: crypto.randomUUID() };
+  };
+  const outputs = [...output, { ...output[0], title: "Second" }];
+  const first = new MediaPublication(client, snapshot, item.id);
+  await assert.rejects(first.publish(outputs), /lost import reply/);
+  assert.equal(saved.size, 1);
+
+  const calls: unknown[][] = [];
+  client.command = async (...args) => {
+    calls.push(structuredClone(args));
+    return { status: "applied" } as CommandReceipt;
+  };
+  const reopened = new MediaPublication(client, snapshot, item.id);
+  await reopened.publish(outputs);
+  assert.equal(handles.length, 3, "the completed first slot is not uploaded again");
+  assert.equal(handles[1], handles[2], "the unfinished slot keeps its handle");
+  assert.equal((calls[0]![1] as { outputs: unknown[] }).outputs.length, 2);
+  assert.equal(saved.size, 0);
+});
+
 test("new local results retain normal node dimensions and avoid earlier published results", async (t) => {
   const { client, snapshot, item } = setup(t);
   const occupied = {
@@ -189,6 +237,77 @@ test("reopening a refused publication reuses prepared assets instead of importin
   assert.deepEqual(calls[0]!.slice(0, 4), calls[1]!.slice(0, 4));
   assert.notEqual(calls[0]![4], calls[1]![4]);
   assert.equal(saved.size, 0);
+});
+test("a director stage publication freezes the director document as its source", async (t) => {
+  const snapshot = JSON.parse(
+    readFileSync(
+      new URL("./fixtures/creation-project.json", import.meta.url),
+      "utf8",
+    ),
+  ) as ProjectSnapshot;
+  const document = snapshot.editorDocuments.find(
+    (candidate) => candidate.kind === "director",
+  )!;
+  const item = snapshot.canvasItems.find(
+    (candidate) => candidate.kind === "external",
+  )!;
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  t.mock.method(CreationProjection.prototype, "importResource", async () => ({
+    ...assetReference(
+      snapshot.assets.find((asset) => asset.kind === "image")!,
+    ),
+    assetId: crypto.randomUUID(),
+  }));
+  const calls: unknown[][] = [];
+  client.command = async (...args) => {
+    calls.push(structuredClone(args));
+    return { status: "applied" } as CommandReceipt;
+  };
+  const publication = new MediaPublication(client, snapshot, item.id);
+  const ids = await publication.publish(output);
+  assert.equal(ids.length, 1);
+  const payload = calls[0]![1]! as {
+    source: unknown;
+    sourceEditorId: string;
+    document: { id: string; kind: string; data: typeof document.data };
+  };
+  assert.equal(payload.source, null);
+  assert.equal(payload.sourceEditorId, document.id);
+  assert.equal(payload.document.kind, "director");
+  assert.notEqual(payload.document.id, document.id);
+  assert.deepEqual(payload.document.data, document.data);
+});
+
+
+test("accepted director video retains historical source without requiring the edited revision", async (t) => {
+  const snapshot = structuredClone(projectFixture) as ProjectSnapshot;
+  const document = snapshot.editorDocuments.find(entry => entry.kind === "director")!;
+  const item = snapshot.canvasItems.find(entry => entry.kind === "external")!;
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  t.mock.method(CreationProjection.prototype, "importResource", async () => ({
+    ...assetReference(snapshot.assets.find(entry => entry.kind === "video")!),
+    assetId: crypto.randomUUID(),
+  }));
+  const publication = new MediaPublication(client, snapshot, item.id);
+  client.install({...snapshot, eventCursor: snapshot.eventCursor + 1,
+    editorDocuments: snapshot.editorDocuments.map(entry => entry.id === document.id
+      ? {...entry, revision: entry.revision + 1} : entry)});
+  client.command = async (type, payload, versions) => {
+    assert.equal(type, "canvas.publishMedia");
+    assert.ok("directorAcceptedAt" in payload);
+    assert.equal(payload.directorAcceptedAt, snapshot.eventCursor);
+    assert.deepEqual(payload.document.data, document.data);
+    assert.equal(versions?.some(version => version.objectType === "editor_document"), false);
+    assert.ok(versions?.some(version => version.objectType === "canvas_item" && version.id === item.id));
+    return {commandId: crypto.randomUUID(), projectId: snapshot.project.id,
+      inputFingerprint: "sha256:" + "0".repeat(64), status: "applied", changed: [],
+      jobIds: [], issues: [], eventCursor: snapshot.eventCursor + 2};
+  };
+  await publication.publish([{...output[0], kind: "video", mimeType: "video/mp4"}], undefined,
+    {cameraSource: "camera", cameraId: "camera-1", width: 640, height: 360,
+      durationSeconds: 6, frameRate: 30});
 });
 
 test("unplaced media keeps one hidden source across lost placement and publication replies", async (t) => {

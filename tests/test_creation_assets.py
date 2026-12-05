@@ -283,13 +283,18 @@ def test_text_revision_and_metadata_rename_preserve_original_bytes_and_sources(s
 
 
 def test_missing_and_changed_files_never_return_empty_or_wrong_content(storage):
+    import os
     projects, project_id, _ = storage
     asset, _, _ = import_asset(storage)
     service = CreationAssets(projects)
     stream, _ = service.open_media(project_id, asset.id)
     stream.close()  # populate verification cache
     file = projects.root / 'Assets' / asset.path
+    before = file.stat()
     file.write_bytes(b'x' * asset.metadata.size)
+    # A same-size rewrite can keep its mtime on a kernel with a coarse clock
+    # tick (10 ms on WSL2), which leaves the verification signature unchanged.
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
     with pytest.raises(ProjectError, match='内容已变化'):
         service.open_media(project_id, asset.id)
     file.unlink()

@@ -1,6 +1,27 @@
 {
   "scripts": [
     {
+      "file": "director_stage_camera_up_rendering.mjs",
+      "lanes": [
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Isolated creation_server.py. Ordinary zero/opposed/huge up remains editable after UI save, independent disk reopening, reload, actual 24fps Storyboard MP4 decoded landmarks and publication. No in-page development imports."
+    },
+    {
+      "file": "director_stage_camera_moves_output.mjs",
+      "lanes": [
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Isolated creation_server.py. Bilingual complete workflow on vite preview: live Agent/shared preset metadata, real temporary camera/target geometry plus numeric edits, identical orientation rejection, cancel, one Apply, observed project refresh with same-recipe Agent conflict and retained draft, independent Python disk reopen, exact-time 3px sphere/GLB MP4 landmarks, frozen acceptance after Agent edits, pinned and Storyboard output, conversion samples, comparable open/numeric/scrub plus separate actual geometry latency. PERF_ONLY=1 omits geometry/exports for comparable archived baseline. No in-page development imports."
+    },
+    {
+      "file": "director_stage_camera_moves.mjs",
+      "lanes": ["manual"],
+      "note": "DIRECTOR_STAGE_GEOMETRY_ONLY=1 also exercises real draft camera/target TransformControls, keyboard/numeric alternatives, cancellation/blur, invalid correction, independent clock, one Apply and persisted reopen; GEOMETRY_PERF=1 retains production timing; GEOMETRY_ROLLED_INVALID=1 checks actual endpoint correction from an initially invalid rolled source. Bilingual saved-movement conversion: UI editable ordinary keys and undo preserving clip identity; real Agent conversion for all13presets, every24/25/30/50/60FPS timestamp and1920x1080WebGL image/landmark tolerances. Bilingual guided camera moves: controlled refresh-only Agent/autosave interleaving preserves authoritative recipe and revision; target-only pan/tilt with angular units, fixed position, start/mid/end/hold samples and actual dual renders, durable edits/reload and UI/Agent receipts; lateral/rise/descend with both target policies, measured shortcuts, shared start/mid/end sampling, durable parameter edits and reload; preserved three-step draft, explicit resampling, sampled target capture, independent dual rendered animated preview, cancellation/focus, atomic composition apply, frame-snapped body/endpoint timing, precise fractional endpoints, persisted undo/redo, no-op and Escape/pointercancel/blur releases inside/outside the lane, and reopen against isolated creation_server.py/Vite."
+    },
+    {
       "file": "canvas_creation.mjs",
       "helper": true
     },
@@ -38,7 +59,10 @@
     {
       "file": "image_quality_test.mjs",
       "previewSafe": true,
-      "lanes": ["extended", "production"]
+      "lanes": [
+        "extended",
+        "production"
+      ]
     },
     {
       "file": "heif_upload_recovery.mjs",
@@ -249,7 +273,9 @@
     },
     {
       "file": "canvas_text_markdown.mjs",
-      "lanes": ["gate"],
+      "lanes": [
+        "gate"
+      ],
       "note": "Markdown blocks, native inline composition, fullscreen selection/scroll handoff and resize commits. Uses /src through Vite."
     },
     {
@@ -351,7 +377,10 @@
     {
       "file": "creation_history.mjs",
       "previewSafe": true,
-      "lanes": ["extended", "production"]
+      "lanes": [
+        "extended",
+        "production"
+      ]
     },
     {
       "file": "creation_journey.mjs",
@@ -370,7 +399,121 @@
     {
       "file": "default_entry.mjs",
       "previewSafe": true,
-      "lanes": ["extended", "production"]
+      "lanes": [
+        "extended",
+        "production"
+      ]
+    },
+    {
+      "file": "director_stage_entry.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Second-phase Director Stage acceptance: create, import GLB, edit, reopen, undo and redo. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
+      "file": "director_stage_layout.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "First-phase Director Stage acceptance: left and right panel separators plus the dynamic timeline top edge resize by pointer and keyboard, with session-only layout state."
+    },
+    {
+      "file": "director_stage_fixture.mjs",
+      "helper": true,
+      "note": "GLB and animated-GLB fixture builders for the Director Stage browser checks."
+    },
+    {
+      "file": "director_stage_units.mjs",
+      "lanes": [
+        "extended"
+      ],
+      "note": "Director Stage units acceptance: every value with a physical unit carries it after its number, ratios carry none, values stay whole in the default rail width and a narrower rail cuts the end. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
+      "file": "director_stage_gizmo.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Director Stage placement gizmo acceptance: preview dragging repositions a subject through base transforms without authoring keyframes, with one undo per drag. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
+      "file": "director_stage_pointer_alignment.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Director Stage pointer alignment acceptance: fractional ground placement, selection, gizmo rendering and DPR-scaled viewport projection stay aligned."
+    },
+    {
+      "file": "director_stage_camera_preset.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Director Stage camera preset acceptance: the Cameras tab offers presets only; every preset is disabled, with the reason shown, on a stage without a subject and enabled once one is placed; an armed preset survives a click on empty space and is cancelled by Escape; clicking a scene object creates a new camera aligned to its local facing, selected and shown by the camera preview; the placement persists as the active camera. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
+      "file": "director_stage_storyboard.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Director Stage Storyboard acceptance: the camera chooser above the timeline `+`, the add through the shared append command, selection and playhead, undo and redo, save and reopen, the same inputs through the HTTP command endpoint, a stored discontinuous track refused on open, and the preview source: the selector, a Storyboard preview that holds the last frame after the Storyboard end and distinguishes a camera whose ID is storyboard, a pinned camera that ignores the Storyboard, the viewfinder, camera preview, split tab and still that follow the preview while the viewport stays the director's own view; a second camera placed with a preset on a subject; a viewfinder field of view that lands on the camera the preview shows; a turn of the director's view that edits no camera and writes no history; camera and viewpoint rows in the scene tree that select and leave the preview and the stored active camera alone; and that none of it dirties the draft. Block presentation: the selected fill and the playhead's white outline, alone and together; thumbnails made in idle time and what makes them anew; narrow blocks; pictures made during playback that leave the viewport alone; and what a load puts into the scene: a picture made of an imported model's placeholder is made again when the model's load lands, a picture made before a background image's texture arrives is made again when it arrives, and a load that fails makes every picture again too. The load phase checks the thumbnail crop at 2x device scale. Drag feedback: the grab and grabbing cursors; only the dragged block following the pointer, the thumbnail included; the line that stands in the gap the block would be let into, at the end of the last block when it would be last; the other blocks, the playhead and the outline still, and nothing written, while it is dragged; the playhead on the dragged block's new start from the frame it is let go; the order and the playhead back together when the save is refused; a release on an empty part of the lane or on the ruler after a cancelled drag, which moves no playhead; and a carried block that shows no ring of keyboard focus. Isolated: its own project on an isolated creation server with real project storage and model stubs; the GLB and the background images are built by director_stage_fixture.mjs, and no real model or MP4 is needed. DIRECTOR_STAGE_LOCALE reruns the flow in another UI language."
+    },
+    {
+      "file": "director_stage_storyboard_acceptance.mjs",
+      "lanes": [
+        "production"
+      ],
+      "previewSafe": true,
+      "note": "Runs both languages against the production preview, isolated creation API, real project storage and model stubs. Uses the shared Director Stage fixtures, Chromium WebCodecs, ffmpeg and ffprobe for the interactive edit-to-published-MP4 journey."
+    },
+    {
+      "file": "director_stage_storyboard_mp4.mjs",
+      "lanes": [
+        "perf"
+      ],
+      "note": "Requires the isolated creation API, Chromium WebCodecs, ffmpeg and ffprobe. Decodes a Storyboard MP4 to verify hard cuts and the partial final frame, then checks published provenance and reopening."
+    },
+    {
+      "file": "director_stage_animation.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "Third-phase Director Stage acceptance: an animated GLB follows the stage timeline into the same sampled MP4; run against an isolated creation server."
+    },
+    {
+      "file": "director_stage_output.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "Fourth-phase Director Stage acceptance: captured stills and preview MP4s become tracked project assets the timeline can reference."
+    },
+    {
+      "file": "director_stage_console.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "Console-phase acceptance: the controls cheat-sheet opens once on the first object add and from the top bar, transform sliders pair with exact inputs, and camera rows open the split live preview with tab switching, keyboard ratio nudges and exit."
+    },
+    {
+      "file": "director_stage_visual_v1.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "Visual-alignment V1: captures the Director Stage shell and asserts the reference workbench geometry at 1700x1100 or 1920x1080; the camera-preview frame's selector, handle and toggle, and a preview without transform handles; a camera's own aspect ratio shapes the preview frame while the Storyboard takes the stage's. DIRECTOR_STAGE_LOCALE reruns it in another UI language and ends that run's picture names with the language code."
+    },
+    {
+      "file": "director_stage_interaction.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "Batch-5 acceptance: view-settings toggles, the grouped scene tree with focus and collapse, two-step ground placement with the first-time help, the anchored action bar, and default WASD/QE camera movement."
+    },
+    {
+      "file": "director_stage_delivery.mjs",
+      "lanes": [
+        "manual"
+      ],
+      "note": "A definitively refused editor delivery must not replay forever: the Director Stage recovers on the next attempt."
     },
     {
       "file": "double_shift_chat.mjs",
@@ -398,7 +541,10 @@
     {
       "file": "first_last_frame_connections.mjs",
       "previewSafe": true,
-      "lanes": ["extended", "production"]
+      "lanes": [
+        "extended",
+        "production"
+      ]
     },
     {
       "file": "generation_feedback.mjs",
@@ -517,7 +663,10 @@
     {
       "file": "paste_undo.mjs",
       "previewSafe": true,
-      "lanes": ["extended", "production"]
+      "lanes": [
+        "extended",
+        "production"
+      ]
     },
     {
       "file": "project_list_overflow.mjs",

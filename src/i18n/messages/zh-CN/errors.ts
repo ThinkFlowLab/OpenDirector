@@ -175,6 +175,9 @@ export const errors = {
   "errors.backend.resultCandidate": "结果已保留为候选",
   "errors.backend.mediaEmpty": "素材没有可读取的内容。",
   "errors.backend.mediaReadFailed": "素材读取失败。",
+  "errors.backend.directorAssetMissing":
+    "导演台包含尚未登记为工程素材的导入资产。",
+  "errors.backend.directorStageTitle": "导演台",
   "errors.backend.unsupportedGeneration": "该节点不支持生成配置。",
   "errors.backend.assemblyMissing":
     "装配连线对应的主体素材或时间线片段已不存在。",
@@ -185,6 +188,8 @@ export const errors = {
   "errors.backend.materialReference": "素材节点不能直接接受生成参考。",
   "errors.backend.fixedReferenceMissing": "固定参考版本已缺失或内容已改变。",
   "errors.backend.savingResult": "结果正在保存，请稍候。",
+  "errors.backend.mediaPreparationPending":
+    "上一次媒体发布仍在准备中，请先重试后再更改输出。",
   "errors.backend.editSourceUnsaved": "编辑来源尚未保存。",
   "errors.backend.notDirectorStage": "不是可发布的导演舞台。",
   "errors.backend.noRealMedia": "编辑来源没有真实素材。",
@@ -323,6 +328,7 @@ export const errors = {
     "节点已被更新，当前修改与新版本冲突。请先导出未保存副本，再读取服务端版本核对。",
   "errors.backend.editChangedAfterSave":
     "编辑已保存，但内容随后又发生变化。草稿已保留，请重新打开以核对最新版本。",
+  "errors.backend.deliveryUnresolved": "操作 {operation} 的交付结果尚未确定。请保留草稿，重试同一操作以核对原回执，不要另起替代操作。",
   "errors.backend.priorEditSaved":
     "上一次编辑保存已确认。本次草稿尚未提交，请核对后再次应用。",
   "errors.backend.mediaFallback": "素材",

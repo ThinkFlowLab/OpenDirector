@@ -24,7 +24,9 @@
         "frameRate": null,
         "hasAudio": null,
         "sampleRate": null,
-        "channels": null
+        "channels": null,
+        "selfContained": null,
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -59,7 +61,9 @@
         "frameRate": null,
         "hasAudio": null,
         "sampleRate": null,
-        "channels": null
+        "channels": null,
+        "selfContained": null,
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -94,7 +98,9 @@
         "frameRate": null,
         "hasAudio": null,
         "sampleRate": null,
-        "channels": null
+        "channels": null,
+        "selfContained": null,
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -129,7 +135,9 @@
         "frameRate": null,
         "hasAudio": null,
         "sampleRate": null,
-        "channels": null
+        "channels": null,
+        "selfContained": null,
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -156,7 +164,7 @@
       "fingerprint": "sha256:000000000000000000000000000000000000000000000000000000000000000e",
       "path": "assets/00000000-0000-0000-0000-00000000000e",
       "metadata": {
-        "mimeType": "application/pdf",
+        "mimeType": "model/gltf-binary",
         "size": 100,
         "width": null,
         "height": null,
@@ -164,7 +172,9 @@
         "frameRate": null,
         "hasAudio": null,
         "sampleRate": null,
-        "channels": null
+        "channels": null,
+        "selfContained": true,
+        "animationNames": null
       },
       "provenance": {
         "source": "upload",
@@ -199,7 +209,9 @@
         "frameRate": null,
         "hasAudio": null,
         "sampleRate": null,
-        "channels": null
+        "channels": null,
+        "selfContained": null,
+        "animationNames": null
       },
       "provenance": {
         "source": "generated",
@@ -798,11 +810,13 @@
         "background": "#ffffff",
         "grid": true,
         "duration": 5.0,
+        "fps": 30,
         "aspectRatio": "16:9",
         "cameras": [
           {
             "id": "camera",
             "name": "Camera",
+            "aspectRatio": "16:9",
             "pose": {
               "position": {
                 "x": 0.0,
@@ -814,7 +828,54 @@
                 "y": 0.0,
                 "z": 0.0
               },
-              "fov": 50.0
+              "fov": 50.0,
+              "roll": 0.0
+            },
+            "channels": {
+              "position": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": {
+                    "x": 0.0,
+                    "y": 1.0,
+                    "z": 5.0
+                  },
+                  "transition": null
+                }
+              ],
+              "target": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  },
+                  "transition": null
+                }
+              ],
+              "up": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": {
+                    "x": 0.0,
+                    "y": 1.0,
+                    "z": 0.0
+                  },
+                  "transition": null
+                }
+              ],
+              "focalLength": [
+                {
+                  "id": "key",
+                  "time": 0.0,
+                  "value": 50.0,
+                  "transition": null
+                }
+              ]
             },
             "keyframes": [
               {
@@ -831,7 +892,8 @@
                     "y": 0.0,
                     "z": 0.0
                   },
-                  "fov": 50.0
+                  "fov": 50.0,
+                  "roll": 0.0
                 }
               }
             ]
@@ -868,6 +930,9 @@
             "kind": "person",
             "name": "Actor",
             "color": "#ff0000",
+            "visible": true,
+            "locked": false,
+            "opacity": 1.0,
             "keyframes": [],
             "motionClips": [
               {
@@ -880,7 +945,81 @@
                   "amount": 1.0
                 }
               }
-            ]
+            ],
+            "asset": null,
+            "role": null,
+            "format": null,
+            "animationNames": [],
+            "hasAnimation": false,
+            "thumbnailAsset": null
+          },
+          {
+            "position": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "rotation": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0,
+              "z": 1.0
+            },
+            "id": "prop",
+            "kind": "gltf",
+            "name": "Prop",
+            "color": "#b8c5ff",
+            "visible": true,
+            "locked": false,
+            "opacity": 1.0,
+            "keyframes": [],
+            "motionClips": [],
+            "asset": {
+              "assetId": "00000000-0000-0000-0000-00000000000e",
+              "revision": 1,
+              "fingerprint": "sha256:000000000000000000000000000000000000000000000000000000000000000e",
+              "kind": "file"
+            },
+            "role": "scene",
+            "format": "glb",
+            "animationNames": [],
+            "hasAnimation": false,
+            "thumbnailAsset": null
+          }
+        ],
+        "stills": [],
+        "environment": {
+          "preset": "studio",
+          "groundColor": "#181818",
+          "groundVisible": true,
+          "exposure": 1.0,
+          "backgroundAsset": null
+        },
+        "lights": [
+          {
+            "id": "hemisphere",
+            "color": "#ffffff",
+            "intensity": 2.4,
+            "position": { "x": 0.0, "y": 1.0, "z": 0.0 },
+            "castShadow": false
+          },
+          {
+            "id": "key",
+            "color": "#ffffff",
+            "intensity": 3.5,
+            "position": { "x": 5.0, "y": 10.0, "z": 6.0 },
+            "castShadow": true
+          },
+          {
+            "id": "fill",
+            "color": "#ffffff",
+            "intensity": 1.6,
+            "position": { "x": -6.0, "y": 5.0, "z": -5.0 },
+            "castShadow": false
           }
         ]
       }

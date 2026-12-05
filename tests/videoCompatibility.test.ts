@@ -27,6 +27,8 @@ function makeVideoAsset(
       channels: null,
       videoCodec: "hevc",
       audioCodecs: ["ac3", "ac3"],
+      selfContained: null,
+      animationNames: null,
       ...meta,
     },
     provenance: {

@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { CanvasNodeKind } from "./model";
+import { UNANCHORED_KINDS } from "./connectionPolicy.ts";
 import { CanvasActionsContext } from "./CanvasActionsContext";
 import { CanvasIcon } from "./CanvasIcon";
 import { useI18n } from "../i18n/I18nProvider.tsx";
@@ -178,7 +179,8 @@ export function NodeFrame({
             <CanvasIcon name="chevronDown" size={11} />
           </button>
         )}
-      {kind !== "group" && (
+      {/* Anchors only attach edges, so they follow UNANCHORED_KINDS, not nodePorts. */}
+      {!UNANCHORED_KINDS.includes(kind) && (
         <>
           <Handle
             id="in"

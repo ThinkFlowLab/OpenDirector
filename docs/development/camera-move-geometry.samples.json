@@ -1,0 +1,222 @@
+{
+  "measuredAt": "2026-12-04T09:28:27.983Z",
+  "projectId": "ef359c23-2cb0-4c14-9792-5dd35721ddc1",
+  "locale": "en-US",
+  "browser": "159.0.8154.6",
+  "viewport": {
+    "width": 1700,
+    "height": 1100
+  },
+  "dpr": 1,
+  "host": {
+    "platform": "linux",
+    "release": "5.15.167.4-microsoft-standard-WSL2",
+    "cpu": "Intel(R) Core(TM) i7-14650HX",
+    "logicalCpus": 24,
+    "load": [
+      1.83,
+      1.91,
+      2.62
+    ],
+    "freeMemory": 7050600448
+  },
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "samples": [
+    {
+      "kind": "geometry-pointer",
+      "index": 0,
+      "feedbackMs": 49,
+      "readyMs": 134.19999992847443
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 1,
+      "feedbackMs": 31.299999952316284,
+      "readyMs": 123.70000004768372
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 2,
+      "feedbackMs": 30.300000071525574,
+      "readyMs": 125.10000002384186
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 3,
+      "feedbackMs": 28.5,
+      "readyMs": 127.39999997615814
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 4,
+      "feedbackMs": 30.399999976158142,
+      "readyMs": 129.79999995231628
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 5,
+      "feedbackMs": 30.700000047683716,
+      "readyMs": 122.89999997615814
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 6,
+      "feedbackMs": 30.899999976158142,
+      "readyMs": 126.79999995231628
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 7,
+      "feedbackMs": 30.700000047683716,
+      "readyMs": 124.39999997615814
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 8,
+      "feedbackMs": 30.800000071525574,
+      "readyMs": 130.60000002384186
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 9,
+      "feedbackMs": 28.600000023841858,
+      "readyMs": 128.5
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 10,
+      "feedbackMs": 30.300000071525574,
+      "readyMs": 129.40000009536743
+    },
+    {
+      "kind": "geometry-pointer",
+      "index": 11,
+      "feedbackMs": 31.200000047683716,
+      "readyMs": 126.10000002384186
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 0,
+      "feedbackMs": 22.5,
+      "readyMs": 122.79999995231628
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 1,
+      "feedbackMs": 22,
+      "readyMs": 113.59999990463257
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 2,
+      "feedbackMs": 22.799999952316284,
+      "readyMs": 109.79999995231628
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 3,
+      "feedbackMs": 23.199999928474426,
+      "readyMs": 114.19999992847443
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 4,
+      "feedbackMs": 23,
+      "readyMs": 116.70000004768372
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 5,
+      "feedbackMs": 23.700000047683716,
+      "readyMs": 107
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 6,
+      "feedbackMs": 25.899999976158142,
+      "readyMs": 126
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 7,
+      "feedbackMs": 20.199999928474426,
+      "readyMs": 92.39999997615814
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 8,
+      "feedbackMs": 23.899999976158142,
+      "readyMs": 123.89999997615814
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 9,
+      "feedbackMs": 21.799999952316284,
+      "readyMs": 114
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 10,
+      "feedbackMs": 21.200000047683716,
+      "readyMs": 104.40000009536743
+    },
+    {
+      "kind": "geometry-keyboard",
+      "index": 11,
+      "feedbackMs": 25.399999976158142,
+      "readyMs": 142.10000002384186
+    }
+  ],
+  "summary": {
+    "geometry-pointer": {
+      "feedbackP90": 30.899999976158142,
+      "readyMedian": 126.79999995231628,
+      "readyP90": 129.79999995231628
+    },
+    "geometry-keyboard": {
+      "feedbackP90": 25.399999976158142,
+      "readyMedian": 114,
+      "readyP90": 126
+    }
+  },
+  "build": {
+    "baseCommit": "e96b6d5df29ac8db26386cf90a983509c092c998",
+    "assets": {
+      "dist/assets/DirectorStage-Cv0dUxtr.css": "b25cc8b90478cf2bc2f9de7c86307b4aee1b18ac7f04d405d494eabb6c7d0143",
+      "dist/assets/DirectorStage-DusV1f-g.js": "4297256c8a6e67f56339c156a04d5146d235409472c40535f81c983f17b5266e",
+      "dist/assets/__vite-browser-external-BIHI7g3E.js": "82507b0bb9ac4affaeb17c40968d830cbd6d14a2ffa04d8994faf1a78e58e1b5",
+      "dist/assets/custom-coder-CSzaF0UD.js": "0922f11e1c5542934b216143c02cea12818a3486f29b75303c366f9358da5cf0",
+      "dist/assets/highlighted-body-OFNGDK62-CKKpAcSb.js": "2087789029e7db5eddd0502850b52c6949a4049eb5faabe8f21efdedb5982bf3",
+      "dist/assets/id3-LHI8bCc3.js": "2bc8dd650989aa10b23729cd90dd1c55edb43811684971790ece8ae66914b88e",
+      "dist/assets/index-CZ9OgKc0.css": "2eff419e03dc67e2ef93c91ecf1119a64cbc0dcb22c225c16bc864b7f25fb153",
+      "dist/assets/index-eiwXqPcR.js": "2f6ab733ae45fd961bcc9963209b156cecbe2d7c96557918bc33a6351f85cc1d",
+      "dist/assets/mediabunny-aac-encoder-BFYOcKQS.js": "8789834453be47972653efa25a4230c0c956c1f57ff0e6b0b3c6289863bfb9d4",
+      "dist/assets/mermaid-GHXKKRXX-C6Iv8iQa.js": "3cc9e8cc5f5fbc585c0883c7d7d8f05554d196439b55d80605cc8a40032c2dd8",
+      "dist/assets/mermaid-GHXKKRXX-DHbqWYcV.css": "588766799da176363e952f0592b26fa2bb10721e3c1a0aa3215812995b32184b",
+      "dist/assets/mp4Export-C4k2z7mP.js": "c98c8f6ee48dda4b97c73a855b74c724d07ca690c3ba46622340e8d2b1925993",
+      "dist/assets/src-g3FhOw64.js": "3452e79e80e78760c953a03e3ee1919d4e86021b1968cfc8f9d652c9a490424d",
+      "dist/assets/timelineRender-BnrH9jw4.js": "bd07969391c7fe0cf5f58517a196859523ac4008236216656991cad23cb32906"
+    },
+    "implementation": {
+      "src/canvas/StageCameraMoveGeometry.tsx": "9c28d6b01c436a0e4889da7971629ff96662c78a633f3903e1217d822fbf712d",
+      "src/canvas/StageCameraMoveEditor.tsx": "b099877724e1d8fd9b732b4bd16e0eda3c77de014ea46d4f4276c9cb026f2716",
+      "src/canvas/DirectorStage.tsx": "059a7ed429b34ad2bb66922ee0d96b4945efd1cbd1889d2d9e525140bfc09cba",
+      "src/canvas/stageGeometryControls.ts": "c3d9baa4b4d3aa83874b1c86f0c0534c0d0742215c7db28630606e36167fc8ea",
+      "src/canvas/director-stage.css": "df27f4cd3055aa467618decf2b79cd4c41b955cd26041eb49d5e768630e66ad2",
+      "src/i18n/messages/en-US/cameraMoves.ts": "30ef4d07cb2f6c4a1a8a3b24ee82f2a3a900e98494e1e885fd2791020a872479",
+      "src/i18n/messages/zh-CN/cameraMoves.ts": "a079e2f1ab66494bd5de612328967a6ff5f8b69d9f1cd46445c47c2ec422edef"
+    }
+  },
+  "fixture": {
+    "durationSeconds": 6,
+    "objects": 2,
+    "cameras": 2,
+    "movement": "push-in",
+    "geometry": "world X translation; keyboard X nudge; fixed surface during held gesture",
+    "warmupsPerKind": 2,
+    "measuredSamplesPerKind": 10,
+    "feedback": "changed draft field observed after paint from trusted pointer/key event",
+    "readiness": "changed decoded scene and camera pictures with no pending capture",
+    "scope": "new geometry interaction has no pre-feature baseline counterpart; absolute budgets only"
+  }
+}

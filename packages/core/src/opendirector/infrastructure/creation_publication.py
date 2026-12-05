@@ -82,15 +82,15 @@ class CommitPublication:
 
     def commit(self, command: Command,
                apply: Callable[[ProjectSnapshot], ProjectSnapshot] | Callable[[ProjectSnapshot, tuple[CommitRecord | HistoryFact, ...]], ProjectSnapshot], *,
-               session=None, source='ui', files=(), deletes=(), with_history=False):
+               session=None, source='ui', files=(), deletes=(), with_history=False, director_durations=(), director_storyboard=()):
         if source not in {'ui', 'agent', 'background', 'external'}:
             raise ProjectError('无效的命令来源。')
         if command.type in {'project.rename', 'project.trash'}:
-            return self._commit(command, apply, session, source, files, deletes, with_history)
+            return self._commit(command, apply, session, source, files, deletes, with_history, director_durations, director_storyboard)
         with self._publication_lock(command.projectId):
-            return self._commit(command, apply, session, source, files, deletes, with_history)
+            return self._commit(command, apply, session, source, files, deletes, with_history, director_durations, director_storyboard)
 
-    def _commit(self, command, apply, session, source, files, deletes, with_history):
+    def _commit(self, command, apply, session, source, files, deletes, with_history, director_durations=(), director_storyboard=()):
         with self._write_basis(command.projectId, command.commandId, with_history=with_history) as (db, path, manifest, head, records, duplicate):
             if duplicate is not None:
                 return self._replay((duplicate,), command)
@@ -141,7 +141,7 @@ class CommitPublication:
                 snapshot, changed, placements = before, [], ()
             elif changed:
                 snapshot = ProjectSnapshot.model_validate({**snapshot.model_dump(), 'eventCursor': before.eventCursor + 1})
-            record = self._make_record(command, manifest.head, snapshot, changed, source, issue, placements=placements)
+            record = self._make_record(command, manifest.head, snapshot, changed, source, issue, director_durations, director_storyboard, placements=placements)
             to_name = snapshot.project.name if command.type == 'project.rename' and changed else path.name
             intent = CommitIntent(
                 fromName=path.name, toName=to_name, beforeFingerprint=digest(before),
@@ -155,14 +155,16 @@ class CommitPublication:
         return self._publish_intent(intent, validated_history=True)
 
     @staticmethod
-    def _make_record(command, head, snapshot, changed, source, issue=None, *, placements=()):
+    def _make_record(command, head, snapshot, changed, source, issue=None, director_durations=(), director_storyboard=(), *, placements=()):
         job_ids = tuple(item['version'].id for item in changed if item['version'].objectType == 'job' and item['change'] == 'created'
                         and next(job for job in snapshot.jobs if job.id == item['version'].id).status == 'queued')
         event = ProjectEvent(projectId=command.projectId, cursor=snapshot.eventCursor, commandId=command.commandId,
                              source=source, changed=changed, jobIds=job_ids) if changed else None
         receipt = CommandReceipt(commandId=command.commandId, projectId=command.projectId,
             inputFingerprint=command_fingerprint(command), status='rejected' if issue else 'accepted' if job_ids else 'applied' if changed else 'noop',
-            changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [], eventCursor=snapshot.eventCursor,
+            changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [],
+            directorDurations=() if issue else director_durations,
+            directorStoryboard=() if issue else director_storyboard, eventCursor=snapshot.eventCursor,
             canvasPlacements=placements)
         return CommitRecord(command=command, previousHead=head, snapshot=snapshot, receipt=receipt, event=event)
 

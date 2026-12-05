@@ -1,0 +1,453 @@
+[
+  {
+    "id": "push-in",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.push-in",
+    "names": {
+      "zh-CN": "推近",
+      "en-US": "Push in"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "distance": {
+        "type": "number",
+        "default": 1,
+        "min": 0.001,
+        "max": 10000,
+        "unit": "m",
+        "shortcuts": [
+          0.5,
+          1,
+          2
+        ]
+      }
+    }
+  },
+  {
+    "id": "pull-out",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.pull-out",
+    "names": {
+      "zh-CN": "拉远",
+      "en-US": "Pull out"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "distance": {
+        "type": "number",
+        "default": 1,
+        "min": 0.001,
+        "max": 10000,
+        "unit": "m",
+        "shortcuts": [
+          0.5,
+          1,
+          2
+        ]
+      }
+    }
+  },
+  {
+    "id": "lateral",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.lateral",
+    "names": {
+      "zh-CN": "横移",
+      "en-US": "Lateral"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "distance": {
+        "type": "number",
+        "default": 1,
+        "min": 0.001,
+        "max": 10000,
+        "unit": "m",
+        "shortcuts": [
+          0.5,
+          1,
+          2
+        ]
+      },
+      "viewingPolicy": {
+        "type": "string",
+        "enum": [
+          "fixed-target",
+          "parallel-sightline"
+        ],
+        "default": "fixed-target",
+        "required": true
+      },
+      "direction": {
+        "type": "string",
+        "enum": [
+          "left",
+          "right"
+        ],
+        "default": "right",
+        "required": true
+      }
+    }
+  },
+  {
+    "id": "rise",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.rise",
+    "names": {
+      "zh-CN": "上升",
+      "en-US": "Rise"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "distance": {
+        "type": "number",
+        "default": 1,
+        "min": 0.001,
+        "max": 10000,
+        "unit": "m",
+        "shortcuts": [
+          0.5,
+          1,
+          2
+        ]
+      },
+      "viewingPolicy": {
+        "type": "string",
+        "enum": [
+          "fixed-target",
+          "parallel-sightline"
+        ],
+        "default": "fixed-target",
+        "required": true
+      }
+    }
+  },
+  {
+    "id": "descend",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.descend",
+    "names": {
+      "zh-CN": "下降",
+      "en-US": "Descend"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "distance": {
+        "type": "number",
+        "default": 1,
+        "min": 0.001,
+        "max": 10000,
+        "unit": "m",
+        "shortcuts": [
+          0.5,
+          1,
+          2
+        ]
+      },
+      "viewingPolicy": {
+        "type": "string",
+        "enum": [
+          "fixed-target",
+          "parallel-sightline"
+        ],
+        "default": "fixed-target",
+        "required": true
+      }
+    }
+  },
+  {
+    "id": "orbit",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.orbit",
+    "names": {
+      "zh-CN": "环绕",
+      "en-US": "Orbit"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "center": {
+        "type": "vector3",
+        "required": true,
+        "unit": "m",
+        "default": "starting-target"
+      },
+      "orbitDirection": {
+        "type": "string",
+        "required": true,
+        "enum": [
+          "clockwise",
+          "counterclockwise"
+        ],
+        "default": "clockwise"
+      },
+      "sweep": {
+        "type": "number",
+        "required": true,
+        "min": 0.1,
+        "max": 360,
+        "default": 90,
+        "unit": "deg"
+      }
+    }
+  },
+  {
+    "id": "half-arc",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.half-arc",
+    "names": {
+      "zh-CN": "半弧",
+      "en-US": "Half arc"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "center": {
+        "type": "vector3",
+        "required": true,
+        "unit": "m",
+        "default": "starting-target"
+      },
+      "orbitDirection": {
+        "type": "string",
+        "required": true,
+        "enum": [
+          "clockwise",
+          "counterclockwise"
+        ],
+        "default": "clockwise"
+      },
+      "sweep": {
+        "type": "number",
+        "required": true,
+        "min": 180,
+        "max": 180,
+        "default": 180,
+        "unit": "deg"
+      }
+    }
+  },
+  {
+    "id": "spiral-rise",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.spiral-rise",
+    "names": {
+      "zh-CN": "螺旋上升",
+      "en-US": "Spiral rise"
+    },
+    "controlledChannels": [
+      "position",
+      "target"
+    ],
+    "parameters": {
+      "height": {
+        "type": "number",
+        "required": true,
+        "min": 0.001,
+        "max": 10000,
+        "default": 1,
+        "unit": "m",
+        "nameKey": "cameraMove.height",
+        "descriptions": {
+          "en-US": "Camera and captured target rise equally along world Y; center stays fixed. No subject tracking.",
+          "zh-CN": "相机与捕获的目标沿世界 Y 轴等量升高，世界中心固定，不跟踪主体。"
+        }
+      },
+      "center": {
+        "type": "vector3",
+        "required": true,
+        "unit": "m",
+        "default": "starting-target"
+      },
+      "orbitDirection": {
+        "type": "string",
+        "required": true,
+        "enum": [
+          "clockwise",
+          "counterclockwise"
+        ],
+        "default": "clockwise"
+      },
+      "sweep": {
+        "type": "number",
+        "required": true,
+        "min": 0.1,
+        "max": 360,
+        "default": 90,
+        "unit": "deg"
+      }
+    }
+  },
+  {
+    "id": "pan-left",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.pan-left",
+    "names": {
+      "zh-CN": "向左摇摄",
+      "en-US": "Pan left"
+    },
+    "controlledChannels": [
+      "target"
+    ],
+    "parameters": {
+      "angle": {
+        "type": "number",
+        "required": true,
+        "min": 0.1,
+        "max": 180,
+        "default": 30,
+        "unit": "deg",
+        "descriptions": {
+          "en-US": "Rotate captured sightline about world Y (pan) or captured horizontal right (tilt). Target offset follows effective position; position and lens remain independent.",
+          "zh-CN": "摇摄绕世界 Y 轴，俯仰绕捕获的水平右轴旋转视线；目标偏移跟随实际位置，位置和镜头保持独立。"
+        }
+      }
+    }
+  },
+  {
+    "id": "pan-right",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.pan-right",
+    "names": {
+      "zh-CN": "向右摇摄",
+      "en-US": "Pan right"
+    },
+    "controlledChannels": [
+      "target"
+    ],
+    "parameters": {
+      "angle": {
+        "type": "number",
+        "required": true,
+        "min": 0.1,
+        "max": 180,
+        "default": 30,
+        "unit": "deg",
+        "descriptions": {
+          "en-US": "Rotate captured sightline about world Y (pan) or captured horizontal right (tilt). Target offset follows effective position; position and lens remain independent.",
+          "zh-CN": "摇摄绕世界 Y 轴，俯仰绕捕获的水平右轴旋转视线；目标偏移跟随实际位置，位置和镜头保持独立。"
+        }
+      }
+    }
+  },
+  {
+    "id": "tilt",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.tilt",
+    "names": {
+      "zh-CN": "俯仰",
+      "en-US": "Tilt"
+    },
+    "controlledChannels": [
+      "target"
+    ],
+    "parameters": {
+      "angle": {
+        "type": "number",
+        "required": true,
+        "min": 0.1,
+        "max": 89,
+        "default": 30,
+        "unit": "deg",
+        "descriptions": {
+          "en-US": "Rotate captured sightline about world Y (pan) or captured horizontal right (tilt). Target offset follows effective position; position and lens remain independent.",
+          "zh-CN": "摇摄绕世界 Y 轴，俯仰绕捕获的水平右轴旋转视线；目标偏移跟随实际位置，位置和镜头保持独立。"
+        }
+      },
+      "tiltDirection": {
+        "type": "string",
+        "required": true,
+        "enum": [
+          "up",
+          "down"
+        ],
+        "default": "up"
+      }
+    }
+  },
+  {
+    "id": "roll",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.roll",
+    "names": {
+      "zh-CN": "滚转",
+      "en-US": "Roll"
+    },
+    "controlledChannels": [
+      "up"
+    ],
+    "parameters": {
+      "angle": {
+        "type": "number",
+        "required": true,
+        "min": -180,
+        "max": 180,
+        "default": 30,
+        "unit": "deg"
+      },
+      "baselineUp": {
+        "type": "vector3",
+        "required": true,
+        "default": "sampled-up"
+      }
+    }
+  },
+  {
+    "id": "dolly-zoom",
+    "algorithmVersion": 1,
+    "nameKey": "cameraMove.dolly-zoom",
+    "names": {
+      "zh-CN": "滑动变焦",
+      "en-US": "Dolly zoom"
+    },
+    "controlledChannels": [
+      "position",
+      "target",
+      "focalLength"
+    ],
+    "parameters": {
+      "anchor": {
+        "type": "vector3",
+        "required": true,
+        "unit": "m",
+        "default": "starting-target",
+        "descriptions": {
+          "en-US": "Fixed optical-axis framing anchor, equal to starting target. Owns position, target and vertical FOV in degrees. Positive distance approaches anchor, negative retreats; FOV stays 1–179 degrees. Up and static roll remain independent.",
+          "zh-CN": "固定光轴构图锚点，须等于起始目标。控制位置、目标与以度为单位的垂直视场角。正位移朝向锚点，负位移远离；视场角保持 1–179 度。上方向与静态滚转保持独立。"
+        }
+      },
+      "distance": {
+        "type": "number",
+        "default": 1,
+        "min": -10000,
+        "max": 10000,
+        "unit": "m",
+        "shortcuts": [
+          0.5,
+          1,
+          2
+        ],
+        "minMagnitude": 0.001
+      }
+    }
+  }
+]

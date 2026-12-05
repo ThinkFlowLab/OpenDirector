@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
+import { ApiError } from "../src/backend/api.ts";
 import { prepareProjectEditorItem } from "../src/canvas/assistantResultEditors.ts";
 import {
   CreationClient,
@@ -188,6 +189,71 @@ test("a lost delivery survives a new editor session and resolves before a change
     /上一次编辑保存已确认/,
   );
   assert.deepEqual(calls[0], calls[1]);
+  assert.equal(saved.size, 0);
+});
+
+test("a definitively refused stored delivery is replanned, never replayed forever", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "sessionStorage",
+  );
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => saved.get(k) ?? null,
+      setItem: (k: string, v: string) => saved.set(k, v),
+      removeItem: (k: string) => saved.delete(k),
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  });
+  const { client, document, item } = await fixture();
+  const timeline = structuredClone(
+    document.nodes.find((n) => n.id === item.id)!.data.timeline!,
+  );
+  timeline.width += 2;
+  // A delivery stored by an older schema: its prepared operations carry a
+  // field the backend now refuses at the HTTP boundary (422 invalid_input).
+  saved.set(
+    `opendirector.editor.delivery:${client.id}:${item.id}`,
+    JSON.stringify({
+      id: crypto.randomUUID(),
+      key: JSON.stringify({ timeline }),
+      data: { timeline },
+      plan: {
+        operations: [
+          {
+            type: "editor.save",
+            payload: { document: { id: item.id, projectId: client.id, kind: "timeline", data: { legacyJunk: true } } },
+          },
+        ],
+        versions: [],
+      },
+    }),
+  );
+  const posts: { junk: boolean }[] = [];
+  client.command = async (_type, payload) => {
+    const junk = JSON.stringify(payload).includes("legacyJunk");
+    posts.push({ junk });
+    if (junk)
+      throw new ApiError(
+        "The request is invalid. Check the required fields and their formats.",
+        422,
+        "invalid_input",
+      );
+    return { status: "applied" } as CommandReceipt;
+  };
+  const session = new CreationEditorSession(client, document, item.id);
+  // The stored refusal replays once, exactly like the stuck editor session.
+  await assert.rejects(session.apply({ timeline }), /invalid/i);
+  assert.deepEqual(posts, [{ junk: true }]);
+  // The refusal is definitive, so the next attempt must replan with current
+  // code instead of replaying the poisoned operations forever.
+  await session.apply({ timeline });
+  assert.deepEqual(posts, [{ junk: true }, { junk: false }]);
   assert.equal(saved.size, 0);
 });
 
@@ -396,4 +462,45 @@ test("reopening an unplaced image resumes its prepared edit; a later independent
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(saved.size, 0);
   assert.notEqual((await open()).itemId, original.itemId);
+});
+
+test('a confirmed editor save is retired before a later session restores the same draft value', async (t) => {
+  sessionStore(t);
+  const {client,document,item}=await fixture();
+  const session=new CreationEditorSession(client,document,item.id);
+  const timeline=structuredClone(document.nodes.find(node=>node.id===item.id)!.data.timeline!);
+  timeline.width+=2;
+  const documentId=item.binding.role==='editor'?item.binding.objectRef.id:'';
+  const calls: unknown[][]=[];
+  client.command=async(...args)=>{
+    calls.push(structuredClone(args));
+    const current=client.snapshot.editorDocuments.find(doc=>doc.id===documentId)!;
+    const updated={...current,revision:current.revision+1};
+    client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?updated:doc)});
+    const commandId=args[4];
+    assert.ok(commandId);
+    const receipt: CommandReceipt = {
+      commandId,
+      projectId: client.id,
+      inputFingerprint: `sha256:${'0'.repeat(64)}`,
+      status: 'applied',
+      changed: [{objectType:'editor_document',id:documentId,revision:updated.revision}],
+      jobIds: [],
+      issues: [],
+      eventCursor: client.snapshot.eventCursor,
+    };
+    return receipt;
+  };
+  await session.apply({timeline});
+  // Another acknowledged edit advances the basis and changes the visible draft.
+  const external=structuredClone(session.projection.baseline);
+  external.nodes.find(node=>node.id===item.id)!.data.timeline!.width+=8;
+  client.install({...client.snapshot,eventCursor:client.snapshot.eventCursor+1,editorDocuments:client.snapshot.editorDocuments.map(doc=>doc.id===documentId?{...doc,revision:doc.revision+1}:doc)});
+  const revision=client.snapshot.editorDocuments.find(doc=>doc.id===documentId)!.revision;
+  const reopened=new CreationEditorSession(client,external,item.id);
+  await reopened.apply({timeline});
+  assert.equal(calls.length,2);
+  assert.notEqual(calls[0]![4],calls[1]![4],'a confirmed old operation must never be replayed as a new restoration');
+  assert.equal((calls[1]![2] as {id:string;revision:number}[]).find(version=>version.id===documentId)!.revision,revision);
+  assert.equal(reopened.projection.baseline.nodes.find(node=>node.id===item.id)!.data.timeline!.width,timeline.width);
 });
