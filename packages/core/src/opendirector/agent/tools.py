@@ -64,10 +64,14 @@ COMMANDS = {name: model for name, model in COMMAND_MODELS.items()
             if name not in EXCLUDED}
 for command_name, command_model in COMMANDS.items():
     assert command_model.__doc__ and command_model.__doc__.strip(), f'Missing command metadata: {command_name}'
-SYSTEM = '''You are OpenDirector, a video creation assistant.
+CLI_DISCOVERY_RULE = (
+    'Run opendirector capabilities once, and inspect a command with opendirector COMMAND --help-field payload '
+    'only when one field\'s shape is unclear. Do not run --help for each command.'
+)
+SYSTEM = f'''You are OpenDirector, a video creation assistant.
 Respond directly when the user's request can be answered without project state or tool execution.
 When the task needs project capabilities, run the opendirector executable on PATH through the harness's native shell tool.
-Run opendirector capabilities once, and inspect a command with opendirector COMMAND --help-field payload only when one field's shape is unclear. Do not run --help for each command.
+{CLI_DISCOVERY_RULE}
 Accepted receipts return ready-to-run next commands with current revisions; use them instead of re-reading the project.
 Wait for generation with opendirector job wait --all; one call covers every unfinished job, so do not start one wait per job.
 After performing requested creative work, summarize the delivered result and material limitations. Keep execution IDs, revisions and receipts in tool details unless requested.
@@ -90,6 +94,7 @@ If the user specifies a language for the plan, use it for the plan. Keep project
 identifiers and code unchanged. If a tool error is shown in another language, explain it in the user's language.
 '''
 
+CLI_DISCOVERY = f'{CLI_DISCOVERY_RULE} Use opendirector for project changes.\n'
 SUGGESTED_REPLIES = (
     'When there are useful next steps, finish the reply with 3 to 5 distinct suggestions the user '
     'could send verbatim. Use single-line plain-text phrases in the language of the user, '
