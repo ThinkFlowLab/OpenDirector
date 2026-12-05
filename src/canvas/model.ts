@@ -1,7 +1,7 @@
 import type { AssetRef, GroupCanvasItem, TimelineTextOverlay } from "../contracts/generated.ts";
 
 import type { VoiceSelection } from "../backend/voices.ts";
-import type { ImageParameters } from "../contracts/generated.ts";
+import type { ImageParameters, VideoReferenceUrl } from "../contracts/generated.ts";
 import { indexNodes, ancestors, isNodeLocked } from "./hierarchy.ts";
 import { mapCanvasToolTaskReferences } from "./toolCatalog.ts";
 import type { CanvasToolTask } from "./toolCatalog.ts";
@@ -67,6 +67,7 @@ export interface GenerationSettings {
   count?: number;
   audioEnabled?: boolean;
   videoMode?: "reference" | "first-last" | "continuation" | "control";
+  referenceMediaUrls?: readonly VideoReferenceUrl[];
   firstFrameNodeId?: string;
   lastFrameNodeId?: string;
   frameSlotsInitialized?: boolean;

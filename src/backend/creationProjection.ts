@@ -888,6 +888,9 @@ export class CreationProjection {
                       DEFAULT_SETTINGS.durationSeconds,
                     aspectRatio: spec.parameters.aspectRatio ?? "auto",
                     audioEnabled: spec.parameters.generateAudio,
+                    ...(spec.parameters.referenceMediaUrls?.length
+                      ? { referenceMediaUrls: spec.parameters.referenceMediaUrls }
+                      : {}),
                     resolution:
                       spec.parameters.resolution === "auto"
                         ? "auto"
@@ -1180,6 +1183,9 @@ export class CreationProjection {
                 ? null
                 : (settings?.aspectRatio ?? null),
             generateAudio: settings?.audioEnabled ?? true,
+            ...(settings?.referenceMediaUrls?.length
+              ? { referenceMediaUrls: settings.referenceMediaUrls }
+              : {}),
             resolution:
               settings?.resolution === "auto"
                 ? "auto"

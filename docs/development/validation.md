@@ -171,6 +171,23 @@ Local checks verify workflow syntax, trigger/permission boundaries and rejection
 
 ## Python 分层与迁移 / Python layers and transition
 
+<a id="python-shard-registration"></a>
+
+### Python 分片登记 / Python shard registration
+
+新增、重命名或删除 `tests/test_*.py` 时，检查 [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json) 解析后的分片归属。未显式列出的模块自动归入默认 `core` 分片；需要 `agent-cli` 或 `media` 的模块应按依赖和职责显式登记。更新已登记模块的重命名或删除，并保持文件路径按字母排序。在已安装测试依赖的环境中，从仓库根目录运行以下检查；`core` 应替换为实际受影响的分片。
+
+When adding, renaming or deleting `tests/test_*.py`, check the resolved assignments from [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json). Unlisted modules are discovered into the default `core` shard. Explicitly list modules requiring `agent-cli` or `media` according to dependencies and responsibility; update listed paths when renaming or deleting them and keep paths alphabetically ordered. Run these checks from the repository root with test dependencies installed; replace `core` with the affected shard.
+
+```sh
+python -m pytest tests/test_ci_layers.py::test_repo_python_shards_manifest_covers_every_test_module_once -q --tb=short
+python scripts/ci/check_test_layers.py --list-shard core
+```
+
+第一条检查解析后的清单是否恰好包含每个模块一次；第二条显示 CI 分片实际选择的文件，需确认目标模块出现在预期分片。继续执行受影响的测试；清单检查通过不代表测试通过，本地测试通过也不代表已登记进 CI。如果完整清单检查失败，对照目标基线区分本次遗漏与已有缺口，修复本次遗漏并为其他缺口附上跟踪记录，保留失败结论。
+
+The first command checks that the resolved inventory contains every module exactly once; the second shows the files selected for a CI shard, which must include the intended modules. Also execute the affected tests: inventory success does not prove test success, and local test success does not prove CI registration. If the inventory fails, compare with the target base, fix omissions introduced by the change, link tracking records for other gaps, and retain the failed result.
+
 ### 耗时证据 / Timing evidence
 
 Python CI 为全量套件和独立 bundled OpenCode 回归分别保存 JUnit XML、`--durations=50` 日志，以及 `--ci-profile` 生成的 JSON/Markdown；从运行的 `python-test-evidence-<attempt>` artifact 下载，保存 14 天。JSON 记录 SHA、系统、Python/pytest 版本、筛选条件、逐用例 setup/call/teardown 耗时、结果、显式层级与未标记默认归属，不记录 stdout、失败正文或局部变量。
@@ -734,3 +751,11 @@ Timing JSON includes per-case hardware and aggregate hardware counts.
 Ark duration normalization is shared by capability admission and the submitted JSON through `normalize_ark_parameters`. Verify actual serialized POST values against admission for integral floats, integers, fractional values, booleans, strings and omitted duration in `tests/test_ark_availability.py`; do not round fractional durations or mutate saved intent.
 
 Ark 能力检查和发送 JSON 共用 `normalize_ark_parameters` 归一化时长。在 `tests/test_ark_availability.py` 中比对实际 POST 序列化参数与检查参数，覆盖整数浮点数、整数、小数、布尔值、字符串及省略时长；不对小数时长取整，不修改原始生成意图。
+
+### OpenDev MAGI-2 local image uploads
+
+Run `python -m pytest tests/test_opendev_magi.py tests/test_nextlabs_upload.py tests/test_model_configs.py -q`. These checks use actual image bytes, persisted commands and mocked provider HTTP, not paid generation. They cover token secrecy, local and linked image limits, upload destination/header validation, completion validation, one submission, adoption and reopening.
+
+For both interface languages, run `python tests/browser/nextlabs_server.py --port 8507`, Vite with `OPENDIRECTOR_API_URL=http://127.0.0.1:8507 npm run dev -- --port 5507`, and `node tests/browser/nextlabs_upload.mjs`. The isolated fixture checks service configuration, file-picker import, followed image references, generation, retained input snapshots and reopening. Screenshots and receipts go to `output/playwright/nextlabs`. No real upload credential or paid model call is used.
+
+上述 Python 测试使用真实图片字节、持久化命令和模拟服务 HTTP，验证令牌保密、混合图片数量限制、上传地址及请求头检查、上传确认、单次提交、结果采用和重开。浏览器夹具在隔离工程中验证中英文服务配置、文件选择器导入、跟随图片参考、生成和重开后的输入快照，截图与回执保存在 `output/playwright/nextlabs`。这些检查不使用真实上传凭据，也不调用付费生成服务。
