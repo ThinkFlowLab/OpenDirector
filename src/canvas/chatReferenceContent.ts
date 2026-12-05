@@ -40,17 +40,35 @@ export type ReferenceAsset = ChatAsset & {
   height?: number | null;
   durationSeconds?: number | null;
 };
+export function referenceNodeId(
+  part: Extract<ContentPart, { type: "reference" }>,
+  asset: ReferenceAsset | undefined,
+) {
+  return part.binding === "asset"
+    ? (asset?.logicalNodeId ?? asset?.nodeId)
+    : (part.nodeId ?? asset?.nodeId ?? asset?.logicalNodeId);
+}
 /** Visibility is about source identity, never a matching filename or asset. */
 export function referenceIsOffCanvas(
   part: Extract<ContentPart, { type: "reference" }>,
   asset: ReferenceAsset | undefined,
   visibleNodeIds: ReadonlySet<string>,
 ) {
-  const id =
-    part.binding === "asset"
-      ? (asset?.logicalNodeId ?? asset?.nodeId)
-      : (part.nodeId ?? asset?.nodeId ?? asset?.logicalNodeId);
+  const id = referenceNodeId(part, asset);
   return !id || !visibleNodeIds.has(id);
+}
+export function referencedCanvasNodeIds(
+  content: ReferenceContent | null | undefined,
+  assets: readonly ReferenceAsset[],
+) {
+  const byId = new Map(assets.map((asset) => [asset.id, asset]));
+  const ids = new Set<string>();
+  for (const part of content ?? [])
+    if (part.type === "reference") {
+      const id = referenceNodeId(part, byId.get(part.assetId));
+      if (id) ids.add(id);
+    }
+  return ids;
 }
 export function fingerprintMatches(asset: ReferenceAsset, value: string) {
   return (
