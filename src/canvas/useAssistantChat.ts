@@ -513,6 +513,7 @@ export function useAssistantChat(
       const committed = saved.conversation.messages.some((message) => message.id === id);
       if (saved.activeTurnId === id || committed) {
         if (alive.current) setError("");
+        let recovered = true;
         if (saved.activeTurnId === id) {
           await follow(id, async (turn, signal, onEvent) => {
             try {
@@ -528,6 +529,10 @@ export function useAssistantChat(
                 if (alive.current)
                   setValue(restoreConversation(projectId, latest));
               } catch (readReason) {
+                // The turn may still be committed, so keep the pending id and
+                // edit state: a retry must be able to attach again instead of
+                // posting a second turn.
+                recovered = false;
                 if (alive.current)
                   setError(displayError(errorMessage(readReason)));
               }
@@ -536,6 +541,7 @@ export function useAssistantChat(
         } else if (alive.current) {
           setValue(restoreConversation(projectId, saved.conversation));
         }
+        if (!recovered) return;
         rememberPendingTurnId(input.conversationId);
         setEditing(null);
         return;

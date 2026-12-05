@@ -253,13 +253,36 @@ try {
   const stalePreflight = async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     assistantReads += 1;
-    if (assistantReads > 1) return route.fallback();
+    // The first recovery read fails; the retry sees the same stale preflight
+    // and then reads the live conversation after attach ends.
+    if (assistantReads === 2) return route.abort("failed");
+    if (assistantReads === 4) return route.fallback();
     await route.fulfill({
       json: { ...live, activeTurnId: committedBody.id, messages: live.messages.slice(0, -1) },
     });
   };
   const assistant = new RegExp(`${path}(?:\\?.*)?$`);
   await page.route(assistant, stalePreflight);
+
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  await until(
+    () => Promise.resolve(assistantReads),
+    (value) => value === 2,
+    "The recovery read is attempted",
+  );
+  await until(
+    () => panel.getByRole("alert").count(),
+    (count) => count === 1,
+    "The failed recovery read is reported",
+  );
+  assert.equal(
+    await page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    committedBody.id,
+    "The failed recovery read keeps the pending turn id",
+  );
+  await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true })
+    .waitFor();
+  assert.equal(turnPosts, 1, "The failed recovery read must not post the turn again");
 
   await panel.getByRole("button", { name: "发送消息", exact: true }).click();
   await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true })
@@ -295,11 +318,11 @@ try {
   );
   assert.equal(
     assistantReads,
-    2,
-    "attach ending immediately re-reads the conversation",
+    4,
+    "the retry attaches again and re-reads the conversation",
   );
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(JSON.stringify({ passed: true, checks: 17 }));
+  console.log(JSON.stringify({ passed: true, checks: 20 }));
 } finally {
   await browser.close();
 }
