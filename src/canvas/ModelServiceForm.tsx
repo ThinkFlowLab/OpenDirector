@@ -127,8 +127,6 @@ export function ModelServiceForm({
       : [],
   );
   const [modelIds, setModelIds] = useState<string[]>(selectedModels);
-  // A fresh service starts with the preset's models selected. Once the user
-  // changes that selection, discovery must not silently replace it.
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [discovering, setDiscovering] = useState(false);
@@ -220,11 +218,6 @@ export function ModelServiceForm({
         ? [...mediaPresetModels]
         : (await discoverModels(value, connection?.id)).models;
       setModelIds(models);
-      // One API key normally covers every model the service returns, so a new
-      // service starts with the discovered list selected, as presets already
-      // did. A saved service keeps the user's selection, an edited selection is
-      // never replaced, and a list above the enable limit stays manual instead
-      // of becoming unsavable.
       if (mediaPresetModels) {
         if (!connection) setSelectedModels(models);
       } else if (
@@ -574,10 +567,6 @@ export function ModelServiceForm({
           results={results}
           renderDetails={(id) => (
             <>
-              {/* A text model is proved by the row's own test button, which
-                  sends a real message, so the capability probe stays for the
-                  kinds that have no test and whose operations and input rules
-                  differ per service. */}
               {kind !== "agent" && (
                 <DraftAvailabilityCheck
                   compact

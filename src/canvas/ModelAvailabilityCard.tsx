@@ -27,7 +27,6 @@ export function ModelAvailabilityCard({
   checking?: boolean;
   title?: string;
   error?: string;
-  /** One line inside a model row: no card heading, chips instead of rows. */
   compact?: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -46,8 +45,6 @@ export function ModelAvailabilityCard({
   const message = checking
     ? null
     : error || (notice ? availabilityReason(notice) : null);
-  // A row keeps the action but not the "not checked yet" placeholder: the
-  // button already says what it does, and the empty line only cost space.
   const showMessage = !(compact && !error && notice === "not_checked");
   const details = availabilityCardDetails(current?.operations ?? []);
   const commonSource =

@@ -105,8 +105,6 @@ try {
   } finally {
     await page.unroute(discoveryEndpoint);
   }
-  // Per-model details are collapsed; open the native video model to read its
-  // declared capabilities.
   await page.locator(".cw-model-row-toggle").first().click();
   await page
     .getByText("Text-to-video / first-last frame / multimodal references", { exact: true }).first()

@@ -46,9 +46,6 @@ export function ModelPicker({
   const [manualId, setManualId] = useState("");
   const [manualModels, setManualModels] = useState<string[]>([]);
   const [manualError, setManualError] = useState("");
-  // Fetching already selects every model a new service returns, so the list
-  // needs no search box and no bulk selection row: the checkboxes are the
-  // selection, and a saved service keeps the subset the user chose.
   const ids = [...new Set([...available, ...manualModels, ...selected])];
   const fetchLabel = loadsPreset
     ? "models.service.loadSupportedModels"
@@ -189,9 +186,6 @@ export function ModelPicker({
         ) : (
           ids.map((id) => {
             const isSelected = selected.includes(id);
-            // Per-model details stay collapsed so every row keeps one line and
-            // the list shows as many models as possible. A saved row keeps its
-            // own open state while the user edits its capabilities.
             const details = isSelected && renderDetails ? renderDetails : null;
             const open = expanded.includes(id);
             return (

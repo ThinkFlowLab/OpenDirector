@@ -260,8 +260,6 @@ try {
     .locator(".cw-model-manual")
     .getByRole("button", { name: "Add", exact: true })
     .click();
-  // Per-model details are collapsed so rows stay one line; open the row that
-  // owns this draft check before inspecting or screenshotting it.
   const draftRow = page
     .locator(".cw-model-option")
     .filter({ has: page.getByRole("checkbox", { name: served, exact: true }) });

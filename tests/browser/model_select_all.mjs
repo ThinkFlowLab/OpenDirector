@@ -1,15 +1,3 @@
-/** Model selection in service configuration (issue #477).
- *
- * A user with one API key wants every model the service returns enabled. A new
- * service therefore starts with the discovered list selected, and each row is
- * its own checkbox: there is no search box and no bulk select-all row, because
- * fetching already answers "select everything", while a saved service keeps the
- * subset the user chose.
- *
- * Start creation_server.py on 8019 and its Vite proxy on 5179; override with
- * CREATION_WEB_URL and CREATION_API_URL. MODEL_SELECT_SCREENSHOT_DIR holds
- * screenshots.
- */
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -25,8 +13,6 @@ const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
 const output = process.env.MODEL_SELECT_SCREENSHOT_DIR ?? "/tmp/opendirector-model-select-evidence";
 const bundled = ["glm-5.3", "glm-5.3-flash", "glm-5.2"];
-// The service returns none of the bundled IDs, so a stale selection would be
-// visible as extra rows the service no longer offers.
 const modelIds = ["glm-4.5", "glm-4.5-air", "glm-4.6", "glm-4.6-flash", "glm-4.7", "glm-4.7-air"];
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
 
@@ -41,7 +27,6 @@ async function call(path, { method = "GET", body } = {}) {
 }
 
 async function deleteService(configId) {
-  // Deleting one member removes the service, so later members answer 404.
   const response = await fetch(`${api}/api/model-services/${configId}`, { method: "DELETE", headers });
   assert.ok(response.ok || response.status === 404, `Fixture API DELETE model service: ${response.status}`);
 }
@@ -52,7 +37,6 @@ assert.equal(health.provider, "fixture");
 const webHealth = await (await fetch(`${base}/api/creation-test-health`, { headers })).json();
 assert.equal(webHealth.root, health.root, "Web proxy must use the same isolated API");
 
-// A previous run on the same fixture server must not look like this run's save.
 const removed = new Set();
 for (const config of await call("/api/model-configs")) {
   const service = config.providerId ?? config.id;
@@ -128,7 +112,6 @@ try {
   assert.equal(await checked(), bundled.length);
   await page.getByLabel("API Key", { exact: true }).fill(fixtureKey);
 
-  // Discovery replaces the bundled list and selects everything it returned.
   await button(copy["zh-CN"].fetch).click();
   await picker.getByText(copy["zh-CN"].fetched, { exact: true }).waitFor();
   assert.deepEqual(catalog.requests, [{ method: "GET", path: zhipuModelsPath, authorized: true }]);
@@ -140,7 +123,6 @@ try {
   assert.equal(await checked(), modelIds.length, "One API key selects every discovered model");
   await footer.getByText(copy["zh-CN"].enabled, { exact: true }).waitFor();
 
-  // One count, one control per model: no search box and no bulk row.
   const toolbar = await picker.evaluate(element => ({
     heading: element.querySelector(".cw-model-picker-heading").innerText,
     extra: element.querySelectorAll(".cw-model-filterbar, .cw-model-search, .cw-model-bulk-action").length,
@@ -149,8 +131,6 @@ try {
   assert.doesNotMatch(toolbar.heading, /已选/, "the heading does not repeat the selection count");
   assert.equal(toolbar.extra, 0, "the picker offers neither search nor bulk selection");
 
-  // A selected model keeps one compact line: capabilities and the availability
-  // check live behind a per-row disclosure instead of expanding every row.
   const heights = await page.locator(".cw-model-option").evaluateAll(rows =>
     rows.map(row => Math.round(row.getBoundingClientRect().height)));
   assert.deepEqual(heights.map(height => height <= 48), modelIds.map(() => true),
@@ -174,8 +154,6 @@ try {
     "the row collapses again");
   await page.screenshot({ path: join(output, "zh-CN-selected.png"), fullPage: true });
 
-  // A selection the user edited survives discovery, so refresh never re-enables
-  // a model the user turned off.
   await page.getByRole("checkbox", { name: modelIds[0], exact: true }).uncheck();
   assert.equal(await checked(), modelIds.length - 1);
   await button(copy["zh-CN"].refresh).click();
@@ -184,7 +162,6 @@ try {
     "Discovery must not overwrite an edited selection");
   assert.equal(await checked(), modelIds.length - 1);
 
-  // Clearing every checkbox asks for a selection instead of saving nothing.
   for (const id of modelIds)
     await page.getByRole("checkbox", { name: id, exact: true }).uncheck();
   assert.equal(await checked(), 0);
@@ -194,7 +171,6 @@ try {
     await page.getByRole("checkbox", { name: id, exact: true }).check();
   assert.equal(await checked(), modelIds.length);
 
-  // One save writes every enabled model.
   const beforeSave = (await call("/api/model-configs")).length;
   await button(copy["zh-CN"].save).click();
   await button(copy["zh-CN"].add).waitFor();
@@ -209,7 +185,6 @@ try {
   assert.equal(saved.every(config => config.kind === "agent" && config.url === canonicalURL), true);
   assert.equal(configs.length - beforeSave, modelIds.length, "One save writes a config per enabled model");
 
-  // The same rows and labels are translated in English.
   const english = await browser.newPage({ locale: "en-US", viewport: { width: 1500, height: 1000 } });
   try {
     english.setDefaultTimeout(15000);
@@ -265,7 +240,6 @@ try {
     ],
   }));
 } finally {
-  // Leave the shared fixture server without the service this run created.
   if (createdService) {
     for (const config of await call("/api/model-configs")) {
       if (config.providerId === createdService || config.id === createdService)

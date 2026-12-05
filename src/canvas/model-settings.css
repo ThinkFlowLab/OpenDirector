@@ -717,7 +717,6 @@
 .cw-model-input-details small { display: block; }
 .cw-model-input-details summary small { display: inline; margin-inline-start: 8px; }
 
-/* Row details read as one compact line: declared chips, then state and action. */
 .cw-model-availability.is-compact {
   display: flex;
   flex-wrap: wrap;
