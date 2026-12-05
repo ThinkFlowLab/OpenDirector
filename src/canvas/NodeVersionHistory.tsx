@@ -22,11 +22,9 @@ import "./generation-composer.css";
 import "./node-editors.css";
 import "./node-version-history.css";
 import { useT } from "../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../i18n/types.ts";
 import {
   adoptableVersion,
-  artifactDetail,
-  artifactDetailKey,
+  artifactNote,
   artifactRoleKey,
 } from "./artifactLabel.ts";
 
@@ -247,16 +245,7 @@ function ArtifactDetails({
   const t = useT();
   const [open, setOpen] = useState(false);
   const role = artifactRoleKey(version);
-  const note = [
-    artifactDetailKey(version)
-      ? t(artifactDetailKey(version)!)
-      : artifactDetail(version),
-    version.targetLanguage
-      ? t(`generation.language.${version.targetLanguage}` as MessageKey)
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const note = artifactNote(version, t);
   return (
     <details
       className="cw-version-artifact-entry"
@@ -556,18 +545,7 @@ export function NodeVersionHistory({
           const select = () => { if (!busy) setSelected(version.asset.id); };
           const isCurrent = version.asset.id === listing.currentAssetId;
           const artifactRole = artifactRoleKey(version);
-          const artifactNote = [
-            artifactDetailKey(version)
-              ? t(artifactDetailKey(version)!)
-              : artifactDetail(version),
-            version.targetLanguage
-              ? t(
-                  `generation.language.${version.targetLanguage}` as MessageKey,
-                )
-              : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
+          const artifactLabel = artifactNote(version, t);
           return (
             <article
               key={version.asset.id}
@@ -611,9 +589,9 @@ export function NodeVersionHistory({
               ) : (
                 <VersionDetails projectId={projectId} version={version} />
               )}
-              {(artifactRole || artifactNote) && (
+              {(artifactRole || artifactLabel) && (
                 <p className="cw-version-artifact">
-                  {[artifactRole ? t(artifactRole) : "", artifactNote]
+                  {[artifactRole ? t(artifactRole) : "", artifactLabel]
                     .filter(Boolean)
                     .join(" · ")}
                 </p>

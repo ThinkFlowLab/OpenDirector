@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { MessageKey } from "../src/i18n/types.ts";
 import {
   adoptableVersion,
   artifactDetail,
   artifactDetailKey,
+  artifactNote,
   artifactRoleKey,
 } from "../src/canvas/artifactLabel.ts";
 
@@ -52,5 +54,37 @@ test("a side artifact of one job is named, and only the primary is adopted", () 
   assert.equal(
     artifactDetailKey({ role: "audio_track", track: "unknown:0" }),
     null,
+  );
+});
+
+test("a source subtitle is not labeled with the target language", () => {
+  const labels: Partial<Record<MessageKey, string>> = {
+    "canvasNodes.version.artifact.source_subtitle": "源字幕",
+    "canvasNodes.version.artifact.source_jsonl": "源字幕 JSONL",
+    "canvasNodes.version.artifact.target_subtitle": "目标字幕",
+    "generation.language.en": "英语",
+  };
+  const translate = (key: MessageKey) => labels[key] ?? key;
+
+  assert.equal(
+    artifactNote(
+      { role: "subtitle", variant: "source_srt", targetLanguage: "en" },
+      translate,
+    ),
+    "源字幕",
+  );
+  assert.equal(
+    artifactNote(
+      { role: "subtitle", variant: "source_jsonl", targetLanguage: "en" },
+      translate,
+    ),
+    "源字幕 JSONL",
+  );
+  assert.equal(
+    artifactNote(
+      { role: "subtitle", variant: "target_srt", targetLanguage: "en" },
+      translate,
+    ),
+    "目标字幕 · 英语",
   );
 });

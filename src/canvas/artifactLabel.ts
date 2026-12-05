@@ -6,6 +6,12 @@ export interface ArtifactVersion {
   track?: string | null;
 }
 
+export interface ArtifactNoteVersion extends ArtifactVersion {
+  targetLanguage?: string | null;
+}
+
+const SOURCE_DETAILS = new Set(["source_srt", "source_jsonl"]);
+
 const ROLES: Record<string, MessageKey> = {
   audio_track: "canvasNodes.version.artifact.audio_track",
   subtitle: "canvasNodes.version.artifact.subtitle",
@@ -31,6 +37,28 @@ const DETAILS: Record<string, MessageKey> = {
 
 export function artifactDetail(version: ArtifactVersion): string {
   return version.track ?? version.variant ?? "";
+}
+
+function artifactLanguageKey(version: ArtifactNoteVersion): MessageKey | null {
+  const detail = version.track?.split(":", 1)[0] ?? version.variant;
+  if (detail && SOURCE_DETAILS.has(detail)) return null;
+  return version.targetLanguage
+    ? (`generation.language.${version.targetLanguage}` as MessageKey)
+    : null;
+}
+
+export function artifactNote(
+  version: ArtifactNoteVersion,
+  translate: (key: MessageKey) => string,
+): string {
+  const detailKey = artifactDetailKey(version);
+  const languageKey = artifactLanguageKey(version);
+  return [
+    detailKey ? translate(detailKey) : artifactDetail(version),
+    languageKey ? translate(languageKey) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function artifactDetailKey(version: ArtifactVersion): MessageKey | null {
