@@ -126,6 +126,7 @@
       "tests/test_assistant_capability_parameters.py",
       "tests/test_assistant_conversation_trace.py",
       "tests/test_assistant_conversations.py",
+      "tests/test_assistant_dispatch_lease.py",
       "tests/test_assistant_queue.py",
       "tests/test_cli.py",
       "tests/test_cli_discovery.py",
