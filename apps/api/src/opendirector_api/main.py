@@ -281,7 +281,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                                  protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode, video_adapter=value.videoAdapter,
                                  video_capabilities=video_capabilities(value), input_modalities=value.inputModalities,
                                  model_options=model_options(value),
-                                 capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck)
+                                 capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
+                                 storage=value.storage.model_dump() if value.storage is not None else None)
 
     @app.post('/api/model-configs/discover')
     async def discover_models(value: ModelDiscoveryRequest):

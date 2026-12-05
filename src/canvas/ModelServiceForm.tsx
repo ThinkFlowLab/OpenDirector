@@ -13,7 +13,6 @@ import {
   MODEL_KINDS,
   discoverModels,
   readModelStorage,
-  saveModelStorage,
   testAgentModel,
   type BackendModels,
   type ModelConfigInput,
@@ -331,11 +330,8 @@ export function ModelServiceForm({
         Object.fromEntries(
           selectedModels.map((id) => [id, optionsFor(id)]),
         ),
+        storageNeeded && storageEntered ? storage : null,
       );
-      if (storageNeeded && storageEntered) {
-        const configId = saved[0]?.id ?? connection?.id;
-        if (configId) await saveModelStorage(configId, storage);
-      }
       if (onSaved) onSaved(saved);
       else onClose();
     } catch (failure) {

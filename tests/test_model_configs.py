@@ -508,6 +508,60 @@ def test_object_storage_belongs_to_the_provider_account(tmp_path):
         configs.save_storage(other['id'], {'bucket': 'bucket-a', 'token': 'x'})
 
 
+def test_batch_edit_keeps_stored_storage_when_keys_are_not_reentered(api):
+    client, store = api
+    account = {'accessKey': 'ak-probe', 'secretKey': 'sk-probe', 'bucket': 'bucket-a', 'region': 'cn-beijing'}
+    saved = client.post('/api/model-configs/batch', json={
+        **payload('audio', protocol='volcengine', modelIds=['doubao-seed-audio-1-5-261128', 'seed-tts-2.0']),
+        'storage': account,
+    }).json()
+    path = f"/api/model-services/{saved[0]['id']}/storage"
+    assert client.get(path).json() == {'bucket': 'bucket-a', 'region': 'cn-beijing', 'configured': True}
+
+    # The edit form only reads bucket/region back; blank keys mean "keep the stored ones".
+    updated = client.post('/api/model-configs/batch', json=payload(
+        'audio', protocol='volcengine', configId=saved[0]['id'], apiKey='',
+        modelIds=['doubao-seed-audio-1-5-261128', 'seed-tts-2.0'],
+        storage={'bucket': 'bucket-b', 'region': 'cn-beijing'}))
+    assert updated.status_code == 200, updated.text
+    assert 'ak-probe' not in updated.text and 'sk-probe' not in updated.text
+    stored = ModelConfigs(store.repository).resolve(saved[0]['id'], 'audio')['storage']
+    assert stored == {'accessKey': 'ak-probe', 'secretKey': 'sk-probe', 'bucket': 'bucket-b',
+                      'region': 'cn-beijing'}
+    assert client.get(path).json() == {'bucket': 'bucket-b', 'region': 'cn-beijing', 'configured': True}
+
+    # A save that does not mention storage at all (the read may still be pending) keeps it too.
+    untouched = client.post('/api/model-configs/batch', json=payload(
+        'audio', protocol='volcengine', configId=saved[0]['id'], apiKey='',
+        modelIds=['doubao-seed-audio-1-5-261128', 'seed-tts-2.0']))
+    assert untouched.status_code == 200, untouched.text
+    assert ModelConfigs(store.repository).resolve(saved[1]['id'], 'audio')['storage'] == stored
+
+
+def test_batch_storage_is_atomic_and_a_failed_retry_leaves_one_connection(api):
+    client, store = api
+    path = store.state_dir / 'models.json'
+    account = {'accessKey': 'ak-probe', 'secretKey': 'sk-probe', 'bucket': 'bucket-a', 'region': 'cn-beijing'}
+    failed = client.post('/api/model-configs/batch', json={
+        **payload('audio', protocol='volcengine', modelIds=['doubao-seed-audio-1-5-261128']),
+        'storage': {'bucket': 'bucket-a'},
+    })
+    assert failed.status_code == 409 and failed.json()['code'] == 'model_storage_incomplete'
+    assert client.get('/api/model-configs').json() == []
+    assert not path.exists()
+
+    # Retrying in the same form creates exactly one service, not a second orphan.
+    saved = client.post('/api/model-configs/batch', json={
+        **payload('audio', protocol='volcengine', modelIds=['doubao-seed-audio-1-5-261128']),
+        'storage': account,
+    })
+    assert saved.status_code == 200, saved.text
+    models = client.get('/api/model-configs').json()
+    assert len(models) == 1
+    assert set(json.loads(path.read_text())['services']) == {str(models[0]['providerId'])}
+    assert client.get(f"/api/model-services/{models[0]['id']}/storage").json()['configured'] is True
+
+
 def test_storage_settings_are_configured_through_the_api(api):
     client, _ = api
     created = client.post('/api/model-configs', json=payload('audio')).json()

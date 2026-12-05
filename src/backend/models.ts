@@ -321,11 +321,12 @@ export function useBackendModels() {
     modelIds: string[],
     id?: string,
     modelOptions: Record<string, ModelOptions> = {},
+    storage: ModelStorageInput | null = null,
   ) => {
     epoch.current += 1;
     const saved = await request<ModelConfig[]>(
       "/model-configs/batch",
-      json("POST", { ...value, modelIds, modelOptions, configId: id }),
+      json("POST", { ...value, modelIds, modelOptions, configId: id, storage }),
     );
     await refresh();
     void refreshAvailability(saved.map((model) => model.id));

@@ -61,6 +61,7 @@ class ModelBatchInput(ModelConfigInput):
     modelIds: list[str] = Field(min_length=1, max_length=200)
     modelOptions: dict[str, ModelOptions] = Field(default_factory=dict, max_length=200)
     configId: UUID | None = None
+    storage: ModelStorage | None = None
 
 
 class ModelDiscoveryRequest(ModelConfigInput):
