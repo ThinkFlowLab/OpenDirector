@@ -220,6 +220,17 @@ def test_voice_references_travel_as_reference_audio(tmp_path):
     assert body['content'][1]['audio_url']['url'].startswith('data:audio/wav;base64,')
 
 
+def test_an_mp3_voice_reference_uses_the_subtype_ark_accepts(tmp_path):
+    from opendirector.integrations.reference_inputs import generation_references
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    data = store.asset(owner, voice['id'])[0]
+    ready = generation_references(store, store_task(owner, [voice]), config(),
+                                  overrides={voice['id']: (data, {**voice, 'type': 'audio/mpeg'})})
+    assert ready['audios'][0].startswith('data:audio/mp3;base64,')
+    body = request_body(config(), ready['prompt'], {'output_format': 'mp3'}, ready['images'], ready['audios'])
+    assert body['content'][1]['audio_url']['url'].startswith('data:audio/mp3;base64,')
+
+
 def test_image_and_voice_references_cannot_be_mixed(tmp_path):
     store, owner, image, voice, _ = reference_store(tmp_path)
     with pytest.raises(ProjectError) as failure:

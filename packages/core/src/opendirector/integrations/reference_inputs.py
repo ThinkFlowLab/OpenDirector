@@ -152,7 +152,8 @@ def seed_audio_references(store, task, rules, result, overrides):
             total_ms += duration
             if len(result['audios']) >= rules['maxAudios'] or total_ms > budget_ms:
                 raise ProjectError(f'参考音频最多 {rules["maxAudios"]} 段、合计不超过 {budget_ms // 1000} 秒。', 422, code='audio_reference_count')
-            result['audios'].append(data_uri(data, 'audio/wav' if meta['type'] == 'audio/x-wav' else meta['type']))
+            mime = {'audio/x-wav': 'audio/wav', 'audio/mpeg': 'audio/mp3'}.get(meta['type'], meta['type'])
+            result['audios'].append(data_uri(data, mime))
             result['manifest'].append({**entry, 'role': result['audio_role']})
         elif source_kind == 'video':
             if separating:
