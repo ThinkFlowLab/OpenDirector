@@ -8,6 +8,7 @@
       "tests/test_asset_names.py",
       "tests/test_atlascloud.py",
       "tests/test_bench_creation_projects.py",
+      "tests/test_bench_motion_paths.py",
       "tests/test_bench_turn_timing.py",
       "tests/test_bigmodel_image.py",
       "tests/test_bigmodel_video.py",
