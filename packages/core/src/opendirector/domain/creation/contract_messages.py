@@ -27,6 +27,10 @@ CONTRACT_MESSAGES = {
         '内容在读取后已被修改：当前版本为 {current}，提供的是 {expected}。请重新读取后再试。',
         'This item changed since it was loaded: it is at revision {current}, expected {expected}. Reload it and try again.',
     ),
+    'result_not_adoptable': (
+        '附加产物（音轨、字幕）不能替代主结果采用。',
+        'A side artifact (audio track or subtitle) cannot replace the adopted result.',
+    ),
     'help_field_invalid': (
         '字段路径 {requested} 无效。最近的合法路径：{nearest}；{level} 层可用字段：{fields}；示例：{example}',
         'Invalid schema field path {requested}. Nearest valid path: {nearest}; fields at {level}: {fields}; example: {example}',
