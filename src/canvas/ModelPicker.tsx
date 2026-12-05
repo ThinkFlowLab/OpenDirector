@@ -41,12 +41,21 @@ export function ModelPicker({
 }) {
   const t = useT();
   const manualFieldId = useId();
+  const [query, setQuery] = useState("");
+  const [onlySelected, setOnlySelected] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [manualId, setManualId] = useState("");
   const [manualModels, setManualModels] = useState<string[]>([]);
   const [manualError, setManualError] = useState("");
   const ids = [...new Set([...available, ...manualModels, ...selected])];
+  const visible = ids.filter(
+    (id) =>
+      (!onlySelected || selected.includes(id)) &&
+      id.toLowerCase().includes(query.toLowerCase().trim()),
+  );
+  const allSelected =
+    visible.length > 0 && visible.every((id) => selected.includes(id));
   const fetchLabel = loadsPreset
     ? "models.service.loadSupportedModels"
     : loaded ? "generation.picker.refresh" : "generation.picker.fetch";
@@ -78,6 +87,7 @@ export function ModelPicker({
     setManualId("");
     setManualError("");
     setManualOpen(false);
+    setQuery("");
   };
   return (
     <section
@@ -167,6 +177,49 @@ export function ModelPicker({
           )}
         </div>
       )}
+      {ids.length > 4 && (
+        <>
+          <div className="cw-model-filterbar">
+            <label className="cw-model-search">
+              <CanvasIcon name="search" size={15} />
+              <input
+                aria-label={t("generation.picker.search")}
+                placeholder={t("generation.picker.searchPlaceholder")}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="cw-settings-button cw-model-filter"
+              aria-pressed={onlySelected}
+              onClick={() => setOnlySelected(!onlySelected)}
+            >
+              {t("generation.picker.onlySelected")}
+            </button>
+          </div>
+          <div className="cw-model-bulk">
+            <span>{t("generation.picker.count", { count: visible.length })}</span>
+            <button
+              type="button"
+              className="cw-settings-button cw-model-bulk-action"
+              disabled={disabled || !visible.length}
+              onClick={() =>
+                onChange(
+                  allSelected
+                    ? selected.filter((id) => !visible.includes(id))
+                    : [...new Set([...selected, ...visible])],
+                )
+              }
+            >
+              <CanvasIcon name={allSelected ? "close" : "check"} size={14} />
+              {allSelected
+                ? t("generation.picker.deselectAll")
+                : t("generation.picker.selectAll", { count: visible.length })}
+            </button>
+          </div>
+        </>
+      )}
       <div className="cw-model-options" aria-busy={loading}>
         {loading && !ids.length ? (
           <div className="cw-model-empty-state">
@@ -183,8 +236,26 @@ export function ModelPicker({
                 : t("generation.picker.fetchHint")}
             </p>
           </div>
+        ) : !visible.length ? (
+          <div className="cw-model-empty-state">
+            <strong>
+              {onlySelected && !selected.length
+                ? t("generation.picker.noSelection")
+                : t("generation.picker.noMatch")}
+            </strong>
+            <button
+              className="cw-settings-button cw-settings-button-quiet"
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setOnlySelected(false);
+              }}
+            >
+              {t("generation.picker.showAll")}
+            </button>
+          </div>
         ) : (
-          ids.map((id) => {
+          visible.map((id) => {
             const isSelected = selected.includes(id);
             const details = isSelected && renderDetails ? renderDetails : null;
             const open = expanded.includes(id);

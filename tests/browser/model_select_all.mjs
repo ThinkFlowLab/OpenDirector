@@ -13,7 +13,10 @@ const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
 const output = process.env.MODEL_SELECT_SCREENSHOT_DIR ?? "/tmp/opendirector-model-select-evidence";
 const bundled = ["glm-5.3", "glm-5.3-flash", "glm-5.2"];
-const modelIds = ["glm-4.5", "glm-4.5-air", "glm-4.6", "glm-4.6-flash", "glm-4.7", "glm-4.7-air"];
+const modelIds = [
+  "glm-4.5", "glm-4.5-air", "glm-4.6", "glm-4.6-flash", "glm-4.7", "glm-4.7-air",
+  "glm-4.7-flash", "glm-4.8", "glm-4.8-air", "glm-4.9", "glm-4.9-air", "glm-5", "glm-5-air",
+];
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
 
 async function call(path, { method = "GET", body } = {}) {
@@ -49,21 +52,25 @@ await mkdir(output, { recursive: true });
 const copy = {
   "zh-CN": {
     settings: "设置", models: "模型接入", agentOverview: "文本模型", add: "添加服务",
-    provider: "提供商", zhipu: "智谱 BigModel", fetch: "获取模型", fetched: "已获取 6 个模型",
+    provider: "提供商", zhipu: "智谱 BigModel", fetch: "获取模型", fetched: "已获取 13 个模型",
     save: "保存服务", cancel: "取消", manage: "管理", refresh: "刷新列表",
-    enabled: "将启用 6 个模型", none: "请选择至少一个模型",
+    enabled: "将启用 13 个模型", none: "请选择至少一个模型",
     showDetails: id => `展开 ${id} 的服务能力`,
     hideDetails: id => `收起 ${id} 的服务能力`,
     capabilities: "服务能力", textInput: "文本", imageInput: "图片理解",
+    selectAll: "全选 13 个模型", deselectAll: "取消全选", count: n => `${n} 个模型`,
+    search: "搜索模型", selectionRequired: "请选择至少一个模型", saveDisabled: true,
   },
   "en-US": {
     settings: "Settings", models: "Model connections", agentOverview: "Text model", add: "Add service",
-    provider: "Provider", zhipu: "Zhipu BigModel", fetch: "Fetch models", fetched: "6 models fetched",
+    provider: "Provider", zhipu: "Zhipu BigModel", fetch: "Fetch models", fetched: "13 models fetched",
     save: "Save service", cancel: "Cancel", manage: "Manage", refresh: "Refresh list",
-    enabled: "Will enable 6 models", none: "Select at least one model",
+    enabled: "Will enable 13 models", none: "Select at least one model",
     showDetails: id => `Show service capabilities for ${id}`,
     hideDetails: id => `Hide service capabilities for ${id}`,
     capabilities: "Service capabilities", textInput: "Text", imageInput: "Image understanding",
+    selectAll: "Select all 13 models", deselectAll: "Deselect all", count: n => `${n} models`,
+    search: "Search models", selectionRequired: "Select at least one model", saveDisabled: true,
   },
 };
 
@@ -127,9 +134,46 @@ try {
     heading: element.querySelector(".cw-model-picker-heading").innerText,
     extra: element.querySelectorAll(".cw-model-filterbar, .cw-model-search, .cw-model-bulk-action").length,
   }));
-  assert.match(toolbar.heading, /已获取 6 个模型/, `fetch feedback stays in the heading: ${toolbar.heading}`);
+  assert.match(toolbar.heading, /已获取 13 个模型/, `fetch feedback stays in the heading: ${toolbar.heading}`);
   assert.doesNotMatch(toolbar.heading, /已选/, "the heading does not repeat the selection count");
-  assert.equal(toolbar.extra, 0, "the picker offers neither search nor bulk selection");
+  assert.equal(toolbar.extra, 3, "the picker keeps a search box and a bulk selection row");
+  const bulk = picker.locator(".cw-model-bulk-action");
+  const bulkLook = await bulk.evaluate(element => {
+    const style = getComputedStyle(element);
+    element.focus();
+    return {
+      border: style.borderTopWidth,
+      background: style.backgroundColor,
+      color: style.color,
+      focused: element === document.activeElement,
+      height: Math.round(element.getBoundingClientRect().height),
+    };
+  });
+  assert.notEqual(bulkLook.border, "0px", "the bulk control has a visible border");
+  assert.notEqual(bulkLook.background, "rgba(0, 0, 0, 0)", "the bulk control has a visible background");
+  assert.ok(bulkLook.focused, "the bulk control is keyboard focusable");
+  assert.ok(bulkLook.height >= 30, `the bulk control is a real button: ${bulkLook.height}px`);
+  assert.equal(await bulk.innerText(), copy["zh-CN"].deselectAll);
+  await bulk.click();
+  assert.equal(await checked(), 0, "deselect all clears the current list");
+  await footer.getByText(copy["zh-CN"].none, { exact: true }).waitFor();
+  assert.equal(await button(copy["zh-CN"].save).isDisabled(), true, "an empty selection cannot be saved");
+  await bulk.click();
+  assert.equal(await checked(), modelIds.length, "select all enables the current list");
+  await footer.getByText(copy["zh-CN"].enabled, { exact: true }).waitFor();
+
+  const search = picker.getByLabel(copy["zh-CN"].search, { exact: true });
+  await search.fill("4.7");
+  assert.equal(await page.locator(".cw-model-option").count(), 3, "search filters the visible rows");
+  assert.equal(await picker.locator(".cw-model-bulk").innerText(), [copy["zh-CN"].count(3), copy["zh-CN"].deselectAll].join("\n"));
+  await page.locator(".cw-model-option").first().getByRole("checkbox").uncheck();
+  assert.equal(await bulk.innerText(), "全选 3 个模型", "the bulk label counts only the visible rows");
+  await bulk.click();
+  assert.equal(await checked(), 3, "select all checks every visible row");
+  assert.equal(await bulk.innerText(), copy["zh-CN"].deselectAll);
+  await search.fill("");
+  assert.equal(await page.locator(".cw-model-option").count(), modelIds.length);
+  assert.equal(await checked(), modelIds.length, "rows outside the filter keep their selection");
 
   const heights = await page.locator(".cw-model-option").evaluateAll(rows =>
     rows.map(row => Math.round(row.getBoundingClientRect().height)));
@@ -167,9 +211,8 @@ try {
   assert.equal(await checked(), 0);
   await footer.getByText(copy["zh-CN"].none, { exact: true }).waitFor();
   await page.screenshot({ path: join(output, "zh-CN-none.png"), fullPage: true });
-  for (const id of modelIds)
-    await page.getByRole("checkbox", { name: id, exact: true }).check();
-  assert.equal(await checked(), modelIds.length);
+  await bulk.click();
+  assert.equal(await checked(), modelIds.length, "the bulk button restores a long list in one click");
 
   const beforeSave = (await call("/api/model-configs")).length;
   await button(copy["zh-CN"].save).click();
@@ -198,8 +241,20 @@ try {
       .getByRole("button", { name: copy["en-US"].manage, exact: true }).click();
     const englishPicker = english.locator(".cw-model-picker");
     await englishPicker.locator(".cw-model-option").first().waitFor();
-    assert.equal(await englishPicker.locator(".cw-model-filterbar, .cw-model-search, .cw-model-bulk-action").count(), 0,
-      "the English picker offers neither search nor bulk selection");
+    assert.equal(await englishPicker.locator(".cw-model-filterbar, .cw-model-search, .cw-model-bulk-action").count(), 3,
+      "the English picker keeps the search box and bulk selection row");
+    const englishBulk = englishPicker.locator(".cw-model-bulk-action");
+    assert.equal(await englishBulk.innerText(), copy["en-US"].deselectAll);
+    assert.equal(await englishPicker.getByLabel(copy["en-US"].search, { exact: true }).count(), 1);
+    assert.doesNotMatch(await englishPicker.locator(".cw-model-filterbar").innerText(), /[\u3400-\u9fff]/);
+    await englishBulk.click();
+    assert.equal(
+      await english.locator(".cw-model-option").evaluateAll(rows =>
+        rows.filter(row => row.querySelector('input[type="checkbox"]').checked).length),
+      0,
+    );
+    await englishBulk.click();
+    await english.locator(".cw-model-option").first().getByRole("checkbox").waitFor();
     const englishFirst = english.locator(".cw-model-option").first();
     const englishToggle = englishFirst.getByRole("button", { name: copy["en-US"].showDetails(modelIds[0]), exact: true });
     assert.equal((await englishToggle.getAttribute("aria-label")), copy["en-US"].showDetails(modelIds[0]));
@@ -230,8 +285,8 @@ try {
     checks: [
       "discovery selects every returned model for a new service",
       "a stale bundled selection does not survive discovery",
-      "the picker has no search box and no bulk selection row",
-      "the toolbar shows one count only",
+      "the picker keeps a visible, keyboard-focusable search box and bulk select-all button",
+      "bulk selection applies to the visible rows only",
       "selected models stay one line until their capability details are expanded",
       "an edited selection survives refresh",
       "clearing every checkbox asks for a selection",
