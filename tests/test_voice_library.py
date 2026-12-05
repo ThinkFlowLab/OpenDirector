@@ -153,6 +153,22 @@ def test_explicit_connection_identity_separates_identical_services():
     assert left == right
 
 
+def test_legacy_selection_ids_keep_loading_and_unknown_ids_do_not():
+    value = config('IndexTeam/IndexTTS-2')
+    scope = input_rules(value)['voiceLibrary']['connectionId']
+    service = library(value, lambda request: httpx.Response(200, json={
+        'voices': ['default', 'narrator'],
+        'uploaded_voices': [{'id': 'narrator', 'embedding_source': 'audio'}]}))
+    legacy = 'a' * 64
+    assert [voice['voiceId'] for voice in
+            service.list(value['id'], connection_id=legacy)['voices']] == ['default', 'narrator']
+    service.validate_selection(value, 'narrator', {'connectionId': legacy, 'voiceId': 'narrator'})
+    service.validate_selection(value, 'narrator', {'connectionId': scope, 'voiceId': 'narrator'})
+    with pytest.raises(ProjectError) as error:
+        service.validate_selection(value, 'narrator', {'connectionId': 'stale', 'voiceId': 'narrator'})
+    assert error.value.code == 'voice_connection_changed'
+
+
 def test_provider_error_redacts_credentials_but_keeps_diagnosis():
     value = config()
     service = library(value, lambda request: httpx.Response(400, json={'error': {'message': 'bad ref_text private-key'}}))

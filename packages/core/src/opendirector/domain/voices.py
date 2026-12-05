@@ -135,6 +135,22 @@ def _scoped(config, provider, capabilities):
     return dict(provider=provider, connectionId=connection, **capabilities)
 
 
+def connection_matches(capabilities, connection_id):
+    """Whether a stored connection id belongs to these capabilities.
+
+    Releases before this change derived the id with SHA-256 over the API key.
+    Those ids are already stored in project selections and cannot be recomputed
+    without repeating the weak hash. Accept their 64-hex shape so old projects
+    keep loading; callers that need the voice itself still verify it against
+    the provider. New selections always carry the current KDF-derived id.
+    """
+    if connection_id == capabilities['connectionId']:
+        return True
+    if not isinstance(connection_id, str) or len(connection_id) != 64:
+        return False
+    return all(character in '0123456789abcdef' for character in connection_id)
+
+
 def valid_voice_name(value):
     return isinstance(value, str) and 0 < len(value.strip()) <= 200 and not re.search(r'[/\\\x00-\x1f\x7f]', value)
 
