@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { launchBrowser } from "./engine.mjs";
+
+const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
+const headers = {
+  "X-OpenDirector-Request": "1",
+  "X-OpenDirector-Session": crypto.randomUUID(),
+};
+async function api(path, value) {
+  const response = await fetch(base + "/api" + path, {
+    headers: { ...headers, "Content-Type": "application/json" },
+    ...(value ? { method: "POST", body: JSON.stringify(value) } : {}),
+  });
+  assert.ok(response.ok, await response.clone().text());
+  return response.json();
+}
+async function until(read, matches, label) {
+  const deadline = Date.now() + 15000;
+  while (true) {
+    const value = await read();
+    if (matches(value)) return value;
+    assert.ok(Date.now() < deadline, `${label}: ${JSON.stringify(value)}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+const health = await api("/creation-test-health");
+assert.equal(health.isolated, true);
+assert.equal(health.assistantFixture, true);
+const projectId = crypto.randomUUID();
+await api(`/creation/projects/${projectId}/commands`, {
+  type: "project.create",
+  projectId,
+  commandId: crypto.randomUUID(),
+  payload: { name: `修订 ${crypto.randomUUID().slice(0, 8)}` },
+});
+const path = `/creation/projects/${projectId}/assistant`;
+
+const browser = await launchBrowser();
+try {
+  const page = await browser.newPage({
+    locale: "zh-CN",
+    viewport: { width: 1440, height: 1000 },
+  });
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route(/\/assistant\/runtimes(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "default",
+          label: "Default",
+          group: "default",
+          modelSource: "settings",
+          available: true,
+          status: "ready",
+          modelOverride: false,
+          supportsSkills: true,
+        },
+      ],
+    }),
+  );
+  await page.addInitScript((id) => {
+    localStorage.setItem("opendirector.lastUnifiedFilesystemProject", id);
+    localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+    localStorage.setItem("opendirector.locale.v1", "zh-CN");
+  }, projectId);
+  await page.goto(base);
+  await page.getByText("已保存到本机", { exact: true }).waitFor({ state: "attached" });
+  const panel = page.getByRole("complementary", { name: "AI 对话", exact: true });
+  const editor = panel.getByRole("textbox", { name: "消息内容", exact: true });
+  const editorText = async () =>
+    (await editor.textContent()).replaceAll("\u200b", "");
+  await page.locator('[data-testid="canvas-workspace"][aria-busy="false"]').waitFor();
+  const openChat = page.getByRole("button", {
+    name: "与 AI 对话",
+    exact: true,
+    expanded: false,
+  });
+  if (await openChat.isVisible()) await openChat.click();
+  await editor.waitFor();
+  await until(
+    () => api(path),
+    (value) => !!value.modelSelections.agent,
+    "Default model must be saved",
+  );
+
+  await api("/creation-test-assistant-gate", { open: false });
+  await editor.fill("第一版：海边短片");
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  await panel.getByText("已收到创作要求。", { exact: false }).waitFor();
+  const streaming = await until(
+    () => api(path),
+    (value) => value.messages.at(-1)?.status === "streaming",
+    "Reply must stream",
+  );
+  const original = streaming.messages[0].id;
+
+  await panel.getByRole("button", { name: "停止回复", exact: true }).click();
+  await until(
+    () => api(path),
+    (value) =>
+      value.messages.at(-1)?.status === "stopped" &&
+      value.activeTurnId === undefined,
+    "Stop must persist",
+  );
+  await panel.getByText("已停止回复", { exact: true }).waitFor();
+  const editButton = panel.getByRole("button", { name: "编辑并重发", exact: true });
+  await editButton.waitFor();
+  assert.equal(await panel.getByRole("button", { name: "编辑并重发", exact: true }).count(), 1);
+
+  await editButton.click();
+  await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true }).waitFor();
+  assert.equal(await editorText(), "第一版：海边短片");
+
+  await panel.getByRole("button", { name: "取消编辑", exact: true }).click();
+  assert.equal(await editorText(), "");
+  assert.equal(await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true }).count(), 0);
+
+  await editButton.click();
+  await editor.fill("第二版：森林短片");
+  const saved = await api(path);
+  const revisionKey = `opendirector.chat.revision.${saved.conversationId}`;
+  const turns = new RegExp(`${path}/turns$`);
+  let failedAttempt;
+  const failTurns = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    failedAttempt = route.request().postDataJSON();
+    await route.fulfill({ status: 502, json: { detail: "gateway restarted" } });
+  };
+  await page.route(turns, failTurns);
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  const stored = await until(
+    () => page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    (value) => value === failedAttempt?.id,
+    "An unconfirmed edit keeps its pending turn id",
+  );
+  assert.equal(stored, failedAttempt.id, "the pending turn id survives the failed attempt");
+  await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true }).waitFor();
+  await page.unroute(turns, failTurns);
+
+  await api("/creation-test-assistant-gate", { open: true });
+  const submit = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith(`${path}/turns`),
+  );
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  const body = (await submit).postDataJSON();
+  assert.equal(body.id, failedAttempt.id, "the retry reuses the pending turn id");
+  assert.equal(body.revisionOf, original, "the edit names the stopped turn");
+  assert.equal(typeof body.expectedRevision, "number", "the edit carries the conversation revision");
+  assert.equal(body.text, "第二版：森林短片");
+  await until(
+    () => page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    (value) => value === null,
+    "Acceptance clears the pending turn id",
+  );
+
+  const revised = await until(
+    () => api(path),
+    (value) =>
+      value.messages.length === 4 &&
+      value.messages.at(-1)?.status === "complete",
+    "The revised attempt must finish",
+  );
+  assert.deepEqual(
+    revised.messages.map((message) => message.text),
+    ["第一版：海边短片", "已收到创作要求。", "第二版：森林短片", "已收到创作要求。这是隔离测试回复。"],
+    "both attempts stay in history",
+  );
+  assert.equal(revised.messages[2].revisionOf, original);
+  const contexts = (await api("/creation-test-health")).assistantContexts;
+  const seen = JSON.stringify(contexts.at(-1));
+  assert.ok(seen.includes("第二版：森林短片"), "the revised text reaches the runtime");
+  assert.ok(!seen.includes("第一版：海边短片"), "the replaced request leaves the active path");
+  assert.equal(
+    await panel.getByRole("button", { name: "编辑并重发", exact: true }).count(),
+    0,
+    "a completed reply cannot be revised",
+  );
+  assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
+  console.log(JSON.stringify({ passed: true, checks: 15 }));
+} finally {
+  await browser.close();
+}
