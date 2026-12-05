@@ -32,7 +32,6 @@ import typer
 from typer._click.exceptions import UsageError
 
 from opendirector.agent.tools import COMMANDS, command_help
-from opendirector.application.creation_canvas import DELIVERY_GUIDANCE
 from opendirector.domain.creation.assets import (
     ASSET_DOWNLOAD_ENGLISH, ASSET_REVISION_HEADER, AssetDownloadFile, AssetDownloadReceipt,
 )
@@ -729,19 +728,10 @@ class Client:
             self.request("POST", self.path("/queries"),
                 json={"type": kind, "queryId": str(uuid4()), "projectId": str(self.project), **arguments}))
         if kind == "job.get" and result.get("status") == "succeeded" and result.get("asset"):
-            snapshot = self.snapshot()
-            asset_id = result["asset"]["assetId"]
-            results = [value for value in snapshot["results"] if value["asset"]["assetId"] == asset_id]
-            adopted_specs = {spec["id"] for spec in snapshot["generationSpecs"]
-                if any(value["id"] == spec.get("currentResultId") for value in results)}
-            items = [item for item in snapshot["canvasItems"] if
-                (item["binding"]["role"] == "generation" and item["binding"]["objectRef"]["id"] in adopted_specs
-                 and not item["binding"].get("materialOverride")) or
-                (item["binding"]["role"] == "material" and item["binding"]["objectRef"]["assetId"] == asset_id)]
-            result = {**result, "delivery": {"registered": True, "asset": result["asset"],
-                "adopted": bool(adopted_specs), "canvasItems": [{key: item[key] for key in
-                    ("id", "revision", "visible", "position", "width", "height")} for item in items],
-                "guidance": DELIVERY_GUIDANCE}}
+            views = self.query("job.status", objectIds=[result["id"]], waitSeconds=0)["jobs"]
+            delivery = views[0].get("delivery") if views else None
+            if delivery is not None:
+                result = {**result, "delivery": delivery}
         return result
 
 
