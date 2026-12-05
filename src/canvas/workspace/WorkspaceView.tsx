@@ -114,7 +114,6 @@ import { TextNodeComposer } from "../TextNodeComposer";
 import "../themes.css";
 import { TimelineEditor } from "../TimelineEditor";
 import { TimelineOutputShortcut, useTimelineOutput } from "../TimelineOutput";
-import { sharedCanvasClipboardId } from "../sharedCanvasClipboard.ts";
 import { CANVAS_TOOLS, createCanvasToolTask, initialToolParameters } from "../toolCatalog";
 import { imagePresetsFromFields } from "../promptSkill.ts";
 
@@ -172,7 +171,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     center,
     change,
     changeTool,
-    clipboard,
     closeAction,
     closeEditor,
     command,
@@ -192,6 +190,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     contextItems,
     copy,
     cut,
+    duplicate,
     deleteProject,
     dismiss,
     doc,
@@ -1644,7 +1643,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             name="copy"
             disabled={readOnly}
             label={t("canvas.workspace.selection.duplicate")}
-            onClick={() => paste(true)}
+            onClick={() => duplicate()}
           />
           <IconButton disabled={readOnly} name="trash" label={t("canvas.workspace.selection.deleteSelected")} onClick={removeSelected} />
         </SelectionBarAnchor>
@@ -1787,7 +1786,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 ? () => setTextWindowId(single.id)
                 : undefined
             }
-            onDuplicate={() => { if (!readOnly) paste(true); }}
+            onDuplicate={() => { if (!readOnly) duplicate(); }}
           />
         </div>
       )}
@@ -2216,7 +2215,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           x={menu.x}
           y={menu.y}
           mode={menu.mode ?? "context"}
-          canPaste={Boolean(clipboard.current || sharedCanvasClipboardId())}
+          canPaste={!readOnly}
           canUndo={businessHistory.undo && !historyReplaying}
           canRedo={businessHistory.redo && !historyReplaying}
           onCreate={(kind) => addNode(kind, menu.world)}
@@ -2227,7 +2226,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }}
           onUpload={() => openFilePicker()}
           onImportUrl={readOnly ? undefined : () => setLinkImportPoint(menu.world)}
-          onPaste={() => paste()}
+          onPaste={() => void paste(menu.world)}
           onUndo={() => replayHistory()}
           onRedo={() => replayHistory(true)}
           onOrganizeRuns={hasManagedRuns ? () => void applyRunLayout({ kind: "organize" }) : undefined}
@@ -2257,8 +2256,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               </button>
               {menuButton(t("canvas.workspace.menu.copy"), "copy", copy, "⌘ C")}
               {menuButton(t("canvas.workspace.menu.cut"), "copy", cut, "⌘ X")}
-              {menuButton(t("canvas.workspace.menu.paste"), "copy", () => paste(), "⌘ V")}
-              {menuButton(t("canvas.workspace.selection.duplicate"), "copy", () => paste(true), "⌘ D")}
+              {menuButton(t("canvas.workspace.menu.paste"), "copy", () => void paste(menu.world), "⌘ V")}
+              {menuButton(t("canvas.workspace.selection.duplicate"), "copy", () => duplicate(), "⌘ D")}
               <hr />
               {menuButton(t("canvas.workspace.selection.group"), "group", group, "⌘ G")}
               {selected.length > 1 && menuButton(t("canvas.workspace.kind.stack"), "stack", stack)}
