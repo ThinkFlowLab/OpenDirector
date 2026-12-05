@@ -47,6 +47,8 @@ const SETTINGS_KEYS = [
   "videoMode",
   "firstFrameNodeId",
   "lastFrameNodeId",
+  "firstFrameReferenceId",
+  "lastFrameReferenceId",
   "frameSlotsInitialized",
   "pinnedFrames",
   "audioCreationType",
@@ -117,6 +119,10 @@ export function isGenerationSettings(
     (value.firstFrameNodeId === undefined ||
       nonempty(value.firstFrameNodeId)) &&
     (value.lastFrameNodeId === undefined || nonempty(value.lastFrameNodeId)) &&
+    (value.firstFrameReferenceId === undefined ||
+      nonempty(value.firstFrameReferenceId)) &&
+    (value.lastFrameReferenceId === undefined ||
+      nonempty(value.lastFrameReferenceId)) &&
     (value.frameSlotsInitialized === undefined ||
       typeof value.frameSlotsInitialized === "boolean") &&
     (value.pinnedFrames === undefined ||
