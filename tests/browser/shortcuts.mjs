@@ -77,7 +77,6 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
   await page.getByText("已保存到本机", { exact: true }).waitFor();
 
-  // The web page does not own the browser-reserved app shortcuts: no hints…
   const settingsButton = page.getByRole("button", { name: "设置", exact: true });
   await settingsButton.hover();
   const tooltip = page.getByRole("tooltip");
@@ -95,7 +94,6 @@ try {
     "切换项目",
   );
 
-  // …and pressing them does nothing.
   assert.equal(await pressCtrl(page, ","), false);
   await page.waitForTimeout(300);
   assert.equal(await page.locator("dialog#settings-dialog[open]").count(), 0);
@@ -175,8 +173,6 @@ try {
   assert.deepEqual(errors, []);
   await page.close();
 
-  // The packaged desktop shell receives the reserved keys, so it shows the
-  // hints and handles them.
   const desktopContext = await browser.newContext({
     locale: "zh-CN",
     viewport: { width: 1500, height: 1000 },
@@ -220,7 +216,6 @@ try {
     await desktopPage.locator(".od-sidebar-search").inputValue(),
     "Short",
   );
-  // A second Ctrl+K refocuses the open search instead of ignoring the key.
   await desktopPage.evaluate(() => document.activeElement?.blur());
   assert.equal(await pressCtrl(desktopPage, "k"), true);
   await desktopPage.waitForFunction(

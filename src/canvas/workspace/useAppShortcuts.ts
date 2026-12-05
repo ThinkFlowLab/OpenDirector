@@ -20,8 +20,6 @@ export function useAppShortcuts(input: {
   const latest = useRef(input);
   latest.current = input;
   useEffect(() => {
-    // Browsers keep Ctrl+N/K/J for themselves; only the packaged desktop shell
-    // receives these keys, so nowhere else should advertise or handle them.
     if (!appShortcutsAvailable()) return;
     const keydown = (event: KeyboardEvent) => {
       const { enabled, handlers } = latest.current;

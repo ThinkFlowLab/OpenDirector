@@ -38,7 +38,6 @@ export function DesktopSidebar({ open, currentId, switchingStatus, disabled, sea
   useEffect(() => {
     if (!searchRequest) return;
     setSearching(true);
-    // Already-open search keeps its field mounted; focus it without waiting.
     searchInput.current?.focus({ preventScroll: true });
   }, [searchRequest]);
   const createProject = () => {
