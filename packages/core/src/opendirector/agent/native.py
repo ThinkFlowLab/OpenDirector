@@ -161,7 +161,8 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
 
 def text_events(runtime: str, raw: dict) -> list[dict]:
     if runtime == 'claude' and raw.get('error') == 'authentication_failed':
-        raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。', 401)
+        raise ProjectError('Claude Code 未登录，请在终端执行 claude auth login 后重试。', 401,
+                           code='authentication_failed')
     if runtime == 'codex' and raw['type'] == 'error':
         # Codex also emits this event while reconnecting. Wait for turn.failed or process exit.
         return []

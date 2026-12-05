@@ -2,11 +2,11 @@
 import type { Translate } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 
-export type TurnStatus = "streaming" | "complete" | "stopped" | "interrupted";
+export type TurnStatus = "streaming" | "complete" | "stopped" | "interrupted" | "failed";
 
 export const TURN_STATUS_KEYS: Record<TurnStatus, MessageKey> = {
   streaming: "trace.turn.status.streaming", complete: "trace.turn.status.complete",
-  stopped: "trace.turn.status.stopped", interrupted: "trace.turn.status.interrupted",
+  stopped: "trace.turn.status.stopped", interrupted: "trace.turn.status.interrupted", failed: "trace.turn.status.failed",
 };
 
 /** 820 -> "820 ms", 12400 -> "12.4 s", 125000 -> "2m 5s", 3725000 -> "1h 2m". Unknown or invalid -> null. */

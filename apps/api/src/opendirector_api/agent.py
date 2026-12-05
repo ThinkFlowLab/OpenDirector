@@ -22,7 +22,7 @@ from opendirector.agent.catalog import model_choices
 from opendirector.agent.context import RunContext, RuntimeId
 from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
-from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status
+from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status, note_authentication_failure, clear_authentication_failure
 from opendirector.agent.skills import skills
 from opendirector.agent import timing as agent_timing
 from opendirector.application.model_availability import requests_for
@@ -137,7 +137,7 @@ def _timestamp(value):
     return value if isinstance(value, str) and value else None
 
 
-TIMED_STATUSES = {'complete', 'stopped', 'interrupted'}
+TIMED_STATUSES = {'complete', 'stopped', 'interrupted', 'failed'}
 
 
 class Conversations:
@@ -641,8 +641,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 for item in runtime_catalog()]
 
     @router.get('/runtimes/{runtime}/status')
-    async def runtime_detail(project_id: UUID, runtime: Runtime):
+    async def runtime_detail(project_id: UUID, runtime: Runtime, retry: bool = False):
         await asyncio.to_thread(conversations.path, project_id)
+        if retry:
+            clear_authentication_failure(runtime)
         item = next(item for item in runtime_catalog() if item['id'] == runtime)
         return {**item, 'status': await runtime_status(runtime)}
 
@@ -759,7 +761,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         project_id = chain.project_id
         message = plan['message']
         turn_id = UUID(message['id'])
-        text, status, error = '', 'complete', None
+        text, status, error, error_code = '', 'complete', None, None
         activities: list[dict] = []
         edited_documents: dict[str, int] = {}
         sources: dict = {}
@@ -858,6 +860,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 error = localized_error_for_language(
                     plan.get('accept_language'), chinese=str(failure),
                     status=failure.status, code=failure.code)
+                if failure.code == 'authentication_failed':
+                    status = 'failed'
+                    error_code = failure.code
+                    note_authentication_failure(message['runtime'])
             else:
                 error = localized_error_for_language(
                     plan.get('accept_language'),
@@ -869,12 +875,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 if activity['status'] == 'running':
                     activity['status'] = 'interrupted'
             try:
+                if status == 'complete':
+                    clear_authentication_failure(message['runtime'])
                 saved = await asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'model': plan['model'], 'modelIsCliDefault': plan.get('model_is_cli_default', False),
                     'runtime': message['runtime'], 'thinking': plan['thinking'], 'tools': activities,
                     'sources': list(sources.values()),
-                    **({'plan': steps} if steps is not None else {})}, conversation_id=chain.conversation_id,
+                    **({'plan': steps} if steps is not None else {}),
+                    **({'error': error, 'errorCode': error_code} if error else {})}, conversation_id=chain.conversation_id,
                     finish_turn_id=turn_id, edited_documents=edited_documents)
             except Exception:
                 logger.exception(f'agent.turn.unfinished project_id={project_id} turn_id={turn_id}')

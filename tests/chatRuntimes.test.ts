@@ -11,7 +11,7 @@ test("canvas changes reuse a known runtime status without probing the other harn
   t.mock.method(globalThis, "fetch", async (url: string) => {
     calls.push(url);
     if (url.endsWith("?probe=false")) return Response.json([codex, { ...codex, id: "claude" }]);
-    assert.ok(url.endsWith("/codex/status"));
+    assert.ok(/\/codex\/status(?:\?retry=true)?$/.test(url));
     return Response.json({ ...codex, status: "ready" });
   });
 
@@ -21,7 +21,9 @@ test("canvas changes reuse a known runtime status without probing the other harn
   assert.equal(target[0].status, "ready");
   assert.equal(target[1].status, "checking");
   await chatRuntimeStatus("target", "codex");
-  assert.equal(calls.filter((url) => url.endsWith("/status")).length, 1);
+  assert.equal(calls.filter((url) => url.includes("/codex/status")).length, 1);
   await chatRuntimeStatus("target", "codex", undefined, true);
-  assert.equal(calls.filter((url) => url.endsWith("/status")).length, 2);
+  const statusCalls = calls.filter((url) => url.includes("/codex/status"));
+  assert.equal(statusCalls.length, 2);
+  assert.ok(statusCalls[1].endsWith("/status?retry=true"));
 });

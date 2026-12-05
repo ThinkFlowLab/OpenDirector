@@ -45,6 +45,8 @@ ENGLISH_BY_CODE = {
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
     'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
     "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
+    'authentication_failed': 'Claude Code is not signed in. Run claude auth login in a terminal, then try again.',
+
     'prompt_optimization_empty': 'Enter a prompt to optimize.',
     'prompt_optimization_refs': 'Prompt references changed. Try again.',
     'prompt_optimization_node': 'Select an image or video node.',

@@ -12,6 +12,7 @@ import { assistantCitationFormatter } from "./assistantCitations.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { chatTurnTiming } from "./turnTiming.ts";
 import { hidePartialSuggestionMarker, parseSuggestedReplies } from "./suggestedReplies.ts";
+import { assistantReplyFailure } from "./assistantReplyFailure.ts";
 
 const STATUS: Record<ChatTool["status"], MessageKey> = {
   running: "assistant.reply.status.running",
@@ -185,7 +186,7 @@ export const AssistantReply = memo(function AssistantReply({
       {!message.text &&
         !message.tools?.length &&
         message.status !== "streaming" && (
-          <p className="cw-chat-progress">{t("assistant.reply.empty")}</p>
+          <p className="cw-chat-progress">{assistantReplyFailure(message, t) ?? t("assistant.reply.empty")}</p>
         )}
       {!!message.text && message.status !== "streaming" && (
         <div className="cw-chat-message-actions">

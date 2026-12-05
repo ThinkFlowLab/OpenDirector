@@ -83,7 +83,9 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   content?: ReferenceContent | null;
-  status: "complete" | "streaming" | "stopped" | "interrupted";
+  status: "complete" | "streaming" | "stopped" | "interrupted" | "failed";
+  error?: string | null;
+  errorCode?: string | null;
   assets?: ChatAsset[];
   model?: string | null;
   modelIsCliDefault?: boolean;
@@ -219,9 +221,14 @@ const discoveryTtlMs = 30_000;
 export async function chatRuntimeStatus(id: string, runtime: AgentRuntime, signal?: AbortSignal, refresh = false) {
   const cached = runtimeStatuses.get(runtime);
   if (!refresh && cached && cached.expires > Date.now()) return cached.value;
-  const value = await request<RuntimeInfo>(path(id) + `/runtimes/${runtime}/status`, { signal });
+  const query = refresh ? "?retry=true" : "";
+  const value = await request<RuntimeInfo>(path(id) + `/runtimes/${runtime}/status${query}`, { signal });
   runtimeStatuses.set(runtime, { value, expires: Date.now() + discoveryTtlMs });
   return value;
+}
+
+export function forgetRuntimeStatus(runtime?: AgentRuntime | null) {
+  if (runtime) runtimeStatuses.delete(runtime);
 }
 
 export async function chatRuntimeInventory(id: string, signal?: AbortSignal) {

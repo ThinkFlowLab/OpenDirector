@@ -420,7 +420,7 @@ def test_finish_write_delay_is_excluded_too(assistant, manual, tmp_path, monkeyp
     assert run_turn(conversations, project, manual)['durationMs'] == 250
 
 
-@pytest.mark.parametrize('status', ['complete', 'stopped', 'interrupted'])
+@pytest.mark.parametrize('status', ['complete', 'stopped', 'interrupted', 'failed'])
 def test_every_terminal_status_excludes_the_initial_write(assistant, manual, tmp_path, monkeypatch, status):
     project, conversations = new_conversations(assistant, tmp_path)
     slow_writes(monkeypatch, manual, [2000])

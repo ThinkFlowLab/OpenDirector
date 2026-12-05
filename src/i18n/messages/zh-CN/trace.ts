@@ -56,6 +56,7 @@ export const trace = {
   "trace.turn.status.complete": "已完成",
   "trace.turn.status.stopped": "已停止",
   "trace.turn.status.interrupted": "已中断",
+  "trace.turn.status.failed": "失败",
   "trace.loading": "加载中…",
   "trace.waiting": "等待首条轨迹…",
   "trace.notFound": "该轮没有此类轨迹。",

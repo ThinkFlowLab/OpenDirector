@@ -56,6 +56,7 @@ export const trace = {
   "trace.turn.status.complete": "Completed",
   "trace.turn.status.stopped": "Stopped",
   "trace.turn.status.interrupted": "Interrupted",
+  "trace.turn.status.failed": "Failed",
   "trace.loading": "Loading…",
   "trace.waiting": "Waiting for trace events…",
   "trace.notFound": "No trace of this type for this turn.",

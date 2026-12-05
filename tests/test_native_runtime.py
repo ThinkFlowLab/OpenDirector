@@ -917,3 +917,45 @@ def test_codex_resume_requires_a_persisted_rollout(tmp_path, monkeypatch):
     rollout.parent.mkdir(parents=True)
     rollout.write_text('{}\n')
     assert native.codex_session_available(session)
+
+
+def test_claude_authentication_failed_event_is_a_login_error():
+    event = {'type': 'assistant', 'message': {'model': '<synthetic>',
+             'content': [{'type': 'text', 'text': 'Not logged in · Please run /login'}]},
+             'error': 'authentication_failed', 'is_api_error_message': True}
+    with pytest.raises(ProjectError, match='claude auth login') as caught:
+        native.text_events('claude', event)
+    assert caught.value.status == 401 and caught.value.code == 'authentication_failed'
+
+
+def test_claude_authentication_failure_stops_the_stream(tmp_path, monkeypatch):
+    script = python_cli(tmp_path / 'claude-auth', '''import json, sys
+print(json.dumps({"type":"assistant","session_id":"auth-fail",
+    "message":{"model":"<synthetic>","content":[{"type":"text","text":"Not logged in · Please run /login"}]},
+    "error":"authentication_failed","is_api_error_message":True}))
+raise SystemExit(1)
+''')
+    monkeypatch.setattr(native, 'executable', lambda _: script)
+    def command(kind, work, socket, token, model, model_url, catalog, **kwargs):
+        return [str(script), '-p'], {**os.environ}
+    monkeypatch.setattr(native, 'command', command)
+
+    async def run():
+        run = RunContext(runtime='claude', project_id=uuid4(), turn_id=uuid4(),
+                         session=str(uuid4()), directory=tmp_path, config=None, messages=[{'role':'user','content':'hi'}],
+                         selected_skills=[], thinking='auto', model_selections={}, runtime_model=None, skills=[])
+        from opendirector.agent.gateway import ToolGateway
+        from opendirector.agent.tools import AgentTools
+        gateway = ToolGateway(AgentTools(None, None, None), run)
+        events = []
+        try:
+            async for event in native.NativeRuntime().stream(run, gateway):
+                events.append(event)
+        except ProjectError as failure:
+            return events, failure
+        return events, None
+
+    events, failure = asyncio.run(run())
+    assert failure is not None
+    assert failure.code == 'authentication_failed'
+    assert events == []

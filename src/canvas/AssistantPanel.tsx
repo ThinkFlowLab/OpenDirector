@@ -12,6 +12,7 @@ import "./assistant-experience.css";
 import "./assistant-workspace.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
 import { AssistantReply } from "./AssistantReply";
+import { isAuthenticationFailure } from "./assistantReplyFailure.ts";
 import type { ProjectEditorTarget } from "./assistantResultEditors.ts";
 import { AssistantResultCard, AssistantTimelineResultCard } from "./AssistantResultCard";
 import { useAssistantResults } from "./useAssistantResults.ts";
@@ -606,11 +607,14 @@ export function AssistantPanel({
             )}
             {message.role === "user" && !!message.assets?.length && <AttachmentStrip projectId={documentId} assets={message.assets.map(resolveAsset)} />}
             {(message.status === "stopped" ||
-              message.status === "interrupted") && (
+              message.status === "interrupted" ||
+              message.status === "failed") && (
               <small className="cw-assistant-message-status">
                 {message.status === "stopped"
                   ? t("assistant.panel.stopped")
-                  : t("assistant.panel.interrupted")}
+                  : isAuthenticationFailure(message) || message.status === "failed"
+                    ? t("assistant.panel.failed")
+                    : t("assistant.panel.interrupted")}
               </small>
             )}
           </article>

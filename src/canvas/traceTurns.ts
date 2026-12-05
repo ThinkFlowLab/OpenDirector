@@ -5,7 +5,7 @@ export type ConversationTurn = {
   text: string;
   runtime: string;
   model: string | null;
-  status: "streaming" | "complete" | "stopped" | "interrupted";
+  status: "streaming" | "complete" | "stopped" | "interrupted" | "failed";
   startedAt?: string | null;
   finishedAt?: string | null;
   durationMs?: number | null;

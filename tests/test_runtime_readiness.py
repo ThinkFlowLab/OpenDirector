@@ -12,6 +12,13 @@ from process_helpers import python_cli
 pytestmark = pytest.mark.cpu
 
 
+@pytest.fixture(autouse=True)
+def _clear_authentication_failures():
+    runtime._authentication_failures.clear()
+    yield
+    runtime._authentication_failures.clear()
+
+
 @pytest.mark.parametrize(('engine', 'output', 'exit_code', 'expected'), [
     ('codex', '', 0, 'ready'),
     ('codex', '', 1, 'needs_login'),
@@ -25,7 +32,56 @@ def test_login_readiness(tmp_path, monkeypatch, engine, output, exit_code, expec
     cli = python_cli(cli, f'print({output!r})\nraise SystemExit({exit_code})\n')
     cli.chmod(0o755)
     monkeypatch.setattr(runtime.native, 'executable', lambda _: cli)
+    monkeypatch.delenv('ANTHROPIC_AUTH_TOKEN', raising=False)
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
     assert asyncio.run(runtime.runtime_readiness(engine)) == expected
+
+
+def _claude_auth_status_cli(tmp_path, logged_in, exit_code=1):
+    payload = '{"loggedIn":true}' if logged_in else '{"loggedIn":false}'
+    return python_cli(tmp_path / 'cli', f'print({payload!r})\nraise SystemExit({exit_code})\n')
+
+
+@requires_posix()
+@pytest.mark.parametrize('name, value', [
+    ('ANTHROPIC_AUTH_TOKEN', 'sk-gateway'),
+    ('ANTHROPIC_API_KEY', 'sk-api'),
+])
+def test_claude_stays_ready_with_gateway_credentials_when_auth_status_logged_out(
+        tmp_path, monkeypatch, name, value):
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: _claude_auth_status_cli(tmp_path, False))
+    monkeypatch.delenv('ANTHROPIC_AUTH_TOKEN', raising=False)
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    monkeypatch.setenv(name, value)
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'ready'
+
+
+@requires_posix()
+@pytest.mark.parametrize('env', [
+    {},
+    {'ANTHROPIC_BASE_URL': 'https://llm-gateway.example.com'},
+    {'ANTHROPIC_AUTH_TOKEN': ''},
+    {'ANTHROPIC_AUTH_TOKEN': '  '},
+    {'ANTHROPIC_API_KEY': ''},
+])
+def test_claude_still_needs_login_without_a_gateway_credential(tmp_path, monkeypatch, env):
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: _claude_auth_status_cli(tmp_path, False))
+    monkeypatch.delenv('ANTHROPIC_AUTH_TOKEN', raising=False)
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    monkeypatch.delenv('ANTHROPIC_BASE_URL', raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+
+
+@requires_posix()
+def test_authentication_failure_overrides_gateway_credentials(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: _claude_auth_status_cli(tmp_path, True, 0))
+    monkeypatch.setenv('ANTHROPIC_AUTH_TOKEN', 'sk-gateway')
+    runtime.note_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+    runtime.clear_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'ready'
 
 
 def test_missing_install(monkeypatch):
@@ -165,3 +221,13 @@ def test_jiuwenswarm_readiness_uses_the_executable_installation_resolved(monkeyp
     monkeypatch.setattr(jiuwenswarm, 'executable', path_lookup)
     assert asyncio.run(runtime.runtime_readiness('jiuwenswarm')) == 'ready'
     assert seen == [('protocol.capabilities', '/resolved/jiuwenswarm'), ('model.list', '/resolved/jiuwenswarm')]
+
+
+@requires_posix()
+def test_authentication_failure_overrides_a_logged_in_auth_status(tmp_path, monkeypatch):
+    cli = python_cli(tmp_path / 'cli', 'print(\'{"loggedIn":true}\')\n')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: cli)
+    runtime.note_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+    runtime.clear_authentication_failure('claude')
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'ready'

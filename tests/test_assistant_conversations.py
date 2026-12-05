@@ -958,3 +958,60 @@ def test_background_turn_keeps_write_session_and_checks_revisions(assistant, mon
     with store.transaction() as db:
         assert db.execute('SELECT 1 FROM sessions WHERE id=?',
                           (store.agent_session_key(run_session),)).fetchone() is None
+
+
+def test_claude_authentication_failure_persists_a_visible_reason(assistant, monkeypatch):
+    from opendirector.agent import runtime
+    from opendirector.domain.projects import ProjectError
+    client, path, _ = assistant
+    runtime._authentication_failures.clear()
+
+    async def stream(self, run):
+        raise ProjectError('Claude Code 未登录，请在终端执行 claude auth login 后重试。', 401,
+                           code='authentication_failed')
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    response = client.post(path + '/turns', json={'id': str(uuid4()), 'runtime': 'claude',
+        'conversationId': cid, 'text': '这张图片上有什么？'}, headers={'Accept-Language': 'zh-CN'})
+    assert response.status_code == 200, response.text
+    events = frames(response)
+    ending = events[-1]
+    assert ending['type'] == 'end'
+    assert ending['error'] and 'claude auth login' in ending['error']
+    reply = ending['conversation']['messages'][-1]
+    assert reply['status'] == 'failed'
+    assert reply['errorCode'] == 'authentication_failed'
+    assert 'claude auth login' in reply['error']
+    assert reply['text'] == ''
+    saved = client.get(path).json()['messages'][-1]
+    assert saved['status'] == 'failed' and saved['errorCode'] == 'authentication_failed'
+    english = frames(client.post(path + '/turns', json={'id': str(uuid4()), 'runtime': 'claude',
+        'conversationId': cid, 'text': 'hello'}, headers={'Accept-Language': 'en-US'}))[-1]
+    assert 'not signed in' in english['error'].lower()
+    monkeypatch.setattr(runtime.native, 'executable', lambda name: '/bin/claude' if name == 'claude' else None)
+    assert asyncio.run(runtime.runtime_readiness('claude')) == 'needs_login'
+    runtime.clear_authentication_failure('claude')
+    # Without a real CLI probe after retry, an explicit clear lets a later successful
+    # turn be admitted; the status endpoint's retry flag is covered separately.
+    runtime._authentication_failures.clear()
+
+
+def test_runtime_status_retry_clears_a_sticky_authentication_failure(assistant, monkeypatch):
+    from opendirector.agent import runtime
+    client, path, _ = assistant
+    runtime._authentication_failures.clear()
+    runtime.note_authentication_failure('claude')
+    monkeypatch.setattr(runtime.native, 'executable', lambda name: '/bin/claude' if name == 'claude' else '/bin/false')
+    async def ready(engine):
+        if engine in runtime._authentication_failures:
+            return 'needs_login'
+        return 'ready' if engine == 'claude' else 'not_installed'
+    monkeypatch.setattr(runtime, 'runtime_readiness', ready)
+    listed = client.get(path + '/runtimes').json()
+    claude = next(item for item in listed if item['id'] == 'claude')
+    assert claude['status'] == 'needs_login'
+    retried = client.get(path + '/runtimes/claude/status?retry=true').json()
+    assert retried['status'] == 'ready'
+    runtime._authentication_failures.clear()
