@@ -11,6 +11,7 @@ from fastapi import Request
 
 from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.url_import import url_import_message
+from opendirector.domain.creation.contract_messages import contract_message
 
 from opendirector.domain.creation.commands import CommandReceipt
 from opendirector.domain.creation.contract_messages import contract_message
@@ -18,6 +19,11 @@ from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
+
+_DRAFT_DISCARD_MESSAGES = (
+    'Replacing a configured draft requires explicit discard (discardGenerationDraft).',
+    '替换已配置的草稿需要明确丢弃（discardGenerationDraft）。',
+)
 
 ENGLISH_BY_CODE = {
     'model_storage_invalid': 'The object storage settings are not valid. Check the access key, secret key, bucket and region.',
@@ -274,6 +280,8 @@ def localized_error_for_language(
                 or contract_message(code, language, chinese))
     if specific is not None:
         return specific
+    if chinese in _DRAFT_DISCARD_MESSAGES:
+        return _DRAFT_DISCARD_MESSAGES[0 if wants_english_language(language) else 1]
     if not wants_english_language(language):
         return chinese
     if code == 'tool_model_missing':

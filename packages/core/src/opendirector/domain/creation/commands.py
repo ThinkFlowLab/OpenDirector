@@ -628,7 +628,7 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 've
 
 class ContractIssue(Contract):
     code: IssueCode = Field(description='Stable error or issue code.')
-    message: str = Field(min_length=1, max_length=500, description='Human-readable issue description.')
+    message: str = Field(min_length=1, max_length=2000, description='Human-readable issue description.')
     objectId: UUID | None = Field(default=None, description='Target business object ID.')
     field: str | None = Field(default=None, max_length=200, description='Path of the field responsible for this issue.')
     relatedObjectId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,

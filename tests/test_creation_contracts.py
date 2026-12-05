@@ -489,8 +489,11 @@ def test_commands_prevent_role_bypass_and_require_explicit_draft_discard():
         validate_command(overwrite, p)
     assert error.value.issue.code == 'role_restricted'
     payload = dict(itemId=uid(52), asset=asset_ref(p.assets[0]))
-    with pytest.raises(ContractError, match='discard'):
+    with pytest.raises(ContractError) as missing:
         validate_command(command('canvas.materialize', payload, [('canvas_item', 52, 1)]), p)
+    assert missing.value.issue.code == 'version_required'
+    with pytest.raises(ContractError, match='discard'):
+        validate_command(command('canvas.materialize', payload, [('canvas_item', 52, 1), ('generation_spec', 61, 1)]), p)
     validate_command(command('canvas.materialize', {**payload, 'discardGenerationDraft': True},
                              [('canvas_item', 52, 1), ('generation_spec', 61, 1)]), p)
     flipped = {**p.generationSpecs[1].model_dump(), 'purpose': 'generation'}

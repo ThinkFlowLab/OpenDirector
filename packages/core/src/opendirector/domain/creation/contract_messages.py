@@ -1,4 +1,5 @@
 import re
+from uuid import UUID
 
 from pydantic_core import PydanticCustomError
 
@@ -9,6 +10,14 @@ CONTRACT_MESSAGES = {
         'expectedVersions missing current versions for objects this command changes. '
         'Read each current revision (query object.get --object-id ID) and send all of them: '
         'expectedVersions += [{entries}]; CLI: {options}',
+    ),
+    'version_required_output_revision': (
+        '发布到已有输出节点需要 payload.expectedOutputRevision（当前节点版本 {revision}）。'
+        '请提供：expectedOutputRevision={revision}，并在 expectedVersions 中带上 {entry}；'
+        'CLI：--expected-output-revision {revision} {option}',
+        'Publishing to an existing output node requires payload.expectedOutputRevision '
+        '(current node revision {revision}). Send expectedOutputRevision={revision} and '
+        'expectedVersions += [{entry}]; CLI: --expected-output-revision {revision} {option}',
     ),
     'use_canvas_move': (
         'canvas.update 只带 position、不带 parentId 时是移动节点，请改用 canvas.move（如需换分组，再加 parentId）：'
@@ -40,8 +49,16 @@ CONTRACT_MESSAGES = {
 
 def _pattern(template: str) -> re.Pattern:
     parts = re.split(r'\{(\w+)\}', template)
-    return re.compile(''.join(re.escape(part) if index % 2 == 0 else f'(?P<{part}>.*?)'
-                              for index, part in enumerate(parts)), re.DOTALL)
+    seen, pieces = set(), []
+    for index, part in enumerate(parts):
+        if index % 2 == 0:
+            pieces.append(re.escape(part))
+        elif part in seen:
+            pieces.append(f'(?P={part})')
+        else:
+            seen.add(part)
+            pieces.append(f'(?P<{part}>.*?)')
+    return re.compile(''.join(pieces), re.DOTALL)
 
 
 _PATTERNS = {code: _pattern(texts[1]) for code, texts in CONTRACT_MESSAGES.items()}
@@ -59,16 +76,51 @@ def contract_error(code: str, **fields: str) -> PydanticCustomError:
     return PydanticCustomError(code, '{message}', {'message': contract_text(code, **fields), 'fields': fields})
 
 
+def _message_codes(code: str | None) -> tuple[str, ...]:
+    if not code or code not in CONTRACT_MESSAGES:
+        return ()
+    return (code, *(other for other in CONTRACT_MESSAGES if other != code and other.startswith(f'{code}_')))
+
+
 def contract_message(code: str | None, language: str | None, message: str,
                      fields: dict[str, str] | None = None) -> str | None:
-    if code not in CONTRACT_MESSAGES:
+    codes = _message_codes(code)
+    if not codes:
         return None
-    if fields is None:
-        match = _PATTERNS[code].fullmatch(message)
-        if match is None:
+    if fields is not None:
+        resolved_code = code
+    else:
+        resolved_code = None
+        for candidate in codes:
+            match = _PATTERNS[candidate].fullmatch(message)
+            if match is not None:
+                resolved_code, fields = candidate, match.groupdict()
+                break
+        if resolved_code is None:
             return None
-        fields = match.groupdict()
     primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
     if primary and not primary.startswith('zh'):
         return message
-    return CONTRACT_MESSAGES[code][0].format(**fields)
+    return CONTRACT_MESSAGES[resolved_code][0].format(**fields)
+
+
+def version_required_message(
+    missing: list[tuple[str, UUID]],
+    known: dict[tuple[str, UUID], int] | None = None,
+) -> str:
+    entries, options = [], []
+    for kind, identity in dict.fromkeys(missing):
+        revision = (known or {}).get((kind, identity))
+        entries.append(f'{{"objectType":"{kind}","id":"{identity}","revision":{revision or "REVISION"}}}')
+        options.append(f'--expected-version {kind}:{identity}:{revision or "REVISION"}')
+    return contract_text('version_required', entries=', '.join(entries), options=' '.join(options))
+
+
+def version_required_output_revision_message(output_id: UUID, revision: int) -> str:
+    identity = str(output_id)
+    entry = f'{{"objectType":"canvas_item","id":"{identity}","revision":{revision}}}'
+    option = f'--expected-version canvas_item:{identity}:{revision}'
+    return contract_text(
+        'version_required_output_revision',
+        id=identity, revision=revision, entry=entry, option=option,
+    )

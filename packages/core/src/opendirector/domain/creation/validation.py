@@ -6,7 +6,7 @@ from opendirector.domain.projects import ProjectError
 
 from .canvas import GroupCanvasItem, MediaCanvasItem, role_after
 from .commands import Command, ContractIssue, IssueCode
-from .contract_messages import contract_text
+from .contract_messages import contract_text, version_required_message
 from .project import ProjectSnapshot
 
 
@@ -75,8 +75,17 @@ def validate_command(command: Command, project: ProjectSnapshot):
                 if item.binding.role == 'empty' and item.binding.draftSpec:
                     spec = get('generation_spec', item.binding.draftSpec.id)
                     if spec.prompt or spec.modelConfigId or spec.promptContent:
-                        if not payload.discardGenerationDraft or expected.get(('generation_spec', spec.id)) != spec.revision:
-                            raise ContractError('revision_conflict', 'Replacing configured draft requires explicit discard and its version', spec.id)
+                        key = ('generation_spec', spec.id)
+                        if key not in expected:
+                            raise ContractError('version_required', version_required_message([key]), spec.id)
+                        if expected[key] != spec.revision:
+                            raise ContractError('revision_conflict', 'Object changed; reread before modifying', spec.id)
+                        if not payload.discardGenerationDraft:
+                            raise ContractError(
+                                'invalid_input',
+                                'Replacing a configured draft requires explicit discard (discardGenerationDraft).',
+                                spec.id,
+                            )
             else:
                 if item.kind == 'file':
                     raise ContractError('role_restricted', 'File nodes cannot generate', item_id)
@@ -91,9 +100,11 @@ def validate_command(command: Command, project: ProjectSnapshot):
             raise ContractError('role_restricted', 'Configuration edits cannot change purpose, kind or result selection', current.id)
     if command.type == 'reference.add':
         spec = get('generation_spec', payload.reference.targetSpecId)
-        if any(isinstance(item, MediaCanvasItem) and item.binding.role == 'empty' and item.binding.draftSpec
-               and item.binding.draftSpec.id == spec.id and ('canvas_item', item.id) not in expected for item in project.canvasItems):
-            raise ContractError('revision_conflict', 'Locking an empty node requires its current version', spec.id)
+        missing = [('canvas_item', item.id) for item in project.canvasItems
+                   if isinstance(item, MediaCanvasItem) and item.binding.role == 'empty' and item.binding.draftSpec
+                   and item.binding.draftSpec.id == spec.id and ('canvas_item', item.id) not in expected]
+        if missing:
+            raise ContractError('version_required', version_required_message(missing), missing[0][1])
     if command.type in {'job.cancel', 'job.recover'}:
         get('job', payload.jobId)
     if command.type == 'result.select':
