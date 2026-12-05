@@ -329,6 +329,21 @@ def test_codex_reconnect_does_not_end_turn():
         native.text_events('codex', {'type': 'turn.failed'})
 
 
+def test_an_event_matches_its_runtime_contract():
+    assert native.event_like('opencode', {'type': 'text', 'part': {'text': ''}})
+    assert not native.event_like('opencode', {'type': 'text'})
+    assert not native.event_like('opencode', {'type': 'info', 'message': 'telemetry disabled'})
+    assert native.event_like('codex', {'type': 'item.completed', 'item': {
+        'type': 'agent_message', 'text': ''}})
+    assert not native.event_like('codex', {'type': 'item.completed'})
+    assert native.event_like('claude', {'type': 'assistant', 'message': {'content': []}})
+    assert not native.event_like('claude', {'type': 'assistant'})
+    assert native.event_like('pi', {'type': 'message_end', 'message': {'role': 'assistant'}})
+    assert not native.event_like('pi', {'type': 'message_end'})
+    assert native.event_like('antigravity', {'event': 'result', 'result': {}})
+    assert not native.event_like('antigravity', {'event': 'heartbeat'})
+
+
 @pytest.mark.parametrize('identities', [['unexpected'], ['original', 'unexpected']])
 def test_opencode_resume_rejects_unexpected_or_changing_session_ids(tmp_path, monkeypatch, identities):
     from opendirector.infrastructure.creation_projects import CreationProjects
@@ -964,6 +979,14 @@ def test_a_json_log_line_before_events_keeps_the_turn(tmp_path, monkeypatch):
     assert [event['text'] for event in events if event['type'] == 'delta'] == ['output']
 
 
+def test_a_typed_log_line_before_events_keeps_the_turn(tmp_path, monkeypatch):
+    events = _plain_line_run(tmp_path, monkeypatch,
+        'import json\n'
+        'print(json.dumps({"type": "log", "level": "info", "message": "telemetry disabled"}), flush=True)\n'
+        'print(json.dumps({"type": "text", "sessionID": "s-1", "part": {"text": "output"}}), flush=True)\n')
+    assert [event['text'] for event in events if event['type'] == 'delta'] == ['output']
+
+
 def test_a_truncated_plain_line_is_redacted_before_it_is_trimmed(tmp_path, monkeypatch):
     with pytest.raises(ProjectError) as caught:
         _plain_line_run(tmp_path, monkeypatch,
@@ -976,7 +999,22 @@ def test_a_truncated_plain_line_is_redacted_before_it_is_trimmed(tmp_path, monke
 def test_the_stored_trace_redacts_a_truncated_stderr(tmp_path, monkeypatch):
     source = ('import sys\n'
         'sys.stdin.read()\n'
-        'sys.stderr.write("y" * 8186 + "\\n" + "secret-key-value" + "\\n" + "z" * 8180)\n'
+        'sys.stderr.write("y" * 8000 + "\\n" + "secret-key-value" + "\\n" + "z" * 4000)\n'
+        'sys.exit(1)\n')
+    with pytest.raises(ProjectError):
+        _plain_line_run(tmp_path, monkeypatch, source,
+            config={'id': 'c1', 'modelId': 'm', 'apiKey': 'secret-key-value'})
+    [trace] = (tmp_path / 'agent-runs').glob('*.opencode.jsonl')
+    stored = trace.read_text(encoding='utf-8')
+    assert '"diagnostic"' in stored
+    assert '[redacted]' in stored
+    assert 'key-value' not in stored
+
+
+def test_a_stderr_secret_split_across_reads_is_redacted(tmp_path, monkeypatch):
+    source = ('import sys\n'
+        'sys.stdin.read()\n'
+        'sys.stderr.write("y" * 8180 + "secret-key-value" + "\\n")\n'
         'sys.exit(1)\n')
     with pytest.raises(ProjectError):
         _plain_line_run(tmp_path, monkeypatch, source,
@@ -1002,6 +1040,11 @@ print('error: missing ANTHROPIC_API_KEY')
 LOG_ONLY_CLI = '''import json, sys
 sys.stdin.read()
 print(json.dumps({'level': 'error', 'message': 'provider unavailable'}), flush=True)
+'''
+
+TYPED_LOG_ONLY_CLI = '''import json, sys
+sys.stdin.read()
+print(json.dumps({'type': 'log', 'level': 'error', 'message': 'provider unavailable'}), flush=True)
 '''
 
 REJECTED_LOGIN = '''import json, sys
@@ -1046,6 +1089,16 @@ def test_a_cli_with_no_readable_event_stores_its_own_reason(tmp_path, monkeypatc
 
 def test_a_cli_that_prints_only_log_json_stores_its_own_reason(tmp_path, monkeypatch):
     path, client, events = broken_cli_turn(tmp_path, monkeypatch, LOG_ONLY_CLI)
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['errorCode'] == 'agent_cli_output_invalid', reply
+    assert 'provider unavailable' in reply['error']
+    reloaded = client.get(path + '/assistant').json()['messages'][-1]
+    assert reloaded['error'] == reply['error']
+    assert reloaded['errorCode'] == 'agent_cli_output_invalid'
+
+
+def test_a_cli_that_prints_only_typed_log_json_stores_its_own_reason(tmp_path, monkeypatch):
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, TYPED_LOG_ONLY_CLI)
     reply = events[-1]['conversation']['messages'][-1]
     assert reply['errorCode'] == 'agent_cli_output_invalid', reply
     assert 'provider unavailable' in reply['error']

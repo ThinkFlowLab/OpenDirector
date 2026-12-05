@@ -160,11 +160,6 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
 
 
 def native_line(line: bytes) -> tuple[dict | None, str | None]:
-    """Split one CLI stdout line into a JSON event, plain text, or nothing.
-
-    Harnesses occasionally print human-readable warnings or startup errors on
-    stdout; that must stay diagnosable instead of ending the turn.
-    """
     text = line.decode('utf-8', errors='replace').strip()
     if not text:
         return None, None
@@ -176,7 +171,6 @@ def native_line(line: bytes) -> tuple[dict | None, str | None]:
 
 
 def redacted(text: str, config, token: str = '') -> str:
-    """A CLI line without the turn token or the provider key."""
     if token:
         text = text.replace(token, '[redacted]')
     secret = (config or {}).get('apiKey')
@@ -184,18 +178,49 @@ def redacted(text: str, config, token: str = '') -> str:
 
 
 def limited(text: str, config, token: str = '', limit: int = 200) -> str:
-    """The text redacted before it is trimmed, so a cut never splits a secret."""
     return redacted(text, config, token)[:limit]
 
 
 def cli_detail(lines: list[str], config, token: str = '') -> str:
-    """The first plain CLI line, redacted and trimmed, for a failure message."""
     return f' CLI 输出：{limited(lines[0], config, token)}' if lines else ''
 
 
-def event_like(raw: dict) -> bool:
-    """Whether a parsed JSON object is a harness event rather than a log record."""
-    return isinstance(raw.get('type'), str) or isinstance(raw.get('event'), str)
+EVENT_TYPES = {
+    'opencode': {'step_start', 'step_finish', 'tool_use', 'text', 'reasoning',
+                 'error', 'diagnostic', 'session'},
+    'codex': {'thread.started', 'turn.started', 'turn.completed', 'turn.failed',
+              'item.started', 'item.updated', 'item.completed', 'error'},
+    'claude': {'system', 'assistant', 'user', 'result', 'stream_event', 'error'},
+    'pi': {'session', 'agent_start', 'agent_end', 'turn_start', 'turn_end',
+           'message_start', 'message_update', 'message_end', 'tool_execution_start',
+           'tool_execution_update', 'tool_execution_end', 'compaction_start',
+           'compaction_end', 'auto_retry_start', 'auto_retry_end'},
+    'antigravity': {'init', 'step_update', 'result', 'error'},
+}
+
+
+def event_like(runtime: str, raw: dict) -> bool:
+    kind = raw.get('event') if runtime == 'antigravity' else raw.get('type')
+    if not isinstance(kind, str):
+        return False
+    kinds = EVENT_TYPES.get(runtime)
+    if kinds is None:
+        return True
+    if kind not in kinds:
+        return False
+    if runtime == 'codex' and kind.startswith('item.'):
+        return isinstance(raw.get('item'), dict)
+    if runtime == 'claude' and kind == 'assistant':
+        return isinstance((raw.get('message') or {}).get('content'), list)
+    if runtime == 'opencode' and kind == 'text':
+        return isinstance(raw.get('part'), dict)
+    if runtime == 'pi' and kind.startswith('message_'):
+        return isinstance(raw.get('message'), dict)
+    if runtime == 'antigravity' and kind == 'step_update':
+        return isinstance(raw.get('step_update'), dict)
+    if runtime == 'antigravity' and kind == 'result':
+        return isinstance(raw.get('result'), dict)
+    return True
 
 
 def text_events(runtime: str, raw: dict) -> list[dict]:
@@ -345,13 +370,24 @@ class NativeRuntime:
                     if run.runtime == 'default':
                         raise ProjectError(BUNDLED_INSTALL_ERROR, 503, code='agent_dependency_unavailable') from error
                     raise
-                stderr_tail = bytearray()
+                stderr_lines = []
+                stderr_bytes = 0
                 async def drain_stderr():
+                    nonlocal stderr_bytes
+                    pending = b''
                     while chunk := await process.stderr.read(4096):
-                        stderr_tail.extend(chunk)
-                        if len(stderr_tail) > 8192:
-                            edge = stderr_tail.rfind(b'\n', 0, len(stderr_tail) - 8192)
-                            del stderr_tail[:edge + 1 if edge >= 0 else len(stderr_tail) - 8192]
+                        pending += chunk
+                        while (edge := pending.find(b'\n')) >= 0:
+                            line, pending = pending[:edge], pending[edge + 1:]
+                            text = redacted(line.decode('utf-8', errors='replace'), config, token) + '\n'
+                            stderr_lines.append(text)
+                            stderr_bytes += len(text)
+                            while stderr_bytes > 8192 and len(stderr_lines) > 1:
+                                stderr_bytes -= len(stderr_lines.pop(0))
+                        if len(pending) > 8192:
+                            pending = b''
+                    if pending:
+                        stderr_lines.append(redacted(pending.decode('utf-8', errors='replace'), config, token))
                 stderr_task = asyncio.create_task(drain_stderr())
                 if runtime == 'antigravity':
                     instructions = '' if session_id else runtime_instructions(runtime) + '\n' + antigravity.APPENDIX + '\n'
@@ -364,7 +400,7 @@ class NativeRuntime:
                     process.stdin.close()
                 async def record_exit():
                     await stderr_task
-                    diagnostic = limited(stderr_tail.decode('utf-8', errors='replace'), config, token, 8192)
+                    diagnostic = ''.join(stderr_lines)[-8192:]
                     await queue.put({'native': {'type': 'diagnostic', 'stderr': diagnostic,
                                                 'exitCode': process.returncode}})
                 async def output():
@@ -386,7 +422,7 @@ class NativeRuntime:
                         else:
                             while line := await process.stdout.readline():
                                 raw, text = native_line(line)
-                                if raw is None or not event_like(raw):
+                                if raw is None or not event_like(runtime, raw):
                                     if text is None and raw is None:
                                         continue
                                     text = text if text is not None else json.dumps(raw, ensure_ascii=False)
