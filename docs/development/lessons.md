@@ -190,6 +190,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Adding defaulted fields to a model nested inside immutable job inputs or commands.
 - **Lesson:** [PR #563](https://github.com/ThinkFlowLab/OpenDirector/pull/563) added video and audio codec facts. Serialization inserted null codec fields into historical job inputs, changing their fingerprints and blocking project reads.
 - **Check:** Validate saved snapshots and command receipts from both sides of the schema change. Preserve the distinction between absent fields and explicitly stored nulls when either form is already part of a fingerprint. Verify that changed contents still fail integrity checks.
+- **Rejected receipt follow-up:** [PR #636 review](https://github.com/ThinkFlowLab/OpenDirector/pull/636#discussion_r4767630305) found that a rejected command can write a fingerprint the older reader cannot verify even when the project snapshot stays unchanged. Test rollback with the rejection as the latest record, and verify same-ID replay and changed-input conflicts after reopening. For legacy-compatible rejections with materialized reference orders, finish recovery of a pending version 2 journal on the patched build before switching to an older build.
 
 ## A harness's own sandbox can block the CLI's path back to the app
 
