@@ -90,6 +90,7 @@ export interface ModelConfig {
     | "vllm_omni_music"
     | "vllm_omni_depth"
     | "vllm_omni_score"
+    | "vllm_omni_bodies"
     | null;
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
@@ -115,6 +116,10 @@ export function isSegmentationModel(
 /** Video Depth Anything configurations serve the depth capture tool only. */
 export function isDepthModel(model: Pick<ModelConfig, "kind" | "protocol">) {
   return model.protocol === "vllm_omni_depth";
+}
+
+export function isBodyModel(model: Pick<ModelConfig, "kind" | "protocol">) {
+  return model.protocol === "vllm_omni_bodies";
 }
 
 /** SheetSage2 configurations transcribe reference music into scores only. */
@@ -184,7 +189,10 @@ export function isGenerationModel(
   model: Pick<ModelConfig, "kind" | "protocol">,
 ) {
   return (
-    !isSegmentationModel(model) && !isDepthModel(model) && !isScoreModel(model)
+    !isSegmentationModel(model) &&
+    !isDepthModel(model) &&
+    !isScoreModel(model) &&
+    !isBodyModel(model)
   );
 }
 
@@ -622,6 +630,8 @@ export function backendBlocker(
     return tNow("errors.rules.depthModel");
   if (isScoreModel(config))
     return tNow("errors.rules.transcriptionModel");
+  if (isBodyModel(config))
+    return tNow("errors.rules.bodyModel");
   if (!isGenerationModel(config))
     return tNow("errors.rules.segmentationModel");
   const references = backendReferences(settings, [...incoming, ...pinned], config);

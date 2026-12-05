@@ -26,6 +26,11 @@ import {
   frameImageLimitIssue,
   type FrameCapabilities,
 } from "./frameReferences.ts";
+import {
+  defaultMotionData,
+  type MotionData,
+} from "./motion/motionPresets.ts";
+export type { MotionData } from "./motion/motionPresets.ts";
 /** Authored local canvas model, compatible with React Flow's node/edge shape. */
 export type CanvasNodeKind =
   | "image"
@@ -38,7 +43,8 @@ export type CanvasNodeKind =
   | "subject"
   | "stack"
   | "tool"
-  | "external";
+  | "external"
+  | "motion";
 export interface Point {
   x: number;
   y: number;
@@ -246,6 +252,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   stack?: StackData;
   tool?: ToolData;
   external?: ExternalData;
+  motion?: MotionData;
   layers?: LayerDocument;
   imageCrop?: import("./imageCrop.ts").ImageCropState;
   localStage?: LocalStageDocument;
@@ -413,6 +420,7 @@ export function createNode(
     stack: [320, 270],
     tool: [300, 180],
     external: [340, 180],
+    motion: [440, 290],
   };
   const titles: Record<CanvasNodeKind, MessageKey> = {
     image: "canvasNodes.kind.image",
@@ -426,6 +434,7 @@ export function createNode(
     stack: "canvasNodes.kind.stack",
     tool: "canvasNodes.kind.tool",
     external: "canvasNodes.kind.external",
+    motion: "canvasNodes.kind.motion",
   };
   const { width, height } = MEDIA_KINDS.includes(kind)
     ? mediaNodeSize(
@@ -477,6 +486,7 @@ export function createNode(
       ...(kind === "external"
         ? { external: { externalType: "director-stage" } }
         : {}),
+      ...(kind === "motion" ? { motion: defaultMotionData() } : {}),
       ...data,
       kind,
     },
@@ -542,7 +552,9 @@ export function applyCommand(
     (command.type === "remove-edges" ||
       (command.type === "update-node" &&
         command.patch.data &&
-        ("subject" in command.patch.data || "timeline" in command.patch.data)))
+        ("subject" in command.patch.data ||
+          "timeline" in command.patch.data ||
+          "motion" in command.patch.data)))
   ) {
     const logical = [...next.nodes, ...(next.hiddenNodes ?? [])];
     const previous = [...document.nodes, ...(document.hiddenNodes ?? [])];

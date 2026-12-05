@@ -65,7 +65,9 @@ def cloud(request):
     assert request.headers['authorization'] == 'Bearer fixture-model-key'
     if request.method == 'POST':
         payload = json.loads(request.content)
-        assert payload['parts'][1]['type'] == 'reference_image'
+        assert payload['parts'][0]['type'] == 'text'
+        if len(payload['parts']) > 1:
+            assert payload['parts'][1]['type'] == 'reference_image'
         identity = str(uuid4())
         calls.append(dict(method='POST', path=path, key=identity, payload=payload))
         return httpx.Response(200, json={'id': identity})

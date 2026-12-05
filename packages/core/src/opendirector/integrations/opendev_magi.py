@@ -78,7 +78,6 @@ class OpenDevMagiGeneration(VolcengineGeneration):
                     if record is None:
                         record = {'key': task['id'], 'uploads': {}, 'submissionStarted': False}
                     if record.get('key') != task['id'] or record.get('submissionStarted'):
-                        # MAGI-2 has no submission idempotency: never replay an uncertain POST.
                         raise protocol_failure('submit')
                     local_links = []
                     for item in prepared['media']:

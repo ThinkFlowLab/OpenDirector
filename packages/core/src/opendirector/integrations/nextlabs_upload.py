@@ -28,7 +28,6 @@ async def upload_reference(config, data, mime, *, transport, cache, record, asse
             raise protocol_failure('prepare')
         if saved.get('status') == 'ready' and public_https_url(saved.get('url')):
             return saved['url']
-        # An interrupted ticket/PUT must not silently create another upload.
         raise protocol_failure('prepare')
     uploads[asset_id] = {'fingerprint': fingerprint, 'mimeType': mime, 'status': 'requesting'}
     await asyncio.to_thread(cache.save_submission, record)

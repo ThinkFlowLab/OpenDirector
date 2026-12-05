@@ -1,4 +1,3 @@
-/** Run with nextlabs_server.py: actual adapters, fixture HTTP, no paid calls. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -57,7 +56,7 @@ try {
     for (const model of await call("/api/model-configs")) {
       if (model.protocol === "opendev_magi") await call(`/api/model-configs/${model.id}`, undefined, "DELETE");
     }
-    const page = await browser.newPage({ locale, viewport: { width: 1600, height: 1050 } });
+    const page = await browser.newPage({ locale, viewport: { width: 1600, height: 1050 }, recordVideo: { dir: join(output, "recordings"), size: { width: 1600, height: 1050 } } });
     page.setDefaultTimeout(30000);
     page.setDefaultNavigationTimeout(90000);
     await page.addInitScript((value) => {
@@ -92,6 +91,7 @@ try {
     assert.equal(model.inputRules.videoCapabilities.defaultDuration, 5);
 
     for (const scenario of [
+      { name: "text", mode: "first_frame", files: [], roles: [], prompt: "A slow camera push through a forest" },
       { name: "local", mode: "reference", files: ["image.png"], roles: ["reference"], prompt: "Animate the local image" },
     ]) {
       const projectId = await newProject(`MAGI-2 ${scenario.name} ${locale}`);
@@ -144,9 +144,12 @@ try {
       assert.equal(job.execution.generateAudio, false);
       const sent = (await call("/api/magi2-test-health")).calls.find((request) => request.key === job.externalTaskId);
       assert.equal(sent.path, "/miga/v2/generations");
-      assert.equal(sent.payload.parts[1].type, "reference_image");
-      assert.match(sent.payload.parts[1].image.url, /^https:\/\/93\.184\.216\.34\/input\//);
-      assert.equal(job.inputSnapshot.references.length, 1);
+      assert.equal(sent.payload.parts.length, 1 + scenario.files.length);
+      if (scenario.files.length) {
+        assert.equal(sent.payload.parts[1].type, "reference_image");
+        assert.match(sent.payload.parts[1].image.url, /^https:\/\/93\.184\.216\.34\/input\//);
+      }
+      assert.equal(job.inputSnapshot.references.length, scenario.files.length);
       assert.ok(!JSON.stringify(result).includes("nlab_fixture_upload"));
       await page.reload();
       await page.getByText(text.saved, { exact: true }).waitFor();
@@ -159,7 +162,9 @@ try {
       evidence.push({ locale, scenario: scenario.name, projectId, jobId: job.id, assetId: job.asset.assetId, path: sent.path });
     }
     assert.deepEqual(errors, []);
+    const recording = page.video();
     await page.close();
+    await recording.saveAs(join(output, `workflow-${locale}.webm`));
   }
   await writeFile(join(output, "acceptance.json"), JSON.stringify(evidence, null, 2));
   console.log(JSON.stringify({ passed: true, scenarios: evidence.length, output }));
