@@ -1,4 +1,3 @@
-import { DraftAvailabilityCheck } from "./DraftAvailabilityCheck";
 import { ProviderPicker } from "./ProviderPicker";
 import {
   useEffect,
@@ -25,6 +24,7 @@ import {
   type ModelKind,
 } from "../backend/rules.ts";
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
+import { ModelRowDetails } from "./ModelRowDetails";
 import {
   PROVIDER_PRESETS,
   matchingConnections,
@@ -697,28 +697,32 @@ export function ModelServiceForm({
           }}
           onTest={kind === "agent" ? (id) => void test(id) : undefined}
           results={results}
+          compact
           renderDetails={(id) => (
-            <>
-            <DraftAvailabilityCheck connection={{ ...value, ...optionsFor(id) }} configId={connection?.id} modelId={id} />
-            <ModelCapabilityCard
-              key={`${connection?.id ?? "new"}:${value.protocol}:${id}`}
+            <ModelRowDetails
               modelId={id}
-              connection={value}
+              connection={{ ...value, ...optionsFor(id) }}
               configId={connection?.id}
-              saved={savedModel(id)}
-              options={optionsFor(id)}
-              disabled={locked}
-              onChange={(patch) =>
-                setModelOptions((current) => ({
-                  ...current,
-                  [id]: { ...current[id], ...patch },
-                }))
-              }
-              onValidity={(message) =>
-                setModelErrors((current) => ({ ...current, [id]: message }))
-              }
-            />
-            </>
+            >
+              <ModelCapabilityCard
+                key={`${connection?.id ?? "new"}:${value.protocol}:${id}`}
+                modelId={id}
+                connection={value}
+                configId={connection?.id}
+                saved={savedModel(id)}
+                options={optionsFor(id)}
+                disabled={locked}
+                onChange={(patch) =>
+                  setModelOptions((current) => ({
+                    ...current,
+                    [id]: { ...current[id], ...patch },
+                  }))
+                }
+                onValidity={(message) =>
+                  setModelErrors((current) => ({ ...current, [id]: message }))
+                }
+              />
+            </ModelRowDetails>
           )}
         />
         {segmentation && (

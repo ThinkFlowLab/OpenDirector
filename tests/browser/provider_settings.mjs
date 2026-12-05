@@ -125,6 +125,12 @@ try {
   } finally {
     await page.unroute(discoveryEndpoint);
   }
+  await page.locator(".cw-model-row-test").first().waitFor();
+  const firstFold = page.locator(".cw-model-row-details").first();
+  await firstFold.waitFor();
+  if (!(await firstFold.evaluate((element) => element.open)))
+    await firstFold.locator("> summary").click();
+  await page.locator(".cw-model-editor .cw-model-availability").first().waitFor();
   await page
     .getByText("Text-to-video / first-last frame / multimodal references", { exact: true }).first()
     .waitFor();
@@ -156,9 +162,21 @@ try {
     .locator(".cw-model-option")
     .filter({ hasText: "image-card" });
   const textCard = page.locator(".cw-model-option").filter({ hasText: "text-card" });
-  await textCard.locator("summary").click();
+  const openDetails = async (option) => {
+    const rowFold = option.locator(".cw-model-row-details").first();
+    if (
+      (await rowFold.count()) &&
+      !(await rowFold.evaluate((element) => element.open))
+    )
+      await rowFold.locator("> summary").click();
+    const card = option.locator(".cw-model-capability-card").first();
+    if (!(await card.count())) return;
+    if (!(await card.evaluate((element) => element.open)))
+      await card.locator("summary").click();
+  };
+  await openDetails(textCard);
   await textCard.getByRole("checkbox", { name: "Image understanding", exact: true }).uncheck();
-  await card.locator("summary").click();
+  await openDetails(card);
   await card.getByRole("checkbox", { name: "Image understanding", exact: true }).check();
   await page.screenshot({ path: "/tmp/provider-settings-agent.png" });
   await page.getByRole("button", { name: "Save service", exact: true }).click();

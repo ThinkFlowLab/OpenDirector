@@ -23,6 +23,7 @@ export function ModelPicker({
   onTest,
   results,
   renderDetails,
+  compact = false,
 }: {
   modelPlaceholder: string;
   available: string[];
@@ -38,6 +39,7 @@ export function ModelPicker({
   onTest?: (id: string) => void;
   results: Record<string, ModelTestResult>;
   renderDetails?: (id: string) => ReactNode;
+  compact?: boolean;
 }) {
   const t = useT();
   const manualFieldId = useId();
@@ -55,6 +57,9 @@ export function ModelPicker({
   );
   const allSelected =
     visible.length > 0 && visible.every((id) => selected.includes(id));
+  const denseCount = compact && ids.length > 4;
+  const redundantStatus =
+    denseCount && loaded && !loading && !error && available.length > 0;
   const fetchLabel = loadsPreset
     ? "models.service.loadSupportedModels"
     : loaded ? "generation.picker.refresh" : "generation.picker.fetch";
@@ -119,9 +124,11 @@ export function ModelPicker({
           </button>
         </div>
       </div>
-      <div role="status">
-        {status && <p className="cw-model-note">{status}</p>}
-      </div>
+      {(!compact || !redundantStatus) && (
+        <div role="status">
+          {status && <p className="cw-model-note">{status}</p>}
+        </div>
+      )}
       {error && (
         <p className="cw-model-feedback" role="alert">
           {error}
@@ -186,18 +193,22 @@ export function ModelPicker({
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
-            <button
-              type="button"
-              className="cw-settings-button cw-model-filter"
-              aria-pressed={onlySelected}
-              onClick={() => setOnlySelected(!onlySelected)}
-            >
-              {t("generation.picker.onlySelected")}
-            </button>
+            {!compact && (
+              <button
+                type="button"
+                className="cw-settings-button cw-model-filter"
+                aria-pressed={onlySelected}
+                onClick={() => setOnlySelected(!onlySelected)}
+              >
+                {t("generation.picker.onlySelected")}
+              </button>
+            )}
           </div>
           <div className="cw-model-bulk">
             <span>
-              {t("generation.picker.count", { count: visible.length })}
+              {denseCount && loaded && !loading && !error && available.length
+                ? t("generation.picker.fetched", { count: available.length })
+                : t("generation.picker.count", { count: visible.length })}
             </span>
             <button
               type="button"

@@ -151,6 +151,7 @@ export const models = {
   "models.service.reuseConnection": "Reuse saved connection · {model}",
   "models.service.reuseHint":
     "Otherwise this will be saved as a separate connection.",
+  "models.service.capabilityDetails": "Capabilities and parameters",
   "models.service.loadSupportedModels": "Load supported models",
   "models.service.minimaxNote":
     "The model list comes from the built-in declaration. Loading it does not verify the key or create a video task.",

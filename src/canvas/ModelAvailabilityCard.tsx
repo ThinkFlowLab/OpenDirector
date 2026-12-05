@@ -20,12 +20,14 @@ export function ModelAvailabilityCard({
   checking = false,
   title,
   error,
+  actions = true,
 }: {
   value?: ModelAvailability | null;
   onRefresh?: () => void;
   checking?: boolean;
   title?: string;
   error?: string;
+  actions?: boolean;
 }) {
   const { t, locale } = useI18n();
   const [tick, setTick] = useState(0);
@@ -55,8 +57,35 @@ export function ModelAvailabilityCard({
       aria-label={t("availability.title")}
     >
       <div className="cw-model-availability-heading">
-        <strong>{title ?? t("availability.title")}</strong>
-        {onRefresh && (
+        <div className="cw-model-availability-title">
+          <strong>{title ?? t("availability.title")}</strong>
+          {current?.operations.length ? (
+            <span className="cw-availability-chips">
+              {current.operations.map((item) => {
+                const chip = availabilityRow(item, notice);
+                return (
+                  <span
+                    key={`${item.operation}:${item.profile}:${item.path}`}
+                    className="cw-availability-chip"
+                    data-availability={chip.status}
+                    data-stale={chip.muted || undefined}
+                  >
+                    <span className="cw-availability-op">
+                      {availabilityProfile(item.profile)}
+                    </span>
+                    <span
+                      className="cw-availability-state"
+                      data-availability={chip.status}
+                    >
+                      {chip.text}
+                    </span>
+                  </span>
+                );
+              })}
+            </span>
+          ) : null}
+        </div>
+        {actions && onRefresh && (
           <button
             type="button"
             className="cw-settings-button"
@@ -76,24 +105,6 @@ export function ModelAvailabilityCard({
         )}
       </div>
       {message && <p role={error ? "alert" : "status"}>{message}</p>}
-      {current?.operations.length ? (
-        <ul>
-          {current.operations.map((item) => {
-            const row = availabilityRow(item, notice);
-            return (
-              <li
-                key={`${item.operation}:${item.profile}:${item.path}`}
-                data-stale={row.muted || undefined}
-              >
-                <span>{availabilityProfile(item.profile)}</span>
-                <div>
-                  <span data-availability={row.status}>{row.text}</span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
       {details.length > 0 && (
         <details
           className="cw-model-input-details"

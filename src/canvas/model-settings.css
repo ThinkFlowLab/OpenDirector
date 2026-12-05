@@ -416,7 +416,7 @@
 }
 .cw-model-editor .cw-model-row-test {
   min-height: 28px;
-  padding: 2px 6px;
+  padding: 2px;
   font-size: var(--settings-caption-size);
 }
 .cw-model-empty-state {
@@ -676,12 +676,92 @@
 .cw-model-editor-scroll > .cw-model-connection-details { margin: 0 0 16px; }
 .cw-model-editor-scroll > .cw-provider-key { margin: 0 0 18px; }
 
+.cw-model-option > .cw-model-row-details {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.cw-model-option > .cw-model-row-details[open] {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+.cw-model-row-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--settings-muted);
+  font-size: var(--settings-caption-size);
+  white-space: nowrap;
+}
+.cw-model-row-details > summary::-webkit-details-marker {
+  display: none;
+}
+.cw-model-row-details > summary::before {
+  content: "▸";
+  font-size: 10px;
+  line-height: 1;
+}
+.cw-model-row-details[open] > summary::before {
+  content: "▾";
+}
+.cw-model-row-details[open] > summary {
+  margin-bottom: 8px;
+}
+
 .cw-model-availability { padding: 12px 0; font-size: var(--settings-label-size, 13px); }
 .cw-model-option > .cw-model-availability { flex-basis: 100%; width: 100%; min-width: 0; border-top: 1px solid var(--settings-border); }
 .cw-model-availability-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cw-model-availability-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.cw-availability-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cw-availability-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border: 1px solid var(--settings-border);
+  border-radius: 999px;
+  background: var(--settings-input);
+  color: var(--settings-text);
+  font-size: var(--settings-caption-size);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.cw-availability-chip .cw-availability-op { color: inherit; }
+.cw-availability-chip[data-availability="available"] {
+  border-color: color-mix(in srgb, var(--settings-positive) 45%, transparent);
+  background: var(--settings-positive-background);
+  color: var(--settings-positive);
+}
+.cw-availability-chip[data-availability="unavailable"] {
+  border-color: color-mix(in srgb, var(--settings-negative) 45%, transparent);
+  background: var(--settings-negative-background);
+  color: var(--settings-negative);
+}
+.cw-availability-chip[data-availability="unknown"] { color: var(--settings-text); }
 .cw-model-availability p, .cw-model-availability small { color: var(--settings-muted); }
 .cw-model-availability ul { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
 .cw-model-availability li { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(0, 3fr); gap: 12px; overflow-wrap: anywhere; }
+.cw-availability-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--settings-muted);
+}
+.cw-availability-state::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.cw-availability-state[data-availability="available"] { color: var(--settings-positive); }
+.cw-availability-state[data-availability="unavailable"] {
+  color: var(--settings-negative);
+  font-weight: 500;
+}
+.cw-availability-state[data-availability="unknown"] { color: var(--settings-muted); }
 .cw-model-availability-details { padding: 12px 16px; border-top: 1px solid var(--settings-border); }
 .cw-model-availability-details summary { cursor: pointer; }
 .cw-model-availability [data-availability="unavailable"] { color: var(--cw-danger, #b45336); }
@@ -693,3 +773,5 @@
 .cw-model-input-details dd { margin: 0; }
 .cw-model-input-details small { display: block; }
 .cw-model-input-details summary small { display: inline; margin-inline-start: 8px; }
+
+.cw-model-row-test { margin-inline-start: auto; }

@@ -185,6 +185,13 @@ try {
     await page
       .getByRole("checkbox", { name: "kling-4.0-flash", exact: true })
       .check();
+    const flashCard = page
+      .locator(".cw-model-option")
+      .filter({ hasText: "kling-4.0-flash" })
+      .locator(".cw-model-capability-card")
+      .first();
+    if (!(await flashCard.evaluate((element) => element.open)))
+      await flashCard.locator("summary").click();
     await page.getByText(text.flashSummary, { exact: true }).waitFor();
     await page.getByText("720P", { exact: true }).waitFor();
     await page

@@ -260,7 +260,52 @@ try {
     .locator(".cw-model-manual")
     .getByRole("button", { name: "Add", exact: true })
     .click();
+  const test = page.locator(".cw-model-row-test").first();
+  await test.waitFor();
+  assert.equal(
+    (await test.textContent())?.trim(),
+    "Test",
+    "a model that was never checked offers the check action",
+  );
+  const row = page.locator(".cw-model-option").first();
+  const fold = row.locator(".cw-model-row-details");
+  await fold.waitFor();
+  assert.equal(
+    await fold.evaluate((element) => element.open),
+    false,
+    "capability details stay folded by default",
+  );
+  assert.equal(
+    await row.locator("button").count(),
+    1,
+    "the folded row offers exactly one action",
+  );
+  assert.equal(
+    (await fold.locator("> summary").innerText()).trim(),
+    "Capabilities and parameters",
+    "the fold is labelled",
+  );
+  await fold.locator("> summary").click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
+  await draft.waitFor();
+  const checkRow = () => page.locator(".cw-model-row-test").first().click();
+  async function captureFoldedRow(state) {
+    if (!process.env.CREATION_SCREENSHOT) return;
+    const target = process.env.CREATION_SCREENSHOT;
+    await fold.locator("> summary").click();
+    await row.screenshot({
+      path: join(
+        dirname(target),
+        `${basename(target, extname(target))}-row-${state}${extname(target)}`,
+      ),
+    });
+    await fold.locator("> summary").click();
+  }
+  assert.equal(
+    await row.locator("button").count(),
+    1,
+    "opening the fold does not add a second action",
+  );
   async function presentInBothLanguages(state, expected) {
     for (const locale of ["en-US", "zh-CN"]) {
       await page.evaluate((next) => {
@@ -336,7 +381,7 @@ try {
         );
         assert.ok(
           bounds.labelWidth >= bounds.cardWidth * 0.9,
-          `${state}: model identity retains the available width`,
+          `${state}: model identity retains the available width ${JSON.stringify(bounds)}`,
         );
         assert.ok(
           bounds.cardTop >= bounds.visibleTop - 1 &&
@@ -385,9 +430,7 @@ try {
   const lateDraft = page.waitForResponse((response) =>
     response.url().endsWith("/model-configs/availability/check"),
   );
-  await draft
-    .getByRole("button", { name: /^(Check|Refresh|Retry)$/, exact: true })
-    .click();
+  await checkRow();
   await page
     .getByLabel("Service URL (Base URL)", { exact: true })
     .fill(serviceUrl + "/changed");
@@ -402,10 +445,18 @@ try {
     .getByLabel("Service URL (Base URL)", { exact: true })
     .fill(serviceUrl);
   delay = 0;
-  await draft
-    .getByRole("button", { name: /^(Check|Refresh|Retry)$/, exact: true })
-    .click();
+  await checkRow();
   await draft.getByText("Not supported").first().waitFor();
+  assert.equal(
+    await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
+    "unsupported",
+    "the folded row reports an unsupported outcome without opening the card",
+  );
+  assert.match(
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
+    /^✕(?:\d+ms|\d+\.\d s)$/,
+  );
+  await captureFoldedRow("unsupported");
   assert.equal(
     (await call("/api/model-configs")).some((item) => item.modelId === served),
     false,
@@ -424,10 +475,10 @@ try {
   const draftUrl = page.getByLabel("Service URL (Base URL)", { exact: true });
   async function checkDraft(nextMode) {
     mode = nextMode;
-    await draft
-      .getByRole("button", { name: /^(Check|Refresh|Retry)$/, exact: true })
-      .click();
-    await until(async () => !(await draft.getByRole("button").isDisabled()));
+    await checkRow();
+    await until(
+      async () => !(await page.locator(".cw-model-row-test").first().isDisabled()),
+    );
     assert.equal(await draftUrl.inputValue(), serviceUrl);
     assert.equal(
       (await call("/api/model-configs")).some(
@@ -438,6 +489,17 @@ try {
   }
   await checkDraft("supported");
   assert.equal(
+    await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
+    "passed",
+    "the folded row reports a passing outcome",
+  );
+  assert.match(
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
+    /^✓(?:\d+ms|\d+\.\d s)$/,
+    "the folded row shows the check duration",
+  );
+  await captureFoldedRow("passed");
+  assert.equal(
     await draft.getByRole("status").count(),
     0,
     "normal state has no aggregate summary",
@@ -447,8 +509,16 @@ try {
     "Single-image editing",
     "Multi-image editing",
   ])
-    assert.equal(await draft.getByText(label, { exact: true }).count(), 1);
-  assert.equal(await draft.locator("[data-availability=available]").count(), 3);
+    assert.equal(
+      await draft.getByText(label, { exact: true }).count(),
+      1,
+      `${label} appears once, with its state beside it`,
+    );
+  assert.equal(
+    await draft.locator(".cw-availability-chip[data-availability=available]").count(),
+    3,
+    "every supported capability is marked on its chip",
+  );
   await draft.getByText("Input requirements", { exact: true }).click();
   await presentInBothLanguages("normal", null);
   assert.equal(
@@ -474,7 +544,7 @@ try {
       }),
     );
   });
-  await draft.getByText("多图编辑", { exact: true }).waitFor();
+  await draft.locator(".cw-availability-op", { hasText: "多图编辑" }).waitFor();
   assert.equal(await draft.getByText("选区输入", { exact: true }).count(), 1);
   assert.equal(await draft.getByText("1–3 张", { exact: true }).count(), 1);
   assert.equal(await draft.getByText("服务声明", { exact: true }).count(), 1);
@@ -491,7 +561,7 @@ try {
       }),
     );
   });
-  await draft.getByText("Multi-image editing", { exact: true }).waitFor();
+  await draft.locator(".cw-availability-op", { hasText: "Multi-image editing" }).waitFor();
   await checkDraft("partial");
   assert.equal(await draft.getByRole("status").count(), 0);
   assert.equal(
@@ -505,12 +575,45 @@ try {
     await draft.getByText("Service paused", { exact: true }).count(),
     0,
   );
-  assert.equal(await draft.locator("[data-availability=available]").count(), 3);
+  assert.equal(
+    await draft.locator(".cw-availability-chip[data-availability=available]").count(),
+    3,
+  );
   await checkDraft("partial");
   await presentInBothLanguages("partial", {
     "en-US": "Image count not confirmed",
     "zh-CN": "多图数量待确认",
   });
+  await page.route(
+    draftCheckUrl,
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Fixture check failed" }),
+      });
+    },
+    { times: 1 },
+  );
+  await checkRow();
+  await until(
+    async () =>
+      (await page.locator(".cw-model-row-test").first().getAttribute("data-outcome")) ===
+      "failed",
+  );
+  const failureRow =
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "";
+  assert.match(
+    failureRow,
+    /^Check failed · (\d+)ms$/,
+    "a failed check reports a duration",
+  );
+  assert.ok(
+    Number(/^Check failed · (\d+)ms$/.exec(failureRow)?.[1]) >= 250,
+    `a failed check times the failed attempt, not the last success: ${failureRow}`,
+  );
+  await page.unroute(draftCheckUrl);
   // Error observations last two seconds. Hold browser time so both screenshots
   // inspect the same response, without issuing another check on a locale change.
   await page.clock.install();
@@ -573,7 +676,7 @@ try {
       0,
     );
     assert.equal(
-      await draft.locator("li [data-availability=unknown]").count(),
+      await draft.locator(".cw-availability-chip[data-availability=unknown]").count(),
       3,
     );
   }
@@ -602,11 +705,15 @@ try {
   // Freeze before the response: advancing to pauseAt after receiving it would
   // expire the very observation whose two language presentations we inspect.
   await pauseCapabilityClock();
-  await draft.getByRole("button", { name: "Retry", exact: true }).click();
+  await checkRow();
   assert.equal(
-    await draft.getByText("Checking…", { exact: true }).count(),
+    await page
+      .locator(".cw-model-row-test")
+      .first()
+      .getByText("Checking…", { exact: true })
+      .count(),
     1,
-    "checking appears only on the button",
+    "checking appears only on the row action",
   );
   assert.equal(await draft.getByRole("status").count(), 0);
   await draft.getByText("Service paused", { exact: true }).waitFor();
@@ -630,25 +737,55 @@ try {
     0,
   );
   assert.equal(
-    await draft.locator("[data-availability=available]").count(),
+    await draft.locator(".cw-availability-chip[data-availability=available]").count(),
     3,
     "pause expiry restores the retained declaration",
   );
   await page.clock.fastForward(25100);
-  await draft
-    .getByText("Results expired. Refresh to check again.", { exact: true })
-    .waitFor();
-  assert.equal(
-    await draft
-      .getByText("Results expired. Refresh to check again.", { exact: true })
-      .count(),
-    1,
-  );
-  assert.equal(await draft.locator("li[data-stale]").count(), 3);
+  await draft.locator(".cw-availability-chip[data-stale]").first().waitFor();
+  assert.equal(await draft.locator(".cw-availability-chip[data-stale]").count(), 3);
   await presentInBothLanguages("expired", {
     "en-US": "Results expired. Refresh to check again.",
     "zh-CN": "检查结果已过期，请刷新",
   });
+  for (const [locale, expected] of [
+    ["en-US", "Expired"],
+    ["zh-CN", "已过期"],
+  ]) {
+    await page.evaluate((next) => {
+      localStorage.setItem("opendirector.locale.v1", next);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "opendirector.locale.v1",
+          newValue: next,
+        }),
+      );
+    }, locale);
+    await until(
+      async () => (await page.locator("html").getAttribute("lang")) === locale,
+    );
+    assert.equal(
+      await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
+      "expired",
+    );
+    assert.equal(
+      (await page.locator(".cw-model-row-test").first().textContent())?.trim(),
+      expected,
+      `an expired row stays readable in ${locale}`,
+    );
+  }
+  await page.evaluate(() => {
+    localStorage.setItem("opendirector.locale.v1", "en-US");
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "opendirector.locale.v1",
+        newValue: "en-US",
+      }),
+    );
+  });
+  await until(
+    async () => (await page.locator("html").getAttribute("lang")) === "en-US",
+  );
   assert.equal(await draftUrl.inputValue(), serviceUrl);
   await page.clock.resume();
   await page.clock.setSystemTime(new Date());
@@ -830,7 +967,10 @@ try {
   await page.unroute(refreshUrl);
   await page.waitForTimeout(100);
   assert.equal(await serviceCard.getByText("Not supported", { exact: true }).count(), 0);
-  assert.equal(await serviceCard.locator("[data-availability=available]").count(), 3);
+  assert.equal(
+    await serviceCard.locator(".cw-availability-chip[data-availability=available]").count(),
+    3,
+  );
 
   // A remote negative declaration already 21 days old must not block this
   // saved selection or the actual generation performed below.
