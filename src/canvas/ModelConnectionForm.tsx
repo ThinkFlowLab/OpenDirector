@@ -30,6 +30,8 @@ const KIND_PROTOCOLS: Record<ConnectionKind, readonly Protocol[]> = {
 const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
   connection_entry_invalid: "models.connection.rejectReason.invalidInput",
+  bigmodel_video_model: "models.connection.rejectReason.invalidInput",
+  kling_model: "models.connection.rejectReason.invalidInput",
   not_found: "models.connection.rejectReason.notFound",
   model_list_http_error: "models.connection.rejectReason.serviceRejected",
 };
@@ -87,7 +89,10 @@ export function ModelConnectionForm({
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<ConnectionSaveReceipt | null>(null);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
-  const selectedCount = enabled.reduce((total, kind) => total + kinds[kind].selected.length, 0);
+  const retrying = new Set(receipt?.rejected.map((item) => item.kind) ?? []);
+  const selectedCount = enabled
+    .filter((kind) => !retrying.size || retrying.has(kind))
+    .reduce((total, kind) => total + kinds[kind].selected.length, 0);
   const locked = busy || discovering;
   const update = (kind: ConnectionKind, patch: Partial<KindState>) =>
     setKinds((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
@@ -133,7 +138,7 @@ export function ModelConnectionForm({
     event.preventDefault();
     if (locked) return;
     const entries = enabled
-      .filter((kind) => kinds[kind].selected.length)
+      .filter((kind) => kinds[kind].selected.length && (!retrying.size || retrying.has(kind)))
       .map((kind) => ({ kind, protocol: kinds[kind].protocol, modelIds: kinds[kind].selected }));
     if (!entries.length) {
       setError(t("models.connection.selectAtLeastOne"));

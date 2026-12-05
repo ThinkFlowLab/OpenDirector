@@ -23,6 +23,8 @@ assert.ok(create.ok, await create.text());
 const suffix = projectId.slice(0, 8);
 const chatModels = [`connection-chat-a-${suffix}`, `connection-chat-b-${suffix}`];
 const imageModel = `connection-image-${suffix}`;
+const rejectedVideoModel = `cogvideox-unknown-${suffix}`;
+const retriedVideoModel = "MiniMax-H3";
 const connectionUrl = `http://127.0.0.1:12345/v1/${suffix}`;
 const before = await (await fetch(base + "/api/model-configs", { headers })).json();
 const createdIds = [];
@@ -42,7 +44,8 @@ try {
     return route.fulfill({
       json: {
         results: kinds.map(({ kind, protocol }) => kind === "video"
-          ? { kind, protocol, models: [], error: { code: "model_list_http_error", message: "HTTP 401 from the fixture" } }
+          ? { kind, protocol, error: null,
+              models: protocol === "bigmodel_video" ? [rejectedVideoModel] : [retriedVideoModel] }
           : { kind, protocol, models: kind === "agent" ? chatModels : [imageModel], error: null }),
       },
     });
@@ -56,41 +59,69 @@ try {
   await form.getByRole("checkbox", { name: "No key required" }).check();
   await form.getByRole("checkbox", { name: "Image generation", exact: true }).check();
   await form.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  const videoRegion = form.getByRole("region", { name: "Video generation" });
+  await videoRegion.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
   await form.getByRole("button", { name: "Fetch models", exact: true }).click();
   await form.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
   assert.equal(discoveryCalls, 1);
   assert.equal(await form.getByRole("checkbox", { name: imageModel, exact: true }).count(), 1);
-  const videoRegion = form.getByRole("region", { name: "Video generation" });
-  await videoRegion.getByText("HTTP 401 from the fixture").waitFor();
-  assert.ok(await form.getByRole("button", { name: "Save connection", exact: true }).isDisabled());
+  assert.equal(await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).count(), 1);
 
   await form.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
   await form.getByRole("checkbox", { name: imageModel, exact: true }).check();
+  await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
   await form.getByRole("button", { name: "Save connection", exact: true }).click();
-  await form.waitFor({ state: "hidden" });
+  await form.getByText("Video generation was not saved", { exact: false }).waitFor();
+  assert.ok(await form.getByRole("button", { name: "Retry failed modalities", exact: true }).isVisible());
 
-  const listed = await (await fetch(base + "/api/model-configs", { headers })).json();
-  const added = listed.filter((item) => item.modelId === chatModels[0] || item.modelId === imageModel);
+  const partial = await (await fetch(base + "/api/model-configs", { headers })).json();
+  const added = partial.filter((item) => item.modelId === chatModels[0] || item.modelId === imageModel);
   assert.deepEqual(added.map((item) => item.kind).sort(), ["agent", "image"]);
   assert.equal(new Set(added.map((item) => item.providerId)).size, 1);
   assert.ok(added.every((item) => item.providerId));
+  const providerId = added[0].providerId;
   createdIds.push(...added.map((item) => item.id));
+
+  await videoRegion.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "MiniMax official video V2" });
+  await form.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await form.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const retryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await form.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const retried = (await retryRequest).postDataJSON();
+  assert.deepEqual(retried.entries.map((entry) => entry.kind), ["video"]);
+  assert.equal(retried.providerId, providerId);
+  await form.waitFor({ state: "hidden" });
+
+  const listed = await (await fetch(base + "/api/model-configs", { headers })).json();
+  const connection = listed.filter((item) => item.providerId === providerId);
+  assert.deepEqual(connection.map((item) => item.kind).sort(), ["agent", "image", "video"]);
+  createdIds.push(...connection.map((item) => item.id));
 
   assert.deepEqual(errors, []);
 
-  // Both modalities appear as one service in settings, not two.
-  const textRow = dialog.locator(".cw-model-setup-row").filter({ hasText: "Text model" });
-  await textRow.getByRole("button").first().click();
+  // Each category shows the same address as one service, and the retried
+  // video model is listed under it rather than as a second service.
+  const videoRow = dialog.locator(".cw-model-setup-row").filter({ hasText: "Video model" });
+  await videoRow.getByRole("button").first().click();
   const service = dialog.locator(".cw-model-service").filter({ hasText: connectionUrl });
-  await service.first().waitFor();
-  assert.equal(await service.count(), 1);
-  const row = await service.first().innerText();
-  assert.ok(row.includes(chatModels[0]), row);
-  console.log("Multimodal connection configured two modalities from one address and key");
+  for (const [category, modelId] of [["Video", retriedVideoModel], ["Chat", chatModels[0]], ["Image", imageModel]]) {
+    await dialog.getByRole("button", { name: category, exact: true }).click();
+    await service.first().waitFor();
+    assert.equal(await service.count(), 1);
+    const row = await service.first().innerText();
+    assert.ok(row.includes(modelId), row);
+  }
+  console.log("Multimodal connection saved two modalities, then retried only the rejected one");
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const leftovers = [chatModels[0], imageModel];
+  const leftovers = [chatModels[0], imageModel, retriedVideoModel];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     if (!after.some((item) => leftovers.includes(item.modelId))) break;

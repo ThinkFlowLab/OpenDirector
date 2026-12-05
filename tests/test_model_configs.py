@@ -1,5 +1,7 @@
 import json
 import os
+import threading
+import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -534,6 +536,39 @@ def test_connection_reports_partial_failure_and_a_retry_reuses_the_same_provider
     assert retry_receipt["providerId"] == receipt["providerId"]
     assert retry_receipt["kinds"] == ["agent", "video"]
     assert {item["providerId"] for item in client.get("/api/model-configs").json()} == {receipt["providerId"]}
+
+
+def test_deleting_a_connection_during_a_save_cannot_resurrect_it(tmp_path, monkeypatch):
+    configs = ModelConfigs(tmp_path)
+    created = configs.save_connection('https://models.example/v1', 'test-secret',
+                                      [{'kind': 'agent', 'modelIds': ['chat-a']}])
+    provider_id = created['providerId']
+    model_id = created['saved'][0]['id']
+
+    writing = threading.Event()
+    deleted = []
+    original = ModelConfigs.save_many
+
+    def stalled_save(self, *args, **kwargs):
+        writing.set()
+        time.sleep(0.3)
+        return original(self, *args, **kwargs)
+
+    def delete_connection():
+        writing.wait(timeout=5)
+        configs.delete_service(model_id)
+        deleted.append(True)
+
+    monkeypatch.setattr(ModelConfigs, 'save_many', stalled_save)
+    deleting = threading.Thread(target=delete_connection)
+    deleting.start()
+    receipt = configs.save_connection('https://models.example/v1', 'test-secret',
+                                      [{'kind': 'agent', 'modelIds': ['chat-a']}],
+                                      provider_id=provider_id)
+    deleting.join(timeout=5)
+    assert deleted == [True]
+    assert [item['kind'] for item in receipt['saved']] == ['agent']
+    assert configs.list() == []
 
 
 def test_connection_rejects_duplicate_kinds_unknown_connections_and_bad_address(api):

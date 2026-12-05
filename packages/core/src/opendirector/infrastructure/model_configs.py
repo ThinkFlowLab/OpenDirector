@@ -316,19 +316,18 @@ class ModelConfigs:
             if provider_id and reused is None:
                 raise ProjectError('连接已被删除，请重新加载。', 404)
             shared = str(provider_id) if provider_id else str(uuid4())
-        saved, rejected = [], []
-        for entry in entries:
-            try:
-                saved.extend(self.save_many(entry['kind'], url, entry['modelIds'], api_key, provider_id=shared,
-                                            connection_type=connection_type, protocol=entry.get('protocol'),
-                                            auth_mode=auth_mode, proxy_mode=proxy_mode,
-                                            model_options=entry.get('modelOptions'),
-                                            capability_auto_check=capability_auto_check))
-            except ProjectError as error:
-                rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid'})
-        if not saved:
-            raise ProjectError('这个连接没有保存任何模型。', 400)
-        with self.lock:
+            saved, rejected = [], []
+            for entry in entries:
+                try:
+                    saved.extend(self.save_many(entry['kind'], url, entry['modelIds'], api_key, provider_id=shared,
+                                                connection_type=connection_type, protocol=entry.get('protocol'),
+                                                auth_mode=auth_mode, proxy_mode=proxy_mode,
+                                                model_options=entry.get('modelOptions'),
+                                                capability_auto_check=capability_auto_check))
+                except ProjectError as error:
+                    rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid'})
+            if not saved:
+                raise ProjectError('这个连接没有保存任何模型。', 400)
             peers = [item for item in self._read() if item.get('providerId') == shared]
         return {'providerId': shared, 'saved': saved, 'rejected': rejected, 'kinds': sorted({item['kind'] for item in peers})}
 
