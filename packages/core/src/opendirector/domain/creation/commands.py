@@ -410,13 +410,9 @@ class CommandBase(Contract):
     type: str = Field(description='Operation or variant discriminator.')
     expectedVersions: tuple[ObjectVersion, ...] = Field(default=(), description='Current versions of mutated existing objects; payload revision fields do not replace these.')
     expectedPreview: Digest | None = Field(default=None, description='Fingerprint of the confirmed impact preview.')
-    clientIntentFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
-        description='SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.')
 
     @model_validator(mode='after')
     def scope_and_versions(self):
-        if self.clientIntentFingerprint is not None and self.type.startswith('pipeline.'):
-            raise ValueError('clientIntentFingerprint requires a durable creation receipt')
         unique([(version.objectType, version.id) for version in self.expectedVersions], 'expected object versions')
         payload = self.payload
         owned = getattr(payload, 'item', None) or getattr(payload, 'spec', None) or getattr(payload, 'reference', None) or getattr(payload, 'document', None)
@@ -503,6 +499,11 @@ class CommandBase(Contract):
         return contract_text('version_required', entries=', '.join(entries), options=' '.join(options))
 
 
+class CreationCommitCommandBase(CommandBase):
+    clientIntentFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Caller-supplied SHA-256 of its original request before it was expanded into a command.')
+
+
 # HTTP/application contracts; Agent tool registration is a separate boundary.
 _COMMANDS = (
     ('ProjectCreateCommand', 'project.create', ProjectCreate, 'Create a project.'),
@@ -559,7 +560,8 @@ _COMMANDS = (
 )
 COMMAND_MODELS = {}
 for _name, _type, _payload, _description in _COMMANDS:
-    _model = create_model(_name, __base__=CommandBase, __doc__=_description, type=(Literal[_type], Field(description='Command discriminator.')),
+    _base = CommandBase if _type.startswith('pipeline.') else CreationCommitCommandBase
+    _model = create_model(_name, __base__=_base, __doc__=_description, type=(Literal[_type], Field(description='Command discriminator.')),
         payload=(_payload, Field(description=_description)))
     COMMAND_MODELS[_type] = _model
     globals()[_name] = _model
@@ -578,7 +580,7 @@ class BatchPayload(Contract):
     operations: tuple[Operation, ...] = Field(min_length=1, max_length=500, description='Ordered operations committed as one atomic transaction.')
 
 
-BatchCommand = create_model('BatchCommand', __base__=CommandBase,
+BatchCommand = create_model('BatchCommand', __base__=CreationCommitCommandBase,
                             __doc__='Apply multiple operations atomically; all succeed or none are committed.',
                             type=(Literal['creation.batch'], Field(description='Batch command discriminator.')),
                             payload=(BatchPayload, Field(description='Ordered operations committed atomically.')))

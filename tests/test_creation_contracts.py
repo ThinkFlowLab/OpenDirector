@@ -620,6 +620,6 @@ def test_audio_generation_options_match_shared_validation(protocol, allowed):
 def test_client_intent_fingerprint_requires_a_durable_creation_receipt(kind, payload):
     request = dict(type=kind, commandId=uid(2), projectId=PROJECT, payload=payload)
     command = parse_command(request)
-    assert 'clientIntentFingerprint' not in command.model_dump()
-    with pytest.raises(ValidationError, match='clientIntentFingerprint requires a durable creation receipt'):
+    assert 'clientIntentFingerprint' not in command.model_json_schema()['properties']
+    with pytest.raises(ValidationError, match='clientIntentFingerprint'):
         parse_command({**request, 'clientIntentFingerprint': 'a' * 64})

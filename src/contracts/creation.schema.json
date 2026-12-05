@@ -150,7 +150,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -324,7 +324,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -518,7 +518,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -591,7 +591,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -1111,7 +1111,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -1708,7 +1708,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -1997,7 +1997,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -2121,7 +2121,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -2354,7 +2354,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -2472,7 +2472,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -2567,7 +2567,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -2678,7 +2678,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -2936,7 +2936,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -3031,7 +3031,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -3153,7 +3153,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -3268,7 +3268,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -3739,7 +3739,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -3917,7 +3917,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -4057,7 +4057,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -4409,20 +4409,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           }
         },
         "required": [
@@ -4924,6 +4910,72 @@
           "message"
         ],
         "title": "ContractIssue",
+        "type": "object"
+      },
+      "CreationCommitCommandBase": {
+        "additionalProperties": false,
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "description": "Operation or variant discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type"
+        ],
+        "title": "CreationCommitCommandBase",
         "type": "object"
       },
       "CreationContracts": {
@@ -5978,7 +6030,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -6197,7 +6249,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -7086,7 +7138,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -7553,7 +7605,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -7626,7 +7678,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -7699,7 +7751,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -7788,7 +7840,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -9431,7 +9483,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -9518,7 +9570,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -9607,7 +9659,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -12446,7 +12498,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -12552,7 +12604,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -13056,20 +13108,6 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
-          },
           "payload": {
             "$ref": "#/$defs/PipelineAdopt",
             "description": "Adopt a candidate job for an awaiting Pipeline step and continue downstream execution."
@@ -13128,20 +13166,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/PipelineControl",
@@ -13299,20 +13323,6 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
-          },
           "payload": {
             "$ref": "#/$defs/PipelineControl",
             "description": "Pause an active Pipeline execution after its in-flight steps finish."
@@ -13451,20 +13461,6 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
-          },
           "payload": {
             "$ref": "#/$defs/PipelineControl",
             "description": "Resume a paused Pipeline execution."
@@ -13553,20 +13549,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/PipelineRetry",
@@ -13698,20 +13680,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/PipelineStart",
@@ -13942,7 +13910,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -14168,7 +14136,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -14241,7 +14209,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -14552,7 +14520,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -14770,7 +14738,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -14959,7 +14927,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -15054,7 +15022,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -15149,7 +15117,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -15455,7 +15423,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -15877,7 +15845,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -15972,7 +15940,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -16153,7 +16121,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -16226,7 +16194,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -18176,7 +18144,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -19737,7 +19705,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -20817,7 +20785,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -20995,7 +20963,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -21191,7 +21159,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -21266,7 +21234,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -21807,7 +21775,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -22432,7 +22400,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -22724,7 +22692,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -22851,7 +22819,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -23087,7 +23055,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -23207,7 +23175,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -23304,7 +23272,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -23417,7 +23385,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -23687,7 +23655,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -23784,7 +23752,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -23909,7 +23877,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -24026,7 +23994,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -24507,7 +24475,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -24687,7 +24655,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -24830,7 +24798,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -25191,20 +25159,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           }
         },
         "required": [
@@ -25721,6 +25675,74 @@
           "field"
         ],
         "title": "ContractIssue",
+        "type": "object"
+      },
+      "CreationCommitCommandBase": {
+        "additionalProperties": false,
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "description": "Operation or variant discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview"
+        ],
+        "title": "CreationCommitCommandBase",
         "type": "object"
       },
       "CreationContracts": {
@@ -26803,7 +26825,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -27028,7 +27050,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -27951,7 +27973,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -28433,7 +28455,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -28508,7 +28530,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -28583,7 +28605,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -28674,7 +28696,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -30400,7 +30422,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -30489,7 +30511,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -30580,7 +30602,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -33498,7 +33520,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -33606,7 +33628,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -34123,20 +34145,6 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
-          },
           "payload": {
             "$ref": "#/$defs/PipelineAdopt",
             "description": "Adopt a candidate job for an awaiting Pipeline step and continue downstream execution."
@@ -34197,20 +34205,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/PipelineControl",
@@ -34370,20 +34364,6 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
-          },
           "payload": {
             "$ref": "#/$defs/PipelineControl",
             "description": "Pause an active Pipeline execution after its in-flight steps finish."
@@ -34525,20 +34505,6 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
-          },
           "payload": {
             "$ref": "#/$defs/PipelineControl",
             "description": "Resume a paused Pipeline execution."
@@ -34631,20 +34597,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/PipelineRetry",
@@ -34781,20 +34733,6 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
-          },
-          "clientIntentFingerprint": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9a-f]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
-            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/PipelineStart",
@@ -35033,7 +34971,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -35266,7 +35204,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -35341,7 +35279,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -35665,7 +35603,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -35885,7 +35823,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -36080,7 +36018,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -36177,7 +36115,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -36274,7 +36212,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -36588,7 +36526,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -37013,7 +36951,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -37110,7 +37048,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -37295,7 +37233,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -37370,7 +37308,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -39416,7 +39354,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
@@ -41045,7 +40983,7 @@
               }
             ],
             "default": null,
-            "description": "SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.",
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
             "title": "Clientintentfingerprint"
           },
           "payload": {
