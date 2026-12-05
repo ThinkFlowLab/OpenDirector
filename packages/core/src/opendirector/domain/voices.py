@@ -100,15 +100,6 @@ def voice_library_capabilities(config):
                 minSeconds=None if moss else 1, maxSeconds=30))
 
 
-def _identity_digest(material: str) -> str:
-    """Stable, non-reversible fingerprint of the material a connection is keyed by.
-
-    The fingerprint only distinguishes credentials from each other; it is not a
-    stored password and is never compared against user input.
-    """
-    return hashlib.sha256(material.encode()).hexdigest()
-
-
 def _scoped(config, provider, capabilities):
     parsed = urlsplit(config['url'])
     host = parsed.hostname.lower()
@@ -116,8 +107,7 @@ def _scoped(config, provider, capabilities):
     port = parsed.port
     if port and (parsed.scheme, port) not in {('https', 443), ('http', 80)}: host += ':' + str(port)
     endpoint = urlunsplit((parsed.scheme.lower(), host, parsed.path.rstrip('/'), '', ''))
-    material = config.get('credential') or (config.get('apiKey', '') if config.get('authMode') != 'none' else '')
-    account = _identity_digest(material)
+    account = hashlib.sha256((config.get('apiKey', '') if config.get('authMode') != 'none' else '').encode()).hexdigest()
     identity = [provider, config.get('providerId') or config.get('id'), endpoint, config.get('authMode', 'none'), account]
     connection = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
     return dict(provider=provider, connectionId=connection, **capabilities)
