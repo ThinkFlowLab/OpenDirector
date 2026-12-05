@@ -14,8 +14,14 @@ Harness 指承担模型调用、工具执行和上下文管理的 Agent 执行�
 | Claude Code | claude，优先 PATH，再查找常见 CLI 安装目录 | 原生认证、环境变量与初始化模型目录 |
 | JiuwenSwarm | jiuwenswarm-process，优先 PATH，再查找常见 CLI 安装目录，通过 stdin/stdout JSONL 直接调用 | 本机 Jiuwen 模型目录、配置与环境变量 |
 | DeepSeek Harness | dsh，优先 PATH，再查找常见 CLI 安装目录，以 acp profile 运行标准 JSON-RPC | CLI 原生 profile、模型目录与认证 |
+| Pi | pi，优先 PATH，再查找 `~/.pi/agent/bin`，每轮一个 `--mode json` 进程读取原生 JSONL 事件流 | 本机 `~/.pi` 的 provider 认证、设置与模型目录 |
+| Antigravity | agy，优先 PATH，再查找安装器使用的 `~/.gemini/bin`，每轮一个 `--input-format stream-json --output-format stream-json` 进程，提示从 stdin 输入 | 本机 agy 的账号登录、模型目录与全局设置 |
 
 Default 与 OpenCode CLI 分别配置。外部 CLI 不读取 OpenDirector 保存的模型凭证。进程继承服务端环境，包括 PATH 和第三方 API 配置。
+
+Pi 沿用用户自己的 `~/.pi` 认证与设置，因此命令行里不传模型凭证。它以 `--mode json --print` 在一次运行中输出 JSONL 事件，适配层读取 `session`、`message_update`、`message_end` 和 `agent_end`：增量只用于显示，完成的助手消息是正文依据，被重试的失败尝试不结束本轮，只有 `agent_end` 最后一条助手消息的错误才作为失败原因返回。pi 在 print/json 模式下不询问信任，启动时显式传 `--approve`；否则本工程的 `.agents/skills`、`AGENTS.md` 与 `.pi` 设置会被静默跳过。会话写入工程内的 `agent-runs/pi-sessions/native/`，续聊用 `--session-id` 复用同一执行目录，不写入用户全局会话列表。
+
+Antigravity 沿用本机 agy 的账号登录，命令行里不传模型凭证。`-p` 不读 stdin，而完整的对话回放会超过 Windows 命令行长度上限，所以提示以一条 `{"event":"user"}` 的 stream-json 消息写入 stdin。CLI 没有系统提示参数，新会话把运行说明放在第一条消息里，续聊时不再重复。适配层把 `agent_response` 步骤的 `text_delta` 作为显示增量，以 `result.response` 为正文依据，只补出流里没有显示的部分。`result.status` 不是 `SUCCESS` 时本轮失败；headless 模式下被拒绝的工具会让 CLI 返回 `SUCCESS` 但 `response` 为空，并附带 `denied_actions`，这种情况同样判为失败并列出被拒绝的动作。续聊用 `--conversation` 复用同一执行目录；原生会话固定写在 `~/.gemini/antigravity-cli/conversations/`，被截断的工具输出写在 `~/.gemini/antigravity-cli/brain/<会话>/`；CLI 不提供改到工程目录的参数，因此会出现在用户的 agy 会话列表和全局历史中。续接前检查该会话文件，缺失时保留执行目录并以完整历史重新开始。agy 还会加载用户全局的 Skill、插件与 MCP 配置，CLI 没有按次关闭的参数。
 
 会话保存 runtime、模型和推理强度，浏览器偏好用于辅助恢复选择。适配层不指定固定迭代轮数，沿用 harness 的预算和停止机制。
 
@@ -37,7 +43,9 @@ Default 与 OpenCode CLI 分别配置。外部 CLI 不读取 OpenDirector 保存
 
 适配层为每轮创建 `agent-runs/<turn-id>/work/`，启动 harness 并注入本轮 CLI 执行入口。子进程 cwd、PWD 和 ACP 工作区始终指向本轮执行目录；会话身份单独持久化。原生工具以此目录为工作目录，通过继承的 PATH 查找 FFmpeg、ffprobe 等程序。
 
-业务入口使用 Typer CLI，通过 `opendirector --help` 和子命令的 `--help` 渐进发现操作。查询、编辑及生成命令调用共用业务服务。Agent 通过受令牌保护的本轮连接继承工程范围、编辑会话、执行目录和操作回执；CLI 子进程退出不终止已接受的后台任务。普通终端通过现有 HTTP API 连接服务，写入申请独立编辑会话并遵守工程锁，查询不申请租约。`--session` 可使用已有授权会话。`--operation-id` 提供稳定修改身份，同身份相同输入重放返回原回执，不同输入拒绝。
+业务入口使用 Typer CLI。Agent 每轮先运行一次 `opendirector capabilities`，取得全部业务命令及其必填字段，只有某个字段的结构不明确时才用 `opendirector COMMAND --help-field payload` 查看；系统提示和各 runtime 的本轮执行上下文共用同一句发现规则（`CLI_DISCOVERY`），不再提示逐个命令运行 `--help`。人在终端里仍可用 `opendirector --help` 和子命令的 `--help`。
+
+工具记录的 `status` 表示这次调用本身的结果：一个等待窗口在 job 仍未结束时返回，也是 `complete`。`job.status` 和 `canvas.status` 的等待另外记录 `waitOutcome`（`kind`、`settled`，以及各 job 状态的计数或画布项状态），用来区分已结束的等待和超时返回的窗口。执行记录把 `complete` 且 `waitOutcome.settled` 为 `false` 的等待显示为"未结束"，进度"已完成"不计入它们，并单独显示"N 次返回时任务未结束"；没有 `waitOutcome` 的旧记录照常显示。查询、编辑及生成命令调用共用业务服务。Agent 通过受令牌保护的本轮连接继承工程范围、编辑会话、执行目录和操作回执；CLI 子进程退出不终止已接受的后台任务。普通终端通过现有 HTTP API 连接服务，写入申请独立编辑会话并遵守工程锁，查询不申请租约。`--session` 可使用已有授权会话。`--operation-id` 提供稳定修改身份，同身份相同输入重放返回原回执，不同输入拒绝。
 
 接受轮次时，服务端校验画布的工程会话，并为本轮签发独立的工程写入租约。运行期间服务端负责续租，画布关闭或断线后仍可执行本轮已授权的写入。运行结束或停止后释放租约。工程路径、对象锁和预期版本仍由共享业务服务校验，重新打开画布后用户可以继续编辑。
 
@@ -95,6 +103,10 @@ English summary: a Job created by an Agent `generation.submit` records `agentRun
 | Claude Code | 明确允许 Skill、Bash、Read 和业务 CLI |
 | JiuwenSwarm | 明确允许 skill_tool、list_skill、read_file、bash 和业务 CLI |
 | DeepSeek Harness | 沿用原生工具与权限；Skill 限于本轮快照，业务操作通过 Shell 调用 opendirector，未承接的审批不自动批准 |
+| Pi | `--approve --tools read,bash,write,edit`：只读、Shell 和文件编辑；Skill 与 `AGENTS.md` 由原生加载器从本轮目录读取，业务操作通过 Shell 调用 opendirector |
+| Antigravity | `--settings` 仅本次生效：固定 `agentMode` 为默认模式、开启终端沙箱并使用 `proceed-in-sandbox`，命令在沙箱内自动运行；沙箱会拦截 opendirector 连接本地应用的 socket，因此只允许 `command(opendirector)` 在沙箱外运行。另允许 `read_file(*)` 和写入本轮执行目录，拒绝 `execute_url(*)`、`download_url(*)`；其他命令申请离开沙箱或其余需审批的动作在 headless 模式下自动拒绝，不使用 `--dangerously-skip-permissions`。用户全局设置可能启用 auto 模式（v1.5.7 起默认），该模式会自行判断沙箱外命令，所以按次固定模式。Skill 由原生加载器从本轮目录的 `.agents/skills` 读取，业务操作通过 Shell 调用 opendirector |
+
+Antigravity 的上述策略只在 macOS 上用已登录的 agy 验证过；Linux 与 Windows 上 agy 是否按该策略执行沙箱尚未验证，目前不承诺这两个平台的支持。
 
 工具允许列表与操作系统沙箱提供不同约束。业务工具独立校验工程范围和输入；原生文件访问权限不授予直接改写工程存储的业务权限。
 
@@ -114,8 +126,12 @@ CLI 通过环境变量中的本轮本地 Socket 地址连接业务网关，不�
 
 English summary: the trace page lists every executed turn of a conversation, expanded one at a time, and reads a turn's logs and linked Jobs only when it is opened; the user-triggered original trace download is the one exception (below). The turn index comes from the read-only `GET .../assistant/conversations/{conversation_id}/trace`, which resolves current, archived and aliased (`reusedCreateIds`) conversation ids and returns metadata only (number, input summary, runtime, status). It never reads log bodies, activates a conversation or takes a lease. A turn is a user message paired with the assistant message whose id is `uuid5(user id, 'assistant')`, so queued or never executed user messages are not listed. Each turn uses its own recorded runtime for the log source and parser, and raw model requests are offered for the Default (opencode) runtime only. `GET .../traces/{turn_id}/conversation` lets old single-turn links find their conversation; when none is found the single-turn page remains.
 
+轨迹浏览使用 `GET .../traces/{turn_id}/{source}?cursor=…` 按字节读取追加日志。空游标从头开始，之后使用响应返回的游标；每个响应最多读取 512 KiB。浏览器跨响应保留未完成的 UTF-8 和 JSONL 记录，并增量合并同一消息或工具调用。回合结束后，浏览器读完剩余字节即停止轮询。无游标的同一路径继续提供原始文件。
+
+The trace viewer reads append-only log bytes from `GET .../traces/{turn_id}/{source}?cursor=…`. An empty cursor starts at the beginning, and each response returns the next cursor and at most 512 KiB. The browser carries incomplete UTF-8 and JSONL records across responses and merges updates to the same message or tool call. It stops polling after the turn ends and the remaining bytes have been read. The same route serves the original file when the cursor is omitted.
+
 ### 原始轨迹归档 / Original trace archive
 
-“下载原始轨迹”由前端完成，不新增或修改后端接口，复用 `src/canvas/zipArchive.ts` 的 `createZip()`（`compress: false`，保留原始字节）与 `downloadFile()`。流程：先重新请求 `GET .../conversations/{conversation_id}/trace`，任何轮次为 `streaming` 即拒绝；随后对每轮按其运行时逐个请求 `GET .../traces/{turn_id}/{source}`（404 记为 `missing`，其他非 2xx、超时、响应提前结束、超限一律失败），读完后再次校验轮次状态，不一致则失败。任何失败都不产出 ZIP。因此归档是逐来源读取的结果，不是跨文件原子快照，`manifest.json` 的 `snapshot` 字段如实说明。容量上限为 64 MiB，含每个条目的本地头、中央目录项、结束记录和 manifest，没有单文件上限，超限时错误指出轮次与来源。每个请求和整个导出都有超时，用户可取消，读取流在失败、超限、取消时被取消并释放。内容不脱敏，`model.jsonl` 原样包含；`manifest.json` 区分 Job 为空（`jobs: []`）与查询失败（`jobs: null`、`jobsStatus: "unavailable"`）。
+“下载原始轨迹”由前端读取原始文件并生成，复用 `src/canvas/zipArchive.ts` 的 `createZip()`（`compress: false`，保留原始字节）与 `downloadFile()`。流程：先重新请求 `GET .../conversations/{conversation_id}/trace`，任何轮次为 `streaming` 即拒绝；随后对每轮按其运行时逐个请求 `GET .../traces/{turn_id}/{source}`（404 记为 `missing`，其他非 2xx、超时、响应提前结束、超限一律失败），读完后再次校验轮次状态，不一致则失败。任何失败都不产出 ZIP。因此归档是逐来源读取的结果，不是跨文件原子快照，`manifest.json` 的 `snapshot` 字段如实说明。容量上限为 64 MiB，含每个条目的本地头、中央目录项、结束记录和 manifest，没有单文件上限，超限时错误指出轮次与来源。每个请求和整个导出都有超时，用户可取消，读取流在失败、超限、取消时被取消并释放。内容不脱敏，`model.jsonl` 原样包含；`manifest.json` 区分 Job 为空（`jobs: []`）与查询失败（`jobs: null`、`jobsStatus: "unavailable"`）。
 
-English summary: the download is built in the frontend with no backend change, reusing `createZip()` (`compress: false`, original bytes) and `downloadFile()`. It re-fetches the conversation trace index and refuses when any turn is `streaming`, reads each source sequentially (404 becomes `missing`; any other non-2xx, timeout, early end or cap overrun fails), then re-checks turn status and fails on any difference. No failure produces a ZIP, and the archive is explicitly a per-source read, not an atomic snapshot across files (`manifest.json` says so). The 64 MiB cap covers raw bytes plus ZIP headers, central directory, end record and manifest; there is no per-file cap, and an overrun names the turn and source. Requests and the whole export are time-bounded, the user can cancel, and streams are cancelled and released on failure, overrun or cancel. Content is not redacted (`model.jsonl` included). The manifest separates no linked Jobs (`jobs: []`) from a failed lookup (`jobs: null`, `jobsStatus: "unavailable"`).
+English summary: the download reads original files and builds the archive in the frontend, reusing `createZip()` (`compress: false`, original bytes) and `downloadFile()`. It re-fetches the conversation trace index and refuses when any turn is `streaming`, reads each source sequentially (404 becomes `missing`; any other non-2xx, timeout, early end or cap overrun fails), then re-checks turn status and fails on any difference. No failure produces a ZIP, and the archive is explicitly a per-source read, not an atomic snapshot across files (`manifest.json` says so). The 64 MiB cap covers raw bytes plus ZIP headers, central directory, end record and manifest; there is no per-file cap, and an overrun names the turn and source. Requests and the whole export are time-bounded, the user can cancel, and streams are cancelled and released on failure, overrun or cancel. Content is not redacted (`model.jsonl` included). The manifest separates no linked Jobs (`jobs: []`) from a failed lookup (`jobs: null`, `jobsStatus: "unavailable"`).

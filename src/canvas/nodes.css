@@ -96,6 +96,10 @@
      overrides this so a new node does not read as a hole in the canvas. */
   background: var(--cw-media-well, #202124);
 }
+.cw-node.cw-node-image:has(> .cw-node-media > .cw-image-preview),
+.cw-node-image > .cw-node-media {
+  background: transparent;
+}
 .cw-image-preview,
 .cw-video-preview {
   display: block;
@@ -123,6 +127,88 @@
 
 .cw-video-frame .cw-video-preview {
   border-radius: 9px;
+}
+
+.cw-video-compat-tip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(16, 18, 22, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  color: #f4f5f7;
+  font-size: 12px;
+  line-height: 1.35;
+  z-index: 7;
+  cursor: default;
+}
+
+.cw-video-compat-tip.is-error {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(44, 16, 18, 0.88);
+}
+
+.cw-video-compat-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cw-video-compat-action {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #111317;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.cw-video-compat-action:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.cw-video-compat-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cw-video-compat-dismiss {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(244, 245, 247, 0.75);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cw-video-compat-dismiss:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
 }
 
 .cw-video-preview.is-fullscreen {
@@ -564,6 +650,54 @@
 }
 .cw-frame-last {
   order: 2;
+}
+.cw-keyframes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+.cw-keyframes-title,
+.cw-keyframes-note {
+  flex: 0 0 100%;
+  font-size: 12px;
+  opacity: 0.7;
+}
+.cw-keyframe {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 2px;
+  border: 1px solid #ffffff0a;
+  border-radius: 9px;
+  background: #ffffff05;
+  color: #bfc0c9;
+  font-size: 12px;
+}
+.cw-keyframe.is-pinned {
+  border-color: #9b93f4;
+}
+.cw-keyframe:focus-within {
+  outline: 2px solid #9b93f4;
+  outline-offset: 2px;
+}
+.cw-keyframe .cw-frame-thumbnail {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.cw-workspace .cw-composer .cw-keyframe input {
+  width: 7em;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
 }
 .cw-frame-unavailable {
   border-color: #967052;
