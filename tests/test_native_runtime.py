@@ -346,7 +346,12 @@ def test_an_event_matches_its_runtime_contract():
         'type': 'agent_message', 'text': ''}})
     assert not native.event_like('codex', {'type': 'item.completed'})
     assert native.event_like('claude', {'type': 'assistant', 'message': {'content': []}})
+    assert native.event_like('claude', {'type': 'assistant', 'message': {'content': [
+        {'type': 'text', 'text': 'hello'}, {'type': 'tool_use', 'id': 't1', 'name': 'read', 'input': {}}]}})
     assert not native.event_like('claude', {'type': 'assistant'})
+    assert not native.event_like('claude', {'type': 'assistant', 'message': 'not-an-object'})
+    assert not native.event_like('claude', {'type': 'assistant', 'message': {'content': ['not-a-part']}})
+    assert not native.event_like('claude', {'type': 'assistant', 'message': {'content': [{'type': 'text'}]}})
     assert native.event_like('pi', {'type': 'message_end', 'message': {'role': 'assistant'}})
     assert not native.event_like('pi', {'type': 'message_end'})
     assert native.event_like('antigravity', {'event': 'result', 'result': {}})
@@ -936,9 +941,9 @@ def test_codex_resume_requires_a_persisted_rollout(tmp_path, monkeypatch):
     assert native.codex_session_available(session)
 
 
-def _plain_line_run(tmp_path, monkeypatch, source, config=None):
+def _plain_line_run(tmp_path, monkeypatch, source, config=None, runtime='opencode'):
     from opendirector.infrastructure.creation_projects import CreationProjects
-    run = RunContext(runtime='opencode', project_id=uuid4(), turn_id=uuid4(),
+    run = RunContext(runtime=runtime, project_id=uuid4(), turn_id=uuid4(),
         session=str(uuid4()), conversation_id=uuid4(), runtime_model='test-model',
         directory=tmp_path, config=config, selected_skills=[],
         messages=[{'role': 'user', 'content': 'first'}])
@@ -994,6 +999,22 @@ def test_a_typed_log_line_before_events_keeps_the_turn(tmp_path, monkeypatch):
         'print(json.dumps({"type": "log", "level": "info", "message": "telemetry disabled"}), flush=True)\n'
         'print(json.dumps({"type": "text", "sessionID": "s-1", "part": {"text": "output"}}), flush=True)\n')
     assert [event['text'] for event in events if event['type'] == 'delta'] == ['output']
+
+
+def test_a_malformed_claude_assistant_event_keeps_the_turn_running(tmp_path, monkeypatch):
+    events = _plain_line_run(tmp_path, monkeypatch,
+        'import json\n'
+        'print(json.dumps({"type": "assistant", '
+        '"message": {"content": [{"type": "text"}]}}), flush=True)\n'
+        'print(json.dumps({"type": "assistant", '
+        '"message": {"content": [{"type": "text", "text": "done"}]}}), flush=True)\n',
+        runtime='claude')
+    assert [event['text'] for event in events if event['type'] == 'delta'] == ['done']
+    [trace] = (tmp_path / 'agent-runs').glob('*.claude.jsonl')
+    stored = [json.loads(line) for line in trace.read_text(encoding='utf-8').splitlines()]
+    diagnostics = [event['native']['stdout'] for event in stored
+                   if event.get('native', {}).get('type') == 'diagnostic' and 'stdout' in event['native']]
+    assert any('"assistant"' in text for text in diagnostics)
 
 
 def test_a_truncated_plain_line_is_redacted_before_it_is_trimmed(tmp_path, monkeypatch):

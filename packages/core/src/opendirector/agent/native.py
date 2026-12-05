@@ -211,7 +211,12 @@ def event_like(runtime: str, raw: dict) -> bool:
     if runtime == 'codex' and kind.startswith('item.'):
         return isinstance(raw.get('item'), dict)
     if runtime == 'claude' and kind == 'assistant':
-        return isinstance((raw.get('message') or {}).get('content'), list)
+        message = raw.get('message')
+        content = message.get('content') if isinstance(message, dict) else None
+        return isinstance(content, list) and all(
+            isinstance(part, dict)
+            and (part.get('type') != 'text' or isinstance(part.get('text'), str))
+            for part in content)
     if runtime == 'opencode' and kind == 'text':
         return isinstance(raw.get('part'), dict)
     if runtime == 'pi' and kind.startswith('message_'):
@@ -240,9 +245,11 @@ def text_events(runtime: str, raw: dict) -> list[dict]:
     if runtime == 'codex' and (sources := search_sources(raw)):
         return [{'type': 'sources', 'sources': sources}]
     if runtime == 'claude' and kind == 'assistant':
-        return [{'type': 'delta', 'text': part['text']}
-                for part in (raw.get('message') or {}).get('content') or []
-                if isinstance(part, dict) and part.get('type') == 'text']
+        message = raw.get('message')
+        content = message.get('content') if isinstance(message, dict) else None
+        return [{'type': 'delta', 'text': part['text']} for part in content or []
+                if isinstance(part, dict) and part.get('type') == 'text'
+                and isinstance(part.get('text'), str)]
     return []
 
 
