@@ -13,6 +13,8 @@ import zipfile
 import pytest
 
 
+pytestmark = [pytest.mark.cpu, pytest.mark.ready]
+
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "bench_motion_paths.py"
 SPEC = importlib.util.spec_from_file_location("bench_motion_paths", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
@@ -749,6 +751,8 @@ def test_command_run_resume_rejects_config_changes_before_provider_dispatch(tmp_
     assert dispatched["count"] == 1
     manifest_raw = (out_dir / "experiment.json").read_text(encoding="utf-8")
     assert secret not in manifest_raw
+    isolated_models_path = out_dir / "isolated-root" / ".opendirector" / "models.json"
+    original_isolated_models = isolated_models_path.read_text(encoding="utf-8")
 
     def forbid_dispatch(*args, **kwargs):
         raise AssertionError("provider or server must not be invoked on rejected or satisfied --resume")
@@ -768,6 +772,7 @@ def test_command_run_resume_rejects_config_changes_before_provider_dispatch(tmp_
     ):
         with pytest.raises(ValueError, match="experiment configuration mismatch"):
             bench.command_run(make_opts(resume=True, runs=2, base_url=None, **bad_override))
+        assert isolated_models_path.read_text(encoding="utf-8") == original_isolated_models
 
     current_sha["value"] = "commit-222222"
     with pytest.raises(ValueError, match="experiment configuration mismatch"):

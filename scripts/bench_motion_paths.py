@@ -763,7 +763,7 @@ def verify_project_deliverables(
     else:
         if require_publish_receipt:
             failures.append("missing_publish_receipt")
-        pub_record = applied_publishes[0] if applied_publishes else None
+        pub_record = applied_publishes[-1] if applied_publishes else None
         if pub_record is None:
             failures.append("missing_applied_publish_receipt")
 
@@ -1164,11 +1164,10 @@ def build_sanitized_archive(
     return zip_path
 
 
-def prepare_isolated_root(
+def resolve_selected_model_config(
     source_root: Path,
-    isolated_root: Path,
     model_selector: str | None,
-) -> tuple[dict[str, Any], tuple[str, ...]]:
+) -> tuple[dict[str, Any], dict[str, Any], tuple[str, ...]]:
     src_models_path = source_root.resolve() / ".opendirector" / "models.json"
     raw = json.loads(src_models_path.read_text(encoding="utf-8"))
     models = raw.get("models") or []
@@ -1201,19 +1200,11 @@ def prepare_isolated_root(
     if isinstance(direct_key, str) and direct_key:
         secrets_found.append(direct_key)
 
-    cfg_dir = isolated_root / ".opendirector"
-    cfg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     out_models = {
         "version": 1,
         "services": kept_services,
         "models": [selected],
     }
-    models_file = cfg_dir / "models.json"
-    models_file.write_text(json.dumps(out_models, ensure_ascii=False, indent=2), encoding="utf-8")
-    if os.name == "posix":
-        cfg_dir.chmod(0o700)
-        models_file.chmod(0o600)
-
     resolved_url = selected.get("url") or (kept_services.get(provider_id, {}).get("url") if provider_id else None)
     public_meta = {
         "id": selected["id"],
@@ -1221,7 +1212,27 @@ def prepare_isolated_root(
         "host": urlsplit(str(resolved_url or "")).hostname,
         "inputModalities": selected.get("inputModalities") or ["text"],
     }
-    return public_meta, tuple(secrets_found)
+    return public_meta, out_models, tuple(secrets_found)
+
+
+def write_isolated_models_config(isolated_root: Path, out_models: dict[str, Any]) -> None:
+    cfg_dir = isolated_root / ".opendirector"
+    cfg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    models_file = cfg_dir / "models.json"
+    models_file.write_text(json.dumps(out_models, ensure_ascii=False, indent=2), encoding="utf-8")
+    if os.name == "posix":
+        cfg_dir.chmod(0o700)
+        models_file.chmod(0o600)
+
+
+def prepare_isolated_root(
+    source_root: Path,
+    isolated_root: Path,
+    model_selector: str | None,
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    public_meta, out_models, secrets_found = resolve_selected_model_config(source_root, model_selector)
+    write_isolated_models_config(isolated_root, out_models)
+    return public_meta, secrets_found
 
 
 def pick_free_port() -> int:
@@ -1447,6 +1458,7 @@ def prepare_experiment_manifest(
         else:
             raise ValueError("Output directory already contains trial results without experiment.json; choose a fresh --output-dir")
 
+    output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(
         json.dumps({"fingerprint": fingerprint, "spec": spec}, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -1894,15 +1906,14 @@ def wait_for_server(base_url: str, proc: subprocess.Popen[str], timeout_seconds:
 def command_run(options: argparse.Namespace) -> int:
     source_root = Path(options.source_root).expanduser().resolve()
     output_dir = Path(options.output_dir).expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    isolated_root = output_dir / "isolated-root"
-    model_meta, secrets_found = prepare_isolated_root(source_root, isolated_root, options.model)
-    env_meta = collect_environment_metadata(source_root)
 
     selected_paths = [p.strip() for p in options.paths.split(",") if p.strip()]
     for name in selected_paths:
         if name not in {"main_chat", "motion_director"}:
             raise ValueError(f"Unsupported benchmark path: {name}")
+
+    model_meta, out_models, secrets_found = resolve_selected_model_config(source_root, options.model)
+    env_meta = collect_environment_metadata(source_root)
 
     experiment_spec = build_experiment_spec(
         commit_sha=env_meta["commitSha"],
@@ -1916,6 +1927,8 @@ def command_run(options: argparse.Namespace) -> int:
         experiment_spec,
         resume=bool(options.resume),
     )
+    isolated_root = output_dir / "isolated-root"
+    write_isolated_models_config(isolated_root, out_models)
 
     server_proc: subprocess.Popen[str] | None = None
     server_log_handle = None
@@ -2235,7 +2248,6 @@ def command_reanalyze(options: argparse.Namespace) -> int:
         if pname and pname not in seen_paths:
             seen_paths.append(pname)
     updated_summary = {
-        **({"experimentFingerprint": experiment_fp} if experiment_fp is not None else {}),
         **existing_summary,
         **({"experimentFingerprint": experiment_fp} if experiment_fp is not None else {}),
         "byPath": {

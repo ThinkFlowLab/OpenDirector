@@ -58,7 +58,7 @@ Issue [#654](https://github.com/ThinkFlowLab/OpenDirector/issues/654) 记录了 
 2. **`cliDiscoveryAndExec`（CLI 探索与执行）：** 除检查帧与渲染发布外的工具和 CLI 执行（`opendirector --help` / `--help-field` 探测、技能与 Schema 查找、Python 辅助脚本、`editor.create`、`editor.save`、`canvas.show`，以及 Motion Director 内存态合成编辑工具）。
 3. **`inspectFrames`（检查帧）：** `opendirector motion inspect`、抽帧图片检查读取，以及 Motion Director 的 `inspect_frames` 调用。
 4. **`renderAndPublish`（渲染发布）：** `opendirector motion render`（含 `--publish-item-id`）以及 Motion Director 的 `publish-prepare` + `render-jobs` + `publish`。
-5. **`unattributed`（无法归属的时间）：** 上述四类阶段并集之外的墙钟余量（如 Harness 进程启动、客户端 SSE/SQLite 分片落库及步骤间调度开销）。当外层 `bash` 与内层 CLI 调用嵌套重叠时，按内层阶段优先级（`renderAndPublish` > `inspectFrames` > `cliDiscoveryAndExec` > `model`）去重切分，避免重复计入。
+5. **`unattributed`（无法归属的时间）：** 上述四类阶段并集之外的墙钟余量（如 Harness 进程启动、客户端事件处理及步骤间调度开销）。当外层 `bash` 与内层 CLI 调用嵌套重叠时，按内层阶段优先级（`renderAndPublish` > `inspectFrames` > `cliDiscoveryAndExec` > `model`）去重切分，避免重复计入。
 
 ## 3x2 对照实测结果
 
