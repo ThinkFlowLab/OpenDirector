@@ -1269,6 +1269,104 @@
             "description": "Audio samples per second.",
             "title": "Samplerate"
           },
+          "taskType": {
+            "anyOf": [
+              {
+                "enum": [
+                  "text2audio",
+                  "reference",
+                  "separation",
+                  "dubbing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Audio operation fixed when the job was accepted.",
+            "title": "Tasktype"
+          },
+          "speechRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Speaking-rate offset fixed when the job was accepted.",
+            "title": "Speechrate"
+          },
+          "loudnessRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Loudness offset fixed when the job was accepted.",
+            "title": "Loudnessrate"
+          },
+          "pitchRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Pitch offset fixed when the job was accepted.",
+            "title": "Pitchrate"
+          },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement track fixed when the job was accepted.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original track fixed when the job was accepted.",
+            "title": "Sourcelanguage"
+          },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
+            "title": "Subtitleassetid"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -1278,6 +1376,29 @@
             ],
             "title": "Creationtype",
             "type": "string"
+          },
+          "outputKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "audio",
+                  "video"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Media the provider delivers when it differs from the model kind, as a re-voiced video does.",
+            "title": "Outputkind"
+          },
+          "outputVideo": {
+            "default": false,
+            "description": "Whether the accepted intent muxed speech back onto its referenced video.",
+            "title": "Outputvideo",
+            "type": "boolean"
           },
           "instrumental": {
             "default": false,
@@ -1553,6 +1674,157 @@
             "default": null,
             "description": "Music with one audio reference: cap the length at the reference length (unset follows it) instead of durationSeconds",
             "title": "Durationfromreference"
+          },
+          "taskType": {
+            "default": "text2audio",
+            "description": "Audio operation; the adapter derives outgoing reference roles from it.",
+            "enum": [
+              "text2audio",
+              "reference",
+              "separation",
+              "dubbing"
+            ],
+            "title": "Tasktype",
+            "type": "string"
+          },
+          "outputVideo": {
+            "default": false,
+            "description": "Mux speech generated from a video reference back onto that video as a playable re-voiced file.",
+            "title": "Outputvideo",
+            "type": "boolean"
+          },
+          "speechRate": {
+            "default": 0,
+            "description": "Speaking-rate percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Speechrate",
+            "type": "integer"
+          },
+          "loudnessRate": {
+            "default": 0,
+            "description": "Loudness percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Loudnessrate",
+            "type": "integer"
+          },
+          "pitchRate": {
+            "default": 0,
+            "description": "Pitch offset in semitones.",
+            "maximum": 12,
+            "minimum": -12,
+            "title": "Pitchrate",
+            "type": "integer"
+          },
+          "outputFormat": {
+            "default": "mp3",
+            "description": "Requested audio container format.",
+            "enum": [
+              "mp3",
+              "wav"
+            ],
+            "title": "Outputformat",
+            "type": "string"
+          },
+          "sampleRate": {
+            "anyOf": [
+              {
+                "enum": [
+                  8000,
+                  16000,
+                  24000,
+                  32000,
+                  44100,
+                  48000
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Requested audio samples per second.",
+            "title": "Samplerate"
+          },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement speech track.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original speech track, detected when unset.",
+            "title": "Sourcelanguage"
+          },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
+            "title": "Subtitleassetid"
           }
         },
         "title": "AudioParameters",
@@ -4487,6 +4759,7 @@
               "canvas_run_layout_shared_object",
               "missing_object",
               "reference_invalid",
+              "result_not_adoptable",
               "image_quality_unsupported",
               "keyframe_unsupported",
               "keyframe_mode",
@@ -4531,6 +4804,31 @@
               "storage_unavailable",
               "submission_unknown",
               "provider_error",
+              "audio_music_unsupported",
+              "audio_mode_required",
+              "audio_task_unsupported",
+              "seed_audio_base_url",
+              "audio_reference_image",
+              "audio_reference_audio",
+              "audio_reference_count",
+              "audio_reference_mix",
+              "audio_reference_video",
+              "audio_dubbing_video",
+              "audio_dubbing_source",
+              "audio_separation_video",
+              "audio_subtitle_scope",
+              "audio_subtitle_asset",
+              "audio_subtitle_transport",
+              "audio_subtitle_encoding",
+              "audio_subtitle_format",
+              "audio_subtitle_order",
+              "audio_subtitle_range",
+              "audio_voice_scope",
+              "audio_output_video_scope",
+              "seed_audio_storage",
+              "seed_audio_storage_rejected",
+              "seed_audio_storage_timeout",
+              "seed_audio_storage_unreachable",
               "moss_speech_text",
               "moss_speech_voice",
               "moss_speech_reference",
@@ -4570,7 +4868,9 @@
               "voice_provider_timeout",
               "voice_model_unsupported",
               "voice_name_taken",
-              "voice_provider_quota"
+              "voice_provider_quota",
+              "model_storage_invalid",
+              "model_storage_incomplete"
             ],
             "title": "Code",
             "type": "string"
@@ -8546,6 +8846,43 @@
             "description": "Whether audio-only references are supported.",
             "title": "Audioreferencestandalone"
           },
+          "audioTasks": {
+            "default": [],
+            "description": "Audio operations accepted in unified mode; empty keeps text reading only.",
+            "items": {
+              "enum": [
+                "text2audio",
+                "reference",
+                "separation",
+                "dubbing"
+              ],
+              "type": "string"
+            },
+            "title": "Audiotasks",
+            "type": "array"
+          },
+          "outputFormats": {
+            "default": [],
+            "description": "Accepted audio container formats in unified mode.",
+            "items": {
+              "enum": [
+                "mp3",
+                "wav"
+              ],
+              "type": "string"
+            },
+            "title": "Outputformats",
+            "type": "array"
+          },
+          "sampleRates": {
+            "default": [],
+            "description": "Accepted audio sample rates in unified mode.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Samplerates",
+            "type": "array"
+          },
           "generateAudioOptions": {
             "anyOf": [
               {
@@ -9207,7 +9544,7 @@
           },
           "type": {
             "const": "job.status",
-            "description": "Read several generation jobs, optionally waiting for terminal states.",
+            "description": "Read several generation jobs, optionally waiting for terminal states. Each delivery lists the adopted output and every further artifact the job produced (audio tracks, subtitles).",
             "title": "Type",
             "type": "string"
           },
@@ -10690,6 +11027,82 @@
           "connectionType"
         ],
         "title": "ModelSnapshot",
+        "type": "object"
+      },
+      "ModelStorage": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKey": {
+            "default": "",
+            "description": "Object-storage access key ID; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Accesskey",
+            "type": "string"
+          },
+          "secretKey": {
+            "default": "",
+            "description": "Object-storage secret access key; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Secretkey",
+            "type": "string"
+          },
+          "bucket": {
+            "default": "",
+            "description": "Bucket the provider may read generated media from.",
+            "maxLength": 200,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "region": {
+            "default": "",
+            "description": "Object-storage region of that bucket.",
+            "maxLength": 100,
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "title": "ModelStorage",
+        "type": "object"
+      },
+      "ModelStoragePublic": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored bucket, or null when no account is configured.",
+            "title": "Bucket"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored region, or null when no account is configured.",
+            "title": "Region"
+          },
+          "configured": {
+            "description": "Whether the provider account can publish media for remote fetch.",
+            "title": "Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "ModelStoragePublic",
         "type": "object"
       },
       "MotionCanvasItem": {
@@ -14865,6 +15278,44 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Inputfingerprint",
             "type": "string"
+          },
+          "role": {
+            "default": "primary",
+            "description": "File this version is; only the primary one is the adopted job output.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Same-role distinction, such as a target and a source subtitle.",
+            "title": "Variant"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Separated stem identity, such as speaker:0.",
+            "title": "Track"
           }
         },
         "required": [
@@ -21222,6 +21673,104 @@
             "description": "Audio samples per second.",
             "title": "Samplerate"
           },
+          "taskType": {
+            "anyOf": [
+              {
+                "enum": [
+                  "text2audio",
+                  "reference",
+                  "separation",
+                  "dubbing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Audio operation fixed when the job was accepted.",
+            "title": "Tasktype"
+          },
+          "speechRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Speaking-rate offset fixed when the job was accepted.",
+            "title": "Speechrate"
+          },
+          "loudnessRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Loudness offset fixed when the job was accepted.",
+            "title": "Loudnessrate"
+          },
+          "pitchRate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Pitch offset fixed when the job was accepted.",
+            "title": "Pitchrate"
+          },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement track fixed when the job was accepted.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original track fixed when the job was accepted.",
+            "title": "Sourcelanguage"
+          },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
+            "title": "Subtitleassetid"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -21231,6 +21780,29 @@
             ],
             "title": "Creationtype",
             "type": "string"
+          },
+          "outputKind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "audio",
+                  "video"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Media the provider delivers when it differs from the model kind, as a re-voiced video does.",
+            "title": "Outputkind"
+          },
+          "outputVideo": {
+            "default": false,
+            "description": "Whether the accepted intent muxed speech back onto its referenced video.",
+            "title": "Outputvideo",
+            "type": "boolean"
           },
           "instrumental": {
             "default": false,
@@ -21516,6 +22088,157 @@
             "default": null,
             "description": "Music with one audio reference: cap the length at the reference length (unset follows it) instead of durationSeconds",
             "title": "Durationfromreference"
+          },
+          "taskType": {
+            "default": "text2audio",
+            "description": "Audio operation; the adapter derives outgoing reference roles from it.",
+            "enum": [
+              "text2audio",
+              "reference",
+              "separation",
+              "dubbing"
+            ],
+            "title": "Tasktype",
+            "type": "string"
+          },
+          "outputVideo": {
+            "default": false,
+            "description": "Mux speech generated from a video reference back onto that video as a playable re-voiced file.",
+            "title": "Outputvideo",
+            "type": "boolean"
+          },
+          "speechRate": {
+            "default": 0,
+            "description": "Speaking-rate percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Speechrate",
+            "type": "integer"
+          },
+          "loudnessRate": {
+            "default": 0,
+            "description": "Loudness percentage offset.",
+            "maximum": 100,
+            "minimum": -50,
+            "title": "Loudnessrate",
+            "type": "integer"
+          },
+          "pitchRate": {
+            "default": 0,
+            "description": "Pitch offset in semitones.",
+            "maximum": 12,
+            "minimum": -12,
+            "title": "Pitchrate",
+            "type": "integer"
+          },
+          "outputFormat": {
+            "default": "mp3",
+            "description": "Requested audio container format.",
+            "enum": [
+              "mp3",
+              "wav"
+            ],
+            "title": "Outputformat",
+            "type": "string"
+          },
+          "sampleRate": {
+            "anyOf": [
+              {
+                "enum": [
+                  8000,
+                  16000,
+                  24000,
+                  32000,
+                  44100,
+                  48000
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Requested audio samples per second.",
+            "title": "Samplerate"
+          },
+          "targetLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the replacement speech track.",
+            "title": "Targetlanguage"
+          },
+          "sourceLanguage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "ja",
+                  "ko",
+                  "es",
+                  "fr",
+                  "de",
+                  "it",
+                  "pt",
+                  "ru",
+                  "ar",
+                  "th",
+                  "vi",
+                  "id",
+                  "ms",
+                  "tr",
+                  "hi"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: language of the original speech track, detected when unset.",
+            "title": "Sourcelanguage"
+          },
+          "subtitleAssetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
+            "title": "Subtitleassetid"
           }
         },
         "required": [
@@ -24526,6 +25249,7 @@
               "canvas_run_layout_shared_object",
               "missing_object",
               "reference_invalid",
+              "result_not_adoptable",
               "image_quality_unsupported",
               "keyframe_unsupported",
               "keyframe_mode",
@@ -24570,6 +25294,31 @@
               "storage_unavailable",
               "submission_unknown",
               "provider_error",
+              "audio_music_unsupported",
+              "audio_mode_required",
+              "audio_task_unsupported",
+              "seed_audio_base_url",
+              "audio_reference_image",
+              "audio_reference_audio",
+              "audio_reference_count",
+              "audio_reference_mix",
+              "audio_reference_video",
+              "audio_dubbing_video",
+              "audio_dubbing_source",
+              "audio_separation_video",
+              "audio_subtitle_scope",
+              "audio_subtitle_asset",
+              "audio_subtitle_transport",
+              "audio_subtitle_encoding",
+              "audio_subtitle_format",
+              "audio_subtitle_order",
+              "audio_subtitle_range",
+              "audio_voice_scope",
+              "audio_output_video_scope",
+              "seed_audio_storage",
+              "seed_audio_storage_rejected",
+              "seed_audio_storage_timeout",
+              "seed_audio_storage_unreachable",
               "moss_speech_text",
               "moss_speech_voice",
               "moss_speech_reference",
@@ -24609,7 +25358,9 @@
               "voice_provider_timeout",
               "voice_model_unsupported",
               "voice_name_taken",
-              "voice_provider_quota"
+              "voice_provider_quota",
+              "model_storage_invalid",
+              "model_storage_incomplete"
             ],
             "title": "Code",
             "type": "string"
@@ -28732,6 +29483,43 @@
             "description": "Whether audio-only references are supported.",
             "title": "Audioreferencestandalone"
           },
+          "audioTasks": {
+            "default": [],
+            "description": "Audio operations accepted in unified mode; empty keeps text reading only.",
+            "items": {
+              "enum": [
+                "text2audio",
+                "reference",
+                "separation",
+                "dubbing"
+              ],
+              "type": "string"
+            },
+            "title": "Audiotasks",
+            "type": "array"
+          },
+          "outputFormats": {
+            "default": [],
+            "description": "Accepted audio container formats in unified mode.",
+            "items": {
+              "enum": [
+                "mp3",
+                "wav"
+              ],
+              "type": "string"
+            },
+            "title": "Outputformats",
+            "type": "array"
+          },
+          "sampleRates": {
+            "default": [],
+            "description": "Accepted audio sample rates in unified mode.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Samplerates",
+            "type": "array"
+          },
           "generateAudioOptions": {
             "anyOf": [
               {
@@ -29426,7 +30214,7 @@
           },
           "type": {
             "const": "job.status",
-            "description": "Read several generation jobs, optionally waiting for terminal states.",
+            "description": "Read several generation jobs, optionally waiting for terminal states. Each delivery lists the adopted output and every further artifact the job produced (audio tracks, subtitles).",
             "title": "Type",
             "type": "string"
           },
@@ -30946,6 +31734,90 @@
           "inputRules"
         ],
         "title": "ModelSnapshot",
+        "type": "object"
+      },
+      "ModelStorage": {
+        "additionalProperties": false,
+        "properties": {
+          "accessKey": {
+            "default": "",
+            "description": "Object-storage access key ID; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Accesskey",
+            "type": "string"
+          },
+          "secretKey": {
+            "default": "",
+            "description": "Object-storage secret access key; blank keeps the stored one.",
+            "maxLength": 512,
+            "title": "Secretkey",
+            "type": "string"
+          },
+          "bucket": {
+            "default": "",
+            "description": "Bucket the provider may read generated media from.",
+            "maxLength": 200,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "region": {
+            "default": "",
+            "description": "Object-storage region of that bucket.",
+            "maxLength": 100,
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accessKey",
+          "secretKey",
+          "bucket",
+          "region"
+        ],
+        "title": "ModelStorage",
+        "type": "object"
+      },
+      "ModelStoragePublic": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored bucket, or null when no account is configured.",
+            "title": "Bucket"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stored region, or null when no account is configured.",
+            "title": "Region"
+          },
+          "configured": {
+            "description": "Whether the provider account can publish media for remote fetch.",
+            "title": "Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bucket",
+          "region",
+          "configured"
+        ],
+        "title": "ModelStoragePublic",
         "type": "object"
       },
       "MotionCanvasItem": {
@@ -35244,6 +36116,44 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Inputfingerprint",
             "type": "string"
+          },
+          "role": {
+            "default": "primary",
+            "description": "File this version is; only the primary one is the adopted job output.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Same-role distinction, such as a target and a source subtitle.",
+            "title": "Variant"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Separated stem identity, such as speaker:0.",
+            "title": "Track"
           }
         },
         "required": [
@@ -35253,7 +36163,8 @@
           "specId",
           "jobId",
           "asset",
-          "inputFingerprint"
+          "inputFingerprint",
+          "role"
         ],
         "title": "ResultVersion",
         "type": "object"

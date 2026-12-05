@@ -131,7 +131,16 @@ export interface AudioExecutionInput extends ContractInput {
   readonly speaker?: string | null;
   readonly format: "mp3" | "wav";
   readonly sampleRate?: number | null;
+  readonly taskType?: "text2audio" | "reference" | "separation" | "dubbing" | null;
+  readonly speechRate?: number | null;
+  readonly loudnessRate?: number | null;
+  readonly pitchRate?: number | null;
+  readonly targetLanguage?: string | null;
+  readonly sourceLanguage?: string | null;
+  readonly subtitleAssetId?: string | null;
   readonly creationType?: "audio" | "music";
+  readonly outputKind?: "audio" | "video" | null;
+  readonly outputVideo?: boolean;
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full" | null;
@@ -153,6 +162,16 @@ export interface AudioParametersInput extends ContractInput {
   readonly durationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full";
   readonly durationFromReference?: boolean | null;
+  readonly taskType?: "text2audio" | "reference" | "separation" | "dubbing";
+  readonly outputVideo?: boolean;
+  readonly speechRate?: number;
+  readonly loudnessRate?: number;
+  readonly pitchRate?: number;
+  readonly outputFormat?: "mp3" | "wav";
+  readonly sampleRate?: 8000 | 16000 | 24000 | 32000 | 44100 | 48000 | null;
+  readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
+  readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
+  readonly subtitleAssetId?: string | null;
 }
 
 export interface AvailabilityCatalogInput extends ContractInput {
@@ -497,7 +516,7 @@ export interface ContractInput {
 }
 
 export interface ContractIssueInput extends ContractInput {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "result_not_adoptable" | "image_quality_unsupported" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "audio_music_unsupported" | "audio_mode_required" | "audio_task_unsupported" | "seed_audio_base_url" | "audio_reference_image" | "audio_reference_audio" | "audio_reference_count" | "audio_reference_mix" | "audio_reference_video" | "audio_dubbing_video" | "audio_dubbing_source" | "audio_separation_video" | "audio_subtitle_scope" | "audio_subtitle_asset" | "audio_subtitle_transport" | "audio_subtitle_encoding" | "audio_subtitle_format" | "audio_subtitle_order" | "audio_subtitle_range" | "audio_voice_scope" | "audio_output_video_scope" | "seed_audio_storage" | "seed_audio_storage_rejected" | "seed_audio_storage_timeout" | "seed_audio_storage_unreachable" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota" | "model_storage_invalid" | "model_storage_incomplete";
   readonly message: string;
   readonly objectId?: string | null;
   readonly field?: string | null;
@@ -850,6 +869,9 @@ export interface InputRulesInput extends ContractInput {
   readonly aspectRatios?: ReadonlyArray<string> | null;
   readonly frameRoles?: ReadonlyArray<"first_frame" | "last_frame"> | null;
   readonly audioReferenceStandalone?: boolean | null;
+  readonly audioTasks?: ReadonlyArray<"text2audio" | "reference" | "separation" | "dubbing">;
+  readonly outputFormats?: ReadonlyArray<"mp3" | "wav">;
+  readonly sampleRates?: ReadonlyArray<number>;
   readonly generateAudioOptions?: ReadonlyArray<boolean> | null;
 }
 
@@ -1038,6 +1060,19 @@ export interface ModelSnapshotInput extends ContractInput {
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
   readonly videoAdapter?: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly inputRules?: InputRulesInput | null;
+}
+
+export interface ModelStorageInput extends ContractInput {
+  readonly accessKey?: string;
+  readonly secretKey?: string;
+  readonly bucket?: string;
+  readonly region?: string;
+}
+
+export interface ModelStoragePublicInput extends ContractInput {
+  readonly bucket?: string | null;
+  readonly region?: string | null;
+  readonly configured: boolean;
 }
 
 export interface MotionCanvasItemInput extends EditorCanvasItemInput {
@@ -1514,6 +1549,9 @@ export interface ResultVersionInput extends ProjectEntityInput {
   readonly jobId: string;
   readonly asset: AssetRefInput;
   readonly inputFingerprint: string;
+  readonly role?: "primary" | "dubbed_video" | "audio_track" | "subtitle";
+  readonly variant?: string | null;
+  readonly track?: string | null;
 }
 
 export interface SegmentRunAnchorInput {
@@ -2174,7 +2212,16 @@ export interface AudioExecution extends Contract {
   readonly speaker: string | null;
   readonly format: "mp3" | "wav";
   readonly sampleRate: number | null;
+  readonly taskType?: "text2audio" | "reference" | "separation" | "dubbing" | null;
+  readonly speechRate?: number | null;
+  readonly loudnessRate?: number | null;
+  readonly pitchRate?: number | null;
+  readonly targetLanguage?: string | null;
+  readonly sourceLanguage?: string | null;
+  readonly subtitleAssetId?: string | null;
   readonly creationType?: "audio" | "music";
+  readonly outputKind?: "audio" | "video" | null;
+  readonly outputVideo?: boolean;
   readonly instrumental?: boolean;
   readonly maxDurationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full" | null;
@@ -2196,6 +2243,16 @@ export interface AudioParameters extends Contract {
   readonly durationSeconds?: number | null;
   readonly scoreMode?: "melody" | "full";
   readonly durationFromReference?: boolean | null;
+  readonly taskType?: "text2audio" | "reference" | "separation" | "dubbing";
+  readonly outputVideo?: boolean;
+  readonly speechRate?: number;
+  readonly loudnessRate?: number;
+  readonly pitchRate?: number;
+  readonly outputFormat?: "mp3" | "wav";
+  readonly sampleRate?: 8000 | 16000 | 24000 | 32000 | 44100 | 48000 | null;
+  readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
+  readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
+  readonly subtitleAssetId?: string | null;
 }
 
 export interface AvailabilityCatalog extends Contract {
@@ -2540,7 +2597,7 @@ export interface Contract {
 }
 
 export interface ContractIssue extends Contract {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "image_quality_unsupported" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "result_not_adoptable" | "image_quality_unsupported" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "audio_music_unsupported" | "audio_mode_required" | "audio_task_unsupported" | "seed_audio_base_url" | "audio_reference_image" | "audio_reference_audio" | "audio_reference_count" | "audio_reference_mix" | "audio_reference_video" | "audio_dubbing_video" | "audio_dubbing_source" | "audio_separation_video" | "audio_subtitle_scope" | "audio_subtitle_asset" | "audio_subtitle_transport" | "audio_subtitle_encoding" | "audio_subtitle_format" | "audio_subtitle_order" | "audio_subtitle_range" | "audio_voice_scope" | "audio_output_video_scope" | "seed_audio_storage" | "seed_audio_storage_rejected" | "seed_audio_storage_timeout" | "seed_audio_storage_unreachable" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota" | "model_storage_invalid" | "model_storage_incomplete";
   readonly message: string;
   readonly objectId: string | null;
   readonly field: string | null;
@@ -2893,6 +2950,9 @@ export interface InputRules extends Contract {
   readonly aspectRatios?: ReadonlyArray<string> | null;
   readonly frameRoles?: ReadonlyArray<"first_frame" | "last_frame"> | null;
   readonly audioReferenceStandalone?: boolean | null;
+  readonly audioTasks?: ReadonlyArray<"text2audio" | "reference" | "separation" | "dubbing">;
+  readonly outputFormats?: ReadonlyArray<"mp3" | "wav">;
+  readonly sampleRates?: ReadonlyArray<number>;
   readonly generateAudioOptions?: ReadonlyArray<boolean> | null;
 }
 
@@ -3080,6 +3140,19 @@ export interface ModelSnapshot extends Contract {
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
   readonly videoAdapter: "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
   readonly inputRules: InputRules | null;
+}
+
+export interface ModelStorage extends Contract {
+  readonly accessKey: string;
+  readonly secretKey: string;
+  readonly bucket: string;
+  readonly region: string;
+}
+
+export interface ModelStoragePublic extends Contract {
+  readonly bucket: string | null;
+  readonly region: string | null;
+  readonly configured: boolean;
 }
 
 export interface MotionCanvasItem extends EditorCanvasItem {
@@ -3556,6 +3629,9 @@ export interface ResultVersion extends ProjectEntity {
   readonly jobId: string;
   readonly asset: AssetRef;
   readonly inputFingerprint: string;
+  readonly role: "primary" | "dubbed_video" | "audio_track" | "subtitle";
+  readonly variant?: string | null;
+  readonly track?: string | null;
 }
 
 export interface SegmentRunAnchor {
