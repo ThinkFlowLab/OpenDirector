@@ -759,7 +759,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         project_id = chain.project_id
         message = plan['message']
         turn_id = UUID(message['id'])
-        text, status, error = '', 'complete', None
+        text, status, error, error_code = '', 'complete', None, None
         activities: list[dict] = []
         edited_documents: dict[str, int] = {}
         positions: dict[str, int] = {}
@@ -857,6 +857,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         except Exception as failure:
             # Persist partial output even when an integration fails unexpectedly.
             status = 'interrupted'
+            error_code = failure.code if isinstance(failure, ProjectError) else 'operation_rejected'
             if isinstance(failure, ProjectError):
                 error = localized_error_for_language(
                     plan.get('accept_language'), chinese=str(failure),
@@ -877,7 +878,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     'model': plan['model'], 'modelIsCliDefault': plan.get('model_is_cli_default', False),
                     'runtime': message['runtime'], 'thinking': plan['thinking'], 'tools': activities,
                     'sources': list(sources.values()),
-                    **({'plan': steps} if steps is not None else {})}, conversation_id=chain.conversation_id,
+                    **({'plan': steps} if steps is not None else {}),
+                    **({'error': error, 'errorCode': error_code} if error else {})},
+                    conversation_id=chain.conversation_id,
                     finish_turn_id=turn_id, edited_documents=edited_documents)
             except Exception:
                 logger.exception(f'agent.turn.unfinished project_id={project_id} turn_id={turn_id}')

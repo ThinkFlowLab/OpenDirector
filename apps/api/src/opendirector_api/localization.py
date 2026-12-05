@@ -32,6 +32,9 @@ ENGLISH_BY_CODE = {
     'keyframe_needs_reference': 'Keyframes also need at least one ordinary reference image or video.',
     'keyframe_time': 'Each keyframe needs its own time, earlier than the end of the video and at least 1/24 second from the others.',
     'keyframe_image': 'A keyframe must be a PNG, JPEG or WebP image within the size limit.',
+    'agent_cli_login': 'The Agent CLI is not signed in, or its credential was rejected. Sign in with that CLI, or choose another runtime in the Agent panel.',
+    'agent_cli_exit': 'The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn\'s trace keeps its output.',
+    'agent_cli_output_invalid': 'The Agent CLI produced no usable output. Check its sign-in and configuration; this turn\'s trace keeps its output.',
     'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
@@ -310,6 +313,9 @@ def localized_error_for_language(
     if generic and status in {413, 502, 504}:
         return ENGLISH_BY_STATUS[status]
     specific = None if code == "operation_rejected" else ENGLISH_BY_CODE.get(code)
+    if code.startswith('agent_cli_'):
+        detail = chinese.split('CLI 输出：', 1)[-1].strip() if 'CLI 输出：' in chinese else ''
+        return specific + (' CLI output: ' + detail if detail else '')
     if code == 'voice_provider_error':
         from opendirector.domain.voices import VOICE_MESSAGES
         detail = chinese.removeprefix(VOICE_MESSAGES[code]).strip()
