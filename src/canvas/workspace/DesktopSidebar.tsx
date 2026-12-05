@@ -112,7 +112,7 @@ export function DesktopSidebar({ open, currentId, switchingStatus, disabled, sea
         </div> : <>
           <span className="od-sidebar-label">{t("desktop.sidebar.projects")}</span>
           <button ref={searchButton} className="od-sidebar-search-toggle" type="button" onClick={() => setSearching(true)}
-            aria-label={t("canvas.project.search")} aria-expanded={false} title={t("canvas.project.search")}><CanvasIcon name="search" size={14} /></button>
+            aria-label={t("canvas.project.search")} aria-expanded={false} aria-keyshortcuts={shortcutAriaKeys("switch-project")} title={`${t("canvas.project.search")} (${shortcutKeys("switch-project")})`}><CanvasIcon name="search" size={14} /></button>
         </>}
       </div>
       <span className="od-sidebar-switch-status" role="status">{switchingStatus}</span>

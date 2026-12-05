@@ -226,6 +226,12 @@ try {
   await desktopPage.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
   await desktopPage.getByText("已保存到本机", { exact: true }).waitFor();
   assert.equal(
+    await desktopPage
+      .locator(".od-sidebar-search-toggle")
+      .getAttribute("aria-keyshortcuts"),
+    "Control+K Meta+K",
+  );
+  assert.equal(
     await desktopPage.evaluate(() => {
       const event = new KeyboardEvent("keydown", {
         key: "k",
