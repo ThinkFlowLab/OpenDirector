@@ -60,6 +60,19 @@ def query_guidance(failure):
             hint = f' Did you mean {closest[0]}?' if closest else ''
             return f'Unsupported query type {given!r}.{hint} Valid types: {", ".join(QUERY_TYPES)}.'
     return str(failure)
+
+
+def parse_query(project_id: UUID, turn_id: UUID, call_id: str, arguments: dict[str, JsonValue]):
+    if {'projectId', 'queryId'} & arguments.keys():
+        raise ProjectError('查询身份与工程范围由宿主提供。')
+    try:
+        return TypeAdapter(Query).validate_python({
+            **arguments,
+            'projectId': project_id,
+            'queryId': uuid5(turn_id, call_id),
+        })
+    except ValidationError as failure:
+        raise ProjectError(query_guidance(failure)) from None
 COMMANDS = {name: model for name, model in COMMAND_MODELS.items()
             if name not in EXCLUDED}
 for command_name, command_model in COMMANDS.items():
@@ -740,15 +753,7 @@ class AgentTools:
                     [str(item) for item in config_ids] if config_ids is not None else None, manual=manual)
             return self.availability.list()
         if name == 'query':
-            if {'projectId', 'queryId'} & arguments.keys():
-                raise ProjectError('查询身份与工程范围由宿主提供。')
-            try:
-                query = TypeAdapter(Query).validate_python({**arguments, 'projectId': project_id,
-                    'queryId': uuid5(turn_id, call_id)})
-            except ValidationError as failure:
-                # A rejected query must name the accepted types rather than echo a
-                # tag list the model has to reinterpret.
-                raise ProjectError(query_guidance(failure)) from None
+            query = parse_query(project_id, turn_id, call_id, arguments)
             if query.type == 'receipt.get':
                 candidates = (
                     query.objectId,
