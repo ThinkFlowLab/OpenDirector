@@ -1,7 +1,7 @@
 /** Authored local task contract. These descriptors are not a private API client.
  * Unverified dynamic model, price, distance, brightness and resolution options require capabilities.
  */
-import { getActiveLocale, tNow } from "../i18n/messages.ts";
+import { getActiveLocale, tNow, translate } from "../i18n/messages.ts";
 import { translateToolText } from "./toolText.ts";
 
 export type CanvasToolId =
@@ -27,6 +27,7 @@ export type CanvasToolId =
   | "video-edit"
   | "video-extend"
   | "video-partial-reshoot"
+  | "video-compress"
   | "video-upscale"
   | "video-frame-interpolation"
   | "video-depth-capture"
@@ -35,6 +36,8 @@ export type CanvasToolId =
   | "video-crop"
   | "video-translation"
   | "video-mask-composite"
+  | "video-structure-reference"
+  | "video-blockout"
   | "extract-audio"
   | "audio-separation"
   | "video-trim"
@@ -52,7 +55,17 @@ export interface ToolField {
   min?: number;
   max?: number;
   step?: number;
-  options?: readonly { value: string | number; label: string }[];
+  options?: readonly {
+    value: string | number;
+    label: string;
+    /** Preset instructions, applied as a prompt skill; never a second copy. */
+    prompts?: readonly string[];
+    textPrompts?: readonly string[];
+    textPrompt?: string;
+    faceEmphasisPrompt?: string;
+    faceEmphasisTextPrompt?: string;
+    size?: readonly [number, number];
+  }[];
   capabilityOptions?: boolean;
   hint?: string;
 }
@@ -181,6 +194,8 @@ function tool(
   };
 }
 export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
+  tool("video-compress", translate("zh-CN", "tools.compression.title"), translate("zh-CN", "tools.compression.hint"), [],
+    { category: "video", sources: ["video"], parameterCoverage: "verified" }),
   tool(
     "layers",
     "图层工作台",
@@ -439,6 +454,20 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
   ),
   tool(
+    "video-structure-reference",
+    "结构参考",
+    "去除外观，只保留原片的动作、时序、机位和场景结构，作为以相同动作、节奏和机位重新生成视频的参考：场景为灰色浮雕，跟踪到的对象各用一种纯色。输出 480P / 720P、与原片逐帧对齐的结构参考视频，素材最长 30 秒；需要接入视频跟踪和深度模型。",
+    [choice("resolution", "清晰度", ["480P", "720P"])],
+    { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
+  ),
+  tool(
+    "video-blockout",
+    translate("zh-CN", "tools.blockout.title"),
+    translate("zh-CN", "tools.blockout.description"),
+    [],
+    { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
+  ),
+  tool(
     "video-mask-composite",
     "遮罩合成",
     "保留内容视频在遮罩视频白色区域内的画面，其余变黑；可拉伸遮罩内的明暗范围。本地处理，不调用模型。",
@@ -485,13 +514,11 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     ],
     { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
   ),
-  tool(
-    "video-translation",
-    "视频翻译",
-    "需要连接提供此功能的服务。",
-    [],
-    { category: "video", sources: ["video"], parameterCoverage: "entry-only" },
-  ),
+  tool("video-translation", "视频翻译", "需要连接提供此功能的服务。", [], {
+    category: "video",
+    sources: ["video"],
+    parameterCoverage: "entry-only",
+  }),
   tool(
     "video-upscale",
     "视频超清",
@@ -528,18 +555,12 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
       },
     ),
   ),
-  tool(
-    "extract-audio",
-    "提取音频",
-    "将视频音轨另存为音频素材。",
-    [],
-    {
-      category: "audio",
-      sources: ["video"],
-      execution: "local-editor",
-      parameterCoverage: "entry-only",
-    },
-  ),
+  tool("extract-audio", "提取音频", "将视频音轨另存为音频素材。", [], {
+    category: "audio",
+    sources: ["video"],
+    execution: "local-editor",
+    parameterCoverage: "entry-only",
+  }),
   tool(
     "audio-separation",
     "音频分离",
@@ -593,9 +614,7 @@ export function toolFields(
   const display = (field: ToolField): ToolField => ({
     ...field,
     label: translateToolText(locale, field.label),
-    ...(field.hint
-      ? { hint: translateToolText(locale, field.hint) }
-      : {}),
+    ...(field.hint ? { hint: translateToolText(locale, field.hint) } : {}),
     ...(field.options
       ? {
           options: field.options.map((option) => ({
@@ -759,7 +778,9 @@ export function validateToolTask(
           tNow("errors.tool.fieldNumber", {
             label: field.label,
             type:
-              field.step === 1 ? tNow("errors.tool.integer") : tNow("errors.tool.number"),
+              field.step === 1
+                ? tNow("errors.tool.integer")
+                : tNow("errors.tool.number"),
           }),
         );
     } else if (field.type === "boolean") {

@@ -12,10 +12,10 @@ from pydantic_core import to_jsonable_python
 from opendirector.application.creation_assets import CreationAssets
 
 from opendirector.domain.creation.assets import AssetRef
-from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion
+from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
 from opendirector.domain.creation.commands import CanvasShow, Query, ReferenceWrite, SpecWrite
 from opendirector.domain.creation.generation import FollowingSource, ResolvedReference
-from opendirector.domain.creation.canvas import CanvasReferenceSources, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, VideoCanvasItem
+from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
@@ -31,8 +31,8 @@ DELIVERY_GUIDANCE = ('Inspect this existing asset directly. Local copies and ext
 COLLECTIONS = {'canvas_item': 'canvasItems', 'generation_spec': 'generationSpecs',
                'reference': 'references', 'editor_document': 'editorDocuments',
                'asset': 'assets', 'job': 'jobs', 'result': 'results'}
-DOWNSTREAM = {'text': {'text', 'image', 'video'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject'},
-              'video': {'text', 'video', 'timeline', 'subject'}, 'audio': {'text', 'video', 'audio', 'timeline'},
+DOWNSTREAM = {'text': {'text', 'image', 'video', 'motion'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject', 'motion'},
+              'video': {'text', 'video', 'timeline', 'subject', 'motion'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
               'subject': {'image', 'video', 'audio'}}
 
 
@@ -125,10 +125,18 @@ def resolve_reference(snapshot, reference):
         asset = assets.get(ref.assetId)
         if asset is None or asset.fingerprint != ref.fingerprint:
             raise ContractError('reference_invalid', '参考素材不存在或内容已变化。', reference.id)
-        resolved.append(ResolvedReference(referenceId=reference.id, role=reference.role, asset=asset_ref(asset),
+        resolved.append(ResolvedReference(referenceId=reference.id, role=reference.role, frameTimeMs=reference.frameTimeMs,
+            asset=ref if reference.binding == 'pinned' else asset_ref(asset),
             metadata=asset.metadata, sourceVersion=source_version, documentVersion=document_version, subjectRole=subject_role,
             name=asset.name, sourceTitle=source_title))
     return resolved
+
+
+def reference_source_key(reference):
+    if reference['binding'] == 'follow_current':
+        return ('follow_current', reference['source']['id'])
+    version = reference.get('sourceVersion') or {}
+    return ('pinned', reference['source'], version.get('id'), reference.get('subjectRole'))
 
 
 def reference_policy(spec, values, rules=None, *, selected_frame=False):
@@ -440,6 +448,25 @@ class CreationCanvas:
             current = cls._get(data, 'canvas_item', current['parentId']) if current['parentId'] else None
         return item
 
+    @staticmethod
+    def _placement_lookup(items, moves=None):
+        def lookup(parent_id):
+            parent = items.get(parent_id)
+            if parent is None:
+                raise ContractError('missing_object', '业务对象不存在。', UUID(parent_id))
+            if parent['kind'] != 'group':
+                raise ContractError('invalid_input', '父节点必须是同一工程中的分组。', UUID(parent_id))
+            move = moves.get(parent_id) if moves else None
+            if move is not None:
+                return move.position, None if move.positionSpace == 'canvas' else parent['parentId']
+            return Point.model_validate(parent['position']), parent['parentId']
+        return lookup
+
+    @staticmethod
+    def _relative_position(position, parent_id, lookup, item_id):
+        origin = canvas_origin(parent_id, lookup, item_id=item_id)
+        return Point(x=position.x - origin.x, y=position.y - origin.y).model_dump()
+
     def _validate_timeline(self, document, snapshot):
         from .creation_timeline import validate_timeline_resources
         validate_timeline_resources(document.data, snapshot, self.assets)
@@ -496,7 +523,7 @@ class CreationCanvas:
             self._publish_render(data, payload)
         elif kind == 'canvas.createGeneration':
             self._mutate(data, 'generationSpec.create', SpecWrite(spec=payload.spec))
-            self._mutate(data, 'canvas.show', CanvasShow(item=payload.item))
+            self._mutate(data, 'canvas.show', CanvasShow(item=payload.item, positionSpace=payload.positionSpace))
             for reference in payload.references:
                 self._mutate(data, 'reference.add', ReferenceWrite(reference=reference))
         elif kind in {'generationSpec.create', 'editor.create'}:
@@ -523,15 +550,20 @@ class CreationCanvas:
                 if (ref and str(ref.get('id')) == str(obj['id'])) or attached:
                     self._editable(data, item['id'])
             old.update(obj)
-        elif kind == 'canvas.layoutRuns':
+        elif kind in {'canvas.layoutRuns', 'canvas.layoutPipelines'}:
             pass  # The commit arranges the authoritative canvas after validating edits.
         elif kind == 'canvas.show':
             obj = payload.item.model_dump(mode='json')
-            if obj.get('autoLayout') == 'run' and obj['parentId'] is not None:
+            if obj.get('autoLayout') in {'run', 'pipeline'} and obj['parentId'] is not None:
                 raise ContractError('canvas_run_layout_group', '自动排列只适用于顶层分组。', payload.item.id)
             if str(obj['projectId']) != str(data['project']['id']):
                 raise ContractError('invalid_input', '节点不属于当前工程。')
             old = next((o for o in data['canvasItems'] if o['id'] == obj['id']), None)
+            if payload.positionSpace == 'canvas' and obj['parentId'] is not None:
+                if not old:
+                    self._editable(data, obj['parentId'])
+                lookup = self._placement_lookup({item['id']: item for item in data['canvasItems']})
+                obj['position'] = self._relative_position(payload.item.position, obj['parentId'], lookup, obj['id'])
             if old:
                 # Restoring an existing identity cannot replace its binding or
                 # overwrite newer presentation data supplied by another client.
@@ -548,27 +580,51 @@ class CreationCanvas:
                     parent['visible'] = True
                     parent_id = parent['parentId']
             else:
-                if obj['binding']['role'] == 'material' and not ({'width', 'height'} & payload.item.model_fields_set):
+                if obj['binding']['role'] == 'material':
                     asset = self._get(data, 'asset', obj['binding']['objectRef']['assetId'])
-                    metadata = asset.get('metadata') or {}
-                    obj['width'], obj['height'] = media_card_size(obj['kind'], metadata.get('width'),
-                        metadata.get('height'), obj['width'], obj['height'])
+                    if not ({'width', 'height'} & payload.item.model_fields_set):
+                        metadata = asset.get('metadata') or {}
+                        obj['width'], obj['height'] = media_card_size(obj['kind'], metadata.get('width'),
+                            metadata.get('height'), obj['width'], obj['height'])
+                    if 'title' not in payload.item.model_fields_set:
+                        obj['title'] = asset['name'][:255]
                 obj['visible'] = True
                 data['canvasItems'].append(obj)
         elif kind == 'canvas.move':
+            items = {item['id']: item for item in data['canvasItems']}
+            lookup = self._placement_lookup(items, {str(move.itemId): move for move in payload.items})
             for move in payload.items:
-                self._editable(data, move.itemId)['position'] = move.position.model_dump()
+                item = self._editable(data, move.itemId)
+                item['position'] = (
+                    self._relative_position(move.position, item['parentId'], lookup, item['id'])
+                    if move.positionSpace == 'canvas' else move.position.model_dump()
+                )
         elif kind == 'canvas.update':
             item = self._editable(data, payload.itemId, unlocking=value.get('locked') is False)
+            value.pop('positionSpace', None)
+            value.pop('preserveCanvasPosition', None)
+            target_parent = value.get('parentId', item['parentId'])
+            explicit_placement = payload.position is not None or payload.preserveCanvasPosition
+            if explicit_placement and target_parent is not None and target_parent != item['parentId']:
+                self._editable(data, target_parent)
+            if payload.preserveCanvasPosition or payload.positionSpace == 'canvas':
+                lookup = self._placement_lookup({entry['id']: entry for entry in data['canvasItems']})
+                position = payload.position
+                if payload.preserveCanvasPosition:
+                    origin = canvas_origin(item['parentId'], lookup, item_id=item['id'])
+                    position = Point(x=item['position']['x'] + origin.x, y=item['position']['y'] + origin.y)
+                value['position'] = self._relative_position(position, target_parent, lookup, item['id'])
+            elif payload.position is not None:
+                value['position'] = payload.position.model_dump()
             layout = value.pop('autoLayout', None)
             if layout is not None and item['kind'] != 'group':
                 raise ContractError('canvas_run_layout_group', '自动排列只适用于顶层分组。', payload.itemId)
-            if layout == 'run':
-                item['autoLayout'] = 'run'
+            if layout in {'run', 'pipeline'}:
+                item['autoLayout'] = layout
             elif layout == 'free':
                 item.pop('autoLayout', None)
             item.update({key: val for key, val in value.items() if key != 'itemId' and (val is not None or key == 'parentId')})
-            if item.get('autoLayout') == 'run' and item['parentId'] is not None:
+            if item.get('autoLayout') in {'run', 'pipeline'} and item['parentId'] is not None:
                 raise ContractError('canvas_run_layout_group', '自动排列只适用于顶层分组。', payload.itemId)
             if item.get('color') == '':
                 item.pop('color')
@@ -629,6 +685,9 @@ class CreationCanvas:
             item['editors'] = [ref for ref in item['editors'] if ref['id'] != str(payload.editorId)]
         elif kind in {'reference.add', 'reference.update', 'reference.restore'}:
             ref = payload.reference.model_dump(mode='json')
+            source_key = reference_source_key(ref)
+            connected = [r for r in data['references'] if r['active'] and r['targetSpecId'] == ref['targetSpecId']
+                         and reference_source_key(r) == source_key]
             changed_source = False
             if str(ref['projectId']) != str(data['project']['id']):
                 raise ContractError('invalid_input', '参考不属于当前工程。')
@@ -640,8 +699,7 @@ class CreationCanvas:
             if kind == 'reference.add':
                 if not payload.reference.active:
                     raise ContractError('invalid_input', '新增参考必须为有效关系。', payload.reference.id)
-                duplicate = next((r for r in data['references'] if r['active'] and (r['targetSpecId'], r['binding'], r['source']) == (ref['targetSpecId'], ref['binding'], ref['source'])), None)
-                if duplicate:
+                if connected:
                     return
                 if any(r['id'] == ref['id'] for r in data['references']):
                     raise ContractError('invalid_input', '参考标识已使用。', payload.reference.id)
@@ -653,21 +711,24 @@ class CreationCanvas:
                 data['references'].append(ref)
             else:
                 old = self._get(data, 'reference', payload.reference.id)
-                changed_source = (old['binding'], old['source']) != (ref['binding'], ref['source'])
+                changed_source = reference_source_key(old) != source_key
                 if kind == 'reference.restore':
                     if old['revision'] != ref['revision']:
                         raise ContractError('revision_conflict', '参考已发生变化，请重新读取后恢复。', payload.reference.id)
                     if old['active'] or not ref['active']:
                         raise ContractError('invalid_input', '仅能恢复已移除的参考关系。', payload.reference.id)
-                    if (old['targetSpecId'], old['binding'], old['source']) != (ref['targetSpecId'], ref['binding'], ref['source']):
+                    if old['targetSpecId'] != ref['targetSpecId'] or changed_source:
                         raise ContractError('invalid_input', '恢复参考不能改变原有来源和目标。', payload.reference.id)
                 elif old['active'] != ref['active']:
                     raise ContractError('role_restricted', '参考的移除与恢复需使用对应生命周期命令。', payload.reference.id)
                 if old['targetSpecId'] != ref['targetSpecId']:
                     raise ContractError('invalid_input', '不能转移参考的目标配置。', payload.reference.id)
-                if any(other['id'] != old['id'] and other['active'] and (other['targetSpecId'], other['binding'], other['source']) == (ref['targetSpecId'], ref['binding'], ref['source']) for other in data['references']):
+                if any(other['id'] != old['id'] for other in connected):
                     raise ContractError('reference_invalid', '该参考来源已连接到目标配置。', payload.reference.id)
+                old.clear()
                 old.update(ref)
+                if 'frameTimeMs' not in ref:
+                    old.pop('frameTimeMs', None)
             if ref['binding'] == 'follow_current':
                 source = self._get(data, 'canvas_item', ref['source']['id'])
                 source_kind = source['kind']
@@ -680,8 +741,14 @@ class CreationCanvas:
             allowed = downstream_kinds(snapshot, source_item) if source_item else DOWNSTREAM.get(source_kind, set())
             if spec['kind'] not in allowed:
                 raise ContractError('reference_invalid', '该节点类型不能作为目标节点的参考。', payload.reference.id)
-            for value in resolve_reference(snapshot, payload.reference):
-                self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
+            pending_generation = (
+                ref['binding'] == 'follow_current' and source_item is not None
+                and source_item.binding.role == 'generation'
+                and current_asset(snapshot, source_item) is None
+            )
+            if not pending_generation:
+                for value in resolve_reference(snapshot, payload.reference):
+                    self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
         elif kind == 'reference.remove':
             ref = self._get(data, 'reference', payload.referenceId)
             spec = self._get(data, 'generation_spec', ref['targetSpecId'])
@@ -718,7 +785,10 @@ class CreationCanvas:
             raise ContractError('capability_unsupported', '未实现该业务命令。')
 
     def item_status(self, project_id: UUID, item_id: UUID) -> dict:
-        snapshot = self.projects.snapshot(project_id)
+        return self._item_view(self.projects.snapshot(project_id), item_id)
+
+    @staticmethod
+    def _item_view(snapshot, item_id: UUID) -> dict:
         item = next((item for item in snapshot.canvasItems if item.id == item_id), None)
         if item is None:
             raise ProjectError('画布组件不在当前工程中。', 404)
@@ -747,7 +817,9 @@ class CreationCanvas:
 
     def job_states(self, project_id: UUID, object_ids: tuple[UUID, ...] = ()) -> dict:
         """Read the requested jobs and their deliveries from one snapshot; unfinished jobs when none are named."""
-        snapshot = self.projects.snapshot(project_id)
+        return self._job_views(self.projects.snapshot(project_id), object_ids)
+
+    def _job_views(self, snapshot, object_ids: tuple[UUID, ...] = ()) -> dict:
         jobs = {job.id: job for job in snapshot.jobs}
         if object_ids:
             missing = [str(identity) for identity in object_ids if identity not in jobs]
@@ -789,13 +861,26 @@ class CreationCanvas:
         return tuple(job.id for job in self.projects.snapshot(project_id).jobs
                      if job.status not in self.TERMINAL_JOB_STATES)
 
+    def _refresh(self, project_id: UUID, head, view, build):
+        """One project read per poll tick; copy and rebuild only after a commit.
+
+        Every job, result and canvas change is a commit with a new head, and the
+        views read nothing but the snapshot, so an unchanged head leaves the
+        previous view current. The head and snapshot come from the same record,
+        so a commit landing between them cannot be missed.
+        """
+        head, snapshot = self.projects.snapshot_if_changed(project_id, head)
+        return head, view if snapshot is None else build(snapshot)
+
     async def wait_jobs(self, project_id: UUID, object_ids: tuple[UUID, ...] = (), wait_seconds: float = 0,
                         until: str = 'all') -> dict:
-        """Answer for a whole set of jobs with at most one snapshot read per poll tick."""
+        """Answer for a whole set of jobs, copying the snapshot only when the project changed."""
         group = object_ids or await asyncio.to_thread(self.unfinished_jobs, project_id)
         deadline = asyncio.get_running_loop().time() + wait_seconds
+        head, state = None, None
         while True:
-            state = await asyncio.to_thread(self.job_states, project_id, group)
+            head, state = await asyncio.to_thread(self._refresh, project_id, head, state,
+                                                  lambda snapshot: self._job_views(snapshot, group))
             jobs = state['jobs']
             settled = state['terminal'] or (bool(jobs) and until == 'any' and any(
                 job['status'] in self.TERMINAL_JOB_STATES for job in jobs))
@@ -805,14 +890,16 @@ class CreationCanvas:
             await asyncio.sleep(min(0.5, remaining))
 
     async def wait_item_status(self, project_id: UUID, item_id: UUID, wait_seconds: float = 0) -> dict:
-        current = await asyncio.to_thread(self.item_status, project_id, item_id)
+        def build(snapshot):
+            return self._item_view(snapshot, item_id)
+        head, current = await asyncio.to_thread(self._refresh, project_id, None, None, build)
         deadline = asyncio.get_running_loop().time() + wait_seconds
         while current['status'] in {'queued', 'running'}:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 break
             await asyncio.sleep(min(0.5, remaining))
-            updated = await asyncio.to_thread(self.item_status, project_id, item_id)
+            head, updated = await asyncio.to_thread(self._refresh, project_id, head, current, build)
             if updated != current:
                 return updated
         return current
@@ -824,12 +911,15 @@ class CreationCanvas:
         A projection shares one checker across reference edges and capabilities.
         """
         availability = {}
+        read = None
 
         def check_asset(asset):
+            nonlocal read
             if asset.id not in availability:
                 try:
-                    availability[asset.id] = self.assets.reference_available(
-                        asset.projectId, asset.id, snapshot=snapshot)
+                    if read is None:
+                        read = self.assets.snapshot_media_reader(snapshot)
+                    availability[asset.id] = self.assets.check_reference_media(*read(asset.id))
                 except (ContractError, ProjectError, OSError) as error:
                     availability[asset.id] = error
             value = availability[asset.id]
@@ -839,18 +929,21 @@ class CreationCanvas:
 
         return check_asset
 
-    def text_contents(self, snapshot):
+    def text_contents(self, snapshot, *, resolved_path=None):
         """Text shown by canvas items, read with the snapshot that opens the canvas.
 
         An unreadable body is left out so only that item reports it.
         """
         contents = {}
+        read = None
         for item in snapshot.canvasItems:
             asset = current_asset(snapshot, item)
             if asset is None or asset.kind != 'text' or str(asset.id) in contents:
                 continue
             try:
-                stream, _ = self.assets.open_media(asset.projectId, asset.id, snapshot=snapshot)
+                if read is None:
+                    read = self.assets.snapshot_media_reader(snapshot, resolved_path=resolved_path)
+                stream, _ = read(asset.id)
                 with stream:
                     contents[str(asset.id)] = stream.read().decode('utf-8-sig', 'replace')
             except (ContractError, ProjectError, OSError):
@@ -941,6 +1034,8 @@ class CreationCanvas:
             return await self.wait_item_status(query.projectId, query.objectId, query.waitSeconds)
         if query.type == 'job.status':
             return await self.wait_jobs(query.projectId, query.objectIds, query.waitSeconds, query.until)
+        if query.type == 'receipt.get':
+            return to_jsonable_python(await asyncio.to_thread(self.projects.receipt, query.projectId, query.objectId))
         if query.type == 'asset.preview':
             target = self.projects.local.state_dir / 'previews' / str(query.projectId)
             return await asyncio.to_thread(CreationAssets(self.projects).preview, query.projectId, query.objectId, target)
@@ -961,9 +1056,20 @@ class CreationCanvas:
         if query.type == 'asset.usage':
             assets = [a for a in snapshot.assets if query.objectId is None or a.id == query.objectId]
             return [history.usage(snapshot, a.id) for a in assets[query.offset:query.offset+query.limit]]
-        snapshots = [snapshot] if query.revision is None else [record.snapshot for record in self.projects.history(query.projectId)]
-        for state in snapshots:
+        def find(state):
             for (kind, object_id), value in object_index(state).items():
-                if object_id == query.objectId and (query.type != 'job.get' or kind == 'job') and (query.revision is None or value.revision == query.revision):
+                if (object_id == query.objectId
+                        and (query.type != 'job.get' or kind == 'job')
+                        and (query.revision is None or value.revision == query.revision)):
                     return value
+            return None
+
+        found = find(snapshot)
+        if found is not None:
+            return found
+        if query.revision is not None:
+            for record in self.projects.records(query.projectId):
+                found = find(record.snapshot)
+                if found is not None:
+                    return found.model_copy(deep=True)
         raise ContractError('missing_object', '未找到该对象或历史版本。', query.objectId)

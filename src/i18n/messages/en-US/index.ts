@@ -1,3 +1,4 @@
+import { workspaceModes } from "./workspaceModes.ts";
 import { availability } from "./availability.ts";
 import { voiceLibrary } from "./voiceLibrary.ts";
 import { trace } from "./trace.ts";
@@ -16,6 +17,7 @@ import { errors } from "./errors.ts";
 import { generation } from "./generation.ts";
 import { library } from "./library.ts";
 import { models } from "./models.ts";
+import { motion } from "./motion.ts";
 import { settings } from "./settings.ts";
 import { timeline } from "./timeline.ts";
 import { tools } from "./tools.ts";
@@ -25,6 +27,7 @@ type ZhCatalog = typeof import("../zh-CN/index.ts").zhCN;
 /** `Record<keyof ZhCatalog, ...>` makes a missing English key a compile error. */
 export const enUS: Record<keyof ZhCatalog, MessageEntry> = {
   ...common,
+  ...workspaceModes,
   ...availability,
   ...voiceLibrary,
   ...settings,
@@ -39,6 +42,7 @@ export const enUS: Record<keyof ZhCatalog, MessageEntry> = {
   ...tools,
   ...editors,
   ...timeline,
+  ...motion,
   ...library,
   ...assistant,
   ...models,

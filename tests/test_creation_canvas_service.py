@@ -91,16 +91,16 @@ def test_projection_reuses_read_basis_checks_each_asset_once_and_rechecks_change
         reference=dict(id=uuid4(), projectId=pid, binding='follow_current', source=dict(id=source.id), targetSpecId=spec.id)).status == 'applied'
     canvas = CreationCanvas(store)
     loads, checks = [], []
-    load, check = store._load, canvas.assets.reference_available
+    load, check = store._load, canvas.assets.check_reference_media
     def loading(*args, **kwargs):
         loads.append(1)
         return load(*args, **kwargs)
-    def checking(project_id, asset_id, **kwargs):
-        checks.append(asset_id)
-        assert kwargs['snapshot'].project.id == pid
-        return check(project_id, asset_id, **kwargs)
+    def checking(stream, asset):
+        checks.append(asset.id)
+        assert asset.projectId == pid
+        return check(stream, asset)
     monkeypatch.setattr(store, '_load', loading)
-    monkeypatch.setattr(canvas.assets, 'reference_available', checking)
+    monkeypatch.setattr(canvas.assets, 'check_reference_media', checking)
     projection = canvas.projection(pid)
     # The command above just published this head, so it may already be in hand;
     # the invariant is that a projection never loads the project more than once.
@@ -114,6 +114,25 @@ def test_projection_reuses_read_basis_checks_each_asset_once_and_rechecks_change
     assert canvas.projection(pid)['edges'][0]['state'] != 'unavailable'
     file.unlink()
     assert canvas.projection(pid)['edges'][0]['state'] == 'unavailable'
+
+
+def test_a_material_item_shown_without_a_title_is_named_after_its_asset(project):
+    store, project_id, session = project
+    assert send(store, project_id, 'asset.writeText', session=session, name='opening-shot.md', text='Dawn').status == 'applied'
+    asset = store.snapshot(project_id).assets[-1]
+    untitled, titled, blank = uuid4(), uuid4(), uuid4()
+    receipt = send(store, project_id, 'creation.batch', session=session, operations=[
+        dict(type='canvas.show', payload=dict(item=dict(id=untitled, projectId=project_id, kind='text',
+            binding=dict(role='material', objectRef=asset_ref(asset))))),
+        dict(type='canvas.show', payload=dict(item=dict(id=titled, projectId=project_id, kind='text', title='Opening',
+            binding=dict(role='material', objectRef=asset_ref(asset))))),
+        dict(type='canvas.show', payload=dict(item=dict(id=blank, projectId=project_id, kind='text', title='',
+            binding=dict(role='material', objectRef=asset_ref(asset)))))])
+    assert receipt.status == 'applied', receipt
+    titles = {item.id: item.title for item in store.snapshot(project_id).canvasItems}
+    assert titles[untitled] == 'opening-shot.md'
+    assert titles[titled] == 'Opening'
+    assert titles[blank] == ''
 
 
 def test_blank_rejected_and_batch_rolls_back_all_earlier_operations(project):
@@ -388,16 +407,23 @@ def test_canvas_item_status_is_scoped_and_read_only(project):
         canvas.item_status(pid, uuid4())
 
 
+def every_tick_commits(store, monkeypatch):
+    """Model a project that receives a new commit before every poll tick."""
+    snapshot = store.snapshot
+    monkeypatch.setattr(store, 'snapshot_if_changed', lambda project_id, head: (uuid4(), snapshot(project_id)))
+
+
 def test_canvas_item_wait_returns_on_change_and_timeout(project, monkeypatch):
     import asyncio
     store, pid, session = project
     item, _ = media(project)
     canvas = CreationCanvas(store)
+    every_tick_commits(store, monkeypatch)
     states = [{'status': 'running', 'revision': 1}, {'status': 'succeeded', 'revision': 2}]
-    monkeypatch.setattr(canvas, 'item_status', lambda *args: states.pop(0) if len(states) > 1 else states[0])
+    monkeypatch.setattr(canvas, '_item_view', lambda *args: states.pop(0) if len(states) > 1 else states[0])
     result = asyncio.run(canvas.wait_item_status(pid, item.id, 2))
     assert result['status'] == 'succeeded'
-    monkeypatch.setattr(canvas, 'item_status', lambda *args: {'status': 'running'})
+    monkeypatch.setattr(canvas, '_item_view', lambda *args: {'status': 'running'})
     assert asyncio.run(canvas.wait_item_status(pid, item.id, .01)) == {'status': 'running'}
 
 
@@ -568,17 +594,18 @@ def test_wait_jobs_returns_on_any_or_all_and_stops_at_the_timeout(project, monke
     store, pid, _ = project
     jobs = seed_jobs(project, 2)
     canvas = CreationCanvas(store)
+    every_tick_commits(store, monkeypatch)
     windows = [{'jobs': [{'status': 'running'}, {'status': 'queued'}], 'terminal': False},
                {'jobs': [{'status': 'succeeded'}, {'status': 'queued'}], 'terminal': False},
                {'jobs': [{'status': 'succeeded'}, {'status': 'running'}], 'terminal': False}]
-    monkeypatch.setattr(canvas, 'job_states', lambda *args: windows[0])
+    monkeypatch.setattr(canvas, '_job_views', lambda *args: windows[0])
     assert asyncio.run(canvas.wait_jobs(pid, (), 0.01, 'all'))['terminal'] is False
     calls = []
 
     def sequence(*args):
         calls.append(1)
         return windows[min(len(calls) - 1, len(windows) - 1)]
-    monkeypatch.setattr(canvas, 'job_states', sequence)
+    monkeypatch.setattr(canvas, '_job_views', sequence)
     any_result = asyncio.run(canvas.wait_jobs(pid, (), 5, 'any'))
     assert any_result['jobs'][0]['status'] == 'succeeded'
     assert len(calls) == 2
@@ -590,16 +617,17 @@ def test_wait_jobs_holds_the_group_it_started_with(project, monkeypatch):
     store, pid, _ = project
     jobs = seed_jobs(project, 2)
     canvas = CreationCanvas(store)
+    every_tick_commits(store, monkeypatch)
     seen = []
 
-    def states(project_id, object_ids=()):
+    def states(snapshot, object_ids=()):
         seen.append(tuple(object_ids))
         settled = len(seen) > 1
         return {'jobs': [{'id': str(job.id), 'status': 'failed' if settled and index else 'queued',
                           'errorDetails': {'category': 'provider'} if settled and index else None}
                          for index, job in enumerate(jobs)], 'terminal': settled}
 
-    monkeypatch.setattr(canvas, 'job_states', states)
+    monkeypatch.setattr(canvas, '_job_views', states)
     result = asyncio.run(canvas.wait_jobs(pid, (), 5, 'all'))
     assert seen[0] == tuple(job.id for job in jobs)
     assert seen[1] == seen[0]
@@ -627,3 +655,277 @@ def test_open_text_contents_isolate_one_unreadable_body(project):
     _, broken = text_material(project, title='Broken', text='lost')
     (store.root / 'Unified' / 'assets' / str(broken.id)).write_text('changed')
     assert CreationCanvas(store).text_contents(store.snapshot(pid)) == {str(readable.id): 'kept'}
+
+
+def test_canvas_placement_persists_nested_coordinates_and_preserves_position_on_reparent(project):
+    store, pid, session = project
+    parent_id, nested_id, child_id, legacy_id, generation_id, spec_id = [uuid4() for _ in range(6)]
+
+    def show(item_id, x, y, *, parent=None, space=None):
+        payload = dict(item=dict(id=item_id, projectId=pid, kind='group',
+                                 parentId=parent, position=dict(x=x, y=y)))
+        if space:
+            payload['positionSpace'] = space
+        return dict(type='canvas.show', payload=payload)
+
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch', payload=dict(operations=[
+        show(parent_id, 1600, 620),
+        show(nested_id, 1620, 650, parent=parent_id, space='canvas'),
+        show(child_id, 1650, 700, parent=nested_id, space='canvas'),
+        show(legacy_id, 24, 40, parent=parent_id),
+        dict(type='canvas.createGeneration', payload=dict(positionSpace='canvas',
+            spec=dict(id=spec_id, projectId=pid, kind='image', purpose='generation'),
+            item=dict(id=generation_id, projectId=pid, kind='image', parentId=parent_id, position=dict(x=1650, y=700),
+                      binding=dict(role='generation', objectRef=dict(id=spec_id))))),
+    ])))
+    created = store.execute(command, session=session, source='agent')
+    assert created.status == 'applied', created
+    placements = {entry.itemId: entry for entry in created.canvasPlacements}
+    assert placements[generation_id].position.model_dump() == dict(x=50, y=80)
+    assert placements[child_id].position.model_dump() == dict(x=30, y=50)
+    assert placements[child_id].canvasPosition.model_dump() == dict(x=1650, y=700)
+    reloaded = CreationProjects(LocalProjects(store.local.repository))
+    assert reloaded.execute(command, session=session, source='agent') == created
+
+    def items():
+        return {item.id: item for item in reloaded.snapshot(pid).canvasItems}
+
+    assert items()[legacy_id].position.model_dump() == dict(x=24, y=40)
+    assert items()[generation_id].binding.objectRef.id == spec_id
+    for target, position in [(parent_id, dict(x=50, y=80)), (None, dict(x=1650, y=700))]:
+        child = items()[child_id]
+        receipt = send(reloaded, pid, 'canvas.update', session=session, versions=[ver('canvas_item', child)],
+                       itemId=child_id, parentId=target, preserveCanvasPosition=True)
+        assert receipt.status == 'applied', receipt
+        placed, = receipt.canvasPlacements
+        assert placed.parentId == target
+        assert placed.canvasPosition.model_dump() == dict(x=1650, y=700)
+        assert items()[child_id].position.model_dump() == position
+
+    receipt = send(reloaded, pid, 'canvas.update', session=session, versions=[ver('canvas_item', items()[child_id])],
+                   itemId=child_id, parentId=nested_id, positionSpace='canvas', position=dict(x=1640, y=690))
+    assert receipt.status == 'applied', receipt
+    assert items()[child_id].position.model_dump() == dict(x=20, y=40)
+
+    # A move may name the child before its parent. Both targets describe the final geometry.
+    receipt = send(reloaded, pid, 'canvas.move', session=session,
+                   versions=[ver('canvas_item', items()[key]) for key in (child_id, parent_id, nested_id)], items=[
+        dict(itemId=child_id, positionSpace='canvas', position=dict(x=2100, y=450)),
+        dict(itemId=nested_id, position=dict(x=30, y=20)),
+        dict(itemId=parent_id, positionSpace='canvas', position=dict(x=2000, y=400)),
+    ])
+    assert receipt.status == 'applied', receipt
+    assert receipt.canvasPlacements[0].canvasPosition.model_dump() == dict(x=2100, y=450)
+    assert items()[child_id].position.model_dump() == dict(x=70, y=30)
+
+
+@pytest.mark.parametrize('fault', ['missing_parent', 'locked_parent', 'locked_reparent', 'cycle', 'stale_version'])
+def test_canvas_placement_rejects_entire_batch(project, fault):
+    store, pid, session = project
+    root_id, child_id, unrelated_id = uuid4(), uuid4(), uuid4()
+    assert send(store, pid, 'creation.batch', session=session, operations=[
+        dict(type='canvas.show', payload=dict(item=dict(id=root_id, projectId=pid, kind='group'))),
+        dict(type='canvas.show', payload=dict(item=dict(id=child_id, projectId=pid, kind='group',
+                                                       parentId=root_id, locked=fault in {'locked_parent', 'locked_reparent'}))),
+    ]).status == 'applied'
+    before = store.snapshot(pid)
+    root = before.canvasItems[0]
+    reparent_id = root_id if fault == 'cycle' else unrelated_id
+    bad_operation = (dict(type='canvas.update', payload=dict(itemId=reparent_id, parentId=child_id,
+                                                            preserveCanvasPosition=True))
+                     if fault in {'cycle', 'locked_reparent'} else
+                     dict(type='canvas.show', payload=dict(positionSpace='canvas',
+                         item=dict(id=uuid4(), projectId=pid, kind='group',
+                                   parentId=uuid4() if fault == 'missing_parent' else child_id))))
+    receipt = send(store, pid, 'creation.batch', session=session,
+                   versions=[{**ver('canvas_item', root), 'revision': root.revision + 1}]
+                   if fault == 'stale_version' else [ver('canvas_item', root)], operations=[
+        dict(type='canvas.show', payload=dict(item=dict(id=unrelated_id, projectId=pid, kind='group'))),
+        bad_operation,
+    ])
+    assert receipt.status == 'rejected', receipt
+    assert receipt.issues[0].code == {
+        'missing_parent': 'missing_object', 'locked_parent': 'role_restricted',
+        'locked_reparent': 'role_restricted', 'cycle': 'invalid_input', 'stale_version': 'revision_conflict',
+    }[fault]
+    assert not receipt.canvasPlacements
+    assert store.snapshot(pid) == before
+
+
+def settle(store, project_id, job_id, status):
+    """Commit a terminal state the way a generation checkpoint does."""
+    from opendirector.domain.creation.generation import Job
+    from opendirector.domain.generation import GenerationFailure
+    job = next(item for item in store.snapshot(project_id).jobs if item.id == job_id)
+    changes = {'status': status, 'recovery': 'review' if status == 'interrupted' else 'retry'}
+    if status == 'failed':
+        changes['errorDetails'] = GenerationFailure(category='provider', stage='poll', message='provider error',
+                                                    suggestion='check the provider').model_dump(mode='json')
+    updated = Job.model_validate({**job.model_dump(), **changes, 'revision': job.revision + 1})
+    command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='job.checkpoint',
+        expectedVersions=[dict(objectType='job', id=job.id, revision=job.revision)], payload=dict(job=updated)))
+    receipt = store.commit(command, lambda current: current.model_copy(update={
+        'jobs': tuple(updated if item.id == job.id else item for item in current.jobs)}), source='background')
+    assert receipt.status == 'applied'
+
+
+def gated_reads(store, monkeypatch):
+    """Count gated reads, the snapshot copies among them and the catalog-lock
+    acquisitions each of them makes (writers and checks are not counted).
+    locksOfSnapshot is what one snapshot() read takes in the same state."""
+    import threading
+    reads = {'calls': 0, 'copies': 0, 'locksPerRead': []}
+    gated, transaction = store.snapshot_if_changed, store.local.transaction
+    inside = threading.local()
+
+    def counted(project_id, head):
+        reads['calls'] += 1
+        inside.locks = 0
+        try:
+            value = gated(project_id, head)
+        finally:
+            reads['locksPerRead'].append(inside.locks)
+            inside.locks = None
+        reads['copies'] += value[1] is not None
+        return value
+
+    def locked():
+        if getattr(inside, 'locks', None) is not None:
+            inside.locks += 1
+        return transaction()
+    monkeypatch.setattr(store, 'snapshot_if_changed', counted)
+    monkeypatch.setattr(store.local, 'transaction', locked)
+    inside.locks = 0
+    store.snapshot(store.list_projects()['projects'][0]['id'])
+    reads['locksOfSnapshot'] = inside.locks
+    inside.locks = None
+    return reads
+
+
+def later(seconds, action):
+    import threading
+    thread = threading.Timer(seconds, action)
+    thread.start()
+    return thread
+
+
+def test_wait_copies_the_snapshot_once_while_nothing_is_committed(project, monkeypatch):
+    import asyncio
+    store, pid, _ = project
+    jobs = seed_jobs(project, 2)
+    canvas = CreationCanvas(store)
+    reads = gated_reads(store, monkeypatch)
+    result = asyncio.run(canvas.wait_jobs(pid, tuple(job.id for job in jobs), 1.2, 'all'))
+    assert reads['calls'] >= 3 and reads['copies'] == 1
+    assert set(reads['locksPerRead']) == {reads['locksOfSnapshot']}
+    assert result['terminal'] is False
+    assert result == canvas.job_states(pid, tuple(job.id for job in jobs))
+
+
+@pytest.mark.parametrize('status', ['failed', 'cancelled', 'interrupted'])
+def test_wait_reports_a_terminal_state_committed_during_the_wait(project, monkeypatch, status):
+    import asyncio
+    import time
+    store, pid, _ = project
+    jobs = seed_jobs(project, 2)
+    canvas = CreationCanvas(store)
+    reads = gated_reads(store, monkeypatch)
+    timer = later(0.3, lambda: settle(store, pid, jobs[1].id, status))
+    started = time.monotonic()
+    result = asyncio.run(canvas.wait_jobs(pid, (jobs[1].id,), 5, 'all'))
+    timer.join()
+    assert time.monotonic() - started < 2
+    assert result == canvas.job_states(pid, (jobs[1].id,))
+    assert result['terminal'] is True and result['jobs'][0]['status'] == status
+    if status == 'failed':
+        assert result['jobs'][0]['errorDetails']['message'] == 'provider error'
+    assert reads['copies'] == 2 and set(reads['locksPerRead']) == {reads['locksOfSnapshot']}
+
+
+def test_wait_rereads_after_an_unrelated_commit_and_keeps_waiting(project, monkeypatch):
+    import asyncio
+    store, pid, session = project
+    jobs = seed_jobs(project, 1)
+    canvas = CreationCanvas(store)
+    reads = gated_reads(store, monkeypatch)
+    timer = later(0.3, lambda: send(store, pid, 'asset.writeText', session=session, name='note.md', text='x'))
+    result = asyncio.run(canvas.wait_jobs(pid, (jobs[0].id,), 1.5, 'all'))
+    timer.join()
+    assert result['terminal'] is False and result['jobs'][0]['status'] == 'queued'
+    assert reads['copies'] == 2 and set(reads['locksPerRead']) == {reads['locksOfSnapshot']}
+
+
+def test_wait_sees_a_commit_from_another_store_on_the_same_workspace(project):
+    """Another process commits through its own catalog view; the manifest is reread every tick."""
+    import asyncio
+    store, pid, _ = project
+    jobs = seed_jobs(project, 1)
+    canvas = CreationCanvas(store)
+    other = CreationProjects(LocalProjects(store.local.repository))
+    timer = later(0.3, lambda: settle(other, pid, jobs[0].id, 'failed'))
+    result = asyncio.run(canvas.wait_jobs(pid, (jobs[0].id,), 5, 'all'))
+    timer.join()
+    assert result['terminal'] is True and result['jobs'][0]['status'] == 'failed'
+
+
+def test_wait_answers_after_the_catalog_lock_is_released(project):
+    import asyncio
+    import threading
+    import time
+    store, pid, _ = project
+    jobs = seed_jobs(project, 1)
+    canvas = CreationCanvas(store)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with store.local.transaction():
+            held.set()
+            release.wait(5)
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(5)
+    timer = later(1.0, release.set)
+    started = time.monotonic()
+    result = asyncio.run(canvas.wait_jobs(pid, (jobs[0].id,), 0, 'all'))
+    holder.join()
+    timer.join()
+    assert time.monotonic() - started >= 0.9
+    assert result == canvas.job_states(pid, (jobs[0].id,))
+
+
+def test_wait_rebuilds_delivery_from_the_snapshot_that_moved_the_head():
+    import asyncio
+    from types import SimpleNamespace
+    from test_creation_contracts import project_example
+    succeeded = project_example()
+    job = succeeded.jobs[0]
+    running = succeeded.model_copy(update={'jobs': (job.model_copy(update={'status': 'running'}), *succeeded.jobs[1:])})
+    answers = iter([('a', running), ('a', None), ('b', succeeded)])
+    heads = []
+
+    def snapshot_if_changed(project_id, head):
+        heads.append(head)
+        return next(answers)
+    canvas = CreationCanvas(SimpleNamespace(snapshot_if_changed=snapshot_if_changed))
+    result = asyncio.run(canvas.wait_jobs(succeeded.project.id, (job.id,), 5, 'all'))
+    assert heads == [None, 'a', 'a']
+    assert result == canvas._job_views(succeeded, (job.id,))
+    assert result['jobs'][0]['delivery']['adopted'] is True
+
+
+def test_canvas_status_wait_copies_once_and_returns_on_a_commit(project, monkeypatch):
+    import asyncio
+    store, pid, session = project
+    jobs = seed_jobs(project, 1)
+    item_id = uuid4()
+    assert send(store, pid, 'canvas.show', session=session, item=dict(id=item_id, projectId=pid, kind='image',
+        binding=dict(role='generation', objectRef=dict(id=jobs[0].inputSnapshot.spec.id)))).status == 'applied'
+    canvas = CreationCanvas(store)
+    reads = gated_reads(store, monkeypatch)
+    idle = asyncio.run(canvas.wait_item_status(pid, item_id, 1.2))
+    assert idle == canvas.item_status(pid, item_id) and idle['status'] == 'queued'
+    assert reads['copies'] == 1 and reads['calls'] >= 3 and set(reads['locksPerRead']) == {reads['locksOfSnapshot']}
+    timer = later(0.3, lambda: settle(store, pid, jobs[0].id, 'failed'))
+    changed = asyncio.run(canvas.wait_item_status(pid, item_id, 5))
+    timer.join()
+    assert changed['status'] == 'failed' and changed == canvas.item_status(pid, item_id)
