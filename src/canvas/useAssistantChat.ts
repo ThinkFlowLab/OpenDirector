@@ -513,9 +513,9 @@ export function useAssistantChat(
       const committed = saved.conversation.messages.some((message) => message.id === id);
       if (saved.activeTurnId === id || committed) {
         if (alive.current) setError("");
-        let recovered = true;
+        let recovered = false;
         if (saved.activeTurnId === id) {
-          await follow(id, async (turn, signal, onEvent) => {
+          const accepted = await follow(id, async (turn, signal, onEvent) => {
             try {
               await attachChat(projectId, turn, signal, onEvent, t);
             } catch (reason) {
@@ -528,18 +528,23 @@ export function useAssistantChat(
                 const { conversation: latest } = await conversation(projectId);
                 if (alive.current)
                   setValue(restoreConversation(projectId, latest));
+                recovered = true;
               } catch (readReason) {
                 // The turn may still be committed, so keep the pending id and
                 // edit state: a retry must be able to attach again instead of
                 // posting a second turn.
-                recovered = false;
                 if (alive.current)
                   setError(displayError(errorMessage(readReason)));
               }
             }
           });
+          // Only a stream that confirmed the turn, or a successful read-back,
+          // may clear the retry state. An attach that failed before its start
+          // frame leaves the committed turn reachable from the next send.
+          recovered = recovered || accepted;
         } else if (alive.current) {
           setValue(restoreConversation(projectId, saved.conversation));
+          recovered = true;
         }
         if (!recovered) return;
         rememberPendingTurnId(input.conversationId);

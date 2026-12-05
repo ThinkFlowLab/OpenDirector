@@ -253,21 +253,50 @@ try {
   const stalePreflight = async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     assistantReads += 1;
-    // The first recovery read fails; the retry sees the same stale preflight
-    // and then reads the live conversation after attach ends.
-    if (assistantReads === 2) return route.abort("failed");
-    if (assistantReads === 4) return route.fallback();
+    // The first attach fails before its start frame, the next recovery read
+    // fails, and the retry finally reads the live conversation after attach.
+    if (assistantReads === 3) return route.abort("failed");
+    if (assistantReads === 5) return route.fallback();
     await route.fulfill({
       json: { ...live, activeTurnId: committedBody.id, messages: live.messages.slice(0, -1) },
     });
   };
   const assistant = new RegExp(`${path}(?:\\?.*)?$`);
   await page.route(assistant, stalePreflight);
+  let eventReads = 0;
+  const failFirstAttach = async (route) => {
+    eventReads += 1;
+    if (eventReads === 1) return route.abort("failed");
+    return route.fallback();
+  };
+  const events = new RegExp(`${path}/turns/[^/]+/events(?:\\?.*)?$`);
+  await page.route(events, failFirstAttach);
+
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  await until(
+    () => Promise.resolve(eventReads),
+    (value) => value === 1,
+    "The attach request is attempted",
+  );
+  await until(
+    () => panel.getByRole("alert").count(),
+    (count) => count === 1,
+    "The attach failure is reported",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(
+    await page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    committedBody.id,
+    "The attach failure keeps the pending turn id",
+  );
+  await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true })
+    .waitFor();
+  assert.equal(turnPosts, 1, "The attach failure must not post the turn again");
 
   await panel.getByRole("button", { name: "发送消息", exact: true }).click();
   await until(
     () => Promise.resolve(assistantReads),
-    (value) => value === 2,
+    (value) => value === 3,
     "The recovery read is attempted",
   );
   await until(
@@ -275,6 +304,7 @@ try {
     (count) => count === 1,
     "The failed recovery read is reported",
   );
+  await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(
     await page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
     committedBody.id,
@@ -318,11 +348,12 @@ try {
   );
   assert.equal(
     assistantReads,
-    4,
+    5,
     "the retry attaches again and re-reads the conversation",
   );
+  assert.equal(eventReads, 3, "each retry makes one attach request");
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(JSON.stringify({ passed: true, checks: 20 }));
+  console.log(JSON.stringify({ passed: true, checks: 23 }));
 } finally {
   await browser.close();
 }
