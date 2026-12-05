@@ -139,7 +139,9 @@
       "tests/test_native_runtime.py",
       "tests/test_native_sessions.py",
       "tests/test_pi_runtime.py",
-      "tests/test_skill_snapshot.py"
+      "tests/test_skill_snapshot.py",
+      "tests/test_trace_job_queries.py",
+      "tests/test_wait_outcome.py"
     ],
     "media": [
       "tests/test_canvas_text_cli_http.py",
