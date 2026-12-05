@@ -67,7 +67,6 @@ def submit(project, target, spec):
 
 
 def request_cancel(store, pid, job):
-    """Commit the durable stop intent directly, as job.cancel does before stopping."""
     command = parse_command(dict(commandId=uuid4(), projectId=pid, type='job.cancel',
         expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
     def mark(before):
@@ -608,6 +607,42 @@ async def test_cancel_committed_during_submit_checkpoint_does_not_fail_or_call_p
     assert provider.calls == []
     assert not store.snapshot(pid).results
     await runner.close()
+
+
+@pytest.mark.anyio
+async def test_cancel_from_another_worker_stops_before_provider_submission(project, monkeypatch):
+    store, pid, session = project
+    provider = Provider()
+    provider.finish.set()
+    runner, config = runtime(project, provider)
+    other = CreationGeneration(store, runner.configs, provider)
+    target, spec = configure(project, config)
+    commit = store.commit
+    injected = False
+
+    def injecting(command, apply, **kwargs):
+        nonlocal injected
+        if command.type == 'job.checkpoint' and command.payload.job.phase == 'submit' and not injected:
+            injected = True
+            job = store.snapshot(pid).jobs[0]
+            request_cancel(store, pid, job)
+            stopped = other.task(store.snapshot(pid).jobs[0])
+            stopped.update(status='cancelled', recovery='review', resumeAllowed=False)
+            other.checkpoint(pid, stopped, other.directory(pid))
+        return commit(command, apply, **kwargs)
+
+    monkeypatch.setattr(store, 'commit', injecting)
+    try:
+        receipt = await runner.execute(submit(project, target, spec), session=session)
+        assert receipt.status == 'accepted', receipt
+        await asyncio.gather(*(worker.future for worker in runner.jobs.values()))
+        saved = store.snapshot(pid).jobs[0]
+        assert injected and provider.calls == []
+        assert saved.cancelRequested and saved.status == 'cancelled'
+        assert not store.snapshot(pid).results
+    finally:
+        await runner.close()
+        await other.close()
 
 
 @pytest.mark.anyio

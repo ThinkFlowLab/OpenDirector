@@ -849,23 +849,23 @@ class CreationGeneration(GenerationRuntime):
                 await self.recover(str(command.projectId), str(command.payload.jobId), explicit=True)
         return receipt
 
-    def checkpoint(self, project_id, task, pinned):
+    def checkpoint(self, project_id, task, pinned) -> bool:
         for attempt in range(CHECKPOINT_ATTEMPTS):
             before = self.projects.snapshot(project_id)
             job = next(j for j in before.jobs if str(j.id) == task['id'])
             if job.status == 'succeeded':
-                return
+                return job.cancelRequested
             changes = _checkpoint_changes(job, task)
             updated = Job.model_validate({**job.model_dump(), **changes, 'revision': job.revision + 1})
             if updated.model_copy(update={'revision': job.revision}) == job:
-                return
+                return job.cancelRequested
             command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='job.checkpoint',
                 expectedVersions=[version('job', job)], payload=dict(job=updated)))
             def apply(current):
                 return current.model_copy(update={'jobs': tuple(updated if j.id == job.id else j for j in current.jobs)})
             receipt = self.projects.commit(command, apply, source='background')
             if receipt.status != 'rejected':
-                return
+                return job.cancelRequested
             revision_conflict = bool(receipt.issues) and all(
                 issue.code == 'revision_conflict' for issue in receipt.issues)
             if not revision_conflict or attempt == CHECKPOINT_ATTEMPTS - 1:
