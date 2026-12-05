@@ -519,8 +519,18 @@ export function useAssistantChat(
               await attachChat(projectId, turn, signal, onEvent, t);
             } catch (reason) {
               if (!(reason instanceof ChatTurnEnded)) throw reason;
-              if (alive.current && !signal.aborted)
-                setValue(restoreConversation(projectId, saved.conversation));
+              if (!alive.current || signal.aborted) return;
+              try {
+                // The preflight saw this turn active, but it finished before
+                // attach. Re-read the conversation instead of restoring the
+                // preflight snapshot, which may miss the final reply.
+                const { conversation: latest } = await conversation(projectId);
+                if (alive.current)
+                  setValue(restoreConversation(projectId, latest));
+              } catch (readReason) {
+                if (alive.current)
+                  setError(displayError(errorMessage(readReason)));
+              }
             }
           });
         } else if (alive.current) {

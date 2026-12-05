@@ -244,6 +244,23 @@ try {
   );
   await page.unroute(turns, commitWithoutResponse);
 
+  // The turn can also finish between the preflight GET (which reports it
+  // active) and the attach request. Attach then ends immediately; the client
+  // must re-read the saved conversation instead of restoring the preflight
+  // snapshot, which does not have the final reply yet.
+  const live = await api(path);
+  let assistantReads = 0;
+  const stalePreflight = async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    assistantReads += 1;
+    if (assistantReads > 1) return route.fallback();
+    await route.fulfill({
+      json: { ...live, activeTurnId: committedBody.id, messages: live.messages.slice(0, -1) },
+    });
+  };
+  const assistant = new RegExp(`${path}(?:\\?.*)?$`);
+  await page.route(assistant, stalePreflight);
+
   await panel.getByRole("button", { name: "发送消息", exact: true }).click();
   await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true })
     .waitFor({ state: "hidden" });
@@ -269,8 +286,20 @@ try {
     "the committed revision appears once",
   );
   assert.equal(recovered.messages[6].revisionOf, recovered.messages[4].id);
+  const reply = "已收到创作要求。这是隔离测试回复。";
+  await panel.getByText(reply, { exact: true }).nth(1).waitFor();
+  assert.equal(
+    await panel.getByText(reply, { exact: true }).count(),
+    2,
+    "the final reply of the turn that ended during attach is shown",
+  );
+  assert.equal(
+    assistantReads,
+    2,
+    "attach ending immediately re-reads the conversation",
+  );
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(JSON.stringify({ passed: true, checks: 15 }));
+  console.log(JSON.stringify({ passed: true, checks: 17 }));
 } finally {
   await browser.close();
 }
