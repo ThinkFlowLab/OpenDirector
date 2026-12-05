@@ -6,11 +6,6 @@ import {
 import type { ModelAvailability } from "../backend/availability.ts";
 import { errorMessage } from "../backend/api.ts";
 
-/**
- * A draft check never publishes an observation into the saved model catalog.
- * The row header and the expanded card read the same observation, so the check
- * lives in a hook they can share.
- */
 export function useDraftAvailability({
   connection,
   configId,
@@ -30,6 +25,10 @@ export function useDraftAvailability({
     observation: ModelAvailability;
   } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const [duration, setDuration] = useState<{
+    signature: string;
+    ms: number;
+  } | null>(null);
   const [failure, setFailure] = useState<{
     signature: string;
     message: string;
@@ -42,6 +41,7 @@ export function useDraftAvailability({
   }, []);
   const check = async () => {
     const attempt = ++serial.current;
+    const started = performance.now();
     setPending(signature);
     setFailure(null);
     try {
@@ -53,8 +53,13 @@ export function useDraftAvailability({
         alive.current &&
         latest.current === signature &&
         serial.current === attempt
-      )
+      ) {
         setValue({ signature, observation });
+        setDuration({
+          signature,
+          ms: Math.max(0, Math.round(performance.now() - started)),
+        });
+      }
     } catch (error) {
       if (
         alive.current &&
@@ -71,6 +76,7 @@ export function useDraftAvailability({
   return {
     value: value?.signature === signature ? value.observation : null,
     checking: pending === signature,
+    durationMs: duration?.signature === signature ? duration.ms : undefined,
     error: failure?.signature === signature ? failure.message : undefined,
     check: () => void check(),
   };

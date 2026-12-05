@@ -39,8 +39,6 @@ export function ModelPicker({
   onTest?: (id: string) => void;
   results: Record<string, ModelTestResult>;
   renderDetails?: (id: string) => ReactNode;
-  /** Denser form layout: the count row carries the fetch result and the
-      selection filter stays out of the way. */
   compact?: boolean;
 }) {
   const t = useT();
@@ -59,8 +57,6 @@ export function ModelPicker({
   );
   const allSelected =
     visible.length > 0 && visible.every((id) => selected.includes(id));
-  // The count row only exists for longer lists; without it the status line is
-  // the only fetch feedback and must stay.
   const denseCount = compact && ids.length > 4;
   const redundantStatus =
     denseCount && loaded && !loading && !error && available.length > 0;
@@ -128,8 +124,6 @@ export function ModelPicker({
           </button>
         </div>
       </div>
-      {/* The dense form shows the fetch result in the count row, so only a
-          pending, empty or failed fetch keeps its own status line. */}
       {(!compact || !redundantStatus) && (
         <div role="status">
           {status && <p className="cw-model-note">{status}</p>}

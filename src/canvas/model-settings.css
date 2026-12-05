@@ -676,8 +676,6 @@
 .cw-model-editor-scroll > .cw-model-connection-details { margin: 0 0 16px; }
 .cw-model-editor-scroll > .cw-provider-key { margin: 0 0 18px; }
 
-/* The row keeps one line until the summary is opened: the fold label sits
-   inline with the model name and the test action. */
 .cw-model-option > .cw-model-row-details {
   flex: 0 0 auto;
   margin-left: auto;
@@ -776,6 +774,4 @@
 .cw-model-input-details small { display: block; }
 .cw-model-input-details summary small { display: inline; margin-inline-start: 8px; }
 
-/* The check action rides on the model line; the capability card follows it on
-   its own line, so a row costs one line until the service answers. */
 .cw-model-row-test { margin-inline-start: auto; }

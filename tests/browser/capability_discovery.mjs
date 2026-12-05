@@ -260,7 +260,6 @@ try {
     .locator(".cw-model-manual")
     .getByRole("button", { name: "Add", exact: true })
     .click();
-  // The check action rides on the model line; the capability card follows it.
   const test = page.locator(".cw-model-row-test").first();
   await test.waitFor();
   assert.equal(
@@ -268,8 +267,6 @@ try {
     "Test",
     "a model that was never checked offers the check action",
   );
-  // #574: a selected model keeps one line until its summary is opened, and the
-  // only check entry on that line is the row action.
   const row = page.locator(".cw-model-option").first();
   const fold = row.locator(".cw-model-row-details");
   await fold.waitFor();
@@ -291,7 +288,6 @@ try {
   await fold.locator("> summary").click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   await draft.waitFor();
-  // The row action is the only check entry, so every workflow click goes there.
   const checkRow = () => page.locator(".cw-model-row-test").first().click();
   assert.equal(
     await row.locator("button").count(),
@@ -439,6 +435,11 @@ try {
   delay = 0;
   await checkRow();
   await draft.getByText("Not supported").first().waitFor();
+  assert.match(
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
+    /^Not supported · (?:\d+ ms|\d+\.\d s)$/,
+    "the folded row reports an unsupported outcome without opening the card",
+  );
   assert.equal(
     (await call("/api/model-configs")).some((item) => item.modelId === served),
     false,
@@ -470,6 +471,11 @@ try {
     );
   }
   await checkDraft("supported");
+  assert.match(
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
+    /^Passed · (?:\d+ ms|\d+\.\d s)$/,
+    "the folded row reports a passing outcome and the check duration",
+  );
   assert.equal(
     await draft.getByRole("status").count(),
     0,
@@ -683,16 +689,46 @@ try {
     "pause expiry restores the retained declaration",
   );
   await page.clock.fastForward(25100);
-  // An expired observation marks every capability and the row instead of
-  // repeating one banner line.
   await draft.locator(".cw-availability-chip[data-stale]").first().waitFor();
   assert.equal(await draft.locator(".cw-availability-chip[data-stale]").count(), 3);
-  // #574 review: an expired observation keeps a readable sentence, not just grey
-  // chips, because the row action still reads "Tested".
   await presentInBothLanguages("expired", {
     "en-US": "Results expired. Refresh to check again.",
     "zh-CN": "检查结果已过期，请刷新",
   });
+  for (const [locale, expected] of [
+    ["en-US", "Expired — refresh"],
+    ["zh-CN", "已过期，请刷新"],
+  ]) {
+    await page.evaluate((next) => {
+      localStorage.setItem("opendirector.locale.v1", next);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "opendirector.locale.v1",
+          newValue: next,
+        }),
+      );
+    }, locale);
+    await until(
+      async () => (await page.locator("html").getAttribute("lang")) === locale,
+    );
+    assert.equal(
+      (await page.locator(".cw-model-row-test").first().textContent())?.trim(),
+      expected,
+      `an expired row stays readable in ${locale}`,
+    );
+  }
+  await page.evaluate(() => {
+    localStorage.setItem("opendirector.locale.v1", "en-US");
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "opendirector.locale.v1",
+        newValue: "en-US",
+      }),
+    );
+  });
+  await until(
+    async () => (await page.locator("html").getAttribute("lang")) === "en-US",
+  );
   assert.equal(await draftUrl.inputValue(), serviceUrl);
   await page.clock.resume();
   await page.clock.setSystemTime(new Date());

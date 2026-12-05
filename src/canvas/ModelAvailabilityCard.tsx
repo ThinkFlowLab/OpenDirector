@@ -27,7 +27,6 @@ export function ModelAvailabilityCard({
   checking?: boolean;
   title?: string;
   error?: string;
-  /** The service form owns the single check entry on the row itself. */
   actions?: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -43,9 +42,6 @@ export function ModelAvailabilityCard({
   }, [value, tick]);
   const current = value ? currentAvailability(value) : null;
   const notice = availabilityNotice(current);
-  // Every shared notice keeps one readable sentence. Chips alone are not enough:
-  // an expired observation greys them out and the row still reads "tested", so
-  // the reason has to stay in words.
   const message = checking
     ? null
     : error || (notice ? availabilityReason(notice) : null);

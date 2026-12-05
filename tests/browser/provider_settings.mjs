@@ -105,7 +105,6 @@ try {
   } finally {
     await page.unroute(discoveryEndpoint);
   }
-  // The check action rides on the model line; the card is already visible.
   await page.locator(".cw-model-row-test").first().waitFor();
   const firstFold = page.locator(".cw-model-row-details").first();
   await firstFold.waitFor();
@@ -143,7 +142,6 @@ try {
     .locator(".cw-model-option")
     .filter({ hasText: "image-card" });
   const textCard = page.locator(".cw-model-option").filter({ hasText: "text-card" });
-  // The row folds its capability detail; the card inside folds its options.
   const openDetails = async (option) => {
     const rowFold = option.locator(".cw-model-row-details").first();
     if (
