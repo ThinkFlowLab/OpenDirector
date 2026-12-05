@@ -32,7 +32,7 @@ COLLECTIONS = {'canvas_item': 'canvasItems', 'generation_spec': 'generationSpecs
                'reference': 'references', 'editor_document': 'editorDocuments',
                'asset': 'assets', 'job': 'jobs', 'result': 'results'}
 DOWNSTREAM = {'text': {'text', 'image', 'video', 'motion'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject', 'motion'},
-              'video': {'text', 'video', 'timeline', 'subject', 'motion'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
+              'video': {'text', 'video', 'audio', 'timeline', 'subject', 'motion'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
               'subject': {'image', 'video', 'audio'}}
 
 
@@ -144,9 +144,10 @@ def reference_policy(spec, values, rules=None, *, selected_frame=False):
     frame_roles = set(rules.frameRoles) if rules and rules.frameRoles else {'first_frame'}
     for value in values:
         kind = value.asset.kind
-        # Speech reads its own text; only a music model that follows a recording takes one.
-        ignored = spec.kind == 'audio' and not (kind == 'audio' and spec.parameters.creationType == 'music'
-                                                and rules is not None and 'audio' in rules.allowedKinds)
+        accepted = rules is not None and kind in rules.allowedKinds and not (
+            (kind == 'image' and not rules.maxImages) or (kind == 'video' and not rules.maxVideos)
+            or (kind == 'audio' and not rules.maxAudios))
+        ignored = spec.kind == 'audio' and not (kind in {'image', 'video', 'audio'} and accepted)
         if spec.kind == 'video' and spec.parameters.videoMode == 'first_frame':
             ignored = kind not in {'text', 'image'} or kind == 'image' and (value.subjectRole is not None or not selected_frame or value.role not in frame_roles)
             if selected_frame and value.role in {'first_frame', 'last_frame'} and ignored:
@@ -774,6 +775,8 @@ class CreationCanvas:
             result = self._get(data, 'result', payload.resultId)
             if result['specId'] != spec['id']:
                 raise ContractError('invalid_input', '结果不属于该生成配置。', payload.resultId)
+            if result.get('role', 'primary') != 'primary':
+                raise ContractError('result_not_adoptable', '附加产物（音轨、字幕）不能替代主结果采用。', payload.resultId)
             stream, _ = self.assets.open_media(data['project']['id'], result['asset']['assetId'])
             stream.close()
             spec['currentResultId'] = result['id']
@@ -829,8 +832,11 @@ class CreationCanvas:
         else:
             selected = [job for job in snapshot.jobs if job.status not in self.TERMINAL_JOB_STATES]
         results_by_asset = {}
+        extras_by_job = {}
         for result in snapshot.results:
             results_by_asset.setdefault(result.asset.assetId, []).append(result)
+            if result.role != 'primary':
+                extras_by_job.setdefault(result.jobId, []).append(result)
         adopted_results = {spec.currentResultId for spec in snapshot.generationSpecs if spec.currentResultId}
         views = []
         for job in selected:
@@ -845,6 +851,9 @@ class CreationCanvas:
                      and not item.binding.materialOverride) or
                     (item.binding.role == 'material' and item.binding.objectRef.assetId == job.asset.assetId)]
                 view['delivery'] = {'registered': True, 'asset': view['asset'],
+                    'artifacts': [{'id': str(result.id), 'role': result.role, 'variant': result.variant,
+                        'track': result.track, 'asset': result.asset.model_dump(mode='json')}
+                        for result in extras_by_job.get(job.id, ())],
                     'adopted': any(result.id in adopted_results for result in results),
                     'canvasItems': [item.model_dump(mode='json', include={'id', 'revision', 'visible',
                         'position', 'width', 'height'}) for item in items], 'guidance': DELIVERY_GUIDANCE}
@@ -996,7 +1005,7 @@ class CreationCanvas:
                     key = (str(spec.modelConfigId), spec.kind)
                     if key not in public_models:
                         config = models.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
-                        public_models[key] = ModelConfigPublic.model_validate({k: v for k, v in config.items() if k != 'apiKey'} | {'inputRules': input_rules(config)})
+                        public_models[key] = ModelConfigPublic.from_service(config, input_rules(config))
                     model = public_models[key]
                     spec, references = current_generation_inputs(snapshot, spec, model.inputRules, visible)
                     for reference in references:

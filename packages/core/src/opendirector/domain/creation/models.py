@@ -88,6 +88,15 @@ class InputRules(Contract):
         default=None, exclude_if=lambda value: value is None, description='Supported explicit image frame slots.')
     audioReferenceStandalone: bool | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Whether audio-only references are supported.')
+    audioTasks: tuple[Literal['text2audio', 'reference', 'separation', 'dubbing'], ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Audio operations accepted in unified mode; empty keeps text reading only.')
+    outputFormats: tuple[Literal['mp3', 'wav'], ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Accepted audio container formats in unified mode.')
+    sampleRates: tuple[int, ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Accepted audio sample rates in unified mode.')
 
     generateAudioOptions: tuple[Annotated[bool, Field(strict=True)], ...] | None = Field(
         default=None, min_length=1, max_length=2, exclude_if=lambda value: value is None,
@@ -105,6 +114,19 @@ class InputRules(Contract):
         if self.referenceImageResolutions is not None and not set(self.referenceImageResolutions) <= set(self.outputResolutions):
             raise ValueError('Reference resolutions must be supported output resolutions')
         return self
+
+
+class ModelStorage(Contract):
+    accessKey: str = Field(default='', max_length=512, description='Object-storage access key ID; blank keeps the stored one.')
+    secretKey: str = Field(default='', max_length=512, description='Object-storage secret access key; blank keeps the stored one.')
+    bucket: str = Field(default='', max_length=200, description='Bucket the provider may read generated media from.')
+    region: str = Field(default='', max_length=100, description='Object-storage region of that bucket.')
+
+
+class ModelStoragePublic(Contract):
+    bucket: str | None = Field(default=None, description='Stored bucket, or null when no account is configured.')
+    region: str | None = Field(default=None, description='Stored region, or null when no account is configured.')
+    configured: bool = Field(description='Whether the provider account can publish media for remote fetch.')
 
 
 class ModelConnection(Contract):
@@ -228,6 +250,11 @@ class ModelConfigPublic(ModelConnection):
         description='Service preference; omitted defaults to automatic for self-hosted connections.')
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Ephemeral observation, never persisted in project snapshots.')
+
+    @classmethod
+    def from_service(cls, config: dict, rules: InputRules) -> 'ModelConfigPublic':
+        return cls.model_validate({key: value for key, value in config.items()
+                                   if key not in {'apiKey', 'storage'}} | {'inputRules': rules})
 
 
 class ModelConfigWrite(ModelConnection):

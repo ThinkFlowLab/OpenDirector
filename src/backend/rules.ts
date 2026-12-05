@@ -17,6 +17,7 @@ import { subjectReferenceNodes } from "../canvas/subjectReferences.ts";
 export { subjectReferenceNodes } from "../canvas/subjectReferences.ts";
 import { frameImageLimitIssue } from "../canvas/frameReferences.ts";
 import { nodeDownstreamKinds } from "../canvas/connectionPolicy.ts";
+import { chosenAudioTask, declaredAudioTasks } from "../canvas/audioTask.ts";
 import { tNow } from "../i18n/messages.ts";
 import type { MessageKey } from "../i18n/types.ts";
 import type { ModelAvailability } from "../contracts/generated.ts";
@@ -60,6 +61,9 @@ export interface InputRules {
   aspectRatios?: string[] | null;
   frameRoles?: ("first_frame" | "last_frame")[] | null;
   audioReferenceStandalone?: boolean | null;
+  audioTasks?: CreationInputRules["audioTasks"];
+  outputFormats?: CreationInputRules["outputFormats"];
+  sampleRates?: CreationInputRules["sampleRates"];
   generateAudioOptions?: boolean[] | null;
   imageOutputs?: { aspectRatio: string; size: string }[];
   imageQualities?: CreationInputRules["imageQualities"];
@@ -157,11 +161,34 @@ export function serviceAudioSettings(
   // that capability exists. Keeping the selection would block generation with
   // "the voice belongs to another service" and leave no control to replace it,
   // so drop it here rather than waiting for a model switch to do the same.
-  const unusable = !config.inputRules.voiceLibrary && Boolean(settings.voiceSelection);
+  const unified = Boolean(config.inputRules.audioTasks?.length);
+  const seedAudio = config.inputRules.profile === "seed-audio";
+  const unusable =
+    (unified && !seedAudio) ||
+    (!config.inputRules.voiceLibrary && Boolean(settings.voiceSelection));
+  const tasks = declaredAudioTasks(config.inputRules.audioTasks);
+  const task = chosenAudioTask(settings, tasks);
+  const dubbing = task === "dubbing";
+  const voiceApplies = seedAudio && !dubbing && task !== "separation";
   return {
     ...settings,
     audioCreationType: music ? "music" : "audio",
-    audioMode: "tts",
+    audioMode: unified ? "unified" : "tts",
+    audioTask: tasks.length ? task : undefined,
+    ...(dubbing || task === "separation"
+      ? { outputVideo: undefined }
+      : {}),
+    ...(dubbing
+      ? {}
+      : {
+          targetLanguage: undefined,
+          sourceLanguage: undefined,
+          subtitleAssetId: undefined,
+        }),
+    ...(seedAudio &&
+    (!voiceApplies || !isServiceVoice(settings.voiceName))
+      ? { voiceName: undefined }
+      : {}),
     ...(unusable ? { voiceSelection: undefined, voiceName: undefined } : {}),
     ...(music && !(seconds >= MUSIC_SECONDS.min && seconds <= MUSIC_SECONDS.max)
       ? { durationSeconds: MUSIC_SECONDS.initial }
@@ -235,7 +262,7 @@ export function backendReferenceIssue(
   const kind = node.data.kind;
   const rules = config.inputRules;
   const unusedInReading =
-    settings.mode === "audio" && !isMusicModel(config)
+    settings.mode === "audio" && !isMusicModel(config) && !rules.referencesAllowed
       ? tNow("generation.issue.audioModeReference")
       : null;
   if (
@@ -630,6 +657,13 @@ export function backendBlocker(
     return tNow("errors.rules.bodyModel");
   if (!isGenerationModel(config))
     return tNow("errors.rules.segmentationModel");
+  if (
+    settings.mode === "audio" &&
+    chosenAudioTask(settings, declaredAudioTasks(config.inputRules.audioTasks)) ===
+      "dubbing" &&
+    !settings.targetLanguage
+  )
+    return tNow("generation.issue.audioTaskTarget");
   const references = backendReferences(settings, [...incoming, ...pinned], config);
   const imageCount = references.filter((ref) => ref.node.data.kind === "image").length;
   const profile = settings.mode === "audio" ? (isMusicModel(config) ? "lyrics_to_music" : "text_to_speech")
@@ -718,7 +752,9 @@ export function backendBlocker(
   } else if (
     settings.mode === "audio" &&
     ((settings.audioCreationType && settings.audioCreationType !== "audio") ||
-      (settings.audioMode && settings.audioMode !== "tts"))
+      (settings.audioMode &&
+        settings.audioMode !== "tts" &&
+        !config.inputRules.audioTasks?.length))
   )
     return tNow("errors.rules.speechOnly");
   if (
