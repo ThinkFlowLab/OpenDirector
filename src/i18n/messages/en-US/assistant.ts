@@ -101,6 +101,7 @@ export const assistant = {
   "assistant.reply.status.complete": "Complete",
   "assistant.reply.status.failed": "Failed",
   "assistant.reply.status.interrupted": "Interrupted",
+  "assistant.reply.status.unsettled": "Not finished",
   "assistant.reply.tools": {
     one: "Activity · {count} call",
     other: "Activity · {count} calls",
@@ -108,6 +109,7 @@ export const assistant = {
   "assistant.reply.progress": "{done}/{total} complete",
   "assistant.reply.failedCount": "{count} failed",
   "assistant.reply.interruptedCount": "{count} interrupted",
+  "assistant.reply.unsettledCount": "{count} returned before jobs finished",
   "assistant.reply.showEarlier": {
     one: "Show {count} earlier call",
     other: "Show {count} earlier calls",
@@ -151,7 +153,9 @@ export const assistant = {
   "assistant.reply.toolError": "The tool failed. Expand the details.",
   "assistant.reply.toolClosed": "The tool entry point is closed for this turn.",
   "assistant.reply.toolIdConflict":
-    "The tool call id was reused with different input.",
+    "The tool call ID was reused with different input. Use a new operation ID for changed input, or inspect the original receipt.",
+  "assistant.reply.missingReceipt":
+    "No committed receipt was found for this command or operation ID.",
   "assistant.reply.toolHostScope":
     "The host provides the query identity and project scope.",
   "assistant.reply.toolTextLimit":
