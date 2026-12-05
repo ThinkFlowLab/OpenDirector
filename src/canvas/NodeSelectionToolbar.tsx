@@ -47,9 +47,16 @@ export interface NodeSelectionToolbarProps {
   onRename?: () => void;
   onDuplicate?: () => void;
   onDelete?: () => void;
-  /** Group actions: run the members' generation workflow, ungroup, arrange, recolor. */
+  /** Group actions: run the members' pipeline, ungroup, arrange, recolor. */
   onRunWorkflow?: () => void;
   workflowRunning?: boolean;
+  pipelinePaused?: boolean;
+  onPauseWorkflow?: () => void;
+  onForceRerunPipeline?: () => void;
+  onCancelPipeline?: () => void;
+  onRetryPipeline?: () => void;
+  onOpenPipelineDrawer?: () => void;
+  pipelineBusy?: boolean;
   onViewGroupPlan?: () => void;
   onUngroup?: () => void;
   onLayout?: (layout: GroupLayout) => void;
@@ -72,6 +79,7 @@ type Action = {
   id: string;
   label: string;
   icon: string;
+  tooltip?: string;
   /** Solid tool glyph; tool actions outweigh the line icons used for chrome. */
   glyph?: ToolGlyphName;
   run?: () => void;
@@ -99,6 +107,8 @@ type OpenMenu = {
   anchor: HTMLButtonElement;
   initialFocus: "first" | "last";
   grid?: boolean;
+  /** Opened by pointing at the label, so the menu must not take focus. */
+  hover?: boolean;
 };
 
 const imageTools: readonly [CanvasToolId, MessageKey, string, ToolGlyphName][] =
@@ -110,6 +120,7 @@ const imageTools: readonly [CanvasToolId, MessageKey, string, ToolGlyphName][] =
     ["cutout", "canvas.selection.tool.cutout", "subject", "cutout"],
   ];
 const videoTools: readonly [CanvasToolId, MessageKey, string][] = [
+  ["video-compress", "tools.compression.title", "video"],
   ["video-partial-reshoot", "canvas.selection.tool.videoReshoot", "camera"],
   ["video-upscale", "canvas.selection.tool.upscale", "video"],
   ["video-edit", "canvas.selection.tool.videoEdit", "edit"],
@@ -148,6 +159,13 @@ export function NodeSelectionToolbar({
   onDelete,
   onRunWorkflow,
   workflowRunning = false,
+  pipelinePaused = false,
+  onPauseWorkflow,
+  onForceRerunPipeline,
+  onCancelPipeline,
+  onRetryPipeline,
+  onOpenPipelineDrawer,
+  pipelineBusy = false,
   onViewGroupPlan,
   onUngroup,
   onLayout,
@@ -159,8 +177,30 @@ export function NodeSelectionToolbar({
   const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
   const hasMedia = Boolean(node.data.src) && node.data.assetState !== "missing";
   useEffect(() => setOpenMenu(null), [node.id, node.type, locked, hasMedia]);
+  // Pointing at a labelled action opens its menu; moving away closes it. The
+  // delay keeps a pointer passing over the bar from opening every menu, and the
+  // menu itself cancels the close so a diagonal move still reaches it.
+  const openTimer = useRef<number | null>(null);
+  const closeTimer = useRef<number | null>(null);
+  const cancelOpen = () => {
+    if (openTimer.current !== null) {
+      window.clearTimeout(openTimer.current);
+      openTimer.current = null;
+    }
+  };
+  const cancelClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+  useEffect(() => () => {
+    cancelOpen();
+    cancelClose();
+  }, []);
   const mediaKind = ["image", "video", "audio", "file"].includes(node.type);
-  if (mediaKind && !hasMedia) return null;
+  const hasNodeActions = !mediaKind || hasMedia;
+  if (!hasNodeActions) return null;
 
   const editing: Action[] = [];
   if (node.type === "timeline" && onOutput) {
@@ -221,13 +261,59 @@ export function NodeSelectionToolbar({
       });
   };
   if (node.type === "group") {
-    if (onRunWorkflow)
+    if (onRunWorkflow) {
+      const label: MessageKey = workflowRunning
+        ? "canvas.selection.group.running"
+        : pipelinePaused
+          ? "canvas.pipeline.action.resume"
+          : "canvas.pipeline.action.run";
       editing.push({
         id: "run-workflow",
-        label: workflowRunning ? t("canvas.selection.group.running") : t("canvas.selection.group.run"),
+        label: t(label),
         icon: "play",
         run: onRunWorkflow,
-        disabled: workflowRunning || locked,
+        disabled: Boolean(workflowRunning || pipelineBusy || locked),
+      });
+    }
+    if (onPauseWorkflow && !pipelinePaused)
+      editing.push({
+        id: "pause-workflow",
+        label: t("canvas.pipeline.action.pause"),
+        icon: "pause",
+        run: onPauseWorkflow,
+        disabled: Boolean(pipelineBusy),
+      });
+    if (onCancelPipeline)
+      editing.push({
+        id: "cancel-pipeline",
+        label: t("canvas.pipeline.action.cancel"),
+        icon: "close",
+        run: onCancelPipeline,
+        disabled: Boolean(pipelineBusy),
+        destructive: true,
+      });
+    if (onRetryPipeline)
+      editing.push({
+        id: "retry-pipeline",
+        label: t("canvas.pipeline.action.retryFailed"),
+        icon: "rotate",
+        run: onRetryPipeline,
+        disabled: Boolean(pipelineBusy || locked),
+      });
+    if (onForceRerunPipeline)
+      editing.push({
+        id: "force-rerun-pipeline",
+        label: t("canvas.pipeline.action.forceAll"),
+        icon: "rotate",
+        run: onForceRerunPipeline,
+        disabled: Boolean(workflowRunning || pipelineBusy || locked),
+      });
+    if (onOpenPipelineDrawer)
+      editing.push({
+        id: "pipeline-drawer",
+        label: t("canvas.pipeline.action.details"),
+        icon: "history",
+        run: onOpenPipelineDrawer,
       });
     if (onViewGroupPlan)
       editing.push({ id: "view-group-plan", label: t("canvas.selection.group.viewPlan"), icon: "text", run: onViewGroupPlan });
@@ -331,7 +417,7 @@ export function NodeSelectionToolbar({
       ],
       "tools",
     );
-  } else if (node.type === "video") {
+  } else if (node.type === "video" && hasMedia) {
     for (const [tool, labelKey, icon] of videoTools)
       addTool(tool, t(labelKey), icon);
     addMenu(
@@ -367,6 +453,12 @@ export function NodeSelectionToolbar({
       t("canvas.selection.depthCapture"),
       "subject",
     );
+    addTool(
+      "video-structure-reference",
+      t("canvas.selection.structureReference"),
+      "subject",
+    );
+    addTool("video-blockout", t("canvas.selection.videoBlockout"), "subject");
     addEditor("video-trim", t("canvas.selection.trimVideo"), "trim", "trim");
     addMenu(
       "sound-separation",
@@ -418,7 +510,7 @@ export function NodeSelectionToolbar({
   } else if (editLabels[node.type]) {
     addEditor("edit", t(editLabels[node.type]!), node.type, "default");
   }
-  if (onAssistant && node.type !== "group")
+  if (onAssistant && node.type !== "group" && hasNodeActions)
     editing.push({
       id: "assistant",
       label: t("canvas.selection.assistant"),
@@ -450,7 +542,7 @@ export function NodeSelectionToolbar({
 
   const organization: Action[] = [];
   // A group's bar holds only its own actions; rename and delete stay in the context menu.
-  if (onRename && node.type !== "group")
+  if (onRename && node.type !== "group" && hasNodeActions)
     organization.push({
       id: "rename",
       label: t("common.rename"),
@@ -459,7 +551,7 @@ export function NodeSelectionToolbar({
       iconOnly: true,
       disabled: locked,
     });
-  if (onDuplicate && node.type !== "group")
+  if (onDuplicate && node.type !== "group" && hasNodeActions)
     organization.push({
       id: "duplicate",
       label: t("canvas.selection.duplicate"),
@@ -467,7 +559,7 @@ export function NodeSelectionToolbar({
       run: onDuplicate,
       iconOnly: true,
     });
-  if (onDelete && node.type !== "group")
+  if (onDelete && node.type !== "group" && hasNodeActions)
     organization.push({
       id: "delete",
       label: t("canvas.selection.deleteNode"),
@@ -491,9 +583,16 @@ export function NodeSelectionToolbar({
     action: Action,
     anchor: HTMLButtonElement,
     initialFocus: "first" | "last" = "first",
+    hover = false,
   ) => {
     if (action.disabled) return;
-    setOpenMenu({ nodeId: node.id, actionId: action.id, anchor, initialFocus });
+    setOpenMenu({
+      nodeId: node.id,
+      actionId: action.id,
+      anchor,
+      initialFocus,
+      hover,
+    });
   };
 
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -566,22 +665,47 @@ export function NodeSelectionToolbar({
                 label={
                   action.disabled && locked
                     ? t("canvas.selection.locked", { label: action.label })
-                    : action.label
+                    : action.tooltip ?? action.label
                 }
                 tooltipSide="top"
                 // Labelled buttons already show their text; only icons and lock reasons need a tooltip.
-                showTooltip={Boolean(action.iconOnly || (action.disabled && locked))}
+                showTooltip={Boolean(action.tooltip || action.iconOnly || (action.disabled && locked))}
                 className={`${action.iconOnly ? "is-icon-only" : ""}${action.destructive ? " is-destructive" : ""}`}
                 disabled={action.disabled}
                 onClick={(event) => {
+                  cancelOpen();
+                  cancelClose();
                   if (action.options) {
-                    if (menuAction?.id === action.id) setOpenMenu(null);
+                    if (menuAction?.id === action.id && !openMenu?.hover)
+                      setOpenMenu(null);
                     else showMenu(action, event.currentTarget);
                   } else {
                     setOpenMenu(null);
                     action.run?.();
                   }
                 }}
+                onMouseEnter={(event) => {
+                  if (!action.options || action.disabled || locked) return;
+                  cancelClose();
+                  cancelOpen();
+                  const anchor = event.currentTarget;
+                  if (openMenu?.actionId === action.id) return;
+                  openTimer.current = window.setTimeout(() => {
+                    openTimer.current = null;
+                    showMenu(action, anchor, "first", true);
+                  }, 120);
+                }}
+                onMouseLeave={() => {
+                  cancelOpen();
+                  if (openMenu?.hover && openMenu.actionId === action.id) {
+                    cancelClose();
+                    closeTimer.current = window.setTimeout(() => {
+                      closeTimer.current = null;
+                      setOpenMenu(null);
+                    }, 180);
+                  }
+                }}
+                onFocus={() => cancelOpen()}
                 onKeyDown={(event) => {
                   if (
                     !action.options ||
@@ -590,6 +714,7 @@ export function NodeSelectionToolbar({
                     return;
                   event.preventDefault();
                   event.stopPropagation();
+                  cancelOpen();
                   showMenu(
                     action,
                     event.currentTarget,
@@ -641,6 +766,16 @@ export function NodeSelectionToolbar({
           }
           role={openMenu.grid ? "dialog" : "menu"}
           initialFocus={openMenu.initialFocus}
+          focusOnMount={!openMenu.hover}
+          onPointerEnter={cancelClose}
+          onPointerLeave={() => {
+            if (!openMenu.hover) return;
+            cancelClose();
+            closeTimer.current = window.setTimeout(() => {
+              closeTimer.current = null;
+              setOpenMenu(null);
+            }, 180);
+          }}
           onClose={() => setOpenMenu(null)}
         >
           {openMenu.grid ? (

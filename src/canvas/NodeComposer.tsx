@@ -3,12 +3,27 @@ import { VoiceLibrary } from "./VoiceLibrary";
 import { modelDescription } from "./modelDescriptions";
 import { SearchableSelect } from "./SearchableSelect";
 import { providerLabel } from "./providerPresets";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { assetSource } from "../backend/assetSource.ts";
 import {
+  assetKind,
   normalizeContent,
+  presetOnlyContent,
   type ReferenceContent,
 } from "./chatReferenceContent.ts";
 import { generationContent } from "./generationReferenceContent.ts";
+import {
+  presetImageTitles,
+  presetPart,
+  presetSkillText,
+  promptWithPreset,
+  supportsFaceEmphasis,
+  withPresetPart,
+  type PromptSkillPreset,
+} from "./promptSkill.ts";
+import { translateToolText } from "./toolText.ts";
+import type { MessageKey } from "../i18n/types.ts";
 
 import type { CanvasNode, CanvasNodeData, GenerationSettings } from "./model";
 import { LOCAL_DEMO_MODEL } from "./model";
@@ -70,6 +85,8 @@ export interface NodeComposerProps {
   incomingNodes: CanvasNode[];
   /** Pinned assets included in run-before reference checks, not frame-slot limits. */
   pinnedPrecheck?: CanvasNode[];
+  /** Images available for the preset preview, including sources hidden on the canvas. */
+  presetSources?: readonly CanvasNode[];
   onUpdate: (data: Partial<CanvasNodeData>) => void;
   onRun: () => void;
   lastOptimizedText?: string;
@@ -83,6 +100,8 @@ export interface NodeComposerProps {
   /** Failures and warnings worth a canvas toast instead of an inline note. */
   onOptimizationNotice?: (message: string, error: boolean) => void;
   running?: boolean;
+  /** Image presets published by the tool catalog; applied as prompt skills. */
+  imagePresets?: readonly PromptSkillPreset[];
 
   /** Models configured in the local API, usable alongside the catalog. */
   backendModels?: readonly ModelConfig[];
@@ -105,10 +124,21 @@ function clockTime(seconds: number) {
 /** Built-in demo voice id; the visible label is localized separately. */
 const DEMO_VOICE = "动漫海绵";
 
+/** Help shown beside a preset chip while the prompt is empty. */
+const PRESET_HELP: Record<string, { description: MessageKey; ratios: readonly string[] }> = {
+  "three-view": { description: "generation.preset.description.three-view", ratios: ["16:9", "3:2"] },
+  "four-view": { description: "generation.preset.description.four-view", ratios: ["21:9", "16:9", "3:2"] },
+  "face-three-view": { description: "generation.preset.description.face-three-view", ratios: ["21:9", "16:9", "3:2"] },
+  "product-three-view": { description: "generation.preset.description.product-three-view", ratios: ["16:9", "3:2"] },
+  storyboard: { description: "generation.preset.description.storyboard", ratios: ["16:9", "3:2"] },
+  "multi-camera": { description: "generation.preset.description.multi-camera", ratios: ["16:9", "3:2"] },
+};
+
 export function NodeComposer({
   selectedNode,
   incomingNodes,
   pinnedPrecheck,
+  presetSources,
   onUpdate,
   onRun,
   lastOptimizedText,
@@ -118,6 +148,7 @@ export function NodeComposer({
   onPickReference,
   onOptimizationNotice,
   running = false,
+  imagePresets = [],
   backendModels = [],
   onCheckModels,
   removeWatermark = false,
@@ -140,6 +171,23 @@ export function NodeComposer({
   const pendingOptimization = useRef<AbortController | null>(null);
   const restoreFocus = useRef(false);
   const [optimizing, setOptimizing] = useState(false);
+  /** Preset popovers hold their own anchor: they are not composer panels. */
+  const [presetPromptAnchor, setPresetPromptAnchor] =
+    useState<HTMLElement | null>(null);
+  const [presetTuneAnchor, setPresetTuneAnchor] = useState<HTMLElement | null>(
+    null,
+  );
+  const [presetCopied, setPresetCopied] = useState(false);
+  /** Hover hint for the preset selector, anchored to its own rect. */
+  const [presetHint, setPresetHint] = useState<HTMLElement | null>(
+    null,
+  );
+  const presetHintId = useId();
+  const presetHintElement = useRef<HTMLDivElement>(null);
+  const presetHintEnabled = selectedNode?.type === "image" && !running && !optimizing;
+  const presetValue = selectedNode?.type === "image"
+    ? selectedNode.data.settings?.imagePreset ?? "none"
+    : "none";
   const panel = running || optimizing ? null : openPanel;
   const [optimizedText, setOptimizedText] = useState(lastOptimizedText);
   const latestRunning = useRef(running);
@@ -160,6 +208,30 @@ export function NodeComposer({
   useEffect(() => {
     setPanel(null);
   }, [selectedNode?.id, running]);
+  useEffect(() => {
+    setPresetHint(null);
+  }, [selectedNode?.id, presetHintEnabled]);
+  useLayoutEffect(() => {
+    const tip = presetHintElement.current;
+    if (!presetHintEnabled || !presetHint || !tip) return;
+    const anchor = presetHint.getBoundingClientRect();
+    const { width, height } = tip.getBoundingClientRect();
+    const left = anchor.left + (anchor.width - width) / 2;
+    const top = anchor.top - height - 8;
+    tip.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, left))}px`;
+    tip.style.top = `${Math.max(12, Math.min(innerHeight - height - 12, top >= 12 ? top : anchor.bottom + 8))}px`;
+    const hide = () => setPresetHint(null);
+    window.addEventListener("resize", hide);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      window.removeEventListener("resize", hide);
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, [presetHint, presetHintEnabled, t]);
+  useEffect(() => {
+    setPresetPromptAnchor(null);
+    setPresetTuneAnchor(null);
+  }, [selectedNode?.id, presetValue, running]);
 
   if (
     !selectedNode ||
@@ -247,7 +319,7 @@ export function NodeComposer({
           const reference = references[Number(index) - 1];
           return reference ? [reference] : [];
         });
-      const rewritten = normalizeContent(output);
+      const rewritten = normalizeContent(withPresetPart(output, presetPart(before) ?? null));
       if (!mentions.current?.replacePrompt(rewritten))
         throw new Error(t("generation.optimize.changed"));
       const text = promptText(rewritten);
@@ -290,11 +362,28 @@ export function NodeComposer({
       : config
         ? backendReferenceIssue(node, settings, config)
         : t("generation.model.unavailable");
+  // The chip mirrors the saved preset and supplies its own prompt.
+  const activePreset = mode === "image"
+    ? imagePresets.find((item) => item.value === presetValue)
+    : undefined;
+  const faceEmphasis =
+    settings.faceEmphasis === true && supportsFaceEmphasis(activePreset);
+  const presetPromptText = activePreset
+    ? presetSkillText(
+        activePreset,
+        presetImageTitles(settings, presetSources ?? [...incomingNodes, ...(pinnedPrecheck ?? [])], config),
+        faceEmphasis,
+      )
+    : "";
+  const checkedSettings = {
+    ...settings,
+    prompt: promptWithPreset(settings.prompt, presetPromptText),
+  };
   const blocker = unconfigured
     ? t("generation.model.unconfigured")
     : backend
-      ? backendBlocker(settings, incomingNodes, backendModels, pinnedPrecheck)
-      : generationBlocker(settings, incomingNodes, t);
+      ? backendBlocker(checkedSettings, incomingNodes, backendModels, pinnedPrecheck)
+      : generationBlocker(checkedSettings, incomingNodes, t);
   const canRun = !blocker;
   // A blank prompt falls back to connected text references.
   const implicitTextPrompt = Boolean(
@@ -329,6 +418,16 @@ export function NodeComposer({
     incomingCount: incomingNodes.length,
     mode,
   });
+  const fixedReferences = mode === "video" ? referenceControls?.pinned : undefined;
+  const promptContent = selectedNode.data.promptContent;
+  const fixedReferenceIds = fixedReferences?.length && promptContent
+    ? new Set(promptContent.flatMap((part) =>
+        part.type === "reference" && part.binding === "asset" ? [part.referenceId] : [],
+      ))
+    : undefined;
+  const visibleFixedReferences = fixedReferences?.filter((asset) =>
+    !fixedReferenceIds || fixedReferenceIds.has(asset.referenceId),
+  ) ?? [];
   const followsReference = Boolean(
     config && hasMusicReference(settings, incomingNodes, config),
   );
@@ -342,6 +441,15 @@ export function NodeComposer({
   const frameCandidates = incomingNodes.filter(
     (node) => node.data.kind === "image",
   );
+  const pinnableFrames =
+    mode === "video" &&
+    backend &&
+    frameCandidates.length > 0 &&
+    (settings.videoMode ?? "reference") === "reference" &&
+    ((config?.inputRules.maxKeyframes ?? 0) > 0 ||
+      frameCandidates.some((node) =>
+        settings.pinnedFrames?.some((frame) => frame.nodeId === node.id),
+      ));
   const serviceSeconds = backendDurations(config);
   const duration =
     backend && mode === "video"
@@ -354,7 +462,8 @@ export function NodeComposer({
   const serviceModes = config?.inputRules.videoModes ?? [];
   const supportsControl = mode === "video" && serviceModes.includes("control");
   // The adapter derives duration from the control clip and aligns to model frames.
-  const followsControl = backend && mode === "video" && settings.videoMode === "control";
+  const followsControl =
+    backend && mode === "video" && settings.videoMode === "control";
   const durationValues = followsControl
     ? []
     : backend && mode === "video"
@@ -401,7 +510,8 @@ export function NodeComposer({
       updateSettings({
         model: value,
         modelConfigId: undefined,
-        ...(settings.videoMode === "continuation" || settings.videoMode === "control"
+        ...(settings.videoMode === "continuation" ||
+        settings.videoMode === "control"
           ? { videoMode: "reference" as const }
           : {}),
       });
@@ -424,6 +534,32 @@ export function NodeComposer({
         ? serviceGenerationSettings(next, target, incomingNodes)
         : next,
     });
+  };
+  const presetHelp = activePreset ? PRESET_HELP[activePreset.value] : undefined;
+  const availableRatios = config ? backendAspectRatios(settings, config) : undefined;
+  const recommendedRatio = availableRatios
+    ? presetHelp?.ratios.find((ratio) => availableRatios.includes(ratio))
+    : presetHelp?.ratios[0];
+  const presetDescription = presetHelp
+    ? [
+        t(presetHelp.description),
+        ...(recommendedRatio
+          ? [t("generation.preset.description.recommendedRatio", { ratio: recommendedRatio })]
+          : []),
+        ...(faceEmphasis
+          ? [t("generation.preset.description.faceEmphasis")]
+          : []),
+      ].join(locale === "zh-CN" ? "" : " ")
+    : "";
+  const applyPreset = (value: string) => {
+    setPanel(null);
+    setPresetPromptAnchor(null);
+    setPresetTuneAnchor(null);
+    updateSettings({ imagePreset: value, faceEmphasis: false });
+  };
+  const toggleFaceEmphasis = () => {
+    if (!activePreset) return;
+    updateSettings({ faceEmphasis: !faceEmphasis });
   };
   const togglePanel = (next: Panel, anchor: HTMLElement) => {
     panelAnchor.current = anchor;
@@ -579,25 +715,79 @@ export function NodeComposer({
             </TooltipButton>
           </div>
         )}
-        {referenceVisibility.showStrip && (
+        {pinnableFrames && (
+          <div className="cw-keyframes" aria-label={t("generation.keyframes.title")}>
+            <span className="cw-keyframes-title">{t("generation.keyframes.title")}</span>
+            {frameCandidates.map((node) => {
+              const pinned = settings.pinnedFrames?.find((frame) => frame.nodeId === node.id);
+              const usable = node.data.src && node.data.assetState !== "missing";
+              const name = node.data.title || t("generation.keyframes.untitled");
+              return (
+                <label
+                  key={node.id}
+                  className={`cw-keyframe${pinned ? " is-pinned" : ""}`}
+                  title={name}
+                >
+                  <span className="cw-frame-thumbnail">
+                    {usable ? (
+                      <AssetMedia as="img" src={node.data.src!} alt={name} draggable={false} />
+                    ) : (
+                      <CanvasIcon name="plus" size={20} />
+                    )}
+                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    max={settings.durationSeconds}
+                    step={0.1}
+                    value={pinned?.seconds ?? ""}
+                    placeholder={t("generation.keyframes.placeholder")}
+                    aria-label={t("generation.keyframes.time", { title: name })}
+                    disabled={running || !usable}
+                    onChange={(event) => {
+                      const text = event.target.value.trim();
+                      const seconds = Number(text);
+                      const others = (settings.pinnedFrames ?? []).filter((frame) => frame.nodeId !== node.id);
+                      const next =
+                        text === "" || !Number.isFinite(seconds) || seconds < 0
+                          ? others
+                          : [...others, { nodeId: node.id, seconds }];
+                      updateSettings({ pinnedFrames: next.length ? next : undefined });
+                    }}
+                  />
+                  <span className="cw-keyframe-unit">{t("generation.keyframes.unit")}</span>
+                </label>
+              );
+            })}
+            {frameCandidates.some((node) => settings.pinnedFrames?.some((frame) => frame.nodeId === node.id)) && (
+              <small className="cw-keyframes-note">{t("generation.keyframes.lossless")}</small>
+            )}
+          </div>
+        )}
+        {(referenceVisibility.showStrip || visibleFixedReferences.length > 0) && (
           <div className="cw-reference-strip">
-            <TooltipButton
-              type="button"
-              className="cw-add-reference"
-              disabled={running || optimizing}
-              onClick={() => mentions.current?.openUpload()}
-              aria-label={t("generation.reference.add")}
-              label={t("generation.reference.add")}
-            >
-              <CanvasIcon name="plus" size={20} />
-            </TooltipButton>
-            {incomingNodes.map((node) => (
+            {referenceVisibility.showStrip && (
+              <TooltipButton
+                type="button"
+                className="cw-add-reference"
+                disabled={running || optimizing}
+                onClick={() => mentions.current?.openUpload()}
+                aria-label={t("generation.reference.add")}
+                label={t("generation.reference.add")}
+              >
+                <CanvasIcon name="plus" size={20} />
+              </TooltipButton>
+            )}
+            {referenceVisibility.showStrip && incomingNodes.map((node) => (
               <ReferenceThumbnail
                 key={node.id}
                 node={node}
                 onInsert={() => insertReference(node)}
                 onRemove={() => mentions.current?.remove(node)}
-                disabled={running || optimizing || Boolean(referenceIssue(node))}
+                disabled={
+                  running || optimizing || Boolean(referenceIssue(node))
+                }
                 removalDisabled={running || optimizing}
                 title={`${t("generation.reference.title", {
                   role: generationReferenceRole(node, t),
@@ -605,10 +795,28 @@ export function NodeComposer({
                 })}${referenceIssue(node) ? ` · ${referenceIssue(node)}` : ""}`}
               />
             ))}
+            {referenceControls && visibleFixedReferences.map((asset) => (
+              <ReferenceThumbnail
+                key={asset.referenceId}
+                media={{
+                  name: asset.name,
+                  kind: assetKind(asset),
+                  imageSrc: assetSource(referenceControls.projectId, asset.id),
+                }}
+                title={`${asset.name} ${t("assistant.reference.pinned")}`}
+                disabled={running || optimizing}
+                removalDisabled={running || optimizing}
+                onInsert={() => mentions.current?.insertPinned(asset)}
+                onRemove={() => mentions.current?.removePinned(asset.referenceId)}
+              />
+            ))}
           </div>
         )}
         {referenceVisibility.showReadingContextNote && (
-          <p className="cw-reference-context-note" data-reference-role="reading-context">
+          <p
+            className="cw-reference-context-note"
+            data-reference-role="reading-context"
+          >
             {t("generation.reference.readingContext")}
           </p>
         )}
@@ -627,6 +835,35 @@ export function NodeComposer({
           }}
           onUpdate={onUpdate}
           running={running || optimizing}
+          presetNote={
+            activePreset && presetOnlyContent(draft) ? presetDescription : undefined
+          }
+          preset={activePreset ? {
+            type: "skill", name: activePreset.label, preset: activePreset.value,
+            ...(faceEmphasis ? { faceEmphasis: true } : {}),
+          } : undefined}
+          presetLabel={
+            activePreset
+              ? faceEmphasis
+                ? t("generation.preset.labelWithEmphasis", {
+                    preset: translateToolText(locale, activePreset.label),
+                    emphasis: t("generation.preset.faceEmphasis"),
+                  })
+                : translateToolText(locale, activePreset.label)
+              : undefined
+          }
+          presetTunable={supportsFaceEmphasis(activePreset)}
+          presetTuneOpen={Boolean(presetTuneAnchor)}
+          onPresetAction={(action, element) => {
+            setPresetCopied(false);
+            if (action === "tune") {
+              setPresetPromptAnchor(null);
+              setPresetTuneAnchor((anchor) => anchor === element ? null : element);
+            } else {
+              setPresetTuneAnchor(null);
+              setPresetPromptAnchor(element);
+            }
+          }}
           onRun={() => {
             if (canRun && !running && !pendingOptimization.current) onRun();
           }}
@@ -638,21 +875,99 @@ export function NodeComposer({
                 : t("generation.prompt.image")
           }
           placeholder={
-            implicitTextPrompt
-              ? t("generation.prompt.implicitTextPlaceholder")
-              : mode === "image"
-                ? t("generation.prompt.imagePlaceholder")
-                : mode === "video"
-                  ? firstLast
-                    ? t("generation.prompt.videoPlaceholder")
-                    : t("generation.prompt.videoReferencePlaceholder")
-                  : reading
-                    ? t("generation.prompt.readingPlaceholder")
-                    : music
-                      ? t("generation.prompt.musicPlaceholder")
-                      : t("generation.prompt.audioPlaceholder")
+            // The preset summary stands in for the hint while the prompt is empty.
+            activePreset && presetOnlyContent(draft)
+              ? ""
+              : implicitTextPrompt
+                ? t("generation.prompt.implicitTextPlaceholder")
+                : mode === "image"
+                  ? t("generation.prompt.imagePlaceholder")
+                  : mode === "video"
+                    ? firstLast
+                      ? t("generation.prompt.videoPlaceholder")
+                      : t("generation.prompt.videoReferencePlaceholder")
+                    : reading
+                      ? t("generation.prompt.readingPlaceholder")
+                      : music
+                        ? t("generation.prompt.musicPlaceholder")
+                        : t("generation.prompt.audioPlaceholder")
           }
         />
+        {presetPromptAnchor && activePreset && (
+          <ComposerPopover
+            anchor={presetPromptAnchor}
+            composer={rootRef.current}
+            className="cw-preset-popover"
+            label={translateToolText(locale, activePreset.label)}
+            onClose={() => setPresetPromptAnchor(null)}
+          >
+            <div className="cw-preset-popover-head">
+              <strong>
+                {t("generation.preset.promptTitle", {
+                  preset: translateToolText(locale, activePreset.label),
+                })}
+              </strong>
+              <TooltipButton
+                type="button"
+                className="cw-preset-popover-copy"
+                label={
+                  presetCopied
+                    ? t("generation.preset.copied")
+                    : t("generation.preset.copy")
+                }
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(presetPromptText)
+                    .then(() => setPresetCopied(true))
+                    .catch(() => setPresetCopied(false));
+                }}
+              >
+                <CanvasIcon name={presetCopied ? "check" : "copy"} size={14} />
+              </TooltipButton>
+              <TooltipButton
+                type="button"
+                className="cw-preset-popover-close"
+                label={t("generation.preset.close")}
+                onClick={() => setPresetPromptAnchor(null)}
+              >
+                <CanvasIcon name="close" size={14} />
+              </TooltipButton>
+            </div>
+            <div className="cw-preset-popover-body">{presetPromptText}</div>
+          </ComposerPopover>
+        )}
+        {!running && !optimizing && presetTuneAnchor?.isConnected &&
+          activePreset &&
+          supportsFaceEmphasis(activePreset) && (
+            <ComposerPopover
+              anchor={presetTuneAnchor}
+              composer={rootRef.current}
+              className="cw-preset-popover cw-preset-tune"
+              label={t("generation.preset.tune")}
+              placement="above-anchor"
+              onClose={() => setPresetTuneAnchor(null)}
+            >
+              <div className="cw-preset-tune-row">
+                <span>{t("generation.preset.faceEmphasis")}</span>
+                <TooltipButton
+                  type="button"
+                  className="cw-preset-tune-switch"
+                  role="switch"
+                  aria-checked={faceEmphasis}
+                  label={t("generation.preset.faceEmphasis")}
+                  // The switch belongs to the popover: clicking it must not
+                  // take focus, which would pull the caret into the prompt.
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  onClick={toggleFaceEmphasis}
+                >
+                  <span />
+                </TooltipButton>
+              </div>
+            </ComposerPopover>
+          )}
         {optimizing && (
           <p className="cw-composer-provider-note" role="status">
             <span className="cw-optimizing-blink">
@@ -740,7 +1055,13 @@ export function NodeComposer({
                   id: `config:${item.id}`,
                   name: modelLabel(item),
                   modelId: item.modelId,
-                  description: [modelDescription(item), availabilitySummary(item.availability)].filter(Boolean).join(" · ") || undefined,
+                  description:
+                    [
+                      modelDescription(item),
+                      availabilitySummary(item.availability),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || undefined,
                   group: providerLabel(item),
                 })),
               ]}
@@ -777,25 +1098,43 @@ export function NodeComposer({
           </button>
           <div className="cw-generation-mode-controls">
             {mode === "image" && (
+              <span
+                className="cw-preset-select"
+                onPointerEnter={(event) => {
+                  if (event.pointerType === "touch" || event.buttons) return;
+                  if (presetHintEnabled) setPresetHint(event.currentTarget);
+                }}
+                onPointerLeave={() => setPresetHint(null)}
+                onPointerDown={() => setPresetHint(null)}
+              >
               <select
                 aria-label={t("generation.imagePreset")}
-                value={settings.imagePreset ?? "none"}
-                disabled={running}
-                onChange={(event) =>
-                  updateSettings({
-                    imagePreset: event.target
-                      .value as ComposerSettings["imagePreset"],
-                  })
-                }
+                aria-describedby={presetHint && presetHintEnabled ? presetHintId : undefined}
+                value={presetValue}
+                disabled={running || optimizing}
+                onFocus={(event) => {
+                  if (presetHintEnabled && event.currentTarget.matches(":focus-visible"))
+                    setPresetHint(event.currentTarget);
+                }}
+                onBlur={() => setPresetHint(null)}
+                onKeyDown={() => setPresetHint(null)}
+                onChange={(event) => applyPreset(event.target.value)}
               >
                 <option value="none">{t("generation.preset.none")}</option>
-                <option
-                  value="product-views"
-                  disabled={backend || settings.model !== "Seedream 5.0 Pro"}
-                >
-                  {t("generation.preset.productViews")}
-                </option>
+                {imagePresets.map((preset) => (
+                  <option key={preset.value} value={preset.value}>
+                    {translateToolText(locale, preset.label)}
+                  </option>
+                ))}
+                {/* A draft saved before presets became prompt skills still
+                    selects the legacy generation preset. */}
+                {presetValue !== "none" && !activePreset && (
+                  <option value={presetValue}>
+                    {presetValue === "product-views" ? t("generation.preset.productViews") : presetValue}
+                  </option>
+                )}
               </select>
+              </span>
             )}
             {mode === "video" && (
               <select
@@ -942,8 +1281,16 @@ export function NodeComposer({
             <TooltipButton
               type="button"
               className="cw-reference-trigger"
-              aria-label={musicReferences ? t("generation.reference.addMusic") : t("generation.reference.add")}
-              label={musicReferences ? t("generation.reference.addMusic") : t("generation.reference.add")}
+              aria-label={
+                musicReferences
+                  ? t("generation.reference.addMusic")
+                  : t("generation.reference.add")
+              }
+              label={
+                musicReferences
+                  ? t("generation.reference.addMusic")
+                  : t("generation.reference.add")
+              }
               disabled={running || optimizing}
               onClick={() => mentions.current?.openUpload()}
             >
@@ -1078,12 +1425,18 @@ export function NodeComposer({
           {durationValues.length > 0 && (
             <DurationControl
               fractional={!!config?.inputRules.fractionalDuration}
-              outputFrames={config?.inputRules.profile === "vllm-omni-h3" ? h3FrameCount(settings.durationSeconds) : undefined}
+              outputFrames={
+                config?.inputRules.profile === "vllm-omni-h3"
+                  ? h3FrameCount(settings.durationSeconds)
+                  : undefined
+              }
               values={durationValues}
               value={settings.durationSeconds}
               disabled={running || optimizing}
               scale={{ min: 0, max: 30, step: 5 }}
-              onChange={(durationSeconds) => updateSettings({ durationSeconds })}
+              onChange={(durationSeconds) =>
+                updateSettings({ durationSeconds })
+              }
             />
           )}
         </ComposerPopover>
@@ -1280,7 +1633,9 @@ export function NodeComposer({
             </div>
           </div>
           {mode === "video" &&
-            (!backend || config?.protocol === "volcengine" || config?.protocol === "higgsfield_open") && (
+            (!backend ||
+              config?.protocol === "volcengine" ||
+              config?.protocol === "higgsfield_open") && (
               <label className="cw-audio-toggle">
                 <span>
                   <CanvasIcon name="volume" size={16} />
@@ -1351,6 +1706,18 @@ export function NodeComposer({
           )}
         </ComposerPopover>
       )}
+      {presetHint && presetHintEnabled &&
+        createPortal(
+          <div
+            id={presetHintId}
+            ref={presetHintElement}
+            className="cw-tooltip"
+            role="tooltip"
+          >
+            <span>{t("generation.preset.hint")}</span>
+          </div>,
+          document.body,
+        )}
     </GenerationComposerShell>
   );
 }

@@ -15,6 +15,7 @@ import type {
 } from "../contracts/generated.ts";
 import {
   ApiError,
+  backgroundRead,
   headers,
   json,
   reloadedTab,
@@ -28,6 +29,19 @@ import { PriorityLimiter } from "./priorityLimiter.ts";
 import { abortable, resilientRead, type ReadOptions } from "./resilientRead.ts";
 
 export type CreationOperation = BatchPayloadInput["operations"][number];
+export interface VideoConversionTask {
+  id: string;
+  projectId: string;
+  itemId: string;
+  sourceAssetId: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+  assetId: string | null;
+  adopted: boolean;
+  error: string | null;
+  errorCode: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 export const objectVersion = (
   objectType: ObjectVersion["objectType"],
   object: { id: string; revision: number },
@@ -68,6 +82,11 @@ export class CreationCommandError extends Error {
   }
 }
 
+type ReferenceEdgeEvidence = {
+  referenceId: string;
+  state: "used" | "pending" | "unknown" | "unavailable";
+};
+
 /** One server snapshot and one command queue per open project. No writable
  * business graph, browser result ownership or generation history is persisted. */
 export class CreationClient {
@@ -81,8 +100,12 @@ export class CreationClient {
     cursor: number;
     promise: Promise<{ commandId: string; state: "applied" | "undone" }[]>;
   };
+  private pendingVersionRefresh?: Promise<ProjectSnapshot>;
   private listeners = new Set<(snapshot: ProjectSnapshot) => void>();
   private subscription: AbortController | undefined;
+  private textRead?: AbortController;
+  private deferredTexts?: { cursor: number; contents?: Record<string, string> };
+  private referenceCheck: AbortController | undefined;
   private media = new Map<string, Promise<string>>();
   private sourceAssets = new Map<string, string>();
   /** Bytes behind each object URL. The desktop CSP does not allow fetching blob URLs. */
@@ -136,22 +159,19 @@ export class CreationClient {
     }
   }
   async open() {
-    this.viewState = undefined;
-    this.viewPersisted = false;
-    this.viewRead = undefined;
+    // The view belongs to this project and browser tab across switches.
     this.historyRead = undefined;
+    this.textRead?.abort();
+    this.referenceCheck?.abort();
     this.referenceStates = new Map();
-    // The saved viewport is independent of the snapshot; prefetch it so the
-    // first render does not wait for a separate serial round trip.
-    void this.view().catch(() => {});
     let canvas:
       | {
           snapshot: ProjectSnapshot;
-          edges: {
-            referenceId: string;
-            state: "used" | "pending" | "unknown" | "unavailable";
-          }[];
+          edges: ReferenceEdgeEvidence[];
+          referenceChecksDeferred?: boolean;
           texts?: Record<string, string>;
+          textsDeferred?: boolean;
+          view?: ViewState | null;
         }
       | undefined;
     for (let attempt = 0; ; attempt++) {
@@ -160,16 +180,22 @@ export class CreationClient {
           | ProjectSnapshot
           | {
               snapshot: ProjectSnapshot;
-              edges: {
-                referenceId: string;
-                state: "used" | "pending" | "unknown" | "unavailable";
-              }[];
+              edges: ReferenceEdgeEvidence[];
+              referenceChecksDeferred?: boolean;
               texts?: Record<string, string>;
+          textsDeferred?: boolean;
+          view?: ViewState | null;
               editing?: unknown;
             }
         >(`${creationPath(this.id)}/open-canvas`, {
           method: "POST",
-          headers: { "X-OpenDirector-Allow-Preview": "true" },
+          priority: "high",
+          headers: {
+            "X-OpenDirector-Allow-Preview": "true",
+            "X-OpenDirector-Defer-Texts": "true",
+            "X-OpenDirector-View-Client": viewClientId,
+            "X-OpenDirector-Defer-Reference-Checks": "true",
+          },
         });
         // The open-canvas response carries the one authoritative snapshot plus
         // the reference evidence the canvas draws; a bare snapshot response is
@@ -179,7 +205,7 @@ export class CreationClient {
         if ("editing" in opened)
           installEditingState(this.id, parseEditingState(opened.editing));
         else
-          installEditingState(this.id, { mode: "edit", requester: null });
+          installEditingState(this.id, { mode: "edit" });
         canvas = "snapshot" in opened ? opened : undefined;
         if (canvas)
           this.referenceStates = new Map(
@@ -189,6 +215,12 @@ export class CreationClient {
         // waits for a separate read per node.
         for (const [assetId, text] of Object.entries(canvas?.texts ?? {}))
           this.text.set(assetId, Promise.resolve(text));
+        if (canvas && "view" in canvas) {
+          if (!this.viewState) this.installView(canvas.view ?? undefined);
+        } else {
+          void this.view().catch(() => {});
+        }
+        this.deferredTexts = canvas?.textsDeferred ? { cursor: canvas.snapshot.eventCursor } : undefined;
         this.install(canvas ? canvas.snapshot : (opened as ProjectSnapshot));
         break;
       } catch (error) {
@@ -210,6 +242,8 @@ export class CreationClient {
       }
     }
     if (!canvas) await this.refresh();
+    if (canvas?.textsDeferred) this.readDeferredTexts();
+    if (canvas?.referenceChecksDeferred) this.checkReferences(canvas.snapshot);
     this.subscribe();
     return this.snapshot;
   }
@@ -218,16 +252,100 @@ export class CreationClient {
       throw new Error(tNow("errors.backend.snapshotMismatch"));
     if (this.snapshot && snapshot.eventCursor < this.snapshot.eventCursor)
       return;
+    const changed = this.snapshot && this.snapshot.eventCursor !== snapshot.eventCursor;
     this.snapshot = snapshot;
+    if (changed && this.deferredTexts && !this.deferredTexts.contents) this.readDeferredTexts();
     for (const listener of this.listeners) listener(snapshot);
   }
-  async refresh() {
+  projectedText(assetId: string) {
+    if (!this.deferredTexts) return;
+    const { contents } = this.deferredTexts;
+    if (!contents) return { state: "loading" as const };
+    const text = contents[assetId];
+    if (text === undefined)
+      return this.deferredTexts.cursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
+    return { state: "ready" as const, text };
+  }
+  private readDeferredTexts() {
+    const pending = this.deferredTexts;
+    if (!pending || pending.contents) return;
+    this.textRead?.abort();
+    const controller = new AbortController();
+    this.textRead = controller;
+    const cursor = this.snapshot.eventCursor;
+    void storageRequest<{ cursor: number; texts: Record<string, string> }>(
+      `${creationPath(this.id)}/canvas-texts?cursor=${cursor}`,
+      { signal: controller.signal },
+    ).then((result) => {
+      if (controller.signal.aborted || this.deferredTexts !== pending) return;
+      if (result.cursor !== cursor || this.snapshot.eventCursor !== cursor) return;
+      pending.cursor = cursor;
+      pending.contents = result.texts;
+      for (const [id, text] of Object.entries(result.texts))
+        this.text.set(id, Promise.resolve(text));
+      for (const listener of this.mediaListeners) listener();
+    }).catch(() => {
+      if (controller.signal.aborted || this.deferredTexts !== pending) return;
+      pending.contents = {};
+      for (const listener of this.mediaListeners) listener();
+    });
+  }
+  private checkReferences(snapshot: ProjectSnapshot) {
+    this.referenceCheck?.abort();
+    const controller = new AbortController();
+    this.referenceCheck = controller;
+    const cursor = snapshot.eventCursor;
+    const timer = setTimeout(() => {
+      void storageRequest<{ cursor: number; edges: ReferenceEdgeEvidence[] }>(
+        `${creationPath(this.id)}/reference-evidence?cursor=${cursor}`,
+        { signal: controller.signal },
+      ).then((result) => {
+        if (controller.signal.aborted || this.snapshot !== snapshot || result.cursor !== cursor)
+          return;
+        this.referenceStates = new Map(
+          result.edges.map((edge) => [edge.referenceId, edge.state]),
+        );
+        this.install(snapshot);
+      }).catch(() => {
+        // A later refresh can recover evidence independently of opening.
+      });
+    }, 500);
+    controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  }
+  async refresh(minimumCursor?: number, deferReferenceChecks = false): Promise<ProjectSnapshot> {
+    if (!deferReferenceChecks) return this.readProjection();
+    if (minimumCursor !== undefined && this.snapshot?.eventCursor >= minimumCursor)
+      return this.snapshot;
+    const inFlight = this.pendingVersionRefresh;
+    if (inFlight) {
+      const snapshot = await inFlight;
+      if (minimumCursor === undefined || snapshot.eventCursor >= minimumCursor)
+        return snapshot;
+      return this.refresh(minimumCursor, true);
+    }
+    const pending = this.readSnapshotForVersion();
+    this.pendingVersionRefresh = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.pendingVersionRefresh === pending) this.pendingVersionRefresh = undefined;
+    }
+  }
+  private async readSnapshotForVersion() {
+    const snapshot = await storageRequest<ProjectSnapshot>(creationPath(this.id));
+    if (!this.snapshot || snapshot.eventCursor > this.snapshot.eventCursor) {
+      this.referenceStates = new Map(
+        snapshot.references.filter((ref) => ref.active).map((ref) => [ref.id, "unknown"]),
+      );
+      this.install(snapshot);
+      if (this.referenceStates.size) this.checkReferences(snapshot);
+    }
+    return this.snapshot;
+  }
+  private async readProjection() {
     const projection = await storageRequest<{
       snapshot: ProjectSnapshot;
-      edges: {
-        referenceId: string;
-        state: "used" | "pending" | "unknown" | "unavailable";
-      }[];
+      edges: ReferenceEdgeEvidence[];
     }>(`${creationPath(this.id)}/canvas`);
     if (
       !this.snapshot ||
@@ -297,6 +415,10 @@ export class CreationClient {
     };
     this.deliveries.set(intent, body);
     this.saveDeliveries();
+    const clearDelivery = () => {
+      if (this.deliveries.get(intent) === body) this.deliveries.delete(intent);
+      this.saveDeliveries();
+    };
     const perform = async () => {
       let receipt: CommandReceipt;
       try {
@@ -315,18 +437,20 @@ export class CreationClient {
             error instanceof ApiError &&
             [400, 401, 403, 413, 422].includes(error.status ?? 0)
           ) {
-            if (this.deliveries.get(intent) === body)
-              this.deliveries.delete(intent);
-            this.saveDeliveries();
+            clearDelivery();
           }
           throw error;
         }
       }
-      await this.refresh();
-      if (this.deliveries.get(intent) === body) this.deliveries.delete(intent);
-      this.saveDeliveries();
-      if (receipt.status === "rejected")
+      if (receipt.status === "rejected") {
+        // A definitive rejection created no job. Retire it before a
+        // failed refresh or reload can replay it as the next submission.
+        clearDelivery();
+        await this.refresh().catch(() => {});
         throw new CreationCommandError(receipt);
+      }
+      await this.refresh(receipt.eventCursor ?? undefined, ["canvas.applyVersion", "canvas.exportVersion"].includes(type));
+      clearDelivery();
       return receipt;
     };
     return perform;
@@ -367,8 +491,13 @@ export class CreationClient {
                 throw new Error(tNow("errors.backend.eventMismatch"));
               // A snapshot may already contain this or later events. Cursor
               // comparison makes repeated delivery and response races harmless.
-              if (event.cursor > this.snapshot.eventCursor)
-                await this.refresh();
+              if (event.cursor > this.snapshot.eventCursor) {
+                const applyingVersion = [...this.deliveries.values()].some(
+                  (command) => command.commandId === event.commandId &&
+                    (command.type === "canvas.applyVersion" || command.type === "canvas.exportVersion"),
+                );
+                await this.refresh(event.cursor, applyingVersion);
+              }
             }
           }
         } catch {
@@ -401,19 +530,19 @@ export class CreationClient {
       options.browserImage && (mime === "image/heic" || mime === "image/heif")
         ? "browser-image"
         : "content";
-    return this.mediaReader.run(
-      () =>
-        resilientRead(
+    const read = () => resilientRead(
           async (signal) => {
             const response = await fetch(
               `/api${creationPath(this.id)}/assets/${assetId}/${representation}`,
-              { headers, signal },
+              { headers, signal, priority: options.priority === MEDIA_PRIORITY.visible ? "low" : "auto" },
             );
             if (!response.ok) throw await responseError(response);
             return response.blob();
           },
           { timeoutMs: 120_000, attempts: 3, ...options },
-        ),
+        );
+    return this.mediaReader.run(
+      () => options.priority === MEDIA_PRIORITY.visible ? backgroundRead(read, options.signal) : read(),
       {
         priority: options.priority ?? MEDIA_PRIORITY.action,
         key: options.readKey,
@@ -510,31 +639,39 @@ export class CreationClient {
       this.mediaListeners.delete(listener);
     };
   }
-  thumbnailUrl(assetId: string) {
-    const key = `thumbnail:${assetId}`;
+  thumbnailUrl(assetId: string, signal?: AbortSignal, kind: "image" | "video" = "image") {
+    signal?.throwIfAborted();
+    const rendition = kind === "video" ? "preview" : "thumbnail";
+    const key = `${rendition}:${assetId}`;
     let pending = this.media.get(key);
     if (!pending) {
-      pending = this.mediaReader.run(
+      const read = { controller: new AbortController(), waiting: 0, retained: false };
+      this.mediaReads.set(key, read);
+      const started = this.mediaReader.run(
         () =>
           resilientRead(
             async (signal) => {
               const response = await fetch(
-                `/api${creationPath(this.id)}/assets/${assetId}/thumbnail`,
+                `/api${creationPath(this.id)}/assets/${assetId}/${rendition}`,
                 { headers, signal },
               );
               if (!response.ok) throw await responseError(response);
               return URL.createObjectURL(await response.blob());
             },
-            { timeoutMs: 120_000, attempts: 3 },
+            { timeoutMs: 120_000, attempts: 3, signal: read.controller.signal },
           ),
-        { priority: MEDIA_PRIORITY.visible },
+        { priority: MEDIA_PRIORITY.visible + 1, signal: read.controller.signal },
       ).catch((error) => {
-        this.media.delete(key);
+        if (this.media.get(key) === started) this.media.delete(key);
         throw error;
+      }).finally(() => {
+        if (this.mediaReads.get(key) === read) this.mediaReads.delete(key);
       });
-      this.media.set(key, pending);
+      this.media.set(key, started);
+      pending = started;
     }
-    return pending;
+    this.holdMediaRead(key, pending, signal);
+    return abortable(pending, signal);
   }
   textContent(assetId: string) {
     let pending = this.text.get(assetId);
@@ -559,6 +696,23 @@ export class CreationClient {
         ? source.assetId
         : this.sourceAssets.get(src);
     return this.snapshot.assets.find((asset) => asset.id === id);
+  }
+  startVideoCompatibility(itemId: string) {
+    return storageRequest<VideoConversionTask>(
+      `${creationPath(this.id)}/items/${itemId}/video-compatibility`,
+      { method: "POST" },
+    );
+  }
+  listVideoCompatibility(itemId?: string) {
+    const query = itemId ? `?item_id=${encodeURIComponent(itemId)}` : "";
+    return storageRequest<VideoConversionTask[]>(
+      `${creationPath(this.id)}/video-compatibility${query}`,
+    );
+  }
+  getVideoCompatibility(taskId: string) {
+    return storageRequest<VideoConversionTask>(
+      `${creationPath(this.id)}/video-compatibility/${taskId}`,
+    );
   }
   async originalMedia(
     src: string,
@@ -629,6 +783,36 @@ export class CreationClient {
       json("PUT", source),
     );
     return this.registerUpload(handle, info.name, info.kind);
+  }
+  async importUrl(url: string, handle: string = crypto.randomUUID(), signal?: AbortSignal) {
+    const path = `${creationPath(this.id)}/uploads/${handle}`;
+    try {
+      const info = await request<{ name: string; kind: Asset["kind"] }>(
+        `${path}/url`,
+        { ...json("PUT", { url }), signal },
+      );
+      signal?.throwIfAborted();
+      return await this.registerUpload(handle, info.name, info.kind);
+    } catch (error) {
+      if (signal?.aborted)
+        await storageRequest(path, { method: "DELETE" }).catch(() => undefined);
+      throw error;
+    }
+  }
+  async stageMotionRender(
+    jobId: string,
+    name: string,
+    handle: string = crypto.randomUUID(),
+  ) {
+    const info = await storageRequest<{ name: string; kind: Asset["kind"] }>(
+      `/creation/motion/render-jobs/${encodeURIComponent(jobId)}/stage-upload`,
+      json("POST", {
+        projectId: this.id,
+        handle,
+        name,
+      }),
+    );
+    return this.registerUpload(handle, info.name || name, info.kind || "video");
   }
   private async registerUpload(
     handle: string,
@@ -776,7 +960,7 @@ export class CreationClient {
         originItemId: item.id,
         adoptionPolicy: policy,
         batchId,
-        showAdditionalResult: policy === "candidate_only",
+        showAdditionalResult: spec.kind !== "video" && policy === "candidate_only",
       },
       [
         objectVersion("generation_spec", spec),
@@ -784,12 +968,12 @@ export class CreationClient {
       ],
     );
   }
-  history() {
+  history(signal?: AbortSignal) {
     const cursor = this.snapshot.eventCursor;
     if (this.historyRead?.cursor === cursor) return this.historyRead.promise;
     const promise = storageRequest<
       { commandId: string; state: "applied" | "undone" }[]
-    >(`${creationPath(this.id)}/history`).catch((error) => {
+    >(`${creationPath(this.id)}/history`, { signal }).catch((error) => {
       if (this.historyRead?.promise === promise) this.historyRead = undefined;
       throw error;
     });
@@ -837,18 +1021,7 @@ export class CreationClient {
       const path = `${creationPath(this.id)}/views/${viewClientId}`;
       const pending = storageRequest<ViewState | undefined>(path).then(
         (stored) => {
-          // A 204 means this client has never saved a viewport for this project.
-          this.viewPersisted = stored !== undefined;
-          this.viewState = stored ?? {
-            projectId: this.id,
-            clientId: viewClientId,
-            viewport: { x: 0, y: 0, zoom: 1 },
-            selectedItemIds: [],
-            activeEditorId: null,
-            playheads: [],
-            generationCounts: {},
-          };
-          return this.viewState;
+          return this.installView(stored);
         },
       );
       this.viewRead = pending;
@@ -859,6 +1032,19 @@ export class CreationClient {
       void pending.then(settle, settle);
     }
     return this.viewRead;
+  }
+  private installView(stored?: ViewState) {
+    this.viewPersisted = stored !== undefined;
+    this.viewState = stored ?? {
+      projectId: this.id,
+      clientId: viewClientId,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      selectedItemIds: [],
+      activeEditorId: null,
+      playheads: [],
+      generationCounts: {},
+    };
+    return this.viewState;
   }
   async view(value?: Partial<ViewState>) {
     const path = `${creationPath(this.id)}/views/${viewClientId}`;
@@ -877,7 +1063,25 @@ export class CreationClient {
     }
     return this.viewState!;
   }
+  pauseDisplayReads() {
+    this.referenceCheck?.abort();
+    this.textRead?.abort();
+    this.subscription?.abort();
+    for (const read of this.mediaReads.values()) {
+      if (!read.retained) read.controller.abort();
+    }
+  }
+  resumeDisplayReads() {
+    if (this.snapshot) {
+      this.subscribe();
+      this.readDeferredTexts();
+      if ([...this.referenceStates.values()].includes("unknown")) this.checkReferences(this.snapshot);
+    }
+  }
   close() {
+    this.textRead?.abort();
+    this.deferredTexts = undefined;
+    this.referenceCheck?.abort();
     this.subscription?.abort();
     for (const read of this.mediaReads.values()) read.controller.abort();
     this.mediaReads.clear();
@@ -930,22 +1134,23 @@ export function currentAsset(
   snapshot: ProjectSnapshot,
   item: CanvasItem,
 ): Asset | undefined {
-  if (item.binding.role === "material") {
-    const binding = item.binding;
-    return snapshot.assets.find((a) => a.id === binding.objectRef.assetId);
-  }
-  if (item.binding.role === "generation") {
-    const binding = item.binding;
-    if (binding.materialOverride)
-      return snapshot.assets.find(
-        (a) => a.id === binding.materialOverride!.assetId,
-      );
-    const spec = snapshot.generationSpecs.find(
-      (s) => s.id === binding.objectRef.id,
-    );
+  const assetId = displayedAssetId(item, (specId) => {
+    const spec = snapshot.generationSpecs.find((s) => s.id === specId);
     const result = snapshot.results.find((r) => r.id === spec?.currentResultId);
-    return snapshot.assets.find((a) => a.id === result?.asset.assetId);
-  }
+    return result?.asset.assetId;
+  });
+  return assetId ? snapshot.assets.find((a) => a.id === assetId) : undefined;
+}
+
+/** Resolve the asset actually displayed, including an explicit material override. */
+export function displayedAssetId(
+  item: CanvasItem,
+  adoptedAssetId: (specId: string) => string | undefined,
+): string | undefined {
+  const binding = item.binding;
+  if (binding.role === "material") return binding.objectRef.assetId;
+  if (binding.role === "generation")
+    return binding.materialOverride?.assetId ?? adoptedAssetId(binding.objectRef.id);
 }
 export function visibleItems(snapshot: ProjectSnapshot) {
   const items = new Map(snapshot.canvasItems.map((item) => [item.id, item]));

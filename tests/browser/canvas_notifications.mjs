@@ -1,4 +1,5 @@
 /** Isolated UI regression: missing models and independent notification lifetimes. */
+import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -57,10 +58,7 @@ try {
   // Without a configured model, submitting is disabled and the button itself
   // explains where to add one; the draft prompt is kept.
   for (const kind of ["图片", "视频", "音频"]) {
-    await page
-      .getByRole("toolbar", { name: "画布创作工具" })
-      .getByRole("button", { name: `添加${kind}`, exact: true })
-      .click();
+    await addCanvasNode(page, kind);
     const prompt = page.getByRole("textbox", {
       name: "生成提示词",
       exact: true,
@@ -79,8 +77,9 @@ try {
   // The toast mechanics below need a repeatable notification without side
   // effects: cutting with nothing selected reports that nothing can be cut.
   const pane = page.locator(".react-flow__pane");
+  const bounds = await pane.boundingBox();
   const notifyOnce = async () => {
-    await pane.click({ position: { x: 1200, y: 160 } });
+    await pane.click({ position: { x: bounds.width - 55, y: 160 } });
     await page.keyboard.press("ControlOrMeta+x");
   };
   await notifyOnce();
