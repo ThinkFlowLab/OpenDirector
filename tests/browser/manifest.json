@@ -116,6 +116,14 @@
       "note": "Needs --assistant-fixture services; stops a reply, edits and resends it, and checks the request identity and the active path."
     },
     {
+      "file": "trace_timing_overview.mjs",
+      "fixture": true,
+      "lanes": [
+        "extendedFixture"
+      ],
+      "note": "Needs --assistant-fixture services. Builds a 100-turn session, so it is not preview-safe."
+    },
+    {
       "file": "prompt_optimizer_workspace.mjs",
       "previewSafe": true,
       "lanes": ["extended", "production"],

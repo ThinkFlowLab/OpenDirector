@@ -95,6 +95,10 @@ Agent 的 Shell 通过 PATH 使用同一个 `opendirector`。宿主提供受令�
 
 ## 可编辑时间线文字与跨工程包
 
+用 `opendirector timeline create --file timeline.json` 一次创建可编辑时间线及其画布节点。文件的 `payload.document` 保存完整时间线，`payload.itemId` 指定独立的新节点 ID。可选的 `title` 和 `position` 指定节点标题与画布位置。回执列出文档和节点。重试时保留相同的 `--operation-id` 和输入。仅需创建文档时使用 `editor create`。
+
+写入 `timeline.create` 历史后，请使用支持该命令的版本打开工程。若需要切回旧版，请使用执行该命令前的工程备份。
+
 时间线文字与媒体使用同一 `editor.create` / `editor.save` 文档，正文、时间、样式、层次和字体资产均保存在工程中。先通过 `query object.get` 读取文档，保留完整文档结构并携带当前 `editor_document` 版本提交；不要直接修改项目文件。`editor save --help` / `--help-field payload.document` 提供正式契约。正文来源是可选的不可变文本资产引用，不会随着来源后续变化自动改写文字。
 
 ```bash
@@ -124,6 +128,10 @@ Agent 在 macOS/Linux 执行目录导出失败时，输出位置可能保留不�
 Agent 执行上下文可使用相同命令，路径须位于本轮执行目录。`timeline default-font` 返回安装目录中的只读字体路径；先将该字体复制到本轮授权执行目录，再通过 `asset import` 登记，不能直接以安装路径绕过执行目录边界。不要传入其他工程或会话以绕过当前授权。包导入/导出可在编辑面板关闭时调用，MP4 合成仍需前端浏览器参与。可编辑 JSON 只描述同工程结构；含文字的时间线不能导出为 FCPXML 或旧 XML 媒体包。
 
 ### Editable timeline text and portable packages
+
+Run `opendirector timeline create --file timeline.json` to create an editable timeline and its canvas node in one command. Set `payload.document` to the complete timeline and `payload.itemId` to a fresh node ID. Use the optional `title` and `position` fields to place and name the node. The receipt lists both objects. Reuse the same `--operation-id` and inputs on retry. Use `editor create` when you only need a document.
+
+After `timeline.create` is recorded in the project history, open the project in a version that supports the command. To return to an older version, use a project backup from before the command ran.
 
 Text uses the same complete `editor.create` / `editor.save` document as media. Read the current document with `query object.get`, preserve its structure, and submit its current `editor_document` revision. The schema and nested fields are available through `editor save --help` and `--help-field payload.document`. `timeline default-font` finds the bundled offline font without opening a project; import that file into the target project before referencing its AssetRef. Text-source references retain immutable provenance and do not automatically refresh the wording.
 

@@ -106,6 +106,7 @@ export const assistant = {
   "assistant.reply.status.failed": "失败",
   "assistant.reply.status.interrupted": "已中断",
   "assistant.reply.status.unsettled": "未结束",
+  "assistant.reply.status.jobsRunning": "仍有任务运行",
   "assistant.reply.tools": {
     one: "执行记录 · {count} 次调用",
     other: "执行记录 · {count} 次调用",
@@ -113,7 +114,11 @@ export const assistant = {
   "assistant.reply.progress": "{done}/{total} 已完成",
   "assistant.reply.failedCount": "{count} 失败",
   "assistant.reply.interruptedCount": "{count} 中断",
-  "assistant.reply.unsettledCount": "{count} 次返回时任务未结束",
+  "assistant.reply.unsettledCount": {
+    one: "{count} 次等待未结束",
+    other: "{count} 次等待未结束",
+  },
+  "assistant.reply.jobsRunningCount": "{count} 次返回时仍有任务运行",
   "assistant.reply.showEarlier": {
     one: "显示更早的 {count} 次调用",
     other: "显示更早的 {count} 次调用",

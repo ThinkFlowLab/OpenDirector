@@ -51,6 +51,9 @@ export interface ChatTool {
   waitOutcome?: {
     kind: "job.status" | "canvas.status";
     settled: boolean;
+    satisfied?: boolean;
+    until?: "all" | "any";
+    waitSeconds?: number;
     statuses?: Record<string, number>;
     status?: string;
   };
