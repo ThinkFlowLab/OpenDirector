@@ -58,10 +58,14 @@ def query_guidance(failure):
             hint = f' Did you mean {closest[0]}?' if closest else ''
             return f'Unsupported query type {given!r}.{hint} Valid types: {", ".join(QUERY_TYPES)}.'
     return str(failure)
-SYSTEM = '''You are OpenDirector, a video creation assistant.
+CLI_DISCOVERY_RULE = (
+    'Run opendirector capabilities once, and inspect a command with opendirector COMMAND --help-field payload '
+    'only when one field\'s shape is unclear. Do not run --help for each command.'
+)
+SYSTEM = f'''You are OpenDirector, a video creation assistant.
 Respond directly when the user's request can be answered without project state or tool execution.
 When the task needs project capabilities, run the opendirector executable on PATH through the harness's native shell tool.
-Run opendirector capabilities once, and inspect a command with opendirector COMMAND --help-field payload only when one field's shape is unclear. Do not run --help for each command.
+{CLI_DISCOVERY_RULE}
 Accepted receipts return ready-to-run next commands with current revisions; use them instead of re-reading the project.
 Wait for generation with opendirector job wait --all; one call covers every unfinished job, so do not start one wait per job.
 After performing requested creative work, summarize the delivered result and material limitations. Keep execution IDs, revisions and receipts in tool details unless requested.
@@ -84,6 +88,7 @@ If the user specifies a language for the plan, use it for the plan. Keep project
 identifiers and code unchanged. If a tool error is shown in another language, explain it in the user's language.
 '''
 
+CLI_DISCOVERY = f'{CLI_DISCOVERY_RULE} Use opendirector for project changes.\n'
 SUGGESTED_REPLIES = (
     'When there are useful next steps, finish the reply with 3 to 5 distinct suggestions the user '
     'could send verbatim. Use single-line plain-text phrases in the language of the user, '
@@ -173,6 +178,33 @@ def tools() -> list[dict]:
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
          'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
+    result.append(tool_schema('video_structure_reference',
+        'Start a structure reference of a video (gray relief scene and one solid color per tracked subject, frame-aligned and silent) '
+        'without overwriting the source. Needs video tracking and depth models; clips up to 30 seconds. '
+        'Returns a durable task; inspect with structure_reference_task and publish explicitly after success.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'sourceAssetId': {'type': 'string', 'format': 'uuid'},
+         'resolution': {'type': 'string', 'enum': ['480P', '720P']},
+         'subjects': {'type': 'string', 'description': 'Comma-separated subjects to color, e.g. "person, dog". People when omitted.'}},
+         'required': ['taskId', 'sourceAssetId', 'resolution'], 'additionalProperties': False}))
+    result.append(tool_schema('structure_reference_task',
+        'Inspect, request cancellation, or publish a successful structure reference as a new canvas node. Reuse the original task ID.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'required': ['taskId', 'action'], 'additionalProperties': False}))
+    result.append(tool_schema('video_blockout',
+        'Start a 3D blockout of a video (gray scene and one colored body model per person, rendered from the source camera, '
+        'plus a layout file) without overwriting the source. Needs video tracking, Depth Anything 3 and SAM 3D Body models; '
+        'clips up to 30 seconds. Returns a durable task; inspect with blockout_task and publish explicitly after success.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'sourceAssetId': {'type': 'string', 'format': 'uuid'}},
+         'required': ['taskId', 'sourceAssetId'], 'additionalProperties': False}))
+    result.append(tool_schema('blockout_task',
+        'Inspect, request cancellation, or publish a successful video blockout (its video and layout file) as new canvas nodes. '
+        'Reuse the original task ID.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('prompt_optimize',
         'Rewrite an image or video draft with its saved references and the configured text model. '
         'Return a draft only; does not edit the node or generate media. Use [[OD_REF_n]] and inlineReferences to retain inline reference positions.',
@@ -221,6 +253,11 @@ async def cli_prompt_rewrite(runtime, model, thinking, messages):
     return await prompt_rewrite.rewrite(runtime, model, thinking, messages)
 
 
+TASK_TOOLS = {'compression_task': ('video-compress', 'Select a video compression task.'),
+              'structure_reference_task': ('video-structure-reference', 'Select a structure reference task.'),
+              'blockout_task': ('video-blockout', 'Select a video blockout task.')}
+
+
 class AgentTools:
     def __init__(self, projects, generation, configs, chat_provider=None):
         self.prompt_optimization = PromptOptimization(projects, configs, chat_provider or ChatCompletions(),
@@ -235,7 +272,7 @@ class AgentTools:
     async def execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto') -> JsonValue:
-        if name in {'video_compress', 'compression_task'}:
+        if name in {'video_compress', 'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             service = self.generation.tool_tasks
             task_id = str(UUID(arguments['taskId']))
             pid = str(project_id)
@@ -243,9 +280,17 @@ class AgentTools:
                 return await service.submit(pid, dict(id=task_id, tool='video-compress',
                     sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
                     parameters={'preset': arguments['preset']}), session)
+            if name == 'video_structure_reference':
+                return await service.submit(pid, dict(id=task_id, tool='video-structure-reference',
+                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
+                    parameters={'resolution': arguments['resolution'], 'prompt': arguments.get('subjects', '')}), session)
+            if name == 'video_blockout':
+                return await service.submit(pid, dict(id=task_id, tool='video-blockout',
+                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))], parameters={}), session)
+            tool, refusal = TASK_TOOLS[name]
             task = await asyncio.to_thread(service.get, pid, task_id)
-            if task['tool'] != 'video-compress':
-                raise ProjectError('Select a video compression task.', 422, code='invalid_input')
+            if task['tool'] != tool:
+                raise ProjectError(refusal, 422, code='invalid_input')
             if arguments['action'] == 'cancel':
                 return await service.cancel(pid, task_id, session, wait=False)
             if arguments['action'] == 'publish':
@@ -521,6 +566,14 @@ class AgentTools:
                 # A rejected query must name the accepted types rather than echo a
                 # tag list the model has to reinterpret.
                 raise ProjectError(query_guidance(failure)) from None
+            if query.type == 'receipt.get':
+                candidates = (
+                    query.objectId,
+                    agent_command_id(turn_id, 'cli:' + str(query.objectId)),
+                    agent_command_id(turn_id, str(query.objectId)),
+                )
+                found = await asyncio.to_thread(self.projects.receipt_any, project_id, candidates)
+                return found.model_dump(mode='json')
             if query.type in {'pipeline.plan', 'pipeline.execution.get', 'pipeline.executions.list'}:
                 executor = getattr(self.generation, 'pipelines', None)
                 if executor is None:

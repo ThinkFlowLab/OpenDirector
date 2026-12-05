@@ -712,6 +712,11 @@ class AssetPreviewQuery(QueryBase):
     objectId: UUID = Field(description='Asset ID.')
 
 
+class ReceiptQuery(QueryBase):
+    type: Literal['receipt.get'] = Field(description='Read the persisted receipt for a command ID or current-turn operation ID.')
+    objectId: UUID = Field(description='Command ID or operation ID to inspect.')
+
+
 class PipelinePlanQuery(QueryBase):
     type: Literal['pipeline.plan'] = Field(description='Compile a Pipeline DAG read-only and preview cache hits, dependencies, and issues.')
     scope: PipelineScope = Field(description='Target canvas scope to compile.')
@@ -732,7 +737,7 @@ class PipelineExecutionsQuery(QueryBase):
 
 
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
-                  CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | PipelinePlanQuery |
+                  CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
                   PipelineExecutionQuery | PipelineExecutionsQuery, Field(discriminator='type')]
 
 

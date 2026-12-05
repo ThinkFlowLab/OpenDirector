@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChatMessage, ChatTool } from "../src/backend/chat.ts";
-import { activityProgress, replyParts, replySections } from "../src/canvas/assistantActivity.ts";
+import { activityProgress, replyParts, replySections, toolCounts, toolDisplayStatus } from "../src/canvas/assistantActivity.ts";
 
 const tool = (id: string, offset: number, status: ChatTool["status"] = "complete"): ChatTool => ({
   id, textOffset: offset, name: "web_fetch", status,
@@ -63,4 +63,17 @@ test("folds intermediate narration and calls while keeping final reply outside",
   assert.deepEqual(done.reply, [{ type: "text", id: "tail", text: "完成" }]);
   assert.equal(done.activity.length, 4);
   assert.equal(replySections({ ...message([], "直接回复"), status: "complete" }).activity.length, 0);
+});
+
+test("a wait that returned before its jobs finished is not counted as finished work", () => {
+  const wait = (settled: boolean, status: ChatTool["status"] = "complete"): ChatTool => ({
+    ...tool(`wait-${settled}-${status}`, 0, status), name: "query", arguments: { type: "job.status" },
+    waitOutcome: { kind: "job.status", settled, statuses: settled ? { succeeded: 1 } : { running: 1 } },
+  });
+  assert.equal(toolDisplayStatus(wait(false)), "unsettled");
+  assert.equal(toolDisplayStatus(wait(true)), "complete");
+  assert.equal(toolDisplayStatus(tool("old", 0)), "complete");
+  assert.equal(toolDisplayStatus(wait(false, "failed")), "failed");
+  assert.deepEqual(toolCounts([wait(false), wait(false), wait(true), tool("a", 0), tool("b", 0, "interrupted")]),
+    { running: 0, complete: 2, unsettled: 2, failed: 0, interrupted: 1 });
 });
