@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
 from .minimax_speech import MINIMAX_SPEECH_MODELS, is_minimax_speech
@@ -100,6 +101,26 @@ def voice_library_capabilities(config):
                 minSeconds=None if moss else 1, maxSeconds=30))
 
 
+_CONNECTION_SALT = b'opendirector.voice-connection'
+_CONNECTION_ITERATIONS = 100_000
+
+
+@lru_cache(maxsize=256)
+def _connection_identity(provider: str, service_id: str, endpoint: str, auth_mode: str,
+                         api_key: str) -> str:
+    """Opaque identity of the connection a stored voice belongs to.
+
+    The id is a persisted comparison key, never a password check. A
+    deliberately slow KDF keeps it from acting as an offline verifier for a
+    guessable API key. The cache preserves the same id across repeated
+    catalog reads without redoing the KDF.
+    """
+    material = json.dumps([provider, service_id, endpoint, auth_mode, api_key],
+                          separators=(',', ':'))
+    return hashlib.pbkdf2_hmac(
+        'sha256', material.encode(), _CONNECTION_SALT, _CONNECTION_ITERATIONS).hex()
+
+
 def _scoped(config, provider, capabilities):
     parsed = urlsplit(config['url'])
     host = parsed.hostname.lower()
@@ -107,9 +128,10 @@ def _scoped(config, provider, capabilities):
     port = parsed.port
     if port and (parsed.scheme, port) not in {('https', 443), ('http', 80)}: host += ':' + str(port)
     endpoint = urlunsplit((parsed.scheme.lower(), host, parsed.path.rstrip('/'), '', ''))
-    account = hashlib.sha256((config.get('apiKey', '') if config.get('authMode') != 'none' else '').encode()).hexdigest()
-    identity = [provider, config.get('providerId') or config.get('id'), endpoint, config.get('authMode', 'none'), account]
-    connection = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+    api_key = config.get('apiKey', '') if config.get('authMode') != 'none' else ''
+    connection = _connection_identity(
+        provider, config.get('providerId') or config.get('id'), endpoint,
+        config.get('authMode', 'none'), api_key)
     return dict(provider=provider, connectionId=connection, **capabilities)
 
 
