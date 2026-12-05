@@ -16,6 +16,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api.main import create_app
 from opendirector_api import agent
+from test_agent_source_references import command, png, source_nodes
 from test_assistant_queue import empty_skills, frames, wait_until
 
 NOTE = 'User model preferences'
@@ -28,13 +29,21 @@ def shape(messages):
 
 
 @pytest.fixture
-def harness(tmp_path, monkeypatch):
+def recorded():
+    """Per-turn references: `content` is sent with a message, `earlier` and `own` are what the runtime got."""
+    return {'content': {}, 'assets': {}, 'earlier': {}, 'own': {}}
+
+
+@pytest.fixture
+def harness(tmp_path, monkeypatch, recorded):
     store = LocalProjects(tmp_path)
     seen, started, held, partial, failing = [], {}, {}, {}, set()
 
     async def stream(self, run):
         text = [item for item in run.messages if item['role'] == 'user'][-1]['content'].partition('\n')[0]
         seen.append((text, shape(run.messages)))
+        recorded['earlier'][text] = {str(ref.asset.assetId) for ref in run.earlier_references}
+        recorded['own'][text] = {str(ref.asset.assetId) for ref in run.turn_references}
         started.setdefault(text, threading.Event()).set()
         if text in failing:
             if text in held:
@@ -68,6 +77,8 @@ def harness(tmp_path, monkeypatch):
         def body(text):
             ids[text] = str(uuid4())
             return {'id': ids[text], 'runtime': 'default', 'conversationId': cid, 'text': text,
+                    **({'content': [*recorded['content'][text], {'type': 'text', 'text': text}],
+                        'assets': recorded['assets'][text]} if text in recorded['content'] else {}),
                     'modelSelections': {'agent': config['id'], 'image': None, 'video': None, 'audio': None}}
 
         def turn(text):
@@ -223,21 +234,28 @@ def test_a_runtime_error_stops_the_chain_and_the_next_turn_keeps_the_boundary(ha
     assert [item[:2] for item in stored()][:2] == [('user', 'complete'), ('assistant', 'interrupted')]
     failing.clear()
     frames(turn('三'))
-    # Look contexts up by each turn's own message. Whether the stranded 二 runs, and
-    # in which order relative to 三, is not part of this boundary invariant.
-    contexts = {context[-1][1].removesuffix('+note'): context for _, context in seen}
-    assert len(contexts) == len(seen)
-    assert {'一', '三'} <= set(contexts) <= {'一', '二', '三'}
-    assert contexts['一'] == [user('一', True)]
-    for text, context in contexts.items():
-        assert context[-1] == user(text, True)
-        assert [item for item in context if item[0] == 'user' and item[1].removesuffix('+note') == text] == [context[-1]]
-        assert reply(text) not in context
-        # Nothing persisted after the turn's own message (a later message or its reply) is visible.
-        later = {'一': ('二', '三'), '二': ('三',), '三': ()}[text]  # storage order: 一, 二, 三
-        assert not any(item[1].removesuffix('+note') in later for item in context)
-    # 三 ends at its own message; 二 is stored before it and is kept in persisted order.
-    assert contexts['三'] == [user('一'), ('assistant', '(empty reply)'), user('二'), user('三', True)]
-    # 二, if it runs, ends at its own message and does not see 三, which is stored after it.
-    if '二' in contexts:
-        assert contexts['二'] == [user('一'), ('assistant', '(empty reply)'), user('二', True)]
+    # The stranded 二 stays queued. 三 starts a new chain and sees 二 as stored history
+    # without a reply, and 二 then runs as the next turn of that chain.
+    assert seen[1:] == [
+        ('三', [user('一'), ('assistant', '(empty reply)'), user('二'), user('三', True)]),
+        ('二', [user('一'), ('assistant', '(empty reply)'), user('二', True)]),
+    ]
+    assert stored() == [('user', 'complete', '一'), ('assistant', 'interrupted', ''), ('user', 'complete', '二'),
+                        ('assistant', 'complete', '回复二'), ('user', 'complete', '三'), ('assistant', 'complete', '回复三')]
+
+
+def test_turn_references_follow_the_same_boundary_as_the_messages(harness, recorded):
+    client, path, turn, queue, seen, started, held, *_ = harness
+    base = path.removesuffix('/assistant')
+    sources = {}
+    for text, color in (('一', 'red'), ('二', 'green'), ('三', 'blue')):
+        nodes, source = source_nodes(client, base, f'source-{color}.png', 'image', png(color))
+        sources[text] = source['assetId']
+        recorded['content'][text] = [dict(type='reference', nodeId=nodes[0], assetId=source['assetId'],
+                                          fingerprint=source['fingerprint'])]
+        recorded['assets'][text] = [source['assetId']]
+    run_queue(harness, '一', '二', '三')
+    assert recorded['own'] == {text: {sources[text]} for text in '一二三'}
+    # Earlier references are those of strictly earlier turns. Queued later turns do not leak in
+    # and the turn's own references are not counted as earlier.
+    assert recorded['earlier'] == {'一': set(), '二': {sources['一']}, '三': {sources['一'], sources['二']}}

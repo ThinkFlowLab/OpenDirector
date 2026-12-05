@@ -824,7 +824,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
                 skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
-                earlier_references=tuple(TurnReference.model_validate(ref) for reply in saved['messages'][:-2]
+                earlier_references=tuple(TurnReference.model_validate(ref) for reply in history[:-1]
                     for ref in reply.get('turnReferences', [])))
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
