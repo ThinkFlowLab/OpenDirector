@@ -8,9 +8,9 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Passing local tests does not register them in CI
 
-- **Trigger / 触发：** Adding, renaming or deleting Python test modules when CI selects files from an explicit shard manifest. / CI 通过显式分片清单选择文件时，新增、重命名或删除 Python 测试模块。
+- **Trigger / 触发：** Adding, renaming or deleting Python test modules when CI selects files through shard rules. / CI 通过分片规则选择文件时，新增、重命名或删除 Python 测试模块。
 - **Evidence / 证据：** [PR #685 review](https://github.com/ThinkFlowLab/OpenDirector/pull/685#discussion_r4809603999) found that `test_nextlabs_upload.py` and `test_opendev_magi.py` passed locally but were absent from `scripts/ci/python_shards.json`. Focused execution and pytest collection did not prove that CI selected them. / 两个模块本地通过，但未登记进分片清单；定向测试通过或成功收集用例不能证明 CI 会执行它们。
-- **Check / 检查：** Update the manifest with module changes, choose the shard by dependencies and responsibility, and preserve alphabetical ordering. Run the full module inventory assertion and inspect the selected shard using the [validation commands](validation.md#python-shard-registration). Each module must occur exactly once. Compare unrelated failures against the target base and link their tracking issue; do not weaken the assertion or report a failing inventory as passed. / 同步更新清单，按依赖和职责选择分片并保持字母排序；运行完整模块清单断言并检查分片选择结果，确保每个模块恰好登记一次。无关失败需对照目标基线并链接跟踪记录，不能放宽断言或把失败报告为通过。
+- **Check / 检查：** After [PR #700](https://github.com/ThinkFlowLab/OpenDirector/pull/700), unlisted modules are discovered into default core. Maintain explicit agent-cli/media assignments and renamed or deleted listed paths according to dependencies and responsibility, preserving alphabetical ordering. Run the full module inventory assertion and inspect the selected shard using the [validation commands](validation.md#python-shard-registration). Each module must occur exactly once in the resolved inventory. Compare unrelated failures against the target base and link their tracking issue; do not weaken the assertion or report a failing inventory as passed. / PR #700 后未列出的模块自动归入默认 core；按依赖和职责维护 agent-cli/media 的显式登记及已登记路径的重命名或删除，保持字母排序；运行完整模块清单断言并检查分片选择结果，确保每个模块恰好登记一次。无关失败需对照目标基线并链接跟踪记录，不能放宽断言或把失败报告为通过。
 
 ## Parameter IDs can encode the environment rather than the scenario
 

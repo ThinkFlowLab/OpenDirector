@@ -175,18 +175,18 @@ Local checks verify workflow syntax, trigger/permission boundaries and rejection
 
 ### Python 分片登记 / Python shard registration
 
-新增、重命名或删除 `tests/test_*.py` 时，同步更新 [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json)。按依赖和职责选择分片，并保持文件路径按字母排序。在已安装测试依赖的环境中，从仓库根目录运行以下检查；`core` 应替换为实际受影响的分片。
+新增、重命名或删除 `tests/test_*.py` 时，检查 [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json) 解析后的分片归属。未显式列出的模块自动归入默认 `core` 分片；需要 `agent-cli` 或 `media` 的模块应按依赖和职责显式登记。更新已登记模块的重命名或删除，并保持文件路径按字母排序。在已安装测试依赖的环境中，从仓库根目录运行以下检查；`core` 应替换为实际受影响的分片。
 
-When adding, renaming or deleting `tests/test_*.py`, update [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json) alongside the tests. Choose the shard by dependencies and responsibility and keep paths alphabetically ordered. Run these checks from the repository root with test dependencies installed; replace `core` with the affected shard.
+When adding, renaming or deleting `tests/test_*.py`, check the resolved assignments from [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json). Unlisted modules are discovered into the default `core` shard. Explicitly list modules requiring `agent-cli` or `media` according to dependencies and responsibility; update listed paths when renaming or deleting them and keep paths alphabetically ordered. Run these checks from the repository root with test dependencies installed; replace `core` with the affected shard.
 
 ```sh
 python -m pytest tests/test_ci_layers.py::test_repo_python_shards_manifest_covers_every_test_module_once -q --tb=short
 python scripts/ci/check_test_layers.py --list-shard core
 ```
 
-第一条检查所有模块是否恰好登记一次；第二条显示 CI 分片实际选择的文件，需确认目标模块出现在预期分片。继续执行受影响的测试；清单检查通过不代表测试通过，本地测试通过也不代表已登记进 CI。如果完整清单检查失败，对照目标基线区分本次遗漏与已有缺口，修复本次遗漏并为其他缺口附上跟踪记录，保留失败结论。
+第一条检查解析后的清单是否恰好包含每个模块一次；第二条显示 CI 分片实际选择的文件，需确认目标模块出现在预期分片。继续执行受影响的测试；清单检查通过不代表测试通过，本地测试通过也不代表已登记进 CI。如果完整清单检查失败，对照目标基线区分本次遗漏与已有缺口，修复本次遗漏并为其他缺口附上跟踪记录，保留失败结论。
 
-The first command checks that every module is registered exactly once; the second shows the files selected for a CI shard, which must include the intended modules. Also execute the affected tests: inventory success does not prove test success, and local test success does not prove CI registration. If the inventory fails, compare with the target base, fix omissions introduced by the change, link tracking records for other gaps, and retain the failed result.
+The first command checks that the resolved inventory contains every module exactly once; the second shows the files selected for a CI shard, which must include the intended modules. Also execute the affected tests: inventory success does not prove test success, and local test success does not prove CI registration. If the inventory fails, compare with the target base, fix omissions introduced by the change, link tracking records for other gaps, and retain the failed result.
 
 ### 耗时证据 / Timing evidence
 
