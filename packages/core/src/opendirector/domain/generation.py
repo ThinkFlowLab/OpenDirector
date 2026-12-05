@@ -35,3 +35,7 @@ class GenerationError(ProjectError):
     def __init__(self, details: GenerationFailure, status=502, message=None):
         super().__init__(message or f'{details.message} {details.suggestion} 不会自动重新提交。', status)
         self.details = details
+
+
+class ProviderProtocolError(GenerationError):
+    """The provider replied, but its response could not be read."""

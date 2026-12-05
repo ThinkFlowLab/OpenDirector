@@ -30,7 +30,7 @@ OpenDirector 是一个在本地运行、通过浏览器使用的 AI 视频创作
   <a href="https://space.bilibili.com/3747582748658251">
     <img src="https://img.shields.io/badge/Bilibili-OpenDirector-00A1D6?logo=bilibili&amp;logoColor=white" alt="OpenDirector 官方 B 站账号" />
   </a>
-</p> 
+</p>
 
 ## 最新动态
 
@@ -97,6 +97,8 @@ opendirector serve
 在“设置 → 模型接入”中配置模型服务，即可开始 AI 对话和生成；也可先上传本地素材进行编辑。创作流程为：**接入模型 → 生成素材 → 编辑 → 时间线编排 → 导出**。参阅[使用指南](docs/guides/user-guide.zh-CN.md#制作第一支短片)。
 
 导出 MP4 推荐使用 Chrome 或 Edge，合成期间需保持页面和编辑器打开。
+
+有参考视频时，可以[编辑分镜](docs/guides/user-guide.zh-CN.md#编辑参考视频的分镜)，复核检测切点、调整镜头区间，并将描述保存在项目中。
 
 ## 文档
 

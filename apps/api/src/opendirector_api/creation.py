@@ -13,32 +13,32 @@ import re
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Header, Query, Request
-from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from filelock import Timeout
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask, BackgroundTasks
 from starlette.concurrency import run_in_threadpool
 
 from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_canvas import CreationCanvas
 from opendirector.application.creation_history import CreationHistory
+from opendirector.application.creation_shots import CreationShots
 from opendirector.application.creation_timeline_packages import CreationTimelinePackages
 from opendirector.application.creation_video_compatibility import CreationVideoCompatibility, VideoConversionTask
-from opendirector.domain.creation.timeline_packages import TimelinePackageImportRequest, TimelinePackageImportReceipt
 from opendirector.domain.creation.assets import ASSET_REVISION_HEADER, Asset, UploadInfo
 from opendirector.domain.creation.base import MediaKind
 from opendirector.domain.creation.commands import Command, CommandReceipt, Query as CreationQuery
+from opendirector.domain.creation.editors import ShotBreakdownDocument
 from opendirector.domain.creation.project import ProjectSnapshot, ViewState
+from opendirector.domain.creation.timeline_packages import TimelinePackageImportRequest, TimelinePackageImportReceipt
 from opendirector.domain.projects import ProjectError
 from opendirector.application.prompt_optimization import PromptOptimizationInput
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.media.fonts import MAX_FONT_BYTES, inspect_font
 from opendirector.media.system_fonts import list_local_system_fonts
+from opendirector_api.localization import localized_error_for_language, localized_receipt, wants_english
 from opendirector_api.models import AssetSource, Session, UrlSource
-from opendirector_api.localization import localized_receipt
-
-from opendirector_api.localization import localized_error_for_language
 
 
 class FontCoverageResponse(BaseModel):
@@ -84,13 +84,23 @@ async def preview_until_disconnect(request: Request, operation):
         await asyncio.gather(work, disconnect, return_exceptions=True)
 
 
-def creation_routes(projects: CreationProjects, generation=None, prompt_optimization=None):
+class ShotBreakdownRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    modelConfigId: UUID | None = None
+
+
+class ShotSuggestionsRequest(ShotBreakdownRequest):
+    modelConfigId: UUID = Field(...)
+
+
+def creation_routes(projects: CreationProjects, generation=None, prompt_optimization=None, model_configs=None):
     router = APIRouter(prefix='/api/creation', tags=['Unified creation projects'])
     reference_checks = asyncio.Semaphore(2)
     assets = CreationAssets(projects)
     canvas = CreationCanvas(projects)
     history = CreationHistory(projects, assets=assets)
     timeline_packages = CreationTimelinePackages(projects)
+    shots = CreationShots(projects, model_configs)
     video_compat = CreationVideoCompatibility(projects)
 
     def localized_video_task(request: Request, task: VideoConversionTask) -> VideoConversionTask:
@@ -458,6 +468,32 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     @router.get('/projects/{project_id}/assets/{asset_id}', response_model=Asset)
     def describe_asset(project_id: UUID, asset_id: UUID):
         return assets.get(project_id, asset_id)
+
+    @router.get('/projects/{project_id}/assets/{asset_id}/shot-breakdown', response_model=ShotBreakdownDocument | None)
+    def read_shots(project_id: UUID, asset_id: UUID):
+        return shots.get(project_id, asset_id)
+
+    def shot_result(response, result):
+        document, stop = result
+        if stop is not None:
+            response.headers['X-OpenDirector-Shot-Stop'] = stop
+        return document
+
+    @router.post('/projects/{project_id}/assets/{asset_id}/shot-breakdown', response_model=ShotBreakdownDocument)
+    async def analyze_shots(project_id: UUID, asset_id: UUID, value: ShotBreakdownRequest, request: Request, response: Response,
+                            x_opendirector_session: UUID = Header()):
+        result = await shots.create(
+            project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
+            language='en-US' if wants_english(request) else 'zh-CN')
+        return shot_result(response, result)
+
+    @router.post('/projects/{project_id}/assets/{asset_id}/shot-breakdown/suggestions', response_model=ShotBreakdownDocument)
+    async def fill_shot_suggestions(project_id: UUID, asset_id: UUID, value: ShotSuggestionsRequest, request: Request, response: Response,
+                                    x_opendirector_session: UUID = Header()):
+        result = await shots.fill_missing(
+            project_id, asset_id, str(x_opendirector_session), model_config_id=value.modelConfigId,
+            language='en-US' if wants_english(request) else 'zh-CN')
+        return shot_result(response, result)
 
     @router.get('/projects/{project_id}/assets/{asset_id}/thumbnail')
     def thumbnail(project_id: UUID, asset_id: UUID):
