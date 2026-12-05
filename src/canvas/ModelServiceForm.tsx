@@ -158,6 +158,7 @@ export function ModelServiceForm({
   const [storage, setStorage] = useState<ModelStorageInput>(NO_STORAGE);
   const [storageConfigured, setStorageConfigured] = useState(false);
   const [storageLoading, setStorageLoading] = useState(Boolean(connection?.id));
+  const [storageOpen, setStorageOpen] = useState(false);
   const locked = busy || discovering || testing;
   useLayoutEffect(() => {
     if (!capability) return;
@@ -596,72 +597,86 @@ export function ModelServiceForm({
           </div>
         </fieldset>
         {storageNeeded && (
-          <fieldset
-            className="cw-model-connection"
-            aria-label={t("models.service.storage")}
-            disabled={locked || storageLoading}
-            aria-busy={storageLoading}
+          <details
+            className="cw-model-connection-details"
+            open={storageOpen}
+            onToggle={(event) => setStorageOpen(event.currentTarget.open)}
           >
-            <legend>{t("models.service.storage")}</legend>
-            <p className="cw-model-note">
-              {t(
-                storageConfigured
-                  ? "models.service.storageConfiguredNote"
-                  : "models.service.storageNote",
-              )}
-            </p>
-            <div className="cw-model-connection-grid">
-              <label>
-                {t("models.service.storageAccessKey")}
-                <input
-                  maxLength={512}
-                  value={storage.accessKey}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) =>
-                    setStorage({ ...storage, accessKey: event.target.value })
-                  }
-                />
-              </label>
-              <label>
-                {t("models.service.storageSecretKey")}
-                <input
-                  type="password"
-                  maxLength={512}
-                  value={storage.secretKey}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) =>
-                    setStorage({ ...storage, secretKey: event.target.value })
-                  }
-                />
-              </label>
-              <label>
-                {t("models.service.storageBucket")}
-                <input
-                  maxLength={200}
-                  value={storage.bucket}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) =>
-                    setStorage({ ...storage, bucket: event.target.value })
-                  }
-                />
-              </label>
-              <label>
-                {t("models.service.storageRegion")}
-                <input
-                  maxLength={100}
-                  value={storage.region}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) =>
-                    setStorage({ ...storage, region: event.target.value })
-                  }
-                />
-              </label>
-            </div>
-          </fieldset>
+            <summary>
+              <span>{t("models.service.storage")}</span>
+              <span>
+                {storageConfigured
+                  ? t("models.service.storageConfiguredStatus")
+                  : t("models.service.storageOptionalHint")}
+              </span>
+              <CanvasIcon name="chevron" size={16} />
+            </summary>
+            <fieldset
+              className="cw-model-connection"
+              aria-label={t("models.service.storage")}
+              disabled={locked || storageLoading}
+              aria-busy={storageLoading}
+            >
+              <p className="cw-model-note">
+                {t(
+                  storageConfigured
+                    ? "models.service.storageConfiguredNote"
+                    : "models.service.storageNote",
+                )}
+              </p>
+              <div className="cw-model-connection-grid">
+                <label>
+                  {t("models.service.storageAccessKey")}
+                  <input
+                    maxLength={512}
+                    value={storage.accessKey}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, accessKey: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  {t("models.service.storageSecretKey")}
+                  <input
+                    type="password"
+                    maxLength={512}
+                    value={storage.secretKey}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, secretKey: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  {t("models.service.storageBucket")}
+                  <input
+                    maxLength={200}
+                    value={storage.bucket}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, bucket: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  {t("models.service.storageRegion")}
+                  <input
+                    maxLength={100}
+                    value={storage.region}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, region: event.target.value })
+                    }
+                  />
+                </label>
+              </div>
+            </fieldset>
+          </details>
         )}
         {["minimax_video_v2", "kling_video", "bigmodel_video"].includes(value.protocol) && (
           <p className="cw-model-note">{t("models.service.minimaxNote")}</p>

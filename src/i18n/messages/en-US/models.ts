@@ -78,7 +78,9 @@ export const models = {
   "models.service.show": "Show",
   "models.service.storage": "Object storage",
   "models.service.storageNote":
-    "Video dubbing, translation dubbing and video references upload the source for the provider to fetch. Media is uploaded only when all four fields are filled; leave them all empty to use speech generation only.",
+    "Video references, dubbing and translation upload the source to object storage your account can read; fill all four or leave all four empty. Speech-only generation needs none.",
+  "models.service.storageOptionalHint": "Optional · video references and dubbing only",
+  "models.service.storageConfiguredStatus": "Configured",
   "models.service.storageConfiguredNote":
     "Object storage is saved. Leave Access Key / Secret Key blank to keep the stored values; Bucket and Region can be changed on their own.",
   "models.service.storageAccessKey": "Access Key",

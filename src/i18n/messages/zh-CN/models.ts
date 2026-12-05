@@ -69,7 +69,9 @@ export const models = {
   "models.service.show": "显示",
   "models.service.storage": "对象存储",
   "models.service.storageNote":
-    "视频重配音、翻译配音和视频参考需要先把素材上传到该账号可读取的对象存储。四项都填写后才会上传；全部留空则只使用语音生成。",
+    "视频参考、重配音和翻译会把素材上传到该账号可读取的对象存储；四项要么都填，要么都留空。只用文生音频无需填写。",
+  "models.service.storageOptionalHint": "可选 · 仅视频参考/重配音需要",
+  "models.service.storageConfiguredStatus": "已配置",
   "models.service.storageConfiguredNote":
     "已保存对象存储配置。留空的 Access Key / Secret Key 保持原值，可只修改 Bucket 或 Region。",
   "models.service.storageAccessKey": "Access Key",
