@@ -499,7 +499,7 @@ export function useAssistantChat(
       crypto.randomUUID();
     if (revising && input.conversationId)
       rememberPendingTurnId(input.conversationId, id);
-    await follow(id, async (turn, signal, onEvent) => {
+    const accepted = await follow(id, async (turn, signal, onEvent) => {
       await flushChatDraft(projectId);
       await streamChat(
         projectId,
@@ -514,9 +514,10 @@ export function useAssistantChat(
         t,
       );
     });
-    if (revising && input.conversationId)
-      rememberPendingTurnId(input.conversationId);
-    if (revising) setEditing(null);
+    if (revising && accepted) {
+      if (input.conversationId) rememberPendingTurnId(input.conversationId);
+      setEditing(null);
+    }
   };
   const beginEdit = (turn: ChatMessage) => {
     if (submitting.current || !loaded) return;
@@ -596,11 +597,21 @@ export function useAssistantChat(
     controller.current = abort;
     turnId.current = id;
     const assistantId = crypto.randomUUID();
+    let accepted = false;
     try {
       await run(
         id,
         abort.signal,
         (event) => {
+          if (event.type === "start") {
+            accepted = true;
+            const conversationId = event.conversation.conversationId;
+            if (conversationId) {
+              const pending = pendingTurnId(conversationId);
+              if (pending && event.conversation.messages.some((message) => message.id === pending))
+                rememberPendingTurnId(conversationId);
+            }
+          }
           if (!alive.current) return;
           if (event.type === "start") {
             setStarted(true);
@@ -693,6 +704,7 @@ export function useAssistantChat(
         void refreshConversations();
       }
     }
+    return accepted;
   };
   const changeConversation = async (
     id?: string,

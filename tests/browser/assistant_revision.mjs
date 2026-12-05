@@ -119,6 +119,26 @@ try {
 
   await editButton.click();
   await editor.fill("第二版：森林短片");
+  const saved = await api(path);
+  const revisionKey = `opendirector.chat.revision.${saved.conversationId}`;
+  const turns = new RegExp(`${path}/turns$`);
+  let failedAttempt;
+  const failTurns = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    failedAttempt = route.request().postDataJSON();
+    await route.fulfill({ status: 502, json: { detail: "gateway restarted" } });
+  };
+  await page.route(turns, failTurns);
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  const stored = await until(
+    () => page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    (value) => value === failedAttempt?.id,
+    "An unconfirmed edit keeps its pending turn id",
+  );
+  assert.equal(stored, failedAttempt.id, "the pending turn id survives the failed attempt");
+  await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true }).waitFor();
+  await page.unroute(turns, failTurns);
+
   await api("/creation-test-assistant-gate", { open: true });
   const submit = page.waitForRequest(
     (request) =>
@@ -127,9 +147,15 @@ try {
   );
   await panel.getByRole("button", { name: "发送消息", exact: true }).click();
   const body = (await submit).postDataJSON();
+  assert.equal(body.id, failedAttempt.id, "the retry reuses the pending turn id");
   assert.equal(body.revisionOf, original, "the edit names the stopped turn");
   assert.equal(typeof body.expectedRevision, "number", "the edit carries the conversation revision");
   assert.equal(body.text, "第二版：森林短片");
+  await until(
+    () => page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    (value) => value === null,
+    "Acceptance clears the pending turn id",
+  );
 
   const revised = await until(
     () => api(path),
@@ -154,7 +180,7 @@ try {
     "a completed reply cannot be revised",
   );
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(JSON.stringify({ passed: true, checks: 12 }));
+  console.log(JSON.stringify({ passed: true, checks: 15 }));
 } finally {
   await browser.close();
 }
