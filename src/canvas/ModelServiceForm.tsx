@@ -34,6 +34,7 @@ import {
 } from "./providerPresets";
 import { CanvasIcon } from "./CanvasIcon";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
+import { mergeLoadedStorage } from "./modelStorage.ts";
 import { useT } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/types";
 import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
@@ -156,6 +157,7 @@ export function ModelServiceForm({
   const [connectionOpen, setConnectionOpen] = useState(!existing);
   const [storage, setStorage] = useState<ModelStorageInput>(NO_STORAGE);
   const [storageConfigured, setStorageConfigured] = useState(false);
+  const [storageLoading, setStorageLoading] = useState(Boolean(connection?.id));
   const locked = busy || discovering || testing;
   useLayoutEffect(() => {
     if (!capability) return;
@@ -166,20 +168,19 @@ export function ModelServiceForm({
   useEffect(() => {
     setStorage(NO_STORAGE);
     setStorageConfigured(false);
+    setStorageLoading(Boolean(connectionId));
     if (!connectionId) return;
     let alive = true;
     readModelStorage(connectionId)
       .then((state) => {
         if (!alive) return;
-        setStorage({
-          accessKey: "",
-          secretKey: "",
-          bucket: state.bucket ?? "",
-          region: state.region ?? "",
-        });
+        setStorage((current) => mergeLoadedStorage(current, state));
         setStorageConfigured(state.configured);
+        setStorageLoading(false);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (alive) setStorageLoading(false);
+      });
     return () => {
       alive = false;
     };
@@ -598,7 +599,8 @@ export function ModelServiceForm({
           <fieldset
             className="cw-model-connection"
             aria-label={t("models.service.storage")}
-            disabled={locked}
+            disabled={locked || storageLoading}
+            aria-busy={storageLoading}
           >
             <legend>{t("models.service.storage")}</legend>
             <p className="cw-model-note">
