@@ -204,9 +204,6 @@ class ModelConfigs:
                 key = existing['apiKey']
             provider_id = provider_id or (existing.get('providerId', existing['id']) if existing else str(uuid4()))
             auto_check = capability_auto_check if capability_auto_check is not None else (existing or {}).get('capabilityAutoCheck')
-            # A connection may hold several kinds, so only this kind's models are
-            # replaced; peers of other kinds keep their rows and only inherit the
-            # connection fields below.
             previous = [item for item in models
                         if (item.get('providerId') == provider_id and (item['kind'] == kind or (legacy_segmentation and item['id'] == config_id)))
                         or item['id'] == config_id]
@@ -272,8 +269,6 @@ class ModelConfigs:
                                             model_options=entry.get('modelOptions'),
                                             capability_auto_check=capability_auto_check))
             except ProjectError as error:
-                # Report the stable code only: exception text is not a client-facing
-                # field, and the UI localises every rejection from its code.
                 rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid'})
         if not saved:
             raise ProjectError('这个连接没有保存任何模型。', 400)
