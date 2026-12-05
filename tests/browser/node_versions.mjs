@@ -263,7 +263,8 @@ try {
         .snapshot.jobs.map((job) => job.asset.assetId),
     fixture.id,
   );
-  assert.deepEqual(versionAssets, generatedAssets);
+  // The current image version is promoted ahead of older results.
+  assert.deepEqual(versionAssets, [generatedAssets[1], generatedAssets[0]]);
   assert.equal(
     await dialog
       .locator('[data-current-version="true"]')
@@ -279,9 +280,11 @@ try {
   assert.equal(fixedBounds.width, 560);
   assert.equal(fixedBounds.height, 210);
 
-  const details = dialog.locator(
-    `.cw-version-entry[data-version-asset-id="${generatedAssets[0]}"] .cw-version-details`,
+  const versionEntry = (assetId) => dialog.locator(
+    `.cw-version-entry[data-version-asset-id="${assetId}"]`,
   );
+  const originalVersion = versionEntry(generatedAssets[0]);
+  const details = originalVersion.locator(".cw-version-details");
   try {
     await details.locator("img").waitFor({ state: "visible", timeout: 10000 });
     await page.waitForFunction(assetId => {
@@ -323,52 +326,31 @@ try {
     proportion: true,
     fill: true,
   });
-  assert.match(
-    await dialog.locator(".cw-version-prompt").first().innerText(),
-    /Original image prompt/,
-  );
-  const inlineReference = dialog
-    .locator(".cw-version-prompt [data-history-reference]")
-    .first();
+  const originalPrompt = originalVersion.locator(".cw-version-prompt");
+  assert.match(await originalPrompt.innerText(), /Original image prompt/);
+  const inlineReference = originalPrompt.locator("[data-history-reference]");
   await inlineReference.waitFor();
-  await page.waitForFunction(() =>
+  await page.waitForFunction((assetId) =>
     document
-      .querySelector(".cw-version-prompt [data-history-reference]")
+      .querySelector(`.cw-version-entry[data-version-asset-id="${assetId}"] .cw-version-prompt [data-history-reference]`)
       ?.getAttribute("title")
       ?.includes("Reference version one"),
+    generatedAssets[0],
   );
-  assert.equal(
-    await inlineReference.getAttribute("data-asset-id"),
-    fixture.originalAsset,
+  assert.equal(await inlineReference.getAttribute("data-asset-id"), fixture.originalAsset);
+  const inlineOrder = await originalPrompt.evaluate((element) =>
+    Array.from(element.childNodes).map((node) => node.textContent),
   );
-  const inlineOrder = await dialog
-    .locator(".cw-version-prompt")
-    .first()
-    .evaluate((element) =>
-      Array.from(element.childNodes).map((node) => node.textContent),
-    );
   assert.deepEqual(inlineOrder, [
     "Original image prompt before reference ",
     "版本参考",
     " after reference",
   ]);
-  assert.equal(
-    await dialog
-      .getByRole("radio")
-      .first()
-      .locator(".cw-version-slot-references")
-      .count(),
-    0,
-  );
-  assert.match(
-    await dialog.locator(".cw-version-options").first().innerText(),
-    /1 张/,
-  );
-  assert.match(
-    await dialog.locator(".cw-version-options").first().innerText(),
-    /自由创作/,
-  );
-  await dialog.locator("img").first().waitFor();
+  assert.equal(await originalVersion.locator(".cw-version-slot-references").count(), 0);
+  const originalOptions = await originalVersion.locator(".cw-version-options").innerText();
+  assert.match(originalOptions, /1 张/);
+  assert.match(originalOptions, /自由创作/);
+  await details.locator("img").waitFor();
   await page.screenshot({ path: join(tmpdir(), "opendirector-node-version-history.png") });
   assert.ok(
     await dialog.evaluate(
@@ -393,6 +375,7 @@ try {
     return receipt.jobIds[0];
   }, fixture);
   // The job was started after the modal loaded, so Apply first sees a stale basis.
+  await originalVersion.click();
   await dialog.getByRole("button", { name: "应用到当前节点", exact: true }).click();
   await dialog.getByRole("button", { name: "停止阻塞任务", exact: true }).waitFor();
   assert.equal(await dialog.getByRole("button", { name: "应用到当前节点" }).isEnabled(), false);
@@ -406,6 +389,7 @@ try {
   await page.getByRole("button", { name: "中文", exact: true }).click();
   await target.getByRole("button", { name: "历史版本，共 2 个" }).click();
   await dialog.getByRole("button", { name: "停止阻塞任务", exact: true }).click();
+  await originalVersion.click();
   const applyVersion = dialog.getByRole("button", { name: "应用到当前节点", exact: true });
   await page.waitForFunction(() => {
     const button = document.querySelector(".cw-version-apply");
@@ -494,7 +478,7 @@ try {
   );
   // Material history has no invented generation prompt; restore old text via UI.
   await source.getByRole("button", { name: "历史版本，共 2 个" }).click();
-  await dialog.getByRole("radio", { name: "历史版本 1", exact: true }).click();
+  await versionEntry(fixture.originalAsset).click();
   await dialog.getByText("Reference version one", { exact: true }).waitFor();
   assert.equal(
     await dialog.getByText("历史提示词", { exact: true }).count(),
@@ -647,7 +631,7 @@ try {
     { projectId: fixture.id, targetId: fixture.target, sourceId: imagePin.id },
   );
   await target.getByRole("button", { name: "历史版本，共 3 个" }).click();
-  await dialog.getByRole("radio", { name: "历史版本 3", exact: true }).click();
+  await versionEntry(currentImage.jobs.at(-1).asset.assetId).click();
   await dialog.getByRole("button", { name: "应用到当前节点", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   await page
@@ -966,7 +950,7 @@ try {
       checks: [
         "instant dialog during draft flush; no view writes; safe dismissal and save failure",
         "single version button hidden; count includes current",
-        "all versions in creation order, including current",
+        "current version first; history and reapplication verified by asset ID",
         "fixed non-video history; multiple versions scroll with stationary footer",
         "video comparison grid, lazy posters, hover playback, collapsed bilingual details and scroll",
         "compact 1:2.8 layout and cover preview",
