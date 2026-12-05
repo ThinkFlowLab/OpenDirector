@@ -255,7 +255,7 @@ class VoiceLibrary:
     def list(self, model_config_id, *, page_size=None, after=None, connection_id=None):
         # page_size bounds MOSS pages; other providers return one complete catalog.
         config, capabilities = self._config(model_config_id)
-        if connection_id is not None and not connection_matches(capabilities, connection_id):
+        if connection_id is not None and not connection_matches(capabilities, connection_id, config):
             raise voice_error('voice_connection_changed', 409)
         if page_size is not None and (type(page_size) is not int or not 1 <= page_size <= 150):
             raise ProjectError('每页音色数量必须为 1 至 150。', 422)
@@ -280,7 +280,7 @@ class VoiceLibrary:
 
     def create(self, model_config_id, data, *, filename, name, consent=None, ref_text=None, speaker_description=None, connection_id=_CURRENT_CONNECTION):
         config, capabilities = self._config(model_config_id)
-        if connection_id is not _CURRENT_CONNECTION and not connection_matches(capabilities, connection_id):
+        if connection_id is not _CURRENT_CONNECTION and not connection_matches(capabilities, connection_id, config):
             raise voice_error('voice_connection_changed', 409)
         if not capabilities['supportsUploadedVoices']: raise voice_error('voice_model_unsupported')
         if not valid_voice_name(name): raise voice_error('voice_name_invalid')
@@ -357,7 +357,7 @@ class VoiceLibrary:
 
     def preview(self, model_config_id, voice_id, connection_id):
         config, capabilities = self._config(model_config_id)
-        if not connection_matches(capabilities, connection_id): raise voice_error('voice_connection_changed', 409)
+        if not connection_matches(capabilities, connection_id, config): raise voice_error('voice_connection_changed', 409)
         _, url = self._find(config, capabilities, voice_id)
         if url is None: raise voice_error('voice_not_found', 404)
         parsed, configured = urlsplit(url), urlsplit(config['url'])
@@ -387,15 +387,15 @@ class VoiceLibrary:
         except httpx.HTTPError: raise voice_error('voice_provider_error', 502) from None
 
     def delete(self, model_config_id, voice_id, connection_id):
-        _, capabilities = self._config(model_config_id)
-        if not connection_matches(capabilities, connection_id): raise voice_error('voice_connection_changed', 409)
+        config, capabilities = self._config(model_config_id)
+        if not connection_matches(capabilities, connection_id, config): raise voice_error('voice_connection_changed', 409)
         if not capabilities['canDelete']: raise voice_error('voice_delete_unsupported', 409)
         listed = self.list(model_config_id)
         record = next((voice for voice in listed['voices'] if voice['voiceId'] == voice_id), None)
         if record is None: raise voice_error('voice_not_found', 404)
         if not record['canDelete']: raise voice_error('voice_delete_unsupported', 409)
         config, current = self._config(model_config_id)
-        if not connection_matches(current, connection_id): raise voice_error('voice_connection_changed', 409)
+        if not connection_matches(current, connection_id, config): raise voice_error('voice_connection_changed', 409)
         if current['provider'] == 'zhipu':
             value = self._request(config, 'POST', path='/voice/delete', json={'voice': voice_id})
             if value.get('voice') != voice_id: raise voice_error('voice_provider_protocol', 502)
@@ -407,7 +407,7 @@ class VoiceLibrary:
         capabilities = voice_library_capabilities(config)
         if selection is not None:
             selection = selection.model_dump() if hasattr(selection, 'model_dump') else selection
-            if capabilities is None or not connection_matches(capabilities, selection['connectionId']) or selection['voiceId'] != voice_id:
+            if capabilities is None or not connection_matches(capabilities, selection['connectionId'], config) or selection['voiceId'] != voice_id:
                 raise voice_error('voice_connection_changed', 409)
         if capabilities is None:
             return

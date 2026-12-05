@@ -769,9 +769,10 @@ class CreationGeneration(GenerationRuntime):
                 config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'])
                 valid = (config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto')) == (task['baseURL'], task['model'], task['protocol'], job.inputSnapshot.model.videoAdapter)
                 if valid and job.inputSnapshot.spec.kind == 'audio' and job.inputSnapshot.spec.parameters.voiceSelection is not None:
-                    from opendirector.domain.voices import voice_library_capabilities
+                    from opendirector.domain.voices import connection_matches, voice_library_capabilities
                     capabilities = voice_library_capabilities(config)
-                    valid = capabilities is not None and capabilities['connectionId'] == job.inputSnapshot.spec.parameters.voiceSelection.connectionId
+                    valid = capabilities is not None and connection_matches(
+                        capabilities, job.inputSnapshot.spec.parameters.voiceSelection.connectionId, config)
             except ProjectError:
                 valid = False
             if not valid:
