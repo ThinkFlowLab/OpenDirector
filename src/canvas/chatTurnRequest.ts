@@ -7,7 +7,6 @@ import type {
 } from "../backend/chat.ts";
 import type { ReferenceContent } from "./chatReferenceContent";
 
-/** The turn being edited: a stopped attempt and the draft it is replacing. */
 export interface ChatEditing {
   turnId: string;
   conversationId: string;
@@ -26,16 +25,10 @@ export interface TurnRequest {
   thinking: Thinking;
   modelSelections: ModelSelections;
   skills: string[];
-  /** The turn this request replaces. Absent for an ordinary turn. */
   revisionOf?: string;
-  /** The conversation revision this request was composed against. */
   expectedRevision?: number;
 }
 
-/**
- * The request body for a turn, including the identity an edit must carry so the
- * server can validate it against the conversation it was composed on.
- */
 export function turnRequest(
   input: Conversation,
   {

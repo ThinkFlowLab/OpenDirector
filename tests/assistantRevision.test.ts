@@ -32,7 +32,6 @@ test("an edit names the stopped turn and the revision it was composed on", () =>
   });
   assert.equal(body.revisionOf, "turn-stopped");
   assert.equal(body.expectedRevision, 4);
-  // The revised text is what the new attempt sends, exactly once.
   assert.equal(body.text, "NEW-标记");
 });
 

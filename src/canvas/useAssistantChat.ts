@@ -51,10 +51,6 @@ export const attachment = ({
   size,
   fingerprint,
 }: ChatAsset): ChatAsset => ({ id, name, type, size, fingerprint });
-/**
- * The id an uncertain submission keeps, so retrying an edit resends the same
- * operation instead of creating a second attempt.
- */
 const pendingKey = (conversationId: string) =>
   `opendirector.chat.revision.${conversationId}`;
 const pendingTurnId = (conversationId: string) => {
@@ -73,7 +69,6 @@ const rememberPendingTurnId = (conversationId: string, id?: string) => {
     if (id) store.setItem(pendingKey(conversationId), id);
     else store.removeItem(pendingKey(conversationId));
   } catch {
-    // Storage can be unavailable; the retry then creates a fresh turn.
   }
 };
 
@@ -122,8 +117,6 @@ export function useAssistantChat(
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
   const [changing, setChanging] = useState(false);
-  // The stopped attempt being revised: its user message id plus the draft the
-  // edit replaced, so cancelling restores exactly what the user had typed.
   const [editing, setEditing] = useState<ChatEditing | null>(null);
   const switching = useRef(false);
   const [error, setError] = useState("");
@@ -499,8 +492,6 @@ export function useAssistantChat(
       return;
     const input = current.current;
     const revising = editing;
-    // A retry of the same edit keeps its id, so an uncertain submission cannot
-    // become a second attempt. An ordinary turn always gets a fresh one.
     const id =
       (revising &&
         input.conversationId &&
@@ -523,15 +514,10 @@ export function useAssistantChat(
         t,
       );
     });
-    // The server accepted the attempt; the id must not be reused afterwards.
     if (revising && input.conversationId)
       rememberPendingTurnId(input.conversationId);
     if (revising) setEditing(null);
   };
-  /**
-   * Open a stopped attempt for editing. The conversation itself is untouched:
-   * the active path only changes once the server accepts the revised turn.
-   */
   const beginEdit = (turn: ChatMessage) => {
     if (submitting.current || !loaded) return;
     const input = current.current;
@@ -553,7 +539,6 @@ export function useAssistantChat(
     const next: Conversation = {
       ...input,
       draft: turn.text,
-      // Reuse the stored content so references and skills survive the edit.
       draftContent: referenceContent(
         turn.text,
         (turn.assets ?? []).map((asset) => asset.id),
@@ -569,7 +554,6 @@ export function useAssistantChat(
     setValue(next);
     setError("");
   };
-  /** Leave editing without sending; the original message stays untouched. */
   const cancelEdit = () => {
     if (!editing) return;
     const next: Conversation = { ...current.current, ...editing.saved };
@@ -628,6 +612,7 @@ export function useAssistantChat(
               draftContent: event.conversation.draftContent,
               assets: event.conversation.assets,
               skills: event.conversation.skills,
+              revision: event.conversation.revision,
               messages: event.conversation.messages.map((message) =>
                 message.status === "streaming"
                   ? {

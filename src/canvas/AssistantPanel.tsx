@@ -67,7 +67,6 @@ function kindOf(asset: ChatAsset) {
         : "text";
 }
 
-/** The inherited calls that produced a job, so the count does not claim a submission that never happened. */
 function submittedJobs(message: ChatMessage) {
   return (message.inheritedJobs ?? []).filter((job) => job.jobId);
 }
@@ -511,7 +510,6 @@ export function AssistantPanel({
         {value.messages.map((message, index) => {
           const previous = value.messages[index - 1];
           const next = value.messages[index + 1];
-          // Only the newest stopped attempt can be revised, matching the server.
           const editable = message.role === "user" &&
             next?.role === "assistant" &&
             (next.status === "stopped" || next.status === "interrupted") &&

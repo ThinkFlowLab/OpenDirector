@@ -34,14 +34,10 @@ async def empty_skills(*args):
 @pytest.fixture
 def assistant(tmp_path, monkeypatch):
     contexts = []
-    # Replies stay streaming until released, so a stop request is what ends a
-    # turn and the server records ``stopped`` instead of ``complete``.
     release = threading.Event()
 
     async def stream(self, run):
         contexts.append(run.messages)
-        # Emit the tool record before waiting, so a stopped turn still owns the
-        # accepted job a revision has to inherit.
         yield {'type': 'tool', 'id': 'call-known', 'name': 'run_command', 'status': 'complete'}
         while not release.is_set():
             import asyncio
@@ -130,7 +126,6 @@ def test_revised_attempt_replaces_the_stopped_turn_on_the_active_path(assistant)
     assert [message['id'] for message in saved['messages']].count(original) == 1, \
         'the stopped turn is kept for history, not rewritten'
     assert saved['messages'][-2].get('revisionOf') == original
-    # Later turns continue from the revised attempt, not from the replaced one.
     again = client.post(path + '/turns', json={'id': str(uuid4()), 'runtime': 'default',
         'conversationId': active, 'text': 'third'})
     assert error_of(again) is None, error_of(again)
@@ -236,15 +231,10 @@ def test_inherited_jobs_resolves_the_job_receipt_by_call_id():
 
     done = next(item for item in snapshot if item['callId'] == 'call-done')
     lost = next(item for item in snapshot if item['callId'] == 'call-lost')
-    # The accepted job is resolved to its id.
     assert done['jobId'] == str(job.id)
     assert done['commandId'] == str(agent.agent_command_id(UUID(turn), 'call-done'))
-    # A call that never produced a job keeps its command id and reports no job.
     assert lost['jobId'] is None
     assert lost['commandId'] == str(agent.agent_command_id(UUID(turn), 'call-lost'))
-    # Only identity is persisted: a status or asset copied here would go stale as
-    # the job progresses, and the expanded view would report a state that is no
-    # longer true. The job id is the handle a live lookup needs.
     for item in snapshot:
         assert set(item) == {'commandId', 'callId', 'name', 'jobId'}, item
 
@@ -260,7 +250,6 @@ def test_a_running_turn_rejects_a_concurrent_submission(assistant):
         assert blocked.status_code == 409, blocked.text
     finally:
         finish(client, path, thread, original, captured)
-    # The refused submission left no trace.
     texts = [message.get('text') for message in conversation(client, path)['messages']]
     assert 'concurrent' not in texts
 
@@ -279,7 +268,6 @@ def test_the_revision_survives_reloading_the_conversation(assistant):
 
     reloaded = conversation(client, path)
     users = [message for message in reloaded['messages'] if message['role'] == 'user']
-    # The replaced request is kept for inspection, not rewritten.
     assert [message['text'] for message in users] == ['OLD-标记', 'NEW-标记']
     assert next(message for message in users if message['id'] == revised_id)['revisionOf'] == original
     assert reloaded['revision'] == conversation(client, path)['revision']
@@ -312,5 +300,4 @@ def test_the_revised_attempt_keeps_attachments_of_the_edited_message(assistant):
     assert error_of(revised) is None, error_of(revised)
     new_turn = frames(revised)[0]['conversation']['messages'][-2]
     assert [item['id'] for item in new_turn.get('assets') or []] == [asset]
-    # The reference still reaches the runtime context of the revised attempt.
     assert asset in json.dumps(contexts[-1], ensure_ascii=False)
