@@ -14,7 +14,11 @@ import {
 } from "../backend/workspace";
 import { errorMessage } from "../backend/api";
 import { useT } from "../i18n/I18nProvider";
-import { shortcutAriaKeys, shortcutKeys } from "./shortcuts";
+import {
+  appShortcutsAvailable,
+  shortcutAriaKeys,
+  shortcutKeys,
+} from "./shortcuts";
 
 const ACTION_MENU_HEIGHT = 92;
 
@@ -34,11 +38,9 @@ export function ProjectSelector({
   onRename,
   onRenameProject,
   onDeleteProject,
-  openSignal,
 }: {
   currentId: string;
   readOnly?: boolean;
-  openSignal?: number;
   editNameForId?: string | null;
   name: string;
   disabled: boolean;
@@ -51,6 +53,7 @@ export function ProjectSelector({
   onDeleteProject: (project: WorkspaceProject) => Promise<void>;
 }) {
   const t = useT();
+  const appHints = appShortcutsAvailable();
   const canOpenInNewTab = !window.opendirectorDesktop;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -241,10 +244,6 @@ export function ProjectSelector({
     if (open) searchInput.current?.focus();
     else setQuery("");
   }, [open]);
-  useEffect(() => {
-    if (!openSignal) return;
-    setOpen(true);
-  }, [openSignal]);
   return (
     <div
       className="cw-project-selector"
@@ -359,8 +358,12 @@ export function ProjectSelector({
           ref={trigger}
           disabled={disabled || busy}
           aria-label={t("canvas.project.switch")}
-          aria-keyshortcuts={shortcutAriaKeys("switch-project")}
-          title={`${t("canvas.project.switch")} (${shortcutKeys("switch-project")})`}
+          aria-keyshortcuts={appHints ? shortcutAriaKeys("switch-project") : undefined}
+          title={
+            appHints
+              ? `${t("canvas.project.switch")} (${shortcutKeys("switch-project")})`
+              : t("canvas.project.switch")
+          }
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
@@ -541,7 +544,7 @@ export function ProjectSelector({
           <button
             className="cw-project-create"
             role="menuitem"
-            aria-keyshortcuts={shortcutAriaKeys("new-project")}
+            aria-keyshortcuts={appHints ? shortcutAriaKeys("new-project") : undefined}
             disabled={readOnly || busy || loading || disabled}
             onClick={() => {
               setOpen(false);
@@ -549,7 +552,7 @@ export function ProjectSelector({
             }}
           >
             <span>{t("canvas.project.create")}</span>
-            <kbd aria-hidden="true">{shortcutKeys("new-project")}</kbd>
+            {appHints && <kbd aria-hidden="true">{shortcutKeys("new-project")}</kbd>}
             <CanvasIcon name="plus" size={20} />
           </button>
           {actions && (

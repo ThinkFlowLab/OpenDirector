@@ -16,15 +16,44 @@ async function call(path, body) {
   return response.json();
 }
 
+const pressCtrl = (page, key) =>
+  page.evaluate((pressed) => {
+    const event = new KeyboardEvent("keydown", {
+      key: pressed,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, key);
+
+async function helpRows(page) {
+  const help = page.locator(".cw-help");
+  await help.waitFor();
+  return help.locator("dl > div").evaluateAll((rows) =>
+    rows.map((row) => [
+      row.querySelector("dt")?.textContent?.trim() ?? "",
+      row.querySelector("dd")?.textContent?.trim() ?? "",
+    ]),
+  );
+}
+
 assert.equal((await call("/api/creation-test-health")).isolated, true);
 
 const projectId = crypto.randomUUID();
-await call(`/api/creation/projects/${projectId}/commands`, {
-  projectId,
-  commandId: crypto.randomUUID(),
-  type: "project.create",
-  payload: { name: `Shortcuts ${projectId.slice(0, 8)}` },
-});
+const desktopProjectId = crypto.randomUUID();
+for (const [id, label] of [
+  [projectId, "Web"],
+  [desktopProjectId, "Desktop"],
+]) {
+  await call(`/api/creation/projects/${id}/commands`, {
+    projectId: id,
+    commandId: crypto.randomUUID(),
+    type: "project.create",
+    payload: { name: `Shortcuts ${label} ${id.slice(0, 8)}` },
+  });
+}
 
 const browser = await chromium.launch({
   headless: true,
@@ -48,122 +77,76 @@ try {
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
   await page.getByText("已保存到本机", { exact: true }).waitFor();
 
+  // The web page does not own the browser-reserved app shortcuts: no hints…
   const settingsButton = page.getByRole("button", { name: "设置", exact: true });
   await settingsButton.hover();
   const tooltip = page.getByRole("tooltip");
   await tooltip.waitFor();
   assert.equal(await tooltip.locator("span").innerText(), "设置");
-  assert.equal(await tooltip.locator("kbd").innerText(), "Ctrl+,");
+  assert.equal(await tooltip.locator("kbd").count(), 0);
   await page.mouse.move(5, 500);
   await tooltip.waitFor({ state: "hidden" });
+  assert.equal(await settingsButton.getAttribute("aria-keyshortcuts"), null);
+
+  const chevron = page.locator("button.cw-project-chevron");
+  assert.equal(await chevron.getAttribute("aria-keyshortcuts"), null);
   assert.equal(
-    await settingsButton.getAttribute("aria-keyshortcuts"),
-    "Control+, Meta+,",
+    await chevron.getAttribute("title"),
+    "切换项目",
   );
 
-  await page.keyboard.press("Control+Comma");
-  const settingsDialog = page.locator("dialog#settings-dialog[open]");
-  await settingsDialog.waitFor();
-  await page.keyboard.press("Escape");
-  await settingsDialog.waitFor({ state: "hidden" });
-
-  await page.keyboard.press("Control+Comma");
-  await settingsDialog.waitFor();
-  await page.keyboard.press("Control+k");
+  // …and pressing them does nothing.
+  assert.equal(await pressCtrl(page, ","), false);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("dialog#settings-dialog[open]").count(), 0);
+  assert.equal(await pressCtrl(page, "k"), false);
   await page.waitForTimeout(300);
   assert.equal(await page.locator(".cw-project-dropdown").count(), 0);
-  await page.keyboard.press("Escape");
-  await settingsDialog.waitFor({ state: "hidden" });
 
-  await page.keyboard.press("Control+k");
+  await chevron.click();
   const dropdown = page.locator(".cw-project-dropdown");
   await dropdown.waitFor();
-  const search = dropdown.getByRole("searchbox");
-  await search.waitFor();
-  assert.equal(
-    await page.evaluate(() => document.activeElement?.getAttribute("type")),
-    "search",
-  );
-  await page.keyboard.type("Short");
-  assert.equal(await search.inputValue(), "Short");
-  await page.keyboard.press("Control+k");
-  await page.waitForTimeout(300);
-  assert.ok(await dropdown.isVisible());
-  assert.equal(await search.inputValue(), "Short");
-  await page.keyboard.press("Escape");
-  await dropdown.waitFor({ state: "hidden" });
-
-  await page.keyboard.press("Control+k");
   const create = page.getByRole("menuitem", { name: /新建画布项目/ });
-  await create.waitFor();
-  assert.equal(await create.locator("kbd").innerText(), "Ctrl+N");
-  assert.equal(
-    await create.getAttribute("aria-keyshortcuts"),
-    "Control+N Meta+N",
-  );
+  assert.equal(await create.locator("kbd").count(), 0);
+  assert.equal(await create.getAttribute("aria-keyshortcuts"), null);
   await page.keyboard.press("Escape");
   await dropdown.waitFor({ state: "hidden" });
 
   await page.getByRole("button", { name: "使用帮助", exact: true }).click();
-  const help = page.locator(".cw-help");
-  await help.waitFor();
-  const helpRows = await help.locator("dl > div").evaluateAll((rows) =>
-    rows.map((row) => [
-      row.querySelector("dt")?.textContent?.trim() ?? "",
-      row.querySelector("dd")?.textContent?.trim() ?? "",
-    ]),
-  );
-  const findRow = (label) => helpRows.find(([name]) => name === label)?.[1];
-  assert.equal(findRow("新建画布项目"), "Ctrl+N");
-  assert.equal(findRow("切换项目"), "Ctrl+K");
-  assert.equal(findRow("设置"), "Ctrl+,");
-  assert.equal(findRow("与 AI 对话"), "Ctrl+J");
+  const helpRowsZh = await helpRows(page);
+  const findRow = (label) => helpRowsZh.find(([name]) => name === label)?.[1];
+  assert.equal(findRow("新建画布项目"), undefined);
+  assert.equal(findRow("切换项目"), undefined);
+  assert.equal(findRow("设置"), undefined);
+  assert.equal(findRow("与 AI 对话"), undefined);
   assert.equal(findRow("全选画布"), "Ctrl+A");
   assert.equal(findRow("撤销"), "Ctrl+Z");
   assert.equal(findRow("重做"), "Ctrl+Shift+Z");
   assert.equal(findRow("平移画布"), "滚动 / 空格＋拖动");
-  assert.equal(new Set(helpRows.map(([name]) => name)).size, helpRows.length);
+  assert.equal(new Set(helpRowsZh.map(([name]) => name)).size, helpRowsZh.length);
 
   await page.keyboard.press("Escape");
-  await help.waitFor({ state: "hidden" });
+  await page.locator(".cw-help").waitFor({ state: "hidden" });
   await page.evaluate(() => localStorage.setItem("opendirector.locale.v1", "en-US"));
   await page.reload();
   await page.getByText("Saved on this device", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Help", exact: true }).click();
-  const englishHelp = page.locator(".cw-help");
-  await englishHelp.waitFor();
-  const englishRows = await englishHelp.locator("dl > div").evaluateAll((rows) =>
-    rows.map((row) => [
-      row.querySelector("dt")?.textContent?.trim() ?? "",
-      row.querySelector("dd")?.textContent?.trim() ?? "",
-    ]),
-  );
+  const helpRowsEn = await helpRows(page);
   const findEnglishRow = (label) =>
-    englishRows.find(([name]) => name === label)?.[1];
-  assert.equal(findEnglishRow("New canvas project"), "Ctrl+N");
-  assert.equal(findEnglishRow("Switch project"), "Ctrl+K");
-  assert.equal(findEnglishRow("Settings"), "Ctrl+,");
-  assert.equal(findEnglishRow("Chat with AI"), "Ctrl+J");
+    helpRowsEn.find(([name]) => name === label)?.[1];
+  assert.equal(findEnglishRow("New canvas project"), undefined);
+  assert.equal(findEnglishRow("Switch project"), undefined);
+  assert.equal(findEnglishRow("Settings"), undefined);
+  assert.equal(findEnglishRow("Chat with AI"), undefined);
   assert.equal(findEnglishRow("Undo"), "Ctrl+Z");
   assert.equal(findEnglishRow("Pan canvas"), "Scroll / Space + drag");
   await page.keyboard.press("Escape");
-  await englishHelp.waitFor({ state: "hidden" });
+  await page.locator(".cw-help").waitFor({ state: "hidden" });
 
   const composer = page
     .locator("#canvas-assistant .cw-chat-reference-editor[contenteditable=true]")
     .first();
   await composer.waitFor();
-  const appShortcut = (key) =>
-    page.evaluate((pressed) => {
-      const event = new KeyboardEvent("keydown", {
-        key: pressed,
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    }, key);
   await composer.evaluate((element) => element.focus());
   assert.equal(
     await page.evaluate(() =>
@@ -171,10 +154,9 @@ try {
     ),
     true,
   );
-  await page.keyboard.press("Control+Comma");
-  await settingsDialog.waitFor();
-  await page.keyboard.press("Escape");
-  await settingsDialog.waitFor({ state: "hidden" });
+  assert.equal(await pressCtrl(page, ","), false);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("dialog#settings-dialog[open]").count(), 0);
   assert.equal(
     await page.evaluate(() =>
       document.activeElement?.classList.contains("cw-chat-reference-editor"),
@@ -183,23 +165,18 @@ try {
   );
   const projectCount = async () => (await call("/api/creation/projects")).projects.length;
   const projectsBefore = await projectCount();
-  assert.equal(await appShortcut("n"), true);
-  const nameEditor = page.locator(".cw-project-name-editor input");
-  await nameEditor.waitFor();
-  assert.equal(await projectCount(), projectsBefore + 1);
-  await nameEditor.press("Enter");
-  await page.locator(".cw-save-status i.saved").waitFor();
-
-  const assistant = page.locator("#canvas-assistant");
-  await composer.waitFor();
-  await composer.evaluate((element) => element.focus());
-  assert.equal(await appShortcut("j"), true);
-  await assistant.waitFor({ state: "hidden" });
-  assert.equal(await appShortcut("j"), true);
-  await assistant.waitFor({ state: "visible" });
+  assert.equal(await pressCtrl(page, "n"), false);
+  await page.waitForTimeout(300);
+  assert.equal(await projectCount(), projectsBefore);
+  assert.equal(await page.locator(".cw-project-name-editor input").count(), 0);
+  assert.equal(await pressCtrl(page, "j"), false);
+  await page.locator("#canvas-assistant").waitFor({ state: "visible" });
 
   assert.deepEqual(errors, []);
+  await page.close();
 
+  // The packaged desktop shell receives the reserved keys, so it shows the
+  // hints and handles them.
   const desktopContext = await browser.newContext({
     locale: "zh-CN",
     viewport: { width: 1500, height: 1000 },
@@ -223,7 +200,7 @@ try {
     else document.addEventListener("readystatechange", mark, { once: true });
   });
   desktopPage.setDefaultTimeout(15000);
-  await desktopPage.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
+  await desktopPage.goto(`${base}/ai-tool/ai-canvas/${desktopProjectId}`);
   await desktopPage.getByText("已保存到本机", { exact: true }).waitFor();
   assert.equal(
     await desktopPage
@@ -231,19 +208,7 @@ try {
       .getAttribute("aria-keyshortcuts"),
     "Control+K Meta+K",
   );
-  assert.equal(
-    await desktopPage.evaluate(() => {
-      const event = new KeyboardEvent("keydown", {
-        key: "k",
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    }),
-    true,
-  );
+  assert.equal(await pressCtrl(desktopPage, "k"), true);
   await desktopPage.waitForFunction(
     () => document.activeElement === document.querySelector(".od-sidebar-search"),
     null,
@@ -255,6 +220,38 @@ try {
     await desktopPage.locator(".od-sidebar-search").inputValue(),
     "Short",
   );
+  // A second Ctrl+K refocuses the open search instead of ignoring the key.
+  await desktopPage.evaluate(() => document.activeElement?.blur());
+  assert.equal(await pressCtrl(desktopPage, "k"), true);
+  await desktopPage.waitForFunction(
+    () => document.activeElement === document.querySelector(".od-sidebar-search"),
+    null,
+    { timeout: 15000 },
+  );
+  assert.equal(
+    await desktopPage.locator(".od-sidebar-search").inputValue(),
+    "Short",
+  );
+
+  const desktopCount = async () => (await call("/api/creation/projects")).projects.length;
+  const desktopBefore = await desktopCount();
+  assert.equal(await pressCtrl(desktopPage, "n"), true);
+  const nameEditor = desktopPage.locator(".cw-project-name-editor input");
+  await nameEditor.waitFor();
+  assert.equal(await desktopCount(), desktopBefore + 1);
+  await nameEditor.press("Enter");
+
+  await desktopPage.getByRole("button", { name: "使用帮助", exact: true }).click();
+  const desktopRows = await helpRows(desktopPage);
+  const findDesktopRow = (label) => desktopRows.find(([name]) => name === label)?.[1];
+  assert.equal(findDesktopRow("新建画布项目"), "Ctrl+N");
+  assert.equal(findDesktopRow("切换项目"), "Ctrl+K");
+  assert.equal(findDesktopRow("设置"), "Ctrl+,");
+  assert.equal(findDesktopRow("与 AI 对话"), "Ctrl+J");
+  assert.equal(findDesktopRow("撤销"), "Ctrl+Z");
+  await desktopPage.keyboard.press("Escape");
+  await desktopPage.locator(".cw-help").waitFor({ state: "hidden" });
+
   assert.deepEqual(desktopErrors, []);
   await desktopContext.close();
 } finally {

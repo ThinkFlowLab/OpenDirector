@@ -32,12 +32,15 @@ export function DesktopSidebar({ open, currentId, switchingStatus, disabled, sea
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
-  useEffect(() => {
-    if (searchRequest) setSearching(true);
-  }, [searchRequest]);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchRoot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!searchRequest) return;
+    setSearching(true);
+    // Already-open search keeps its field mounted; focus it without waiting.
+    searchInput.current?.focus({ preventScroll: true });
+  }, [searchRequest]);
   const createProject = () => {
     setQuery("");
     setSearching(false);

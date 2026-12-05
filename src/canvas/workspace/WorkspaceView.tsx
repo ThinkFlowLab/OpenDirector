@@ -92,7 +92,11 @@ import { NodeTaskPanel } from "../NodeTaskPanel";
 import { layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } from "../operations";
 
 import { ProjectSelector } from "../ProjectSelector";
-import { shortcutAriaKeys, shortcutKeys } from "../shortcuts";
+import {
+  appShortcutsAvailable,
+  shortcutAriaKeys,
+  shortcutKeys,
+} from "../shortcuts";
 import { useAppShortcuts } from "./useAppShortcuts";
 import "../settings.css";
 import { dismissModelSetup, needsFirstCanvasSetup } from "../ModelSetup";
@@ -606,26 +610,23 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       runLayoutPending.current = false;
     }
   };
-  const [projectPickerRequest, setProjectPickerRequest] = useState(0);
   const [desktopSearchRequest, setDesktopSearchRequest] = useState(0);
   useAppShortcuts({
-    enabled: ready && !switching && !help && !settingsOpen,
-    onNewProject: createDesktopProject,
-    onSwitchProject: () => {
-      if (desktop) {
+    enabled: ready && !switching && !help && !settingsOpen && !projectRenaming,
+    handlers: {
+      "new-project": createDesktopProject,
+      "switch-project": () => {
         setDesktopSidebarOpen(true);
         setDesktopSearchRequest((n) => n + 1);
-        return;
-      }
-      setProjectPickerRequest((n) => n + 1);
-    },
-    onSettings: () => {
-      setSettingsCategory("general");
-      setSettingsOpen(true);
-    },
-    onAssistant: () => {
-      if (assistantOpen) setAssistantOpen(false);
-      else showAssistant();
+      },
+      settings: () => {
+        setSettingsCategory("general");
+        setSettingsOpen(true);
+      },
+      assistant: () => {
+        if (assistantOpen) setAssistantOpen(false);
+        else showAssistant();
+      },
     },
   });
 
@@ -799,7 +800,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           />
           <ProjectSelector
             currentId={doc.id}
-            openSignal={projectPickerRequest}
             editNameForId={editProjectNameId}
             readOnly={readOnly}
             name={projectDisplayName(t, doc.title, doc.defaultNameIndex)}
@@ -1406,8 +1406,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <IconButton
             name="settings"
             label={t("canvas.workspace.toolbar.settings")}
-            shortcut={shortcutKeys("settings")}
-            ariaKeyshortcuts={shortcutAriaKeys("settings")}
+            shortcut={appShortcutsAvailable() ? shortcutKeys("settings") : undefined}
+            ariaKeyshortcuts={
+              appShortcutsAvailable() ? shortcutAriaKeys("settings") : undefined
+            }
             active={settingsOpen}
             onClick={() => {
               setZoomMenu(false);
@@ -1547,8 +1549,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         <TooltipButton
           className="cw-chat-button"
           label={t("canvas.workspace.toolbar.chat")}
-          shortcut={shortcutKeys("assistant")}
-          aria-keyshortcuts={shortcutAriaKeys("assistant")}
+          shortcut={appShortcutsAvailable() ? shortcutKeys("assistant") : undefined}
+          aria-keyshortcuts={
+            appShortcutsAvailable() ? shortcutAriaKeys("assistant") : undefined
+          }
           aria-controls="canvas-assistant"
           aria-expanded={assistantOpen}
           onClick={() =>

@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useRef } from "react";
-import { APP_SHORTCUTS, matchesShortcut, type ShortcutId } from "../shortcuts";
+import { useEffect, useRef } from "react";
+import {
+  APP_SHORTCUTS,
+  appShortcutsAvailable,
+  matchesShortcut,
+  type AppShortcutId,
+} from "../shortcuts";
 
 function blocked(): boolean {
   return (
@@ -10,35 +15,25 @@ function blocked(): boolean {
 
 export function useAppShortcuts(input: {
   enabled: boolean;
-  onNewProject: () => void;
-  onSwitchProject: () => void;
-  onSettings: () => void;
-  onAssistant: () => void;
+  handlers: Record<AppShortcutId, () => void>;
 }) {
   const latest = useRef(input);
   latest.current = input;
-  const run = useCallback((id: ShortcutId) => {
-    const handlers = latest.current;
-    if (!handlers.enabled || blocked()) return;
-    if (id === "new-project") handlers.onNewProject();
-    else if (id === "switch-project") handlers.onSwitchProject();
-    else if (id === "settings") handlers.onSettings();
-    else if (id === "assistant") handlers.onAssistant();
-  }, []);
   useEffect(() => {
+    // Browsers keep Ctrl+N/K/J for themselves; only the packaged desktop shell
+    // receives these keys, so nowhere else should advertise or handle them.
+    if (!appShortcutsAvailable()) return;
     const keydown = (event: KeyboardEvent) => {
-      const handlers = latest.current;
-      if (!handlers.enabled || event.isComposing || event.repeat) return;
-      if (event.altKey) return;
+      const { enabled, handlers } = latest.current;
+      if (!enabled || event.isComposing || event.repeat || event.altKey) return;
       const id = APP_SHORTCUTS.find((candidate) =>
         matchesShortcut(event, candidate),
       );
-      if (!id) return;
-      if (blocked()) return;
+      if (!id || blocked()) return;
       event.preventDefault();
-      run(id);
+      handlers[id]();
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [run]);
+  }, []);
 }

@@ -26,12 +26,21 @@ export const SHORTCUT_COMBOS = {
 
 export type ShortcutId = keyof typeof SHORTCUT_COMBOS;
 
-export const APP_SHORTCUTS: ShortcutId[] = [
+export const APP_SHORTCUTS = [
   "new-project",
   "switch-project",
   "settings",
   "assistant",
-];
+] as const satisfies readonly ShortcutId[];
+
+export type AppShortcutId = (typeof APP_SHORTCUTS)[number];
+
+export function appShortcutsAvailable(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-desktop-chrome")
+  );
+}
 
 export const SHORTCUT_LABELS: Partial<Record<ShortcutId, MessageKey>> = {
   "new-project": "canvas.project.create",
@@ -126,10 +135,11 @@ export function helpShortcutRows(
   mac = isMacPlatform(),
 ): Array<[string, string]> {
   const rows: Array<[ShortcutId, MessageKey]> = [
-    ["new-project", "canvas.project.create"],
-    ["switch-project", "canvas.project.switch"],
-    ["settings", "canvas.workspace.toolbar.settings"],
-    ["assistant", "canvas.workspace.toolbar.chat"],
+    ...(appShortcutsAvailable()
+      ? APP_SHORTCUTS.map(
+          (id) => [id, SHORTCUT_LABELS[id]!] as [ShortcutId, MessageKey],
+        )
+      : []),
     ["upload", "canvas.rail.upload"],
     ["undo", "canvas.workspace.toolbar.undo"],
     ["redo", "canvas.workspace.toolbar.redo"],

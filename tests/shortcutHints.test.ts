@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  APP_SHORTCUTS,
+  appShortcutsAvailable,
   helpShortcutRows,
   matchesShortcut,
   shortcutAriaKeys,
@@ -43,5 +45,41 @@ test("every help row has a label and a key hint", () => {
   for (const [label, keys] of helpShortcutRows(t, false)) {
     assert.ok(label.length > 0, `label for ${keys}`);
     assert.ok(keys.length > 0, `keys for ${label}`);
+  }
+});
+
+test("the help dialog only lists the app shortcuts in the desktop shell", () => {
+  assert.equal(appShortcutsAvailable(), false);
+  const keys = helpShortcutRows(t, false).map(([, hint]) => hint);
+  for (const appShortcut of APP_SHORTCUTS) {
+    assert.equal(
+      keys.includes(shortcutKeys(appShortcut, false)),
+      false,
+      `${appShortcut} is not a page shortcut`,
+    );
+  }
+  assert.ok(keys.includes("Ctrl+Z"));
+  assert.ok(keys.includes("Ctrl+A"));
+});
+
+test("the desktop chrome marker turns the app shortcut rows on", () => {
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { documentElement: { hasAttribute: () => true } },
+  });
+  try {
+    assert.equal(appShortcutsAvailable(), true);
+    const keys = helpShortcutRows(t, false).map(([, hint]) => hint);
+    for (const appShortcut of APP_SHORTCUTS) {
+      assert.ok(
+        keys.includes(shortcutKeys(appShortcut, false)),
+        `${appShortcut} is advertised in the desktop shell`,
+      );
+    }
+  } finally {
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: undefined,
+    });
   }
 });
