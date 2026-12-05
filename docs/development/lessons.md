@@ -88,7 +88,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 ## A pending checkpoint can race with accepted cancellation
 
 - **Evidence:** The generation-feedback test in [Nightly run 45734069088](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/45734069088/job/139622924333) timed out waiting for durable cancellation. Holding the initial running checkpoint until cancellation committed reproduced an accepted cancel that ended in `failed`.
-- **Check:** Drain the in-flight write and preserve explicit cancellation when that write loses its revision check. Verify the original job reaches `cancelled` and that the provider was never called when cancellation wins before submission.
+- **Check:** Drain the in-flight write and preserve explicit cancellation when that write loses its revision check. Verify the original job reaches `cancelled` and that the provider was never called when cancellation wins before submission. Persist a late provider task ID without reviving a cancelled job; a worker that never saw the ID cannot confirm remote cancellation.
 
 ## Canvas media readiness depends on the viewport
 
