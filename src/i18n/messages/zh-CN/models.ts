@@ -75,7 +75,9 @@ export const models = {
   "models.service.referenceOutput": "参考与输出能力",
   "models.service.textInput": "文本",
   "models.service.imageInput": "图片理解",
-  "models.service.imageInputNote": "仅在该模型原生支持图片输入时启用。",
+  "models.service.videoInput": "视频理解",
+  "models.service.audioInput": "音频理解",
+  "models.service.mediaInputNote": "请按模型及其接口实际支持的输入类型勾选。",
   "models.service.officialSummary": "文生视频 / 首尾帧 / 多模态参考",
   "models.service.klingSummary": "文生视频 / 首尾帧 / 图片参考",
   "models.service.klingFlashSummary": "文生视频 / 首帧 / 图片参考",
@@ -88,7 +90,10 @@ export const models = {
     "应用于本次选中的模型。仅在模型及接口支持图片理解时启用。",
   "models.service.segmentationNote":
     "分割模型用于选区、图层拆分和抠像，不参与图片或视频生成。",
-  "models.service.depthNote": "深度模型用于深度动作捕捉，不参与视频生成。",
+  "models.service.depthNote":
+    "深度模型用于深度动作捕捉，不参与视频生成；Depth Anything 3 同时估计相机，用于视频脱模。",
+  "models.service.bodiesNote":
+    "三维人体模型为视频脱模重建人物的姿态和位置，不参与视频生成。",
   "models.service.scoreNote":
     "扒谱模型把参照音乐转成乐谱，供 YuE2 参照生成，本身不生成音频。",
   "models.service.videoAdapter": "视频适配方式",
@@ -128,7 +133,13 @@ export const models = {
   "models.protocolOption.videos": "异步 /videos 接口（含 vLLM-Omni）",
   "models.protocolOption.minimaxVideo": "MiniMax 官方视频 V2",
   "models.protocolOption.klingVideo": "可灵官方视频接口",
-  "models.protocolOption.depth": "vLLM-Omni 深度接口（Video Depth Anything）",
+  "models.protocolOption.higgsfieldOpen": "Higgsfield Open 接口",
+  "models.service.higgsfieldNote": "填写 Higgsfield Open 的 KEY_ID:KEY_SECRET。",
+  "models.service.higgsfieldSummary": "文生视频 / 首尾帧 / 图片、视频和音频参考",
+  "models.service.higgsfieldReferences": "参考：最多 10 张 JPEG/PNG/WebP/GIF 图片、5 段 MP4 视频和 5 段 WAV 音频。每段须为 2–30 秒，视频和音频各自总计不超过 30 秒。MOV 请先转换为 MP4，MP3 请先转换为 WAV。",
+  "models.protocolOption.depth":
+    "vLLM-Omni 深度接口（Video Depth Anything、Depth Anything 3）",
+  "models.protocolOption.bodies": "vLLM-Omni 三维人体接口（SAM 3D Body）",
   "models.protocolOption.tts": "OpenAI 兼容语音合成（含 vLLM-Omni TTS）",
   "models.protocolOption.volcengineAudio": "火山引擎语音 / Agent Plan",
   "models.protocolOption.music": "vLLM-Omni 音乐生成（MiniMax Music 3、YuE2）",

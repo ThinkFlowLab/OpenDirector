@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from opendirector.domain import capability_contract
 from opendirector.domain.image_inputs import image_input_policy
 from opendirector.domain.input_rules import input_rules
+from opendirector.domain.rule_facts import keyframe_frame
 from opendirector.domain.request_constraints import INPUT_ROLES, constraint_failure, input_details, role_evidence
 from opendirector.domain.capability_messages import constraint_rejection
 from opendirector.domain.voices import effective_speech_voice
@@ -55,6 +56,9 @@ def requests_for(config, *, inputs=None):
     if kind == 'image' and protocol == 'openai':
         return [request('image_generation', 'text_to_image', '/images/generations', 'image'),
                 request('image_edit', 'image_to_image', '/images/edits', 'image')]
+    if kind == 'video' and protocol == 'volcengine':
+        return [request('video_generation', profile, '/contents/generations/tasks', 'video')
+                for profile in ('text_to_video', 'image_to_video')]
     if kind == 'video' and protocol == 'vllm_omni':
         profiles = ['text_to_video', 'image_to_video', 'video_to_video']
         # Continuation uses a cached job, not a video upload. Publish its own
@@ -65,8 +69,6 @@ def requests_for(config, *, inputs=None):
                 for profile in profiles]
     if kind == 'audio' and protocol in {'openai', 'vllm_omni_music'}:
         return [request('speech', 'lyrics_to_music' if protocol == 'vllm_omni_music' else 'text_to_speech', '/audio/speech', 'audio')]
-    # Ark/Minimax and specialized segmentation, depth, score protocols have
-    # different wire contracts. A shared media label proves no Omni operation.
     return []
 
 
@@ -74,7 +76,7 @@ def generation_request(config, spec, references, *, parameters=None):
     candidates = requests_for(config)
     if not candidates:
         return None
-    transmitted = [item for item in references if item.transmission == 'content']
+    transmitted = [item for item in references if item.transmission == 'content' and getattr(item, 'role', None) != 'keyframe']
     kinds = {item.asset.kind for item in transmitted}
     if spec.kind == 'image':
         profile = 'image_to_image' if 'image' in kinds else 'text_to_image'
@@ -130,7 +132,10 @@ def generation_request(config, spec, references, *, parameters=None):
     actual = generation_capability_parameters(config, spec.kind, parameters, has_images='image' in kinds,
         video_mode=mode if spec.kind == 'video' else 'first_frame', has_audio='audio' in kinds,
         continue_size=(metadata.width, metadata.height) if metadata is not None else None,
-        frame_indices=frame_indices) if parameters is not None else {}
+        frame_indices=frame_indices,
+        guide_frames=[keyframe_frame(item.frameTimeMs) for item in references
+                      if item.transmission == 'content' and getattr(item, 'role', None) == 'keyframe'],
+        ) if parameters is not None else {}
     if profile == 'text_to_speech':
         voice = effective_speech_voice(config, getattr(getattr(spec, 'parameters', None), 'voice', None))
         counts['voice'] = 1
@@ -141,6 +146,8 @@ def generation_request(config, spec, references, *, parameters=None):
 
 
 def tool_request(config, capability, *, actual=False):
+    if config['kind'] == 'video' and config.get('protocol') == 'volcengine':
+        return None
     # RGBA cutout sends an image edit with background=transparent. Its adapter
     # still decides whether cutout is offered; the contract has no cutout profile.
     upstream_capability = 'image.edit' if capability == 'image.cutout' else capability
@@ -151,6 +158,8 @@ def tool_request(config, capability, *, actual=False):
         return request
     profile = request.profile
     roles = frozenset(capability_contract.required_roles_for(upstream_capability))
+    if upstream_capability == 'video.edit' and input_rules(config)['profile'] == 'fasth3-omni':
+        roles |= {'reference_image'}
     request = replace(request, required_roles=roles)
     # These video tools always transmit the same input roles and counts, so
     # their directory entries can check those facts before a task is selected.
@@ -163,6 +172,8 @@ def tool_request(config, capability, *, actual=False):
         inputs.add('image')
     elif profile == 'video_to_video':
         inputs.add('video')
+        if 'reference_image' in roles:
+            inputs.add('image')
     elif profile == 'lyrics_to_music':
         inputs.add('instructions')
     inputs.update(roles)

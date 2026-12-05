@@ -87,8 +87,8 @@ class ProjectSnapshot(Contract):
         parents = {}
         for item in self.canvasItems:
             if item.parentId:
-                if item.kind == 'group' and item.autoLayout == 'run':
-                    raise ValueError('Run layout requires a top-level group')
+                if item.kind == 'group' and item.autoLayout in {'run', 'pipeline'}:
+                    raise ValueError('Pipeline layout requires a top-level group')
                 if item.parentId not in items or items[item.parentId].kind != 'group':
                     raise ValueError('Parent must be a group in the same project')
                 parents[item.id] = [item.parentId]
@@ -139,11 +139,13 @@ class ProjectSnapshot(Contract):
                 source = items.get(reference.source.id)
                 if source is None or source.kind not in {'text', 'image', 'video', 'audio', 'subject'}:
                     raise ValueError('Following reference needs a stable logical media source')
-                if reference.role == 'first_frame' and source.kind != 'image' or reference.role in {'continuation', 'control'} and source.kind != 'video':
+                if reference.role in {'first_frame', 'keyframe'} and source.kind != 'image' or reference.role in {'continuation', 'control'} and source.kind != 'video':
                     raise ValueError('Reference source kind does not match its role')
-            elif ((reference.role == 'first_frame' and reference.source.kind != 'image')
+            elif ((reference.role in {'first_frame', 'keyframe'} and reference.source.kind != 'image')
                   or (reference.role in {'continuation', 'control'} and reference.source.kind != 'video')):
                 raise ValueError('Reference source kind does not match its role')
+            if (reference.frameTimeMs is not None) != (reference.role == 'keyframe') and reference.active:
+                raise ValueError('frameTimeMs is set exactly on keyframe references')
         for spec in self.generationSpecs:
             if spec.promptContent:
                 for part in spec.promptContent:

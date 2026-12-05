@@ -49,7 +49,7 @@ export function ModelCapabilityCard({
     saved?.videoAdapter ??
     connection.videoAdapter ??
     "auto";
-  const official = ["minimax_video_v2", "kling_video", "bigmodel_video"].includes(
+  const official = ["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open"].includes(
     connection.protocol,
   );
   const nativeKey = `${connection.protocol}:${modelId}`;
@@ -80,7 +80,7 @@ export function ModelCapabilityCard({
     nativeCapabilities?.outputs.flatMap((output) => output.durations) ?? [];
   const video =
     connection.kind === "video" &&
-    !["vllm_omni_segmentation", "vllm_omni_depth"].includes(
+    !["vllm_omni_segmentation", "vllm_omni_depth", "vllm_omni_bodies"].includes(
       connection.protocol,
     );
   const updateDraft = (next: VideoCapabilityDraft, nextAdapter = adapter) => {
@@ -124,33 +124,42 @@ export function ModelCapabilityCard({
     }
   };
   if (connection.kind !== "agent" && !video) return null;
+  const inputModalities =
+    options.inputModalities ?? saved?.inputModalities ?? ["text"];
   const agentInputs = connection.kind === "agent" && (
     <>
       <div className="cw-model-modalities">
-        <span className="cw-model-modality-label">
-          {t("models.service.capabilities")}
-        </span>
+        {compact && (
+          <span className="cw-model-modality-label">
+            {t("models.service.capabilities")}
+          </span>
+        )}
         <label>
           <input type="checkbox" checked disabled />
           {t("models.service.textInput")}
         </label>
-        <label title={t("models.service.imageInputNote")}>
-          <input
-            type="checkbox"
-            checked={(
-              options.inputModalities ?? saved?.inputModalities
-            )?.includes("image") ?? false}
-            onChange={(event) =>
-              onChange({
-                inputModalities: event.target.checked
-                  ? ["text", "image"]
-                  : ["text"],
-              })
-            }
-          />
-          {t("models.service.imageInput")}
-        </label>
+        {(["image", "video", "audio"] as const).map((kind) => (
+          <label key={kind}>
+            <input
+              type="checkbox"
+              checked={inputModalities.includes(kind)}
+              onChange={(event) =>
+                onChange({
+                  inputModalities: event.target.checked
+                    ? [...inputModalities, kind]
+                    : inputModalities.filter((input) => input !== kind),
+                })
+              }
+            />
+            {t(`models.service.${kind}Input`)}
+          </label>
+        ))}
       </div>
+      {!compact && (
+        <p className="cw-model-note">
+          {t("models.service.mediaInputNote")}
+        </p>
+      )}
     </>
   );
   const officialFacts = official && (
@@ -159,11 +168,13 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoSummary"
-            : connection.protocol === "kling_video"
-            ? modelId === "kling-4.0-flash"
-              ? "models.service.klingFlashSummary"
-              : "models.service.klingSummary"
-            : "models.service.officialSummary",
+            : connection.protocol === "higgsfield_open"
+              ? "models.service.higgsfieldSummary"
+              : connection.protocol === "kling_video"
+                ? modelId === "kling-4.0-flash"
+                  ? "models.service.klingFlashSummary"
+                  : "models.service.klingSummary"
+                : "models.service.officialSummary",
         )}
       </span>
       {nativeCapabilities ? (
@@ -187,15 +198,15 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoReferences"
-            : connection.protocol === "kling_video"
-            ? "models.service.klingReferences"
-            : "models.service.officialReferences",
+            : connection.protocol === "higgsfield_open"
+              ? "models.service.higgsfieldReferences"
+              : connection.protocol === "kling_video"
+                ? "models.service.klingReferences"
+                : "models.service.officialReferences",
         )}
       </small>
     </div>
   );
-  // Inside a model row the details stay on one line: the declared facts and
-  // the switches, without the card padding that used to open an empty block.
   if (compact && (connection.kind === "agent" || official)) {
     return (
       <div className="cw-model-capability-card is-compact">

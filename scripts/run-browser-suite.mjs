@@ -36,6 +36,7 @@ const workflows = [
   { name: "model select all", script: "tests/browser/model_select_all.mjs" },
   { name: "Zhipu model settings feedback", script: "tests/browser/zhipu_provider.mjs" },
   { name: "capability discovery", script: "tests/browser/capability_discovery.mjs" },
+  { name: "canvas composer placement", script: "tests/browser/canvas_composer_placement.mjs" },
   { name: "created node focus", script: "tests/browser/created_node_focus.mjs" },
   { name: "cross canvas paste", script: "tests/browser/cross_canvas_paste.mjs" },
   { name: "reference reconnect", script: "tests/browser/reference_reconnect.mjs" },
@@ -66,6 +67,10 @@ const workflows = [
     script: "tests/browser/canvas_progressive_load.mjs",
   },
   {
+    name: "canvas toolbar top bar",
+    script: "tests/browser/canvas_toolbar_topbar.mjs",
+  },
+  {
     name: "structured editors",
     script: "tests/browser/structured_editors.mjs",
     args: ["--publish"],
@@ -81,6 +86,9 @@ const workflows = [
     env: { PYTHON: "python" },
   },
   { name: "first-run setup", script: "tests/browser/first_run.mjs" },
+  { name: "selection toolbar hover", script: "tests/browser/selection_toolbar_hover.mjs" },
+  { name: "model editor hosts", script: "tests/browser/model_editor_hosts.mjs" },
+  { name: "motion studio", script: "tests/browser/motion_studio.mjs" },
 ];
 
 const failures = [];

@@ -2,14 +2,14 @@
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 from uuid import UUID
 
 from pydantic import JsonValue
 
+from opendirector.agent.references import TurnReference
+from opendirector.domain.agent_runtime import RuntimeId
 from opendirector.infrastructure.local_projects import write_json
 
-RuntimeId = Literal['default', 'opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek']
 AgentEvent = dict[str, JsonValue]
 
 
@@ -24,10 +24,14 @@ class RunContext:
     messages: list[dict[str, JsonValue]]
     selected_skills: list[str]
     model_selections: dict[str, str | None] = field(default_factory=dict)
+    turn_references: tuple[TurnReference, ...] = ()
+    earlier_references: tuple[TurnReference, ...] = ()
     conversation_id: UUID | None = None
     thinking: str = 'auto'
     runtime_model: str | None = None
     skills: list[dict[str, str]] = field(default_factory=list)
+    # Changed editor versions acknowledged by business tools during this turn.
+    edited_documents: dict[str, int] = field(default_factory=dict)
 
     def native_session_path(self) -> Path | None:
         if self.conversation_id is None:
