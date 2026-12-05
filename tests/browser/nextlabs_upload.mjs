@@ -92,6 +92,7 @@ try {
 
     for (const scenario of [
       { name: "text", mode: "first_frame", files: [], roles: [], prompt: "A slow camera push through a forest" },
+      { name: "remote", link: "https://assets.example.org/image.png", mode: "reference", files: [], roles: [], prompt: "Animate the linked image" },
       { name: "local", mode: "reference", files: ["image.png"], roles: ["reference"], prompt: "Animate the local image" },
     ]) {
       const projectId = await newProject(`MAGI-2 ${scenario.name} ${locale}`);
@@ -132,10 +133,15 @@ try {
       }, { projectId, modelId: model.id, sources, scenario });
       await page.reload();
       await page.locator(`.react-flow__node[data-id="${created.itemId}"]`).click();
+      if (scenario.link) {
+        await page.getByRole("textbox", { name: locale === "zh-CN" ? "公网 HTTPS 素材链接" : "Public HTTPS media URL", exact: true }).fill(scenario.link);
+        await page.getByRole("button", { name: locale === "zh-CN" ? "添加链接" : "Add link", exact: true }).click();
+        await until(snapshot, (value) => value.generationSpecs.find((spec) => spec.id === created.specId)?.parameters.referenceMediaUrls?.[0]?.url === scenario.link, "reference link saved");
+      }
       await page.getByRole("button", { name: text.settingsButton, exact: true }).click();
       await page.getByLabel(text.audio, { exact: true }).uncheck();
       await until(snapshot, (value) => value.generationSpecs.find((spec) => spec.id === created.specId)?.parameters.generateAudio === false, "audio disabled");
-      await page.screenshot({ path: join(output, `parameters-${locale}.png`), fullPage: true });
+      await page.screenshot({ path: join(output, `parameters-${scenario.name}-${locale}.png`), fullPage: true });
       await page.getByRole("button", { name: text.settingsClose, exact: true }).click();
       await page.getByRole("button", { name: text.generate, exact: true }).click();
       const result = await until(snapshot, (value) => value.jobs.some((job) => job.status === "succeeded"), scenario.name);
@@ -144,11 +150,12 @@ try {
       assert.equal(job.execution.generateAudio, false);
       const sent = (await call("/api/magi2-test-health")).calls.find((request) => request.key === job.externalTaskId);
       assert.equal(sent.path, "/miga/v2/generations");
-      assert.equal(sent.payload.parts.length, 1 + scenario.files.length);
+      assert.equal(sent.payload.parts.length, 1 + scenario.files.length + Number(Boolean(scenario.link)));
       if (scenario.files.length) {
         assert.equal(sent.payload.parts[1].type, "reference_image");
         assert.match(sent.payload.parts[1].image.url, /^https:\/\/93\.184\.216\.34\/input\//);
       }
+      if (scenario.link) assert.equal(sent.payload.parts[1].image.url, scenario.link);
       assert.equal(job.inputSnapshot.references.length, scenario.files.length);
       assert.ok(!JSON.stringify(result).includes("nlab_fixture_upload"));
       await page.reload();
