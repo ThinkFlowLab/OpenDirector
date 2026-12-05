@@ -762,6 +762,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         text, status, error = '', 'complete', None
         activities: list[dict] = []
         edited_documents: dict[str, int] = {}
+        positions: dict[str, int] = {}
         sources: dict = {}
         previous_sources: dict = {}
         steps = None
@@ -838,14 +839,16 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                         # Measurement is a side ledger: the per-call numbers must
                         # not become part of the tool call the turn persists.
                         agent_timing.note(timing, event)
-                        previous = next((item for item in activities if item['id'] == event['id']), None)
+                        position = positions.get(event['id'])
+                        previous = activities[position] if position is not None else None
                         activity = {**{key: item for key, item in event.items()
                                        if key not in {'type', 'timing'}},
                                     'textOffset': previous['textOffset'] if previous else len(text)}
-                        if previous is None:
+                        if position is None:
+                            positions[event['id']] = len(activities)
                             activities.append(activity)
                         else:
-                            activities[activities.index(previous)] = activity
+                            activities[position] = activity
                         event = {'type': 'tool', **activity}
                     chain.events.put(event)
         except asyncio.CancelledError:
