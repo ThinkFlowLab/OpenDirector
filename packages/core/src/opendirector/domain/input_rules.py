@@ -2,7 +2,7 @@
 from urllib.parse import urlsplit
 from typing import Literal
 from opendirector.domain.rule_facts import AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYTES, MAX_REFERENCES
-from opendirector.domain.video_capabilities import capability_fields, seedance_20_variant
+from opendirector.domain.video_capabilities import capability_fields, seedance_20_variant, seedance_25_variant
 from .moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .moss_speech import is_moss_speech
 from .minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
@@ -13,6 +13,7 @@ from .bigmodel_image import is_bigmodel_image
 from .zhipu_speech import ZHIPU_DEFAULT_VOICE, ZHIPU_SPEECH_CHARACTERS, is_zhipu_speech
 
 VideoMode = Literal['first_frame', 'reference', 'continuation']
+H3_KEYFRAMES = 8
 
 
 def _adapter_rules(config):
@@ -42,6 +43,11 @@ def _adapter_rules(config):
         rules.update(profile='minimax-h3-image', maxImages=16,
                      imageBytes=64 * 1024 * 1024, requestBytes=64 * 1024 * 1024)
         return rules
+    if (kind == 'image' and config.get('protocol') == 'openai'
+            and config.get('connectionType') == 'self_hosted'
+            and model.rsplit('/', 1)[-1].lower() == 'minimax-h3-image'):
+        rules.update(profile='vllm-omni-minimax-h3-image')
+        return rules
     if is_moss_image(config):
         rules.update(profile='moss-image', allowedKinds=['text'], maxImages=0,
                      maxPromptCharacters=MOSS_IMAGE_PROMPT_CHARACTERS)
@@ -68,6 +74,9 @@ def _adapter_rules(config):
     if config.get('protocol') == 'vllm_omni_depth':
         # Video depth estimation service (Video Depth Anything), never a generator.
         rules.update(profile='vllm-omni-depth', allowedKinds=[], maxImages=0, videoModes=[])
+        return rules
+    if config.get('protocol') == 'vllm_omni_bodies':
+        rules.update(profile='vllm-omni-bodies', allowedKinds=[], maxImages=0, videoModes=[])
         return rules
     if config.get('protocol') == 'vllm_omni_score':
         # SheetSage2 transcription service: it turns a reference recording into
@@ -107,14 +116,15 @@ def _adapter_rules(config):
         # references) stays zero.
         rules.update(profile='vllm-omni-h3', allowedKinds=['text', 'image', 'video', 'audio'], maxImages=9, maxAudios=3,
                      imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024, videoModes=['first_frame', 'reference', 'continuation'],
-                     outputResolutions=['480P', '768P'])
+                     outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES)
         return rules
     if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter in {'fasth3', 'fasth3_dual'}:
         rules.update(profile='fasth3-omni', allowedKinds=['text', 'image', 'video', 'audio'],
                      maxImages=9, maxVideos=3, maxAudios=3, imageBytes=30 * 1024 * 1024,
-                     requestBytes=160 * 1024 * 1024, videoModes=['reference', 'control'], outputResolutions=['480P', '768P'])
+                     requestBytes=160 * 1024 * 1024, videoModes=['reference', 'control', 'continuation'],
+                     outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES)
         if adapter == 'fasth3_dual':
-            rules.update(videoModes=['reference', 'first_frame', 'control'], frameRoles=['first_frame', 'last_frame'])
+            rules.update(videoModes=['reference', 'first_frame', 'control', 'continuation'], frameRoles=['first_frame', 'last_frame'])
         return rules
     if kind == 'video' and config.get('protocol') == 'vllm_omni':
         rules.update(profile='standard-video', maxImages=1, videoModes=['first_frame'])
@@ -125,8 +135,21 @@ def _adapter_rules(config):
             rules['profile'] = 'deepseek-flash'
     elif host == 'ark.cn-beijing.volces.com' and path == '/api/plan/v3':
         seedance = seedance_20_variant(model) if kind == 'video' else None
-        if kind == 'image' and model in {'doubao-seedream-5.0-pro', 'doubao-seedream-5-0-pro'}:
+        seedance25 = seedance_25_variant(model) if kind == 'video' else None
+        if kind == 'image' and model in {'doubao-seedream-5.5', 'doubao-seedream-5.0-pro', 'doubao-seedream-5-0-pro',
+                                         'doubao-seedream-5.0-flash', 'doubao-seedream-5-5'}:
+            # The 5.x family shares one contract: up to ten reference images and
+            # 1K / 1.5K / 2K output tiers.
             rules.update(profile='seedream-5.0-pro', maxImages=10, imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024)
+        elif seedance25:
+            # 2.5 reaches 30 s and takes many more references than 2.0: the full
+            # model 30 images + 10 videos + 10 audios, flash 10 + 5 + 5.
+            flash = seedance25 == 'flash'
+            rules.update(profile='seedance-2.5', allowedKinds=['text', 'image', 'video', 'audio'],
+                         maxImages=10 if flash else 30, maxVideos=5 if flash else 10, maxAudios=5 if flash else 10,
+                         imageBytes=30 * 1024 * 1024, videoBytes=200 * 1024 * 1024,
+                         requestBytes=64 * 1024 * 1024, videoModes=['first_frame', 'reference'],
+                         frameRoles=['first_frame', 'last_frame'])
         elif seedance:
             # The 2.0 family shares one adapter: mini and fast serve 480P/720P,
             # the full model adds 1080P and 4K. All accept 4–15 seconds.

@@ -41,6 +41,7 @@ const NODE_KINDS: CanvasNodeKind[] = [
   "stack",
   "tool",
   "external",
+  "motion",
 ];
 const failure = <T>(
   code: CanvasStorageError["code"],
@@ -155,7 +156,7 @@ export function parseDocument(input: unknown): Result<CanvasDocument> {
       data: parsedData.value,
       ...(typeof raw.locked === "boolean" ? { locked: raw.locked } : {}),
       ...(typeof raw.color === "string" ? { color: raw.color } : {}),
-      ...(raw.type === "group" && raw.autoLayout === "run" ? { autoLayout: raw.autoLayout } : {}),
+      ...(raw.type === "group" && (raw.autoLayout === "pipeline" || raw.autoLayout === "run") ? { autoLayout: raw.autoLayout } : {}),
       ...(typeof raw.zIndex === "number" ? { zIndex: raw.zIndex } : {}),
       ...(typeof raw.parentId === "string" ? { parentId: raw.parentId } : {}),
     });

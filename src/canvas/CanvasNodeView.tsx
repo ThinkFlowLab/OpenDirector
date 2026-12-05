@@ -15,6 +15,9 @@ import { TooltipButton } from "./TooltipButton";
 import { GeneratingOverlay } from "./GeneratingOverlay";
 import { TimelinePendingVideo } from "./TimelineOutput";
 import { CanvasVideoPreview } from "./CanvasMediaPreview";
+import { MotionCardPreview } from "./motion/MotionCardPreview";
+import { hasWebMotionContent } from "./motion/motionWebDoc";
+import { useMotionNodeBackgroundStatus } from "./motion/motionRunStore";
 import "./nodes.css";
 import {
   CanvasActionsContext,
@@ -37,6 +40,7 @@ const kindNameKeys: Record<CanvasNodeKind, MessageKey> = {
   stack: "canvasNodes.kind.stack",
   tool: "canvasNodes.kind.tool",
   external: "canvasNodes.kind.external",
+  motion: "canvasNodes.kind.motion",
 };
 
 const toolRoleKeys: Record<string, MessageKey> = {
@@ -52,13 +56,14 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   const kind = data.kind;
   const hasAsset = Boolean(data.src) && data.assetState !== "missing";
   const [viewportProbe, inViewport] = useInViewport<HTMLSpanElement>();
+  const mediaEnabled = useContext(AssetMediaActive) && inViewport;
   const media = useAssetMedia(
     ["image", "video", "audio"].includes(kind) ? data.src : undefined,
-    inViewport,
+    mediaEnabled,
   );
   const mediaPending = Boolean(data.src) && media.state !== "ready";
   const locked = Boolean(actions?.isLocked(id));
-  const activity = ["text", "image", "video", "audio"].includes(kind)
+  const activity = ["text", "image", "video", "audio", "motion"].includes(kind)
     ? actions?.generationActivity(id)
     : undefined;
   const selectMedia = (event: MouseEvent) => {
@@ -72,7 +77,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   if (data.timelineOutput) return <TimelinePendingVideo id={id} selected={selected} output={data.timelineOutput} />;
 
   return (
-    <AssetMediaActive.Provider value={inViewport}>
+    <AssetMediaActive.Provider value={mediaEnabled}>
     <NodeFrame
       id={id}
       kind={kind}
@@ -94,10 +99,18 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
         <div className="cw-group-interior" />
       ) : kind === "subject" ? (
         <SubjectNodeCard id={id} data={data} actions={actions} />
-      ) : ["timeline", "stack", "tool", "external"].includes(kind) ? (
+      ) : ["timeline", "stack", "tool", "external", "motion"].includes(kind) ? (
         <DomainCard id={id} data={data} actions={actions} />
       ) : kind === "text" ? (
-        actions?.isTextEditing(id) ? (
+        data.assetState === "loading" ? (
+          <div className="cw-text-placeholder" role="status" aria-busy="true" data-canvas-text-loading>
+            {t("canvasNodes.media.loading")}
+          </div>
+        ) : data.assetState === "missing" && data.backendAssetId ? (
+          <div className="cw-text-placeholder" role="status">
+            {t("canvasNodes.media.failed")}
+          </div>
+        ) : actions?.isTextEditing(id) ? (
           <TextNodeEditor
             id={id}
             defaultValue={data.text ?? ""}
@@ -178,6 +191,10 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
             <CanvasVideoPreview
               className="cw-video-preview"
               src={media.src}
+              assetSource={data.src}
+              itemId={id}
+              locked={locked}
+              readOnly={actions?.readOnly}
               playsInline
               preload="metadata"
               selected={selected}
@@ -295,7 +312,11 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
       {activity && (
         <GeneratingOverlay
           activity={activity}
-          hasAsset={hasAsset || Boolean(data.text)}
+          hasAsset={
+            hasAsset ||
+            Boolean(data.text) ||
+            hasWebMotionContent(data.motion?.web)
+          }
         />
       )}
     </NodeFrame>
@@ -323,6 +344,7 @@ function DomainCard({
 }) {
   const { t } = useI18n();
   const kind = data.kind;
+  const motionBg = useMotionNodeBackgroundStatus(id, kind === "motion");
   const stack = data.stack;
   const member =
     stack && actions?.getNode(stack.nodeIds[stack.activeIndex] ?? "");
@@ -341,10 +363,15 @@ function DomainCard({
           ? { id, kind: "image", title: data.title, src: data.src }
           : undefined;
   return (
-    <div className={`cw-domain-card cw-domain-card-${kind}`}>
-      {(kind === "stack" || kind === "timeline" || kind === "external") && (
+    <div
+      className={`cw-domain-card cw-domain-card-${kind}${motionBg ? " is-motion-bg-running" : ""}`}
+      data-motion-bg-running={motionBg ? "true" : undefined}
+    >
+      {(kind === "stack" || kind === "timeline" || kind === "external" || kind === "motion") && (
         <div className="cw-domain-card-preview">
-          {resource ? (
+          {kind === "motion" && data.motion && hasWebMotionContent(data.motion.web) ? (
+            <MotionCardPreview motion={data.motion} />
+          ) : resource ? (
             <ResourcePreview resource={resource} controls={false} />
           ) : kind === "stack" && member?.type === "text" ? (
             <pre>
@@ -360,10 +387,47 @@ function DomainCard({
                   ? t("canvasNodes.stack.hint.text")
                   : kind === "stack"
                     ? t("canvasNodes.stack.hint.resource")
-                    : t("canvasNodes.stack.hint.stage")}
+                    : kind === "motion"
+                      ? t("canvasNodes.motion.empty")
+                      : t("canvasNodes.stack.hint.stage")}
               </span>
             </div>
           )}
+          {kind === "motion" && motionBg && (
+            <div className="cw-card-motion-bg-badges" data-motion-bg-badges="true">
+              {motionBg.generating ? (
+                <span className="cw-card-motion-bg-pill is-ai" data-motion-bg-ai="true">
+                  <span className="cw-card-motion-bg-dot" aria-hidden="true" />
+                  {motionBg.queuedCount > 0
+                    ? t("motion.card.aiGeneratingQueued", { count: motionBg.queuedCount })
+                    : t("motion.card.aiGenerating")}
+                </span>
+              ) : motionBg.queuedCount > 0 ? (
+                <span className="cw-card-motion-bg-pill is-queue" data-motion-bg-queued="true">
+                  {t("motion.card.aiQueuedOnly", { count: motionBg.queuedCount })}
+                </span>
+              ) : null}
+              {motionBg.renderProgress !== null && (
+                <span className="cw-card-motion-bg-pill is-export" data-motion-bg-export="true">
+                  <span className="cw-card-motion-bg-dot" aria-hidden="true" />
+                  {t("motion.card.exporting", { percent: motionBg.renderProgress })}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {kind === "motion" && data.motion && (
+        <div className="cw-card-motion-meta">
+          <span>
+            {data.motion.width} × {data.motion.height}
+            {data.motion.inputs?.length
+              ? ` · ${t("motion.editor.refsBadge", { count: data.motion.inputs.length })}`
+              : ""}
+          </span>
+          <span>
+            {data.motion.duration.toFixed(1)}s · {data.motion.fps}fps
+          </span>
         </div>
       )}
       {kind === "timeline" && (
@@ -487,7 +551,9 @@ function DomainCard({
               ? t("canvasNodes.action.manageStack")
               : kind === "tool"
                 ? t("canvasNodes.action.editParams")
-                : t("canvasNodes.action.openDirector")}
+                : kind === "motion"
+                  ? t("canvasNodes.action.openMotion")
+                  : t("canvasNodes.action.openDirector")}
           <CanvasIcon name="chevronRight" size={13} />
         </button>
       )}
