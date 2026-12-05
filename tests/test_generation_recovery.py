@@ -386,3 +386,52 @@ def test_recovery_api_checks_session_and_keeps_unknown_request_read_only(context
         snapshot = store.snapshot(project['id'])
         assert snapshot.assets == () and len(snapshot.jobs) == 1
         assert snapshot.jobs[0].recovery == 'review' and not snapshot.jobs[0].resumeAllowed
+
+
+def test_explicit_recovery_of_cancelled_video_records_running_state(context, video):
+    store, session, project, configs = context
+    config = configs.save('video', 'https://ark.test', 'video', 'private')
+    requests = []
+
+    async def handle(request):
+        requests.append(request)
+        if request.url.host == 'cdn.test':
+            return httpx.Response(200, content=video)
+        assert request.method == 'GET' and request.url.path.endswith('/known-task')
+        status_at_poll.append(store.snapshot(project['id']).jobs[0].status)
+        return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': 'https://cdn.test/result'}})
+
+    status_at_poll = []
+    provider = VolcengineGeneration(store, httpx.MockTransport(handle), poll_interval=0, retry_delays=(0, 0))
+
+    async def run():
+        from opendirector.domain.creation.commands import parse_command
+        from test_creation_canvas_service import ver
+
+        generation = CreationGeneration(store, configs, provider)
+        task, pinned, _ = prepared(generation, project, session, config, 'video')
+        task.update(status='running', phase='poll', externalTaskId='known-task')
+        generation.checkpoint(project['id'], task, pinned)
+        job = store.snapshot(project['id']).jobs[0]
+        cancel = parse_command(dict(commandId=uuid4(), projectId=project['id'], type='job.cancel',
+            expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
+
+        async def stop_remote(config, task_id):
+            assert task_id == 'known-task'
+
+        provider.cancel = stop_remote
+        try:
+            await generation.execute(cancel, session=session)
+            assert store.snapshot(project['id']).jobs[0].status == 'cancelled'
+            await generation.recover(project['id'], task['id'])
+            assert requests == []
+            await generation.recover(project['id'], task['id'], explicit=True)
+            await settled(generation)
+            final = store.snapshot(project['id']).jobs[0]
+            assert status_at_poll == ['running']
+            assert final.status == 'succeeded' and not final.adopted
+            assert all(request.method == 'GET' for request in requests)
+        finally:
+            await generation.close()
+
+    asyncio.run(run())

@@ -57,7 +57,8 @@ def _checkpoint_changes(job, task):
     reported_id = task.get('externalTaskId')
     details = task.get('errorDetails') or {}
     confirmed = job.cancelRequested and details.get('providerStatus') == 'cancelled'
-    if job.status == 'cancelled' and not confirmed:
+    resuming = task.get('recoveringCancelledRevision') == job.revision
+    if job.status == 'cancelled' and not (confirmed or resuming):
         if not reported_id or job.externalTaskId:
             return {}
         changes = {'externalTaskId': reported_id}
@@ -399,7 +400,12 @@ class CreationGeneration(GenerationRuntime):
             latest = self.get_job(task['projectId'], task['id'])
             if latest is None or latest.status == 'succeeded':
                 return
+            cancelled_revision = task.get('recoveringCancelledRevision')
             task = self.task(latest)
+            if latest.status == 'cancelled':
+                if cancelled_revision != latest.revision:
+                    return
+                task['recoveringCancelledRevision'] = cancelled_revision
             mode = self.recovery(task, pinned)
             if mode not in {'submit', 'remote', 'download', 'local'} or latest.cancelRequested and (latest.remoteCancellation == 'confirmed' or mode == 'submit'):
                 return
@@ -1061,6 +1067,8 @@ class CreationGeneration(GenerationRuntime):
                     return job
         if config is not None:
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
+        if explicit and job.status == 'cancelled':
+            task['recoveringCancelledRevision'] = job.revision
         self._launch(task, pinned, config, mode)
         return job
 
