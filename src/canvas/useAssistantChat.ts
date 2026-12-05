@@ -492,13 +492,45 @@ export function useAssistantChat(
       return;
     const input = current.current;
     const revising = editing;
-    const id =
-      (revising &&
-        input.conversationId &&
-        pendingTurnId(input.conversationId)) ||
-      crypto.randomUUID();
+    const pending =
+      revising && input.conversationId
+        ? pendingTurnId(input.conversationId)
+        : undefined;
+    const id = pending || crypto.randomUUID();
     if (revising && input.conversationId)
       rememberPendingTurnId(input.conversationId, id);
+    // The previous POST can have been committed while its start frame never
+    // reached this client. Before sending it again, look for that turn in the
+    // saved conversation and attach to it instead of duplicating the request.
+    if (revising && input.conversationId && pending === id) {
+      let saved: { conversation: Conversation; activeTurnId: string | null };
+      try {
+        saved = await conversation(projectId);
+      } catch (reason) {
+        if (alive.current) setError(displayError(errorMessage(reason)));
+        return;
+      }
+      const committed = saved.conversation.messages.some((message) => message.id === id);
+      if (saved.activeTurnId === id || committed) {
+        if (alive.current) setError("");
+        if (saved.activeTurnId === id) {
+          await follow(id, async (turn, signal, onEvent) => {
+            try {
+              await attachChat(projectId, turn, signal, onEvent, t);
+            } catch (reason) {
+              if (!(reason instanceof ChatTurnEnded)) throw reason;
+              if (alive.current && !signal.aborted)
+                setValue(restoreConversation(projectId, saved.conversation));
+            }
+          });
+        } else if (alive.current) {
+          setValue(restoreConversation(projectId, saved.conversation));
+        }
+        rememberPendingTurnId(input.conversationId);
+        setEditing(null);
+        return;
+      }
+    }
     const accepted = await follow(id, async (turn, signal, onEvent) => {
       await flushChatDraft(projectId);
       await streamChat(

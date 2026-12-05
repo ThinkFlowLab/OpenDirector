@@ -179,6 +179,96 @@ try {
     0,
     "a completed reply cannot be revised",
   );
+
+  // The POST can be committed by the server while its response never reaches
+  // this client (a reload or a dropped stream). Retrying must re-read the
+  // conversation and attach to that turn, not post the same turn again.
+  await api("/creation-test-assistant-gate", { open: false });
+  await editor.fill("第三版：沙漠短片");
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  await until(
+    () => api(path),
+    (value) => value.messages.at(-1)?.status === "streaming",
+    "Third turn must stream",
+  );
+  await panel.getByRole("button", { name: "停止回复", exact: true }).click();
+  await until(
+    () => api(path),
+    (value) => value.messages.at(-1)?.status === "stopped" && value.activeTurnId === undefined,
+    "Third turn stop must persist",
+  );
+  const editThird = panel.getByRole("button", { name: "编辑并重发", exact: true });
+  await editThird.waitFor();
+  await editThird.click();
+  await editor.fill("第四版：雪山短片");
+  await api("/creation-test-assistant-gate", { open: true });
+
+  const browserSession = await page.evaluate(() =>
+    sessionStorage.getItem("opendirector.session.v1"),
+  );
+  assert.ok(browserSession, "the browser owns a session");
+  let committedBody;
+  let turnPosts = 0;
+  const commitWithoutResponse = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    turnPosts += 1;
+    committedBody = route.request().postDataJSON();
+    const response = await fetch(base + "/api" + path + "/turns", {
+      method: "POST",
+      headers: {
+        ...headers,
+        "X-OpenDirector-Session": browserSession,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(committedBody),
+    });
+    if (!response.ok) assert.fail(await response.text());
+    await response.text();
+    await route.abort("failed");
+  };
+  await page.route(turns, commitWithoutResponse);
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  await until(
+    () => api(path),
+    (value) =>
+      value.messages.some((message) => message.text === "第四版：雪山短片") &&
+      value.messages.at(-1)?.status === "complete" &&
+      value.activeTurnId === undefined,
+    "The server commits the turn the client never saw",
+  );
+  assert.equal(turnPosts, 1);
+  assert.equal(
+    await page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    committedBody.id,
+    "the lost response keeps the pending turn id",
+  );
+  await page.unroute(turns, commitWithoutResponse);
+
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true })
+    .waitFor({ state: "hidden" });
+  assert.equal(
+    await panel.getByRole("alert").count(),
+    0,
+    "attaching to the committed turn clears the lost-response error",
+  );
+  await until(
+    () => page.evaluate((key) => sessionStorage.getItem(key), revisionKey),
+    (value) => value === null,
+    "Attaching to the committed turn clears the pending id",
+  );
+  const recovered = await until(
+    () => api(path),
+    (value) => value.messages.length === 8 && value.messages.at(-1)?.status === "complete",
+    "The committed revision is read back",
+  );
+  assert.equal(turnPosts, 1, "the retry must not post the turn again");
+  assert.equal(
+    recovered.messages.filter((message) => message.text === "第四版：雪山短片").length,
+    1,
+    "the committed revision appears once",
+  );
+  assert.equal(recovered.messages[6].revisionOf, recovered.messages[4].id);
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
   console.log(JSON.stringify({ passed: true, checks: 15 }));
 } finally {
