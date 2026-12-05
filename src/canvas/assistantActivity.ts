@@ -35,6 +35,18 @@ export function toolLabel(
   return typeof operation === "string" ? `${name} ${operation}` : name;
 }
 
+export type ToolDisplayStatus = ChatTool["status"] | "unsettled";
+
+export function toolDisplayStatus(tool: ChatTool): ToolDisplayStatus {
+  return tool.status === "complete" && tool.waitOutcome?.settled === false ? "unsettled" : tool.status;
+}
+
+export function toolCounts(tools: readonly ChatTool[]): Record<ToolDisplayStatus, number> {
+  const counts: Record<ToolDisplayStatus, number> = { running: 0, complete: 0, unsettled: 0, failed: 0, interrupted: 0 };
+  for (const tool of tools) counts[toolDisplayStatus(tool)] += 1;
+  return counts;
+}
+
 export type ReplyPart =
   | { type: "text"; id: string; text: string }
   | { type: "tools"; id: string; tools: ChatTool[] };

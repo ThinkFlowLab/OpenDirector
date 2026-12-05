@@ -76,9 +76,11 @@ export const assistant = {
   "assistant.panel.pendingHint": "点击正文插入，点击外部或 Esc 取消",
   "assistant.panel.resize": "调整 AI 对话宽度",
   "assistant.panel.float": "浮动聊天",
+  "assistant.panel.releaseDockLeft": "松开以停靠到左侧",
+  "assistant.panel.releaseDockRight": "松开以停靠到右侧",
   "assistant.panel.dockRight": "停靠到右侧",
   "assistant.panel.dock": "停靠到左侧",
-  "assistant.panel.moveHint": "拖动标题或按方向键移动聊天，按住 Shift 可加大移动距离。",
+  "assistant.panel.moveHint": "拖动标题移动聊天，拖到左侧或右侧边缘松开即可停靠。方向键也可移动，按住 Shift 可加大步幅。",
   "assistant.panel.resizeValue": "{width} 像素；缩至 200 像素收起",
   "assistant.panel.resizeHint": "拖动调整宽度，双击恢复默认宽度",
 
@@ -98,6 +100,7 @@ export const assistant = {
   "assistant.reply.status.complete": "已完成",
   "assistant.reply.status.failed": "失败",
   "assistant.reply.status.interrupted": "已中断",
+  "assistant.reply.status.unsettled": "未结束",
   "assistant.reply.tools": {
     one: "执行记录 · {count} 次调用",
     other: "执行记录 · {count} 次调用",
@@ -105,6 +108,7 @@ export const assistant = {
   "assistant.reply.progress": "{done}/{total} 已完成",
   "assistant.reply.failedCount": "{count} 失败",
   "assistant.reply.interruptedCount": "{count} 中断",
+  "assistant.reply.unsettledCount": "{count} 次返回时任务未结束",
   "assistant.reply.showEarlier": {
     one: "显示更早的 {count} 次调用",
     other: "显示更早的 {count} 次调用",
@@ -141,7 +145,9 @@ export const assistant = {
   "assistant.reply.copyFailed": "复制失败，请选择正文复制",
   "assistant.reply.toolError": "工具执行失败，请展开查看详情。",
   "assistant.reply.toolClosed": "本轮工具入口已关闭。",
-  "assistant.reply.toolIdConflict": "工具调用标识被用于不同输入。",
+  "assistant.reply.toolIdConflict":
+    "工具调用标识被用于不同输入；请使用新的操作标识，或查询原操作回执。",
+  "assistant.reply.missingReceipt": "没有该命令或操作标识的已提交回执。",
   "assistant.reply.toolHostScope": "查询身份与工程范围由宿主提供。",
   "assistant.reply.toolTextLimit": "只能读取不超过 64 KB 的文本素材。",
   "assistant.reply.toolSkillOutside": "只能读取已发现技能目录内的文本资源。",

@@ -77,9 +77,11 @@ export const assistant = {
   "assistant.panel.pendingHint": "Click the message to insert; click outside or press Esc to cancel",
   "assistant.panel.resize": "Resize AI chat",
   "assistant.panel.float": "Float chat",
+  "assistant.panel.releaseDockLeft": "Release to dock on the left",
+  "assistant.panel.releaseDockRight": "Release to dock on the right",
   "assistant.panel.dockRight": "Dock chat to the right",
   "assistant.panel.dock": "Dock chat to the left",
-  "assistant.panel.moveHint": "Drag to move chat, or use the arrow keys. Hold Shift to move farther.",
+  "assistant.panel.moveHint": "Drag the title to move chat. Release at the left or right edge to dock. Arrow keys move chat, and Shift increases the step.",
   "assistant.panel.resizeValue": "{width} pixels; shrink to 200 pixels to collapse",
   "assistant.panel.resizeHint": "Drag to resize; double-click to restore the default width",
 
@@ -99,6 +101,7 @@ export const assistant = {
   "assistant.reply.status.complete": "Complete",
   "assistant.reply.status.failed": "Failed",
   "assistant.reply.status.interrupted": "Interrupted",
+  "assistant.reply.status.unsettled": "Not finished",
   "assistant.reply.tools": {
     one: "Activity · {count} call",
     other: "Activity · {count} calls",
@@ -106,6 +109,7 @@ export const assistant = {
   "assistant.reply.progress": "{done}/{total} complete",
   "assistant.reply.failedCount": "{count} failed",
   "assistant.reply.interruptedCount": "{count} interrupted",
+  "assistant.reply.unsettledCount": "{count} returned before jobs finished",
   "assistant.reply.showEarlier": {
     one: "Show {count} earlier call",
     other: "Show {count} earlier calls",
@@ -143,7 +147,9 @@ export const assistant = {
   "assistant.reply.toolError": "The tool failed. Expand the details.",
   "assistant.reply.toolClosed": "The tool entry point is closed for this turn.",
   "assistant.reply.toolIdConflict":
-    "The tool call id was reused with different input.",
+    "The tool call ID was reused with different input. Use a new operation ID for changed input, or inspect the original receipt.",
+  "assistant.reply.missingReceipt":
+    "No committed receipt was found for this command or operation ID.",
   "assistant.reply.toolHostScope":
     "The host provides the query identity and project scope.",
   "assistant.reply.toolTextLimit":
