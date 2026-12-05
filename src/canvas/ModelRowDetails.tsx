@@ -91,6 +91,9 @@ export function ModelRowDetails({
   const rowTitle = outcome
     ? `${outcome.kind === "expired" && notice ? availabilityReason(notice) : outcome.text}${duration && ` · ${duration}`}`
     : undefined;
+  const failureLabel = draft.error
+    ? `${t("availability.reason.query_failed")}${duration && ` · ${duration}`}`
+    : undefined;
   const showTest = connection.kind !== "agent";
   return (
     <>
@@ -100,16 +103,14 @@ export function ModelRowDetails({
           className="cw-settings-button cw-settings-button-quiet cw-model-row-test"
           disabled={draft.checking}
           aria-busy={draft.checking || undefined}
-          aria-label={rowTitle}
-          title={rowTitle}
-          data-outcome={outcome?.kind}
+          aria-label={failureLabel ?? rowTitle}
+          title={failureLabel ?? rowTitle}
+          data-outcome={failureLabel ? "failed" : outcome?.kind}
           onClick={draft.check}
         >
           {draft.checking
             ? t("availability.checking")
-            : draft.error
-              ? t("availability.reason.query_failed")
-              : rowLabel ?? t("availability.rowTest")}
+            : failureLabel ?? rowLabel ?? t("availability.rowTest")}
         </button>
       )}
       <details className="cw-model-row-details">

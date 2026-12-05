@@ -584,6 +584,36 @@ try {
     "en-US": "Image count not confirmed",
     "zh-CN": "多图数量待确认",
   });
+  await page.route(
+    draftCheckUrl,
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Fixture check failed" }),
+      });
+    },
+    { times: 1 },
+  );
+  await checkRow();
+  await until(
+    async () =>
+      (await page.locator(".cw-model-row-test").first().getAttribute("data-outcome")) ===
+      "failed",
+  );
+  const failureRow =
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "";
+  assert.match(
+    failureRow,
+    /^Check failed · (\d+)ms$/,
+    "a failed check reports a duration",
+  );
+  assert.ok(
+    Number(/^Check failed · (\d+)ms$/.exec(failureRow)?.[1]) >= 250,
+    `a failed check times the failed attempt, not the last success: ${failureRow}`,
+  );
+  await page.unroute(draftCheckUrl);
   // Error observations last two seconds. Hold browser time so both screenshots
   // inspect the same response, without issuing another check on a locale change.
   await page.clock.install();

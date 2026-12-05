@@ -67,6 +67,10 @@ export function useDraftAvailability({
         serial.current === attempt
       ) {
         setValue(null);
+        setDuration({
+          signature,
+          ms: Math.max(0, Math.round(performance.now() - started)),
+        });
         setFailure({ signature, message: errorMessage(error) });
       }
     } finally {
