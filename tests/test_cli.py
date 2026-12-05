@@ -453,7 +453,11 @@ def previous_delivery(snapshot, job):
         (item["binding"]["role"] == "generation" and item["binding"]["objectRef"]["id"] in adopted_specs
          and not item["binding"].get("materialOverride")) or
         (item["binding"]["role"] == "material" and item["binding"]["objectRef"]["assetId"] == asset_id)]
-    return {"registered": True, "asset": job["asset"], "adopted": bool(adopted_specs),
+    artifacts = [{"id": value["id"], "role": value["role"], "variant": value["variant"],
+                  "track": value["track"], "asset": value["asset"]}
+                 for value in snapshot["results"]
+                 if value["jobId"] == job["id"] and value["role"] != "primary"]
+    return {"registered": True, "asset": job["asset"], "artifacts": artifacts, "adopted": bool(adopted_specs),
             "canvasItems": [{key: item[key] for key in ("id", "revision", "visible", "position", "width", "height")}
                             for item in items], "guidance": DELIVERY_GUIDANCE}
 

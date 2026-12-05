@@ -203,6 +203,11 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Lesson:** [#645](https://github.com/ThinkFlowLab/OpenDirector/issues/645) needed `generation.submit` to require the origin node version. Commit records also store rejected commands and are parsed with the same models on load, so a submission rejected for that missing version would make the project unreadable if the parser required it.
 - **Check:** Enforce new preconditions in `validate_command` against the project, and keep parse-time rules unchanged for recorded commands. Verify that a command rejected under the old rule still parses.
 
+## One provider key can reach several incompatible bases
+
+- **Trigger:** Wiring a second Ark speech model into an adapter whose preset already pointed at the Agent Plan base.
+- **Lesson:** Issue #650's probe measured the same key on both bases: `/api/plan/v3` answered `404 UnsupportedModel` for `doubao-seed-audio-1-5-261128` while `/api/v3` served it. Inline reference support also differed per media type: `data:audio/mp3;base64` was accepted, `data:video/mp4;base64` was rejected with "base64 data URLs are not supported for video_url", and `data:audio/mpeg` was rejected because only the `mp3` and `wav` subtypes are allowed. A profile that published both would have reached the user as a provider `400` after the input was already accepted.
+- **Check:** Probe the real service per model before publishing capabilities, and publish only the measured operations. Refuse the known-incompatible base in `validate()` with a stable error code instead of forwarding a confusing `404`, and keep one response parser per artifact shape. Verify the built request body, the rejected base and one durable job with real bytes; a payload unit test alone would not have found the base mismatch.
 ## GUI-launched desktop apps do not inherit the user's shell PATH
 
 - **Trigger:** Launching the packaged desktop app from macOS Finder/Dock or a desktop launcher and probing an external CLI harness whose entry point uses `#!/usr/bin/env <interpreter>`.

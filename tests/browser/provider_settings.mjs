@@ -54,6 +54,26 @@ try {
     await page.screenshot({ path: `/tmp/provider-${category}.png` });
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
+  await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "Volcano Ark / Content Generation", exact: true }).click();
+  await page.getByLabel("API Key", { exact: true }).fill("fixture-only");
+  const storageDetails = page
+    .locator("details.cw-model-connection-details")
+    .filter({ hasText: "Object storage" });
+  assert.equal(await storageDetails.getAttribute("open"), null);
+  assert.equal(await storageDetails.locator("fieldset").isVisible(), false);
+  assert.equal(await storageDetails.locator("fieldset input").count(), 4);
+  assert.equal(
+    await page.getByRole("button", { name: "Save service", exact: true }).isEnabled(),
+    true,
+  );
+  await storageDetails.locator("summary").click();
+  assert.equal(await storageDetails.locator("fieldset").isVisible(), true);
+  assert.equal(await storageDetails.locator("fieldset input").count(), 4);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
   await modelCategories.getByRole("button", { name: "Video", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();

@@ -1,14 +1,23 @@
 import { DraftAvailabilityCheck } from "./DraftAvailabilityCheck";
 import { ProviderPicker } from "./ProviderPicker";
-import { useId, useLayoutEffect, useState, type FormEvent, type Ref } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useState,
+  type FormEvent,
+  type Ref,
+} from "react";
 import { errorMessage } from "../backend/api.ts";
 import {
   MODEL_KINDS,
   discoverModels,
+  readModelStorage,
   testAgentModel,
   type BackendModels,
   type ModelConfigInput,
   type ModelOptions,
+  type ModelStorageInput,
 } from "../backend/models.ts";
 import {
   isSegmentationModel,
@@ -19,15 +28,24 @@ import { ModelCapabilityCard } from "./ModelCapabilityCard";
 import {
   PROVIDER_PRESETS,
   matchingConnections,
+  needsObjectStorage,
   providerPresetFor,
 } from "./providerPresets";
 import { CanvasIcon } from "./CanvasIcon";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
+import { mergeLoadedStorage } from "./modelStorage.ts";
 import { useT } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/types";
 import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
 
 export type SettingsModelKind = Exclude<ModelKind, "vision">;
+
+const NO_STORAGE: ModelStorageInput = {
+  accessKey: "",
+  secretKey: "",
+  bucket: "",
+  region: "",
+};
 const PROTOCOLS: Record<
   SettingsModelKind,
   readonly [ModelConfigInput["protocol"], MessageKey][]
@@ -136,12 +154,37 @@ export function ModelServiceForm({
   const [error, setError] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(!existing);
+  const [storage, setStorage] = useState<ModelStorageInput>(NO_STORAGE);
+  const [storageConfigured, setStorageConfigured] = useState(false);
+  const [storageLoading, setStorageLoading] = useState(Boolean(connection?.id));
+  const [storageOpen, setStorageOpen] = useState(false);
   const locked = busy || discovering || testing;
   useLayoutEffect(() => {
     if (!capability) return;
     onLockChange?.(capability, locked);
     return () => onLockChange?.(capability, false);
   }, [capability, locked, onLockChange]);
+  const connectionId = connection?.id;
+  useEffect(() => {
+    setStorage(NO_STORAGE);
+    setStorageConfigured(false);
+    setStorageLoading(Boolean(connectionId));
+    if (!connectionId) return;
+    let alive = true;
+    readModelStorage(connectionId)
+      .then((state) => {
+        if (!alive) return;
+        setStorage((current) => mergeLoadedStorage(current, state));
+        setStorageConfigured(state.configured);
+        setStorageLoading(false);
+      })
+      .catch(() => {
+        if (alive) setStorageLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [connectionId]);
   const continuesSetup = capability === "text_response" && Boolean(onSaved);
   const selectedTestFailed = continuesSetup && selectedModels.some((id) => results[id]?.status === "failed");
   const segmentation = value.protocol === "vllm_omni_segmentation";
@@ -161,8 +204,25 @@ export function ModelServiceForm({
       ? "generation.picker.keyRequired"
       : null;
   const canFetch = fetchPrerequisite === null;
+  const storageNeeded = needsObjectStorage(value.protocol, selectedModels);
+  const storageEntered = [
+    storage.accessKey,
+    storage.secretKey,
+    storage.bucket,
+    storage.region,
+  ].some((part) => part.trim());
+  const storageInvalid =
+    storageNeeded &&
+    storageEntered &&
+    !storageConfigured &&
+    !(
+      storage.accessKey.trim() &&
+      storage.secretKey.trim() &&
+      storage.bucket.trim() &&
+      storage.region.trim()
+    );
   const canSave = canFetch && selectedModels.length > 0 && selectedModels.length <= 200 &&
-    !selectedTestFailed && !selectedModels.some((id) => modelErrors[id]);
+    !selectedTestFailed && !selectedModels.some((id) => modelErrors[id]) && !storageInvalid;
   const update = (patch: Partial<ModelConfigInput>) => {
     setValue((current) => ({
       ...current,
@@ -270,6 +330,7 @@ export function ModelServiceForm({
         Object.fromEntries(
           selectedModels.map((id) => [id, optionsFor(id)]),
         ),
+        storageNeeded && storageEntered ? storage : null,
       );
       if (onSaved) onSaved(saved);
       else onClose();
@@ -292,6 +353,8 @@ export function ModelServiceForm({
     setResults({});
     setDiscoveryError("");
     setError("");
+    setStorage(NO_STORAGE);
+    setStorageConfigured(false);
     setConnectionOpen(id === "custom" || !preset || preset.connectionType === "self_hosted");
     setValue({
       kind,
@@ -529,6 +592,88 @@ export function ModelServiceForm({
             </button>
           </div>
         </fieldset>
+        {storageNeeded && (
+          <details
+            className="cw-model-connection-details"
+            open={storageOpen}
+            onToggle={(event) => setStorageOpen(event.currentTarget.open)}
+          >
+            <summary>
+              <span>{t("models.service.storage")}</span>
+              <span>
+                {storageConfigured
+                  ? t("models.service.storageConfiguredStatus")
+                  : t("models.service.storageOptionalHint")}
+              </span>
+              <CanvasIcon name="chevron" size={16} />
+            </summary>
+            <fieldset
+              className="cw-model-connection"
+              aria-label={t("models.service.storage")}
+              disabled={locked || storageLoading}
+              aria-busy={storageLoading}
+            >
+              <p className="cw-model-note">
+                {t(
+                  storageConfigured
+                    ? "models.service.storageConfiguredNote"
+                    : "models.service.storageNote",
+                )}
+              </p>
+              <div className="cw-model-connection-grid">
+                <label>
+                  {t("models.service.storageAccessKey")}
+                  <input
+                    maxLength={512}
+                    value={storage.accessKey}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, accessKey: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  {t("models.service.storageSecretKey")}
+                  <input
+                    type="password"
+                    maxLength={512}
+                    value={storage.secretKey}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, secretKey: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  {t("models.service.storageBucket")}
+                  <input
+                    maxLength={200}
+                    value={storage.bucket}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, bucket: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  {t("models.service.storageRegion")}
+                  <input
+                    maxLength={100}
+                    value={storage.region}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setStorage({ ...storage, region: event.target.value })
+                    }
+                  />
+                </label>
+              </div>
+            </fieldset>
+          </details>
+        )}
         {["minimax_video_v2", "kling_video", "bigmodel_video"].includes(value.protocol) && (
           <p className="cw-model-note">{t("models.service.minimaxNote")}</p>
         )}
@@ -594,6 +739,7 @@ export function ModelServiceForm({
       <footer className="cw-model-editor-footer">
         <div className="cw-model-save-status" role={error || selectedTestFailed ? "alert" : "status"}>
           {error ||
+            (storageInvalid ? t("models.service.storageIncomplete") : "") ||
             selectedModels.map((id) => modelErrors[id]).find(Boolean) ||
             (selectedTestFailed ? t("firstRun.modelTestFailed") : "") ||
             (selectedModels.length > 200
