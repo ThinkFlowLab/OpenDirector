@@ -59,6 +59,7 @@ class CommitRecord(Contract):
                 or self.receipt.projectId != self.command.projectId
                 or self.receipt.commandId != self.command.commandId
                 or self.receipt.inputFingerprint != command_fingerprint(self.command)
+                or self.receipt.clientIntentFingerprint != self.command.clientIntentFingerprint
                 or self.receipt.eventCursor != self.snapshot.eventCursor):
             raise ValueError('Commit identity is inconsistent')
         applied = self.receipt.status in {'applied', 'accepted'}
