@@ -1,5 +1,9 @@
 /** Model connection and service forms. */
 export const models = {
+  "models.service.nextLabsToken": "NextLabs 上传令牌",
+  "models.service.nextLabsNote": "配置 NextLabs 个人令牌（works:write 权限），即可连接本地图片生成视频。生成时图片将上传至 NextLabs，并产生可公开访问的临时链接。此令牌与模型 API Key 不同；留空保留已保存令牌。",
+  "models.service.nextLabsRemove": "移除已保存的上传令牌",
+
   "models.protocolOption.bigmodelVideo": "智谱 BigModel 视频接口（CogVideoX-3）",
   "models.service.bigmodelVideoSummary": "文生视频 / 单图生视频 / 首尾帧",
   "models.service.bigmodelVideoReferences": "PNG 或 JPEG，单张最多 5 MB。提示词最多 512 字符；选择像素尺寸和 5 或 10 秒时长。",

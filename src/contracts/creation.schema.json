@@ -10263,6 +10263,22 @@
             "default": null,
             "description": "Service automatic-check override; omission preserves the existing preference.",
             "title": "Capabilityautocheck"
+          },
+          "nextLabsToken": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 8192,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.",
+            "title": "Nextlabstoken"
           }
         },
         "required": [
@@ -28991,6 +29007,22 @@
             "default": null,
             "description": "Service automatic-check override; omission preserves the existing preference.",
             "title": "Capabilityautocheck"
+          },
+          "nextLabsToken": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 8192,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.",
+            "title": "Nextlabstoken"
           }
         },
         "required": [
@@ -29004,7 +29036,8 @@
           "inputModalities",
           "videoAdapter",
           "videoCapabilities",
-          "apiKey"
+          "apiKey",
+          "nextLabsToken"
         ],
         "title": "ModelConfigWrite",
         "type": "object"

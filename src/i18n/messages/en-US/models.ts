@@ -1,5 +1,9 @@
 /** Model connection and service forms. */
 export const models = {
+  "models.service.nextLabsToken": "NextLabs upload token",
+  "models.service.nextLabsNote": "Add a NextLabs personal token with works:write permission to use connected local images. Generation uploads images to NextLabs with temporary publicly accessible URLs. This is separate from the model API key; leave blank to keep the saved token.",
+  "models.service.nextLabsRemove": "Remove the saved upload token",
+
   "models.service.urlPlaceholder": "Enter your service's API base URL",
   "models.service.modelPlaceholder": "Enter the model ID from your service",
   "models.protocolOption.bigmodelVideo": "Zhipu BigModel video API (CogVideoX-3)",

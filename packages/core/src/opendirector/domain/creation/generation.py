@@ -445,10 +445,12 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     if spec.kind == 'video':
         links = spec.parameters.referenceMediaUrls
         if rules.profile == opendev_magi.PROFILE:
-            if any(ref.asset.kind in opendev_magi.REFERENCE_LIMITS for ref in references):
-                raise ProjectError('OpenDev MAGI-2 需要公网 HTTPS 素材链接，请断开本地媒体参考后添加链接。', 422,
+            if any(ref.asset.kind in {'video', 'audio'} or ref.asset.kind == 'image' and not rules.maxImages for ref in references):
+                raise ProjectError('本地图片需在模型服务中配置 NextLabs 上传令牌；视频和音频参考请使用公网链接。', 422,
                                    code='opendev_magi_local_reference')
             opendev_magi.validate_reference_urls([link.model_dump() for link in links])
+            if len({ref.asset.assetId for ref in references if ref.asset.kind == 'image'}) + sum(link.kind == 'image' for link in links) > 10:
+                raise ProjectError('图片参考（本地图片与链接合计）最多 10 张。', 422, code='opendev_magi_reference_count')
         elif links:
             raise ProjectError('此视频模型不支持通过链接添加素材。', 422, code='opendev_magi_reference_model')
     if rules.referencesAllowed is False and references:

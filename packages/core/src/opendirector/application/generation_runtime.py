@@ -166,7 +166,7 @@ class GenerationRuntime(ABC):
                         stage = 'poll' if task.get('externalTaskId') else 'submit'
                         task['phase'] = stage
                         await save()  # Mark submission before entering any provider call.
-                        if task.get('protocol') == 'higgsfield_open':
+                        if task.get('protocol') in {'higgsfield_open', 'opendev_magi'}:
                             suffix, data = await self.provider.generate(config, task, submitted,
                                 result_ready=result_ready, recovery_cache=cache)
                         elif hasattr(self.provider, 'resume_result'):

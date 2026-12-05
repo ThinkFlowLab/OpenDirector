@@ -723,3 +723,12 @@ Timing JSON includes per-case hardware and aggregate hardware counts.
 
 比较两份 profile 的原始 ID 和层级；当前全 CPU 套件应完全一致，收集结果
 不代表测试执行通过。耗时 JSON 同时记录逐用例机型和机型汇总数量。
+
+
+### OpenDev MAGI-2 local image uploads
+
+Run `python -m pytest tests/test_opendev_magi.py tests/test_nextlabs_upload.py tests/test_model_configs.py -q`. These checks use actual image bytes, persisted commands and mocked provider HTTP, not paid generation. They cover token secrecy, local and linked image limits, upload destination/header validation, completion validation, one submission, adoption and reopening.
+
+For both interface languages, run `python tests/browser/nextlabs_server.py --port 8507`, Vite with `OPENDIRECTOR_API_URL=http://127.0.0.1:8507 npm run dev -- --port 5507`, and `node tests/browser/nextlabs_upload.mjs`. The isolated fixture checks service configuration, file-picker import, followed image references, generation, retained input snapshots and reopening. Screenshots and receipts go to `output/playwright/nextlabs`. No real upload credential or paid model call is used.
+
+上述 Python 测试使用真实图片字节、持久化命令和模拟服务 HTTP，验证令牌保密、混合图片数量限制、上传地址及请求头检查、上传确认、单次提交、结果采用和重开。浏览器夹具在隔离工程中验证中英文服务配置、文件选择器导入、跟随图片参考、生成和重开后的输入快照，截图与回执保存在 `output/playwright/nextlabs`。这些检查不使用真实上传凭据，也不调用付费生成服务。

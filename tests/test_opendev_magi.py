@@ -196,3 +196,105 @@ async def test_opendev_seedance_preset_reuses_ark_wire(tmp_path, mp4):
         assert requests == [('POST', endpoint), ('GET', endpoint + '/seedance-task'), ('GET', '/result.mp4')]
     finally:
         await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('source', ['ui', 'agent'])
+async def test_local_image_upload_bytes_snapshot_and_adoption(tmp_path, mp4, source):
+    from io import BytesIO
+    from PIL import Image
+    from opendirector.application.creation_tool_assets import CreationToolAssets
+    from opendirector.infrastructure.generation_results import GenerationResults
+    project, model, runner = configured(tmp_path)
+    projects, pid, session = project
+    model = runner.configs.save('video', BASE, MODEL, '', model['id'], protocol=PROTOCOL,
+                               next_labs_token='nlab_fixture_upload')
+    stream = BytesIO()
+    Image.new('RGB', (320, 180), 'blue').save(stream, 'PNG')
+    data = stream.getvalue()
+    asset = CreationToolAssets(projects).import_file(str(pid), str(uuid4()), 'local.png', data, session)
+    request = command(project, model, prompt='Animate the image', references=[asset['id']],
+                      parameters={'videoMode': 'reference', 'durationSeconds': 4, 'referenceMediaUrls': [LINKS[0]]})
+    upload_id = str(uuid4())
+    public_url = 'https://93.184.216.34/reference.png'
+    calls, cache_records = [], []
+
+    def wire(call):
+        calls.append((call.method, call.url.path))
+        if call.url.host == 'labs.openai-next.com':
+            assert call.headers['authorization'] == 'Bearer nlab_fixture_upload'
+            if call.url.path == '/v1/uploads':
+                assert json.loads(call.content) == {'purpose': 'reference', 'mimeType': 'image/png', 'bytes': len(data)}
+                return httpx.Response(201, json={'id': upload_id, 'url': public_url, 'upload': {
+                    'method': 'PUT', 'url': 'https://93.184.216.34/upload',
+                    'headers': {'Content-Type': 'image/png', 'If-None-Match': '*'}, 'expiresIn': 300}})
+            assert call.url.path == f'/v1/uploads/{upload_id}/complete'
+            return httpx.Response(200, json={'id': upload_id, 'url': public_url, 'purpose': 'reference',
+                'mimeType': 'image/png', 'bytes': len(data), 'status': 'ready', 'createdAt': '2026-12-04T00:00:00Z'})
+        if call.method == 'PUT':
+            assert 'authorization' not in call.headers and 'cookie' not in call.headers
+            assert call.content == data and call.headers['if-none-match'] == '*'
+            return httpx.Response(200)
+        if call.url.host == 'api.openai-next.com':
+            assert call.headers['authorization'] == f'Bearer {API_KEY}'
+            if call.method == 'POST':
+                current = projects.snapshot(pid).jobs[-1]
+                cache_records.append(GenerationResults(runner.directory(pid), str(current.id)).submission())
+                parts = json.loads(call.content)['parts']
+                assert [part['image']['url'] for part in parts if part['type'] == 'reference_image'] == [public_url, LINKS[0]['url']]
+                return httpx.Response(200, json={'id': 'local-image-job'})
+            return httpx.Response(200, json={'id': 'local-image-job', 'status': 'succeeded',
+                                           'output': {'videoUrl': 'https://93.184.216.34/result.mp4'}})
+        assert 'authorization' not in call.headers
+        return httpx.Response(200, content=mp4)
+
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(wire))
+    try:
+        if source == 'agent':
+            args = request.model_dump(mode='json', exclude={'commandId', 'projectId'})
+            receipt = await AgentTools(projects, runner, runner.configs).execute(pid, uuid4(), session, 'local-image', 'execute_command', args, [], None)
+            assert receipt['status'] == 'accepted', receipt
+        else:
+            receipt = await runner.execute(request, session=session)
+            assert receipt.status == 'accepted', receipt
+        await settled(runner)
+        snapshot = projects.snapshot(pid)
+        job = snapshot.jobs[-1]
+        assert job.status == 'succeeded' and job.adopted, job
+        assert str(job.inputSnapshot.references[0].asset.assetId) == asset['id']
+        assert 'nlab_fixture_upload' not in snapshot.model_dump_json()
+        from opendirector.application.creation_node_versions import available_model
+        assert available_model(projects, job.inputSnapshot.model) is not None
+        cached = cache_records[0]
+        assert cached['uploads'][asset['id']]['status'] == 'ready'
+        assert cached['payload']['parts'][1]['image']['url'] == public_url
+        assert sum(method == 'PUT' for method, _ in calls) == 1
+        assert calls.count(('POST', '/miga/v2/generations')) == 1
+        assert type(projects)(type(projects.local)(tmp_path)).snapshot(pid).jobs == snapshot.jobs
+        before = list(calls)
+        private = runner.configs.resolve(model['id'], 'video')
+        private.pop('nextLabsToken')
+        async def submitted(identity):
+            assert identity == job.externalTaskId
+        suffix, result = await runner.provider.opendev_magi.generate(private, runner.task(job), submitted)
+        assert suffix == 'mp4' and result == mp4
+        assert all(method == 'GET' for method, _ in calls[len(before):])
+    finally:
+        await runner.close()
+
+
+def test_local_and_remote_image_limit_rejected_before_job(tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from opendirector.application.creation_tool_assets import CreationToolAssets
+    project, model, runner = configured(tmp_path)
+    projects, pid, session = project
+    model = runner.configs.save('video', BASE, MODEL, '', model['id'], protocol=PROTOCOL, next_labs_token='nlab_fixture')
+    stream = BytesIO()
+    Image.new('RGB', (320, 180)).save(stream, 'PNG')
+    asset = CreationToolAssets(projects).import_file(str(pid), str(uuid4()), 'local.png', stream.getvalue(), session)
+    request = command(project, model, references=[asset['id']], parameters={
+        'videoMode': 'reference', 'referenceMediaUrls': [LINKS[0]] * 10})
+    receipt = runner.prepare(request, session=session)
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'opendev_magi_reference_count'
+    assert not projects.snapshot(pid).jobs

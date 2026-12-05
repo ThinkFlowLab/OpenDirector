@@ -140,7 +140,7 @@ class GenerationProviders(VolcengineGeneration):
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if config.get('protocol') == 'opendev_magi':
-            return await self.opendev_magi.generate(config, task, submitted, result_ready=result_ready)
+            return await self.opendev_magi.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if input_rules(config)['profile'] == 'bigmodel-glm-image':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
             width, height = map(int, task['parameters']['size'].split('x'))

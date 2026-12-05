@@ -37,8 +37,8 @@ def _adapter_rules(config):
         return rules
     if config.get('protocol') == opendev_magi.PROTOCOL:
         opendev_magi.validate_model(config)
-        rules.update(profile=opendev_magi.PROFILE, allowedKinds=['text'],
-                     maxImages=0, maxPromptCharacters=opendev_magi.PROMPT_LIMIT,
+        rules.update(profile=opendev_magi.PROFILE, allowedKinds=['text', 'image'] if config.get('nextLabsToken') else ['text'],
+                     maxImages=10 if config.get('nextLabsToken') else 0, imageBytes=30_000_000, requestBytes=410_000_000, maxPromptCharacters=opendev_magi.PROMPT_LIMIT,
                      videoModes=['first_frame', 'reference'], frameRoles=[],
                      aspectRatios=list(RATIOS), generateAudioOptions=[True, False])
         return rules

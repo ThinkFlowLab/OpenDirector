@@ -626,9 +626,12 @@ export function backendBlocker(
     return tNow("errors.rules.segmentationModel");
   const references = backendReferences(settings, [...incoming, ...pinned], config);
   if (config.protocol === "opendev_magi" && [...incoming, ...pinned].some(
-    (node) => ["image", "video", "audio"].includes(node.data.kind),
+    (node) => ["video", "audio"].includes(node.data.kind) || node.data.kind === "image" && !config.inputRules.maxImages,
   )) return tNow("generation.magiLinks.localReference");
   const imageCount = references.filter((ref) => ref.node.data.kind === "image").length;
+  if (config.protocol === "opendev_magi" && new Set(references.filter((ref) => ref.node.data.kind === "image")
+    .map((ref) => ref.node.data.assetId ?? ref.node.id)).size + (settings.referenceMediaUrls ?? []).filter((link) => link.kind === "image").length > 10)
+    return tNow("generation.magiLinks.imageLimit");
   const profile = settings.mode === "audio" ? (isMusicModel(config) ? "lyrics_to_music" : "text_to_speech")
     : settings.mode === "image" ? (imageCount > 1 ? "images_to_image" : imageCount === 1 ? "image_to_image" : "text_to_image")
     : references.some((ref) => ref.role === "continuation") ? "video_continuation"

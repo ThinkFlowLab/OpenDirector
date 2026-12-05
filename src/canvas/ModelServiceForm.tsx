@@ -476,6 +476,23 @@ export function ModelServiceForm({
             </div>
           </fieldset>
         </details>
+        {value.protocol === "opendev_magi" && (
+          <fieldset className="cw-model-connection" disabled={locked}>
+            <label>
+              {t("models.service.nextLabsToken")}
+              <input type="password" autoComplete="off" spellCheck={false} maxLength={8192}
+                value={value.nextLabsToken ?? ""}
+                placeholder={connection?.inputRules.maxImages ? t("models.service.savedKeyPlaceholder") : "nlab_…"}
+                onChange={(event) => update({ nextLabsToken: event.target.value || undefined })} />
+            </label>
+            <p className="cw-model-note">{t("models.service.nextLabsNote")}</p>
+            {connection?.inputRules.maxImages ? (
+              <label><input type="checkbox" checked={value.nextLabsToken === ""}
+                onChange={(event) => update({ nextLabsToken: event.target.checked ? "" : undefined })} />
+                {t("models.service.nextLabsRemove")}</label>
+            ) : null}
+          </fieldset>
+        )}
         <fieldset
           className="cw-model-connection cw-provider-key"
           disabled={locked}

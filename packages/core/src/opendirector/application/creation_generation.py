@@ -381,7 +381,7 @@ class CreationGeneration(GenerationRuntime):
         if voice_spec is not None and voice_spec.kind == 'audio' and voice_spec.parameters.creationType == 'audio':
             try:
                 voice_config = self.configs.resolve(str(voice_spec.modelConfigId), 'audio')
-                public = ModelConfigPublic.model_validate({key: value for key, value in voice_config.items() if key != 'apiKey'} | {'inputRules': input_rules(voice_config)})
+                public = ModelConfigPublic.model_validate({key: value for key, value in voice_config.items() if key not in {'apiKey', 'nextLabsToken'}} | {'inputRules': input_rules(voice_config)})
                 prepared_spec, references = current_generation_inputs(initial, voice_spec, public.inputRules)
                 validate_generation(prepared_spec, public, references)
                 self.voices.validate_selection(voice_config, prepared_spec.parameters.voice, prepared_spec.parameters.voiceSelection)
@@ -419,7 +419,7 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
-            public = ModelConfigPublic.model_validate({key: value for key, value in config.items() if key != 'apiKey'} | {'inputRules': self.availability.effective_input_rules(config)})
+            public = ModelConfigPublic.model_validate({key: value for key, value in config.items() if key not in {'apiKey', 'nextLabsToken'}} | {'inputRules': self.availability.effective_input_rules(config)})
             spec, resolved = current_generation_inputs(intermediate, spec, public.inputRules)
             spec = execution_spec(spec, resolved, public.inputRules)
             try:

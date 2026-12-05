@@ -998,6 +998,7 @@ export interface ModelConfigPublicInput extends ModelConnectionInput {
 export interface ModelConfigWriteInput extends ModelConnectionInput {
   readonly apiKey?: string | null;
   readonly capabilityAutoCheck?: boolean | null;
+  readonly nextLabsToken?: string | null;
 }
 
 export interface ModelConnectionInput extends ContractInput {
@@ -2899,6 +2900,7 @@ export interface ModelConfigPublic extends ModelConnection {
 export interface ModelConfigWrite extends ModelConnection {
   readonly apiKey: string | null;
   readonly capabilityAutoCheck?: boolean | null;
+  readonly nextLabsToken: string | null;
 }
 
 export interface ModelConnection extends Contract {

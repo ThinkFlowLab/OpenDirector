@@ -484,3 +484,28 @@ def test_batch_video_cards_keep_distinct_adapter_and_output_settings(api):
     first, second = response.json()
     assert first['videoCapabilities']['outputs'][0]['resolution'] == '540P'
     assert second['videoCapabilities'] is None and second['inputRules']['profile'] == 'vllm-omni-h3'
+
+
+def test_nextlabs_token_is_private_preserved_and_removable(api):
+    client, store = api
+    body = dict(kind='video', url='https://api.openai-next.com', modelId='magi-2',
+                protocol='opendev_magi', apiKey='fixture-model-key', nextLabsToken='nlab_fixture_upload')
+    saved = client.post('/api/model-configs', json=body)
+    assert saved.status_code == 200, saved.text
+    model = saved.json()
+    assert model['inputRules']['maxImages'] == 10
+    assert 'nlab_fixture_upload' not in saved.text and 'nextLabsToken' not in saved.text
+    path = '/api/model-configs/' + model['id']
+    body.pop('nextLabsToken')
+    body['apiKey'] = ''
+    assert client.patch(path, json=body).json()['inputRules']['maxImages'] == 10
+    configs = ModelConfigs(store.repository)
+    assert configs.resolve(model['id'], 'video')['nextLabsToken'] == 'nlab_fixture_upload'
+    assert 'nlab_fixture_upload' not in client.get('/api/model-configs').text
+    batch = {**body, 'modelIds': ['magi-2'], 'configId': model['id']}
+    assert client.post('/api/model-configs/batch', json=batch).json()[0]['inputRules']['maxImages'] == 10
+    batch['nextLabsToken'] = ''
+    response = client.post('/api/model-configs/batch', json=batch)
+    assert response.status_code == 200, response.text
+    assert response.json()[0]['inputRules']['maxImages'] == 0
+    assert 'nextLabsToken' not in configs.resolve(model['id'], 'video')

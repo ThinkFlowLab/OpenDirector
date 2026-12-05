@@ -236,7 +236,9 @@ class ModelConfigWrite(ModelConnection):
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None,
         description='Service automatic-check override; omission preserves the existing preference.')
 
-    @field_validator('apiKey')
+    nextLabsToken: SecretStr | None = Field(default=None, max_length=8192, description='NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.')
+
+    @field_validator('apiKey', 'nextLabsToken')
     @classmethod
     def credential(cls, value):
         if value and any(ord(char) < 32 for char in value.get_secret_value()):
