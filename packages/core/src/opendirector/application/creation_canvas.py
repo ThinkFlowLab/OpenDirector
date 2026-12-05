@@ -785,7 +785,10 @@ class CreationCanvas:
             raise ContractError('capability_unsupported', '未实现该业务命令。')
 
     def item_status(self, project_id: UUID, item_id: UUID) -> dict:
-        snapshot = self.projects.snapshot(project_id)
+        return self._item_view(self.projects.snapshot(project_id), item_id)
+
+    @staticmethod
+    def _item_view(snapshot, item_id: UUID) -> dict:
         item = next((item for item in snapshot.canvasItems if item.id == item_id), None)
         if item is None:
             raise ProjectError('画布组件不在当前工程中。', 404)
@@ -814,7 +817,9 @@ class CreationCanvas:
 
     def job_states(self, project_id: UUID, object_ids: tuple[UUID, ...] = ()) -> dict:
         """Read the requested jobs and their deliveries from one snapshot; unfinished jobs when none are named."""
-        snapshot = self.projects.snapshot(project_id)
+        return self._job_views(self.projects.snapshot(project_id), object_ids)
+
+    def _job_views(self, snapshot, object_ids: tuple[UUID, ...] = ()) -> dict:
         jobs = {job.id: job for job in snapshot.jobs}
         if object_ids:
             missing = [str(identity) for identity in object_ids if identity not in jobs]
@@ -856,13 +861,26 @@ class CreationCanvas:
         return tuple(job.id for job in self.projects.snapshot(project_id).jobs
                      if job.status not in self.TERMINAL_JOB_STATES)
 
+    def _refresh(self, project_id: UUID, head, view, build):
+        """One project read per poll tick; copy and rebuild only after a commit.
+
+        Every job, result and canvas change is a commit with a new head, and the
+        views read nothing but the snapshot, so an unchanged head leaves the
+        previous view current. The head and snapshot come from the same record,
+        so a commit landing between them cannot be missed.
+        """
+        head, snapshot = self.projects.snapshot_if_changed(project_id, head)
+        return head, view if snapshot is None else build(snapshot)
+
     async def wait_jobs(self, project_id: UUID, object_ids: tuple[UUID, ...] = (), wait_seconds: float = 0,
                         until: str = 'all') -> dict:
-        """Answer for a whole set of jobs with at most one snapshot read per poll tick."""
+        """Answer for a whole set of jobs, copying the snapshot only when the project changed."""
         group = object_ids or await asyncio.to_thread(self.unfinished_jobs, project_id)
         deadline = asyncio.get_running_loop().time() + wait_seconds
+        head, state = None, None
         while True:
-            state = await asyncio.to_thread(self.job_states, project_id, group)
+            head, state = await asyncio.to_thread(self._refresh, project_id, head, state,
+                                                  lambda snapshot: self._job_views(snapshot, group))
             jobs = state['jobs']
             settled = state['terminal'] or (bool(jobs) and until == 'any' and any(
                 job['status'] in self.TERMINAL_JOB_STATES for job in jobs))
@@ -872,14 +890,16 @@ class CreationCanvas:
             await asyncio.sleep(min(0.5, remaining))
 
     async def wait_item_status(self, project_id: UUID, item_id: UUID, wait_seconds: float = 0) -> dict:
-        current = await asyncio.to_thread(self.item_status, project_id, item_id)
+        def build(snapshot):
+            return self._item_view(snapshot, item_id)
+        head, current = await asyncio.to_thread(self._refresh, project_id, None, None, build)
         deadline = asyncio.get_running_loop().time() + wait_seconds
         while current['status'] in {'queued', 'running'}:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 break
             await asyncio.sleep(min(0.5, remaining))
-            updated = await asyncio.to_thread(self.item_status, project_id, item_id)
+            head, updated = await asyncio.to_thread(self._refresh, project_id, head, current, build)
             if updated != current:
                 return updated
         return current
