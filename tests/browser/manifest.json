@@ -185,6 +185,12 @@
       "note": "First launch: workspace mode, assistant prerequisite, task-specific model setup and direct access to examples."
     },
     {
+      "file": "first_run_added_models.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "First launch: guidance for several newly saved language models, the focus target, and the neutral edit path."
+    },
+    {
       "file": "selection_toolbar_hover.mjs",
       "lanes": ["gate"],
       "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
