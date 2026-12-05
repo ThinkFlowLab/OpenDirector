@@ -493,7 +493,7 @@ class CreationGeneration(GenerationRuntime):
                     operation_id=command.commandId, input_fingerprint=fingerprint,
                 )
             return CommandReceipt(commandId=command.commandId, projectId=command.projectId,
-                                  inputFingerprint=fingerprint, clientIntentFingerprint=command.clientIntentFingerprint, status='applied',
+                                  inputFingerprint=fingerprint, status='applied',
                                   pipelineExecutionId=execution['executionId'])
         if command.type == 'generation.submit':
             pending = asyncio.create_task(asyncio.to_thread(self.prepare, command, session=session, source=source, agent_origin=agent_origin))

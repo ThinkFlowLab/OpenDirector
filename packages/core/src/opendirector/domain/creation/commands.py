@@ -411,10 +411,12 @@ class CommandBase(Contract):
     expectedVersions: tuple[ObjectVersion, ...] = Field(default=(), description='Current versions of mutated existing objects; payload revision fields do not replace these.')
     expectedPreview: Digest | None = Field(default=None, description='Fingerprint of the confirmed impact preview.')
     clientIntentFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
-        description='Caller-supplied SHA-256 of its original request before it was expanded into a command.')
+        description='SHA-256 of the original request for commands recorded in the creation commit log. Omit for Pipeline execution commands.')
 
     @model_validator(mode='after')
     def scope_and_versions(self):
+        if self.clientIntentFingerprint is not None and self.type.startswith('pipeline.'):
+            raise ValueError('clientIntentFingerprint requires a durable creation receipt')
         unique([(version.objectType, version.id) for version in self.expectedVersions], 'expected object versions')
         payload = self.payload
         owned = getattr(payload, 'item', None) or getattr(payload, 'spec', None) or getattr(payload, 'reference', None) or getattr(payload, 'document', None)
