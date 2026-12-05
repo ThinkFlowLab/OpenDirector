@@ -41,6 +41,7 @@ class UploadOwner(Contract):
     name: str = Field(description='User-visible name.')
     expectedKind: MediaKind | None = Field(default=None, description='Required media kind, when specified.')
     cancelled: bool = Field(default=False, description='Whether the staged upload was cancelled.')
+    sourceUrl: str | None = Field(default=None, description='Web page the staged video was downloaded from.')
 
 
 class UploadRecord(Contract):
@@ -84,21 +85,27 @@ def inspect_file(path: Path, name: str, *, expected_kind=None):
             return 'image', metadata
         except (UnidentifiedImageError, OSError, ValueError, EOFError, Image.DecompressionBombError):
             raise ProjectError('无法读取图片，请检查实际格式及完整性。', code='image_decode') from None
-    kind = ('video' if suffix in {'.mp4', '.mov', '.webm'} else
+    kind = ('video' if suffix in {'.mp4', '.mov', '.webm', '.mkv'} else
             'audio' if suffix in {'.mp3', '.wav', '.m4a', '.ogg', '.flac'} else
             expected_kind if expected_kind in {'video', 'audio'} else None)
     if kind:
-        value = probe_file(path, kind, include_container=True)
+        value = probe_file(path, kind, include_container=True, include_codecs=True)
         container = value.pop('container')
         brand = value.pop('majorBrand')
         mime = ('audio/wav' if container == 'wav' else 'audio/mpeg' if container == 'mp3' else
                 'audio/flac' if container == 'flac' else f'{kind}/ogg' if container == 'ogg' else
+                'video/x-matroska' if kind == 'video' and container == 'matroska,webm' and suffix == '.mkv' else
                 f'{kind}/webm' if container == 'matroska,webm' else
                 'video/quicktime' if brand == 'qt' else f'{kind}/mp4' if 'mp4' in container else None)
         if mime is None:
             raise ProjectError('媒体容器格式不受支持。')
         value.pop('kind')
         value.pop('durationMs')
+        codec = value.pop('codec', None)
+        audio_codecs = tuple(item for item in value.pop('audioCodecs', ()) if item)
+        if kind == 'video':
+            value['videoCodec'] = codec or None
+        value['audioCodecs'] = audio_codecs
         try:
             return kind, MediaMetadata(size=size, mimeType=mime, **value)
         except ValueError:
@@ -119,10 +126,13 @@ class CreationUploads:
 
     def _scope(self, db, project_id, session, trusted=False):
         self.projects._recover()
-        path, _, records = self.projects._load(db, project_id)
+        # Staging writes to a separately locked upload handle. The catalog
+        # transaction protects project moves and the lease, while a live
+        # publication can leave us on the last complete manifest.
+        path, manifest = self.projects._find(None, project_id)
         if not trusted:
             self.projects._lease(db, project_id, path, session)
-        return records[0].snapshot
+        return self.projects._current(db, project_id, path, manifest).snapshot
 
     def _owner(self, folder, project_id, handle, session):
         try:
@@ -133,9 +143,10 @@ class CreationUploads:
             raise ProjectError('上传句柄不属于当前工程或会话。', 409)
         return owner
 
-    def begin(self, project_id, handle, session, name, *, expected_kind=None, trusted=False):
+    def begin(self, project_id, handle, session, name, *, expected_kind=None, trusted=False, source_url=None):
         project_id, handle = UUID(str(project_id)), UUID(str(handle))
-        owner = UploadOwner(projectId=project_id, id=handle, sessionId=session, name=asset_name(name), expectedKind=expected_kind)
+        owner = UploadOwner(projectId=project_id, id=handle, sessionId=session, name=asset_name(name), expectedKind=expected_kind,
+                            sourceUrl=source_url)
         lock = self.lock(project_id, handle)
         lock.acquire()
         try:
@@ -167,6 +178,14 @@ class CreationUploads:
             status='cancelled' if owner.cancelled else 'registered' if registered else 'ready' if record else 'uploading',
             kind=record.kind if record else None, fingerprint=record.fingerprint if record else None,
             metadata=record.metadata if record else None, assetId=asset_id if registered and not owner.cancelled else None)
+
+    def owner(self, project_id, handle, session):
+        with self.lock(project_id, handle), self.projects.local.transaction() as db:
+            self._scope(db, project_id, session)
+            folder = upload_directory(self.projects.state_dir, UUID(str(project_id)), UUID(str(handle)))
+            if not child(folder, 'owner.json').exists():
+                return None
+            return self._owner(folder, project_id, handle, session)
 
     def info(self, project_id, handle, session):
         with self.lock(project_id, handle), self.projects.local.transaction() as db:

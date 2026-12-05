@@ -1,4 +1,4 @@
-import { builtinThinking } from "./agentPreferences.ts";
+import { assistantModelSelection } from "./agentPreferences.ts";
 import type {
   AgentRuntime,
   Conversation,
@@ -53,13 +53,10 @@ export function turnRequest(
   return {
     id,
     conversationId: input.conversationId,
-    modelId,
-    runtime: input.runtime ?? "default",
-    runtimeModel: input.runtimeModel,
+    ...assistantModelSelection(input, modelId),
     text: input.draft,
     content: input.draftContent,
     assets: input.assets.map((asset) => asset.id),
-    thinking: builtinThinking(input, modelId),
     modelSelections: input.modelSelections,
     skills: input.skills ?? [],
     ...(editing

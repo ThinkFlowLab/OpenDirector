@@ -33,6 +33,8 @@ RUNTIMES = {
     'deepseek': RuntimeSpec(id='deepseek', label='DeepSeek Harness', group='harness', modelSource='cli', modelOverride=True, engine='deepseek'),
     'codex': RuntimeSpec(id='codex', label='Codex', group='harness', modelSource='cli', modelOverride=True, engine='codex'),
     'claude': RuntimeSpec(id='claude', label='Claude Code', group='harness', modelSource='cli', modelOverride=True, engine='claude'),
+    'pi': RuntimeSpec(id='pi', label='Pi', group='harness', modelSource='cli', modelOverride=True, engine='pi'),
+    'antigravity': RuntimeSpec(id='antigravity', label='Antigravity', group='harness', modelSource='cli', modelOverride=True, engine='antigravity'),
 }
 
 
@@ -87,6 +89,12 @@ async def runtime_readiness(engine: str) -> str:
             return 'unknown'
     if engine == 'jiuwenswarm':
         return await jiuwenswarm.readiness(executable)
+    if engine == 'pi':
+        from opendirector.agent.pi import readiness
+        return await readiness(executable)
+    if engine == 'antigravity':
+        from opendirector.agent.antigravity import readiness as antigravity_readiness
+        return await antigravity_readiness(executable)
     if engine == 'opencode':
         return 'ready'
     args = ['--version'] if engine == 'default' else ['login', 'status'] if engine == 'codex' else ['auth', 'status', '--json']
@@ -119,21 +127,25 @@ async def configured_runtimes() -> list[dict]:
     return [{**item, 'status': states[item['engine']]} for item in runtime_catalog()]
 
 
+async def resolve_runtime_model(runtime: str, model: str | None) -> str | None:
+    if runtime != 'codex' or model:
+        return model
+    # Codex launch isolates user config; carry only the resolved default model.
+    from opendirector.agent.catalog import model_choices
+    choices = await model_choices('codex')
+    return next((item['id'] for item in choices if item.get('isDefault')), None)
+
+
 class AgentRuntimes:
     def __init__(self, projects, generation, configs, provider=None):
-        self.business = AgentTools(projects, generation, configs)
+        self.business = AgentTools(projects, generation, configs, provider)
         self.adapter = native.NativeRuntime(provider)
         self.jiuwenswarm = jiuwenswarm.JiuwenSwarmRuntime()
 
     async def stream(self, run: RunContext) -> AsyncIterator[AgentEvent]:
         runtime_spec(run.runtime)
         if run.runtime == 'codex' and not run.runtime_model:
-            # Codex launch isolates user config; carry only its resolved model into this turn.
-            from opendirector.agent.catalog import model_choices
-            choices = await model_choices('codex')
-            default = next((item['id'] for item in choices if item.get('isDefault')), None)
-            if default:
-                run = replace(run, runtime_model=default)
+            run = replace(run, runtime_model=await resolve_runtime_model(run.runtime, run.runtime_model))
         gateway = ToolGateway(self.business, run)
         try:
             adapter = self.jiuwenswarm if run.runtime == 'jiuwenswarm' else self.adapter

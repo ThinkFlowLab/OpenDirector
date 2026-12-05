@@ -10,13 +10,52 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
+from opendirector.domain.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
+from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
 
+from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
+
 ENGLISH_BY_CODE = {
+    'video_compression_preset': 'Choose a valid compression preset.',
+    'video_compression_source': 'Select one video to compress.',
+    **ASSET_DOWNLOAD_ENGLISH,
+    'keyframe_unsupported': 'This model or mode does not support keyframes. Clear the keyframe times or choose another model.',
+    'keyframe_mode': 'Keyframes work in Universal reference mode only, not with first/last frames, continuation or structure control.',
+    'keyframe_kind': 'A keyframe must be an image.',
+    'keyframe_count': 'There are more keyframes than this model accepts.',
+    'keyframe_needs_reference': 'Keyframes also need at least one ordinary reference image or video.',
+    'keyframe_time': 'Each keyframe needs its own time, earlier than the end of the video and at least 1/24 second from the others.',
+    'keyframe_image': 'A keyframe must be a PNG, JPEG or WebP image within the size limit.',
+    'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
+    'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
+    'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
+    'higgsfield_parameters': 'Choose an aspect ratio and audio option supported by MAGI-2.',
+    'higgsfield_mode': 'MAGI-2 supports first/last frames and reference media.',
+    'higgsfield_image': 'Use valid JPEG, PNG, WebP, or GIF images, each smaller than 30 MB.',
+    'higgsfield_format': 'Use MP4 video and WAV audio references. Convert MOV to MP4 and MP3 to WAV before uploading.',
+    'higgsfield_media_size': 'Each reference video must be at most 200 MB; each audio file at most 15 MB.',
+    'higgsfield_duration': 'Each reference video or audio clip must be 2–30 seconds. The total for each media type cannot exceed 30 seconds.',
+    'higgsfield_reference_count': 'MAGI-2 accepts up to 10 images, 5 videos, and 5 audio references.',
+    'higgsfield_reference_changed': 'A reference asset changed. Review the inputs before submitting again.',
+    'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
+    'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
+    'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
     "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
+    'prompt_optimization_empty': 'Enter a prompt to optimize.',
+    'prompt_optimization_refs': 'Prompt references changed. Try again.',
+    'prompt_optimization_node': 'Select an image or video node.',
+    'prompt_optimization_model': 'Choose an available chat model in the Agent panel.',
+    'prompt_optimization_vision': 'The selected chat model cannot use these visual references. Choose an Agent model with image or video input.',
+    'prompt_optimization_cli': 'The selected Agent CLI could not optimize the prompt. Check its installation, login, and model.',
+    'prompt_optimization_cli_unsupported': 'The selected Agent CLI does not support standalone prompt optimization. Switch the Agent or model in the Agent panel.',
+    'prompt_optimization_media': 'The video reference duration is invalid.',
+    'prompt_optimization_too_large': 'The references are too large for prompt optimization. Reduce their size or number and try again.',
+    'prompt_optimization_result': 'The model did not return a usable prompt. Your original text was kept.',
+    'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'bigmodel_video_model': 'The BigModel video protocol supports CogVideoX-3 only.',
     'bigmodel_video_output': 'Choose a supported CogVideoX-3 pixel size and a 5- or 10-second duration. The size determines the aspect ratio.',
@@ -43,6 +82,13 @@ ENGLISH_BY_CODE = {
     'capability_connection_changed': 'The model connection changed during the capability check. Submit again.',
     'tool_concept_translation': 'Use a short English subject description, or add a chat model in Models to translate it automatically.',
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
+    'tool_structure_reference_duration': 'Structure reference needs a clip no longer than 30 seconds. Trim the video first.',
+    'tool_structure_reference_frames': 'Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
+    'tool_structure_reference_misaligned': 'Tracking or depth returned a different number of frames than the video, so the frames cannot be aligned. Try again.',
+    'tool_blockout_duration': 'Video blockout needs a clip no longer than 30 seconds. Trim the video first.',
+    'tool_blockout_frames': 'Video blockout processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
+    'tool_blockout_people': 'Video blockout handles at most 8,192 person-frames (each person on each frame counts once) at a time. Trim the video or use a shot with fewer people.',
+    'tool_blockout_misaligned': 'Tracking and the video differ in frame count or picture size, so they cannot be aligned frame by frame. Re-export the video as a constant-frame-rate H.264 MP4 and process that.',
     'voice_upload_type': 'Upload the voice recording using multipart/form-data.',
     'voice_upload_form': 'Check the recording, form fields and text lengths, then try the upload again.',
     'voice_model_unsupported': 'This checkpoint does not accept uploaded voices. Choose a Base model for voice cloning or a compatible built-in voice.',
@@ -74,6 +120,13 @@ ENGLISH_BY_CODE = {
     "moss_prompt_limit": "MOSS requires a nonempty prompt of at most 4,000 characters, including text references.",
     "image_decode": "The image could not be decoded. Check its actual format and file integrity.",
     "asset_preview_unsupported": "This asset type does not support this preview format.",
+    "video_compat_ffmpeg_missing": "Compatible video conversion requires FFmpeg. Install FFmpeg, ensure ffmpeg and ffprobe are in PATH, and restart the server.",
+    "video_compat_missing_item": "This video node no longer exists.",
+    "video_compat_missing_asset": "This video node has no video asset to convert.",
+    "video_compat_task_missing": "This video conversion task does not exist.",
+    "video_compat_unsupported_video_codec": "This video codec cannot be remuxed into MP4 without re-encoding. Convert it to H.264 or HEVC first.",
+    "video_compat_timeout": "Video conversion timed out. Retry later or convert the file locally before importing.",
+    "video_compat_failed": "Could not convert the video into a browser-compatible version. Check the source file format and integrity.",
     "asset_text_api_unavailable": "canvas text show requires a running API to read the complete Markdown source. Start the API and check OPENDIRECTOR_API_URL.",
     "image_pixel_limit": "Images must contain no more than 25 million pixels.",
     "minimax_image_reference": "MiniMax H3 references must be PNG, JPEG, WebP, HEIC, or HEIF, with edges of 128–8192 pixels and a long-to-short edge ratio of at most 4:1.",
@@ -89,9 +142,47 @@ ENGLISH_BY_CODE = {
     "bigmodel_image_prompt": "Enter a GLM-Image prompt.",
     "bigmodel_image_size": "GLM-Image requires a preset size, or dimensions of 1024–2048 in multiples of 32.",
     "moss_layout_reference": "MOSS layout JSON does not accept additional text references. Put the requirements in the JSON or remove the text references.",
+    "antigravity_login": "Antigravity CLI is not signed in or its sign-in expired. Run agy in a terminal to sign in, then try again.",
+    "antigravity_models": "Could not read the Antigravity model list. Check the local agy installation.",
+    "antigravity_failed": "Antigravity did not finish this turn. Check its sign-in, the selected model, or the native trace.",
+    "antigravity_denied": "Antigravity requested a tool outside OpenDirector's allowed scope. It was denied and this turn has no reply.",
+    "antigravity_empty": "Antigravity returned no reply for this turn. Check the native trace.",
     "agent_dependency_unavailable": "Bundled Agent is unavailable. Reinstall with pip install --force-reinstall opendirector; for a source checkout, use pip install -e .",
+    "motion_model_missing": "No chat/agent model is configured. Add an Agent model in Model Settings first.",
+    "motion_media_missing": "One or more connected media assets referenced by this composition are missing or unreadable. Reconnect the media node and try again.",
+    "motion_chrome_not_found": "Chrome or Chromium is required for Web Motion MP4 export. Install Google Chrome or set OPENDIRECTOR_CHROME_BIN.",
+    "motion_ffmpeg_not_found": "FFmpeg is required for Web Motion MP4 export. Install ffmpeg and ensure it is on PATH.",
+    "motion_render_not_found": "Render job not found.",
+    "motion_render_not_ready": "Render job is not finished yet.",
+    "motion_render_missing": "Rendered video file is missing.",
+    "motion_render_failed": "Web Motion MP4 render failed.",
+    "motion_render_cancelled": "Web Motion MP4 render was cancelled.",
+    "motion_render_project_mismatch": "Render job does not belong to the target project.",
+    "motion_inspect_failed": "Frame inspection failed. Please try again.",
+    "motion_inspect_cancelled": "Frame inspection was cancelled.",
+    "motion_inspect_timeout": "Frame inspection timed out. Please try again.",
+    "motion_chat_failed": "Motion Director chat failed. Please try again.",
+    "motion_api_unavailable": "Motion commands require a running API. Start the API and check OPENDIRECTOR_API_URL.",
+    "motion_provider_input": "The model service rejected the input or parameters. Check your request and model capabilities.",
+    "motion_provider_reference": "The model service rejected the reference media. Replace the reference asset and try again.",
+    "motion_provider_authentication": "Model service authentication failed. Check the API key in Model Settings.",
+    "motion_provider_permission": "The model service denied access. Check your API key, model permissions, and safety policy.",
+    "motion_provider_quota": "Model account balance or quota is insufficient. Check your account quota and try again.",
+    "motion_provider_rate_limit": "The model service is busy or rate-limited. Wait a moment and try again.",
+    "motion_provider_temporary": "The model service is temporarily unavailable. Please try again later.",
+    "motion_provider_protocol": "The model service returned an invalid response. Check the model configuration and try again.",
+    "motion_provider_error": "The model service could not complete the request. Please try again.",
+    "motion_empty_message": "Enter a motion instruction before sending.",
+    "motion_output_length_limit": "The generated motion code exceeded the model's single-turn output limit and was truncated. Try lowering Thinking effort (or turning it off), or break the request into smaller steps.",
+    "motion_thinking_length_limit": "Model reasoning exhausted the single-turn output limit before producing motion code. Lower Thinking effort to Off or Low and try again.",
+    "chat_thinking_length_limit": "The model's reasoning exhausted the maximum output token limit before producing a reply. Increase the max output tokens or lower the thinking effort and try again.",
+    "chat_output_length_limit": "The model response reached the maximum output token limit and was truncated. Increase the max output tokens and try again.",
+    "chat_content_filtered": "The model response was blocked by the provider's content safety rules. Adjust the prompt and try again.",
+    "chat_incomplete_response": "The model response did not finish normally (it may have hit a length limit or content filter). Any generated content has been preserved.",
     "invalid_input": "The request is invalid. Check the required fields and their formats.",
     "invalid_project": "The project or asset identifier is invalid.",
+    "command_conflict": "This operation ID was already used with different input. Use a new operation ID for changed input, or inspect the original receipt.",
+    "missing_receipt": "No committed receipt was found for this command or operation ID.",
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
@@ -151,7 +242,8 @@ def localized_error_for_language(
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
 ) -> str:
-    specific = timeline_error_message(code, language)
+    specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)
+                or contract_message(code, language, chinese))
     if specific is not None:
         return specific
     if not wants_english_language(language):
@@ -166,6 +258,25 @@ def localized_error_for_language(
         translated = english_capability_message(chinese)
         if translated:
             return translated
+    if code == 'command_conflict' and chinese == '该工程标识已经使用。':
+        return 'This project ID is already in use.'
+    if code == 'invalid_input' and chinese == '聊天引用超过数量上限，请移除部分引用。':
+        return 'The chat reference limit was exceeded. Remove some references and retry.'
+    if code == 'invalid_input' and chinese == '视频裁切需要视频来源节点。':
+        return 'Select a video canvas node as the source for this trim.'
+    if code == 'invalid_input' and chinese == '裁切结束时间超出来源视频时长。':
+        return 'The trim ends after the source video. Choose an end time within the source duration.'
+    if status == 409 and chinese == '此视频裁切正在进行，请等待结果。':
+        return 'This trim is already running. Wait for its result.'
+    if status == 409 and chinese == '此动效发布正在进行，请等待结果。':
+        return 'This motion publication is already running. Wait for its result.'
+    if code == 'reference_invalid':
+        chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
+        if chat:
+            return f'Chat reference {chat[1]} has a stale source or asset version. Select it again and retry.'
+        unknown = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 不属于当前对话。', chinese)
+        if unknown:
+            return f'Chat reference {unknown[1]} does not belong to the current conversation.'
     # A generic operation code must not hide a more specific HTTP status.
     generic = code in {"operation_rejected", "invalid_input"}
     if generic and status in {413, 502, 504}:
