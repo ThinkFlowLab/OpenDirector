@@ -11,24 +11,48 @@ import { availabilityNotice } from "./availabilityPresentation";
 import { useDraftAvailability } from "./DraftAvailabilityCheck";
 import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
 
+type RowOutcome = "passed" | "unsupported" | "unknown" | "expired";
+
+const UNSUPPORTED_REASONS = new Set([
+  "operation_unsupported",
+  "profile_unsupported",
+  "output_unsupported",
+  "route_disabled",
+  "operation_disabled",
+]);
+
 function rowOutcome(
   value: ModelAvailability,
   notice: string | null,
   t: Translate,
-) {
+): { kind: RowOutcome; text: string } {
   if (notice === "observation_expired" || notice === "stale_declaration")
-    return t("availability.rowExpired");
-  if (notice) return availabilityReason(notice);
+    return { kind: "expired", text: t("availability.rowExpired") };
+  if (notice)
+    return {
+      kind: UNSUPPORTED_REASONS.has(notice) ? "unsupported" : "unknown",
+      text: availabilityReason(notice),
+    };
   const states = new Set(value.operations.map((item) => item.status));
   if (states.size === 1 && states.has("available"))
-    return t("availability.rowOutcome.passed");
+    return { kind: "passed", text: t("availability.rowOutcome.passed") };
   if (states.has("unavailable"))
-    return t("availability.rowOutcome.unsupported");
-  return t("availability.rowOutcome.unknown");
+    return {
+      kind: "unsupported",
+      text: t("availability.rowOutcome.unsupported"),
+    };
+  return { kind: "unknown", text: t("availability.rowOutcome.unknown") };
 }
 
+const rowMark: Record<RowOutcome, string> = {
+  passed: "✓",
+  unsupported: "✕",
+  unknown: "?",
+  expired: "",
+};
+
 function elapsed(ms: number) {
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
 export function ModelRowDetails({
@@ -56,6 +80,17 @@ export function ModelRowDetails({
   }, [draft.value, tick]);
   const current = draft.value ? currentAvailability(draft.value) : null;
   const notice = availabilityNotice(current);
+  const outcome = current ? rowOutcome(current, notice, t) : null;
+  const duration =
+    draft.durationMs === undefined ? "" : elapsed(draft.durationMs);
+  const rowLabel = outcome
+    ? outcome.kind === "expired"
+      ? outcome.text
+      : `${rowMark[outcome.kind]}${duration}`
+    : undefined;
+  const rowTitle = outcome
+    ? `${outcome.kind === "expired" && notice ? availabilityReason(notice) : outcome.text}${duration && ` · ${duration}`}`
+    : undefined;
   const showTest = connection.kind !== "agent";
   return (
     <>
@@ -65,19 +100,16 @@ export function ModelRowDetails({
           className="cw-settings-button cw-settings-button-quiet cw-model-row-test"
           disabled={draft.checking}
           aria-busy={draft.checking || undefined}
+          aria-label={rowTitle}
+          title={rowTitle}
+          data-outcome={outcome?.kind}
           onClick={draft.check}
         >
           {draft.checking
             ? t("availability.checking")
             : draft.error
               ? t("availability.reason.query_failed")
-              : current
-                ? `${rowOutcome(current, notice, t)}${
-                    draft.durationMs === undefined
-                      ? ""
-                      : ` · ${elapsed(draft.durationMs)}`
-                  }`
-                : t("availability.rowTest")}
+              : rowLabel ?? t("availability.rowTest")}
         </button>
       )}
       <details className="cw-model-row-details">

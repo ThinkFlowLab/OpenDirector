@@ -289,6 +289,18 @@ try {
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   await draft.waitFor();
   const checkRow = () => page.locator(".cw-model-row-test").first().click();
+  async function captureFoldedRow(state) {
+    if (!process.env.CREATION_SCREENSHOT) return;
+    const target = process.env.CREATION_SCREENSHOT;
+    await fold.locator("> summary").click();
+    await row.screenshot({
+      path: join(
+        dirname(target),
+        `${basename(target, extname(target))}-row-${state}${extname(target)}`,
+      ),
+    });
+    await fold.locator("> summary").click();
+  }
   assert.equal(
     await row.locator("button").count(),
     1,
@@ -369,7 +381,7 @@ try {
         );
         assert.ok(
           bounds.labelWidth >= bounds.cardWidth * 0.9,
-          `${state}: model identity retains the available width`,
+          `${state}: model identity retains the available width ${JSON.stringify(bounds)}`,
         );
         assert.ok(
           bounds.cardTop >= bounds.visibleTop - 1 &&
@@ -435,11 +447,16 @@ try {
   delay = 0;
   await checkRow();
   await draft.getByText("Not supported").first().waitFor();
-  assert.match(
-    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
-    /^Not supported · (?:\d+ ms|\d+\.\d s)$/,
+  assert.equal(
+    await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
+    "unsupported",
     "the folded row reports an unsupported outcome without opening the card",
   );
+  assert.match(
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
+    /^✕(?:\d+ms|\d+\.\d s)$/,
+  );
+  await captureFoldedRow("unsupported");
   assert.equal(
     (await call("/api/model-configs")).some((item) => item.modelId === served),
     false,
@@ -471,11 +488,17 @@ try {
     );
   }
   await checkDraft("supported");
+  assert.equal(
+    await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
+    "passed",
+    "the folded row reports a passing outcome",
+  );
   assert.match(
     (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
-    /^Passed · (?:\d+ ms|\d+\.\d s)$/,
-    "the folded row reports a passing outcome and the check duration",
+    /^✓(?:\d+ms|\d+\.\d s)$/,
+    "the folded row shows the check duration",
   );
+  await captureFoldedRow("passed");
   assert.equal(
     await draft.getByRole("status").count(),
     0,
@@ -696,8 +719,8 @@ try {
     "zh-CN": "检查结果已过期，请刷新",
   });
   for (const [locale, expected] of [
-    ["en-US", "Expired — refresh"],
-    ["zh-CN", "已过期，请刷新"],
+    ["en-US", "Expired"],
+    ["zh-CN", "已过期"],
   ]) {
     await page.evaluate((next) => {
       localStorage.setItem("opendirector.locale.v1", next);
@@ -710,6 +733,10 @@ try {
     }, locale);
     await until(
       async () => (await page.locator("html").getAttribute("lang")) === locale,
+    );
+    assert.equal(
+      await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
+      "expired",
     );
     assert.equal(
       (await page.locator(".cw-model-row-test").first().textContent())?.trim(),

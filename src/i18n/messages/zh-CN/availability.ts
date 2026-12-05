@@ -52,7 +52,7 @@ export const availability = {
   "availability.status.unknown": "待确认",
   "availability.rowTest": "测试",
   "availability.rowTested": "已测试",
-  "availability.rowExpired": "已过期，请刷新",
+  "availability.rowExpired": "已过期",
   "availability.rowOutcome.passed": "通过",
   "availability.rowOutcome.unsupported": "不支持",
   "availability.rowOutcome.unknown": "待确认",

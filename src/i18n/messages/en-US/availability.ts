@@ -52,7 +52,7 @@ export const availability = {
   "availability.status.unknown": "Unknown",
   "availability.rowTest": "Test",
   "availability.rowTested": "Tested",
-  "availability.rowExpired": "Expired — refresh",
+  "availability.rowExpired": "Expired",
   "availability.rowOutcome.passed": "Passed",
   "availability.rowOutcome.unsupported": "Not supported",
   "availability.rowOutcome.unknown": "Unknown",

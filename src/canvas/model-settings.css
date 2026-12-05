@@ -416,7 +416,7 @@
 }
 .cw-model-editor .cw-model-row-test {
   min-height: 28px;
-  padding: 2px 6px;
+  padding: 2px;
   font-size: var(--settings-caption-size);
 }
 .cw-model-empty-state {
