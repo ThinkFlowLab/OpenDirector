@@ -958,3 +958,77 @@ def test_background_turn_keeps_write_session_and_checks_revisions(assistant, mon
     with store.transaction() as db:
         assert db.execute('SELECT 1 FROM sessions WHERE id=?',
                           (store.agent_session_key(run_session),)).fetchone() is None
+
+
+def previous_fold(events):
+    """How a turn folded tool events before they were indexed by call ID."""
+    activities, text = [], ''
+    for event in events:
+        if event['type'] == 'delta':
+            text += event['text']
+        if event['type'] != 'tool':
+            continue
+        previous = next((item for item in activities if item['id'] == event['id']), None)
+        activity = {**{key: value for key, value in event.items() if key not in {'type', 'timing'}},
+                    'textOffset': previous['textOffset'] if previous else len(text)}
+        if previous is None:
+            activities.append(activity)
+        else:
+            activities[activities.index(previous)] = activity
+    return activities
+
+
+@pytest.mark.parametrize('calls', [3, 2500])
+def test_tool_records_keep_order_status_and_first_offset_across_many_events(assistant, monkeypatch, calls):
+    client, path, _ = assistant
+    events = [{'type': 'delta', 'text': 'Start. '}]
+    for index in range(calls):
+        identity = f'cli:{index}'
+        events.append({'type': 'tool', 'id': identity, 'name': 'opendirector job wait', 'status': 'running',
+                       'timing': {'spawn': 0.1}})
+        if index % 2:
+            events.append({'type': 'delta', 'text': f'{index} '})
+        if index >= 1:
+            events.append({'type': 'tool', 'id': f'cli:{index - 1}', 'name': 'opendirector job wait',
+                           'status': 'failed' if index % 7 == 0 else 'complete', 'result': str(index)})
+    events.append({'type': 'tool', 'id': f'cli:{calls - 1}', 'name': 'opendirector job wait', 'status': 'complete'})
+    events.append({'type': 'tool', 'id': 'cli:0', 'name': 'opendirector job wait', 'status': 'complete', 'result': 'again'})
+
+    async def stream(self, run):
+        for event in events:
+            yield event
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    saved = frames(send(client, path, cid, 'Wait'))[-1]['conversation']['messages'][-1]
+    assert saved['tools'] == previous_fold(events)
+    assert [item['id'] for item in saved['tools']] == [f'cli:{index}' for index in range(calls)]
+    assert all('timing' not in item for item in saved['tools'])
+
+
+def test_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(assistant, monkeypatch):
+    client, path, _ = assistant
+    unsettled = {'kind': 'job.status', 'settled': False, 'statuses': {'running': 2}}
+    settled = {'kind': 'job.status', 'settled': True, 'statuses': {'succeeded': 2}}
+    events = [
+        {'type': 'tool', 'id': 'cli:1', 'name': 'opendirector job wait', 'status': 'running',
+         'arguments': {'type': 'job.status', 'waitSeconds': 60}},
+        {'type': 'tool', 'id': 'cli:1', 'name': 'opendirector job wait', 'status': 'complete',
+         'arguments': {'type': 'job.status', 'waitSeconds': 60}, 'waitOutcome': unsettled},
+        {'type': 'tool', 'id': 'cli:2', 'name': 'opendirector job wait', 'status': 'complete',
+         'arguments': {'type': 'job.status', 'waitSeconds': 60}, 'waitOutcome': settled},
+        {'type': 'delta', 'text': 'Done.'},
+    ]
+
+    async def stream(self, run):
+        for event in events:
+            yield event
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    streamed = frames(send(client, path, cid, 'Check jobs'))
+    tool_frames = [frame for frame in streamed if frame.get('type') == 'tool' and frame.get('waitOutcome')]
+    assert [frame['waitOutcome'] for frame in tool_frames] == [unsettled, settled]
+
+    reloaded = client.get(path).json()['messages'][-1]
+    assert [tool['status'] for tool in reloaded['tools']] == ['complete', 'complete']
+    assert [tool.get('waitOutcome') for tool in reloaded['tools']] == [unsettled, settled]

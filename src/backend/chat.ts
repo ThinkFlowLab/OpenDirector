@@ -48,6 +48,12 @@ export interface ChatTool {
   arguments?: Record<string, unknown>;
   result?: string;
   resultTruncated?: boolean;
+  waitOutcome?: {
+    kind: "job.status" | "canvas.status";
+    settled: boolean;
+    statuses?: Record<string, number>;
+    status?: string;
+  };
 }
 export interface ConversationSummary {
   id: string;

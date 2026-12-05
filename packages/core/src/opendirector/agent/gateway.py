@@ -77,6 +77,29 @@ def _command_conflict(call_id: str) -> ToolResult:
     return ToolResult(value=value, error=COMMAND_CONFLICT_ZH)
 
 
+def wait_outcome(name, arguments, value):
+    """What a completed wait actually observed, recorded beside the tool record.
+
+    A wait window is a successful call even when its jobs are still running, so
+    the record's status alone cannot tell a finished wait from one that timed
+    out (#449). This records the observed states as data; how the execution
+    record presents them is left to the interface.
+    """
+    if name != 'query' or not isinstance(arguments, dict) or not isinstance(value, dict):
+        return None
+    kind = arguments.get('type')
+    if kind == 'job.status' and isinstance(value.get('jobs'), list):
+        statuses = {}
+        for job in value['jobs']:
+            status = job.get('status') if isinstance(job, dict) else None
+            if isinstance(status, str):
+                statuses[status] = statuses.get(status, 0) + 1
+        return {'kind': kind, 'settled': value.get('terminal') is True, 'statuses': statuses}
+    if kind == 'canvas.status' and isinstance(value.get('status'), str):
+        return {'kind': kind, 'settled': value['status'] not in {'queued', 'running'}, 'status': value['status']}
+    return None
+
+
 def _read_only(name, arguments) -> bool:
     """Whether this call may skip the execution lock.
 

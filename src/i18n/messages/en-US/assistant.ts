@@ -101,6 +101,7 @@ export const assistant = {
   "assistant.reply.status.complete": "Complete",
   "assistant.reply.status.failed": "Failed",
   "assistant.reply.status.interrupted": "Interrupted",
+  "assistant.reply.status.unsettled": "Not finished",
   "assistant.reply.tools": {
     one: "Activity · {count} call",
     other: "Activity · {count} calls",
@@ -108,6 +109,7 @@ export const assistant = {
   "assistant.reply.progress": "{done}/{total} complete",
   "assistant.reply.failedCount": "{count} failed",
   "assistant.reply.interruptedCount": "{count} interrupted",
+  "assistant.reply.unsettledCount": "{count} returned before jobs finished",
   "assistant.reply.showEarlier": {
     one: "Show {count} earlier call",
     other: "Show {count} earlier calls",
