@@ -25,6 +25,7 @@ const EN_NAMES: Record<string, string> = {
   "vLLM-Omni 视频接口": "vLLM-Omni video API",
   "vLLM-Omni 分割接口": "vLLM-Omni segmentation API",
   "vLLM-Omni 深度接口": "vLLM-Omni depth API",
+  "vLLM-Omni 三维人体接口": "vLLM-Omni 3D body API",
 };
 
 const EN_OPTION_LABELS: Record<string, string> = {
@@ -35,6 +36,7 @@ const EN_OPTION_LABELS: Record<string, string> = {
   视频接口: "Video API",
   分割接口: "Segmentation API",
   深度接口: "Depth API",
+  三维人体接口: "3D body API",
 };
 
 const EN_GROUPS: Record<string, string> = {
@@ -320,6 +322,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         ["image", "video", "vision"],
       ],
       ["vllm-omni-depth", "vLLM-Omni 深度接口", "vllm_omni_depth", ["video"]],
+      ["vllm-omni-bodies", "vLLM-Omni 三维人体接口", "vllm_omni_bodies", ["video"]],
     ] as const
   ).map(([id, name, protocol, kinds]) => ({
     id,

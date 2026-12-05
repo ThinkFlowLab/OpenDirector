@@ -114,6 +114,8 @@ export const errors = {
     "The model type does not match this node. Choose another model.",
   "errors.rules.depthModel":
     "A video depth model is only for depth motion capture. Choose a generation model.",
+  "errors.rules.bodyModel":
+    "3D body models are used only for video blockout. Choose a generation model.",
   "errors.rules.transcriptionModel":
     "A transcription model is only for reference-music generation. Choose a music generation model.",
   "errors.rules.segmentationModel":
@@ -329,6 +331,10 @@ export const errors = {
   "errors.tools.phase.matteVideo": "Compositing the matte video",
   "errors.tools.phase.depth": "Estimating depth for every frame",
   "errors.tools.phase.structureReference": "Rendering the structure reference",
+  "errors.tools.phase.trackPeople": "Tracking people",
+  "errors.tools.phase.camera": "Estimating the camera and scene",
+  "errors.tools.phase.bodies": "Reconstructing 3D bodies",
+  "errors.tools.phase.blockout": "Rendering the blockout",
   "errors.tools.phase.separateAudio": "Separating the audio track",
   "errors.tools.phase.upscaleVideo": "Upscaling the video",
   "errors.tools.phase.interpolate": "Interpolating to {fps} fps",
@@ -343,6 +349,14 @@ export const errors = {
     "Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.",
   "errors.tools.error.structureReferenceMisaligned":
     "Tracking or depth returned a different number of frames than the video, so the frames cannot be aligned. Try again.",
+  "errors.tools.error.blockoutDuration":
+    "Video blockout needs a clip no longer than 30 seconds. Trim the video first.",
+  "errors.tools.error.blockoutFrames":
+    "Video blockout processes at most 2048 frames at a time. Trim the video or lower its frame rate first.",
+  "errors.tools.error.blockoutPeople":
+    "Video blockout handles at most 8,192 person-frames (each person on each frame counts once) at a time. Trim the video or use a shot with fewer people.",
+  "errors.tools.error.blockoutMisaligned":
+    "Tracking and the video differ in frame count or picture size, so they cannot be aligned frame by frame. Re-export the video as a constant-frame-rate H.264 MP4 and process that.",
   "errors.tools.error.failed":
     "The tool failed. Check the media and parameters and try again.",
   "errors.tools.error.resultProcessing":
@@ -467,6 +481,8 @@ export const errors = {
     "Depth motion capture needs media no longer than 30 seconds.",
   "errors.videoAction.structureReferenceDuration":
     "Structure reference needs media no longer than 30 seconds.",
+  "errors.videoAction.blockoutDuration":
+    "Video blockout needs media no longer than 30 seconds.",
   "errors.videoAction.audioDescription": "Describe the sound to separate.",
   "errors.videoAction.confirmSubtitles": "Confirm subtitle removal.",
   "errors.videoAction.frameNotReady":

@@ -1269,6 +1269,9 @@ function VideoActionSession({
             {t("tools.videoEditor.structureReference.hint")}
           </p>
         )}
+        {tool === "video-blockout" && (
+          <p className="cw-va-hint">{t("tools.videoEditor.blockout.hint")}</p>
+        )}
         {tool === "video-frame-interpolation" &&
           choices(t("tools.videoEditor.interpolation.fps"), "fps", [
             [30, "30 FPS"],

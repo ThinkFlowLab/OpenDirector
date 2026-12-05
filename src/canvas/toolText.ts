@@ -11,6 +11,8 @@ import type { Locale } from "../i18n/types.ts";
 import type { CanvasToolDefinition, ToolField } from "./toolCatalog.ts";
 
 const EN: Record<string, string> = {
+  [translate("zh-CN", "tools.blockout.title")]: translate("en-US", "tools.blockout.title"),
+  [translate("zh-CN", "tools.blockout.description")]: translate("en-US", "tools.blockout.description"),
   "视频压缩": "Compress Video",
   "压缩档位": "Compression preset",
   "原分辨率 · 高画质": "Original resolution · High quality",
@@ -286,6 +288,7 @@ export function translateTool(
   tool: CanvasToolDefinition,
 ): CanvasToolDefinition {
   if (tool.id === "video-compress") return { ...tool, title: translate(locale, "tools.compression.title"), description: translate(locale, "tools.compression.hint") };
+  if (tool.id === "video-blockout") return { ...tool, title: translate(locale, "tools.blockout.title"), description: translate(locale, "tools.blockout.description") };
   if (locale === "zh-CN") return tool;
   return {
     ...tool,
