@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import httpx
 
+from opendirector.integrations.ark_parameters import normalize_ark_parameters
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, public_target, trust_environment
 
 from opendirector.domain.assets import MAX_ASSET_BYTES
@@ -172,13 +173,7 @@ class VolcengineGeneration:
                             for image, role in zip(refs, prepared['imageRoles']):
                                 content.append({'type': 'image_url', 'image_url': {'url': image}, 'role': role})
                         content.extend({'type': 'audio_url', 'audio_url': {'url': audio}, 'role': 'reference_audio'} for audio in prepared['audios'])
-                        parameters = dict(task['parameters'])
-                        # Ark accepts whole seconds only, while the editor stores
-                        # durationSeconds as a float (4.0) and rejects it as
-                        # InvalidParameter instead of rounding.
-                        seconds = parameters.get('duration')
-                        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and float(seconds).is_integer():
-                            parameters['duration'] = int(seconds)
+                        parameters = normalize_ark_parameters(task['parameters'])
                         payload = {'model': config['modelId'], 'content': content, **parameters}
                         request_size(payload, prepared['rules']['requestBytes'])
                         async with client.stream("POST", url, headers=headers, json=payload) as response:

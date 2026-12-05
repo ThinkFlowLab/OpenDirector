@@ -17,7 +17,7 @@ from opendirector.application.tool_video_compression import PRESETS as COMPRESSI
 from opendirector.domain.image_presets import PRESETS, preset_instructions
 from opendirector.application.tool_video_recipes import (
     AUDIO_MODES, audio_separation, depth_capture, mask_composite, frame_interpolation, partial_reshoot,
-    structure_reference, subtitle_erasure, video_edit, video_matting, video_upscale,
+    structure_reference, subtitle_erasure, video_blockout, video_edit, video_matting, video_upscale,
 )
 
 # Editor previews and tool tasks import this helper from the catalog module.
@@ -114,4 +114,7 @@ TOOLS: dict[str, ToolSpec] = {item.id: item for item in [
     ToolSpec('video-structure-reference', ('video',), _needs('video.matting', 'video.motion_capture'), structure_reference,
              note='去除外观，只保留原片的动作、时序、机位和场景结构，作为以相同动作、节奏和机位重新生成视频的参考：'
                   '场景渲染为灰色浮雕，跟踪到的对象（默认人物）各用一种纯色；输出与原片逐帧对齐的无声结构参考视频，最长 30 秒。'),
+    ToolSpec('video-blockout', ('video',), _needs('video.matting', 'video.camera', 'video.body_capture'), video_blockout,
+             note='在三维中重建原片的机位、场景和人物：场景为灰色白模，每个人物为一个固定颜色的人体模型，按原机位逐帧渲染；'
+                  '输出与原片帧率和尺寸一致、按时间对齐的无声视频（恒定帧率素材帧数也一致），并保存相机、尺度和人体参数布局；最长 30 秒。'),
 ]}

@@ -24,6 +24,10 @@ const CODE: Record<string, MessageKey> = {
     "errors.tools.error.structureReferenceFrames",
   tool_structure_reference_misaligned:
     "errors.tools.error.structureReferenceMisaligned",
+  tool_blockout_duration: "errors.tools.error.blockoutDuration",
+  tool_blockout_frames: "errors.tools.error.blockoutFrames",
+  tool_blockout_misaligned: "errors.tools.error.blockoutMisaligned",
+  tool_blockout_people: "errors.tools.error.blockoutPeople",
 };
 
 const PHASE: Record<string, MessageKey> = {
@@ -46,6 +50,10 @@ const PHASE: Record<string, MessageKey> = {
   正在合成抠像视频: "errors.tools.phase.matteVideo",
   正在估计每一帧的深度: "errors.tools.phase.depth",
   正在渲染结构参考: "errors.tools.phase.structureReference",
+  正在跟踪人物: "errors.tools.phase.trackPeople",
+  正在估计相机和场景: "errors.tools.phase.camera",
+  正在重建三维人体: "errors.tools.phase.bodies",
+  正在渲染白模: "errors.tools.phase.blockout",
   正在分离音轨: "errors.tools.phase.separateAudio",
   正在放大视频: "errors.tools.phase.upscaleVideo",
   正在保存结果: "errors.tools.phase.save",

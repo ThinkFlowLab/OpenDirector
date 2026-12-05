@@ -266,6 +266,11 @@ export const tools = {
   "tools.videoEditor.structureReference.resolution": "输出清晰度",
   "tools.videoEditor.structureReference.hint":
     "输出与原片逐帧对齐的无声结构参考视频：场景为灰色浮雕，每个跟踪到的对象固定一种颜色，不带原片的外观。可作为参考视频，以原片的动作、节奏和机位重新生成画面。",
+  "tools.blockout.title": "视频脱模",
+  "tools.blockout.description":
+    "按原片的机位、场景结构和人物动作重建三维白模：场景为灰色模型，每个人物为一个固定颜色的人体模型，逐帧按原机位渲染。输出与原片帧率和尺寸一致、按时间对齐的无声视频（恒定帧率素材帧数也一致），并保存相机、尺度和人体参数布局；素材最长 30 秒，需要接入视频跟踪、Depth Anything 3 和 SAM 3D Body 模型。",
+  "tools.videoEditor.blockout.hint":
+    "按原片机位重建场景和人物：场景为灰色模型，每个人物为一个固定颜色的人体模型。输出与原片时间对齐的无声视频（恒定帧率的素材帧数也一致），并在画布上另存一个相机和人体参数布局文件。可作为参考视频，让生成沿用原片的动作、节奏和机位。",
   "tools.videoEditor.interpolation.fps": "目标帧率",
   "tools.videoEditor.matting.mask": "遮罩（黑底白色对象）",
   "tools.videoEditor.composite.mask": "遮罩视频",

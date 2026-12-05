@@ -458,6 +458,7 @@ export function NodeSelectionToolbar({
       t("canvas.selection.structureReference"),
       "subject",
     );
+    addTool("video-blockout", t("canvas.selection.videoBlockout"), "subject");
     addEditor("video-trim", t("canvas.selection.trimVideo"), "trim", "trim");
     addMenu(
       "sound-separation",
