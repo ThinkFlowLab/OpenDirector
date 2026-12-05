@@ -52,7 +52,7 @@ async def read_service_models(config, transport=None):
                         f'读取模型列表失败（HTTP {response.status_code}，'
                         f'GET {endpoint(config["url"], "/models")}）：{_model_list_hint(response.status_code)}；'
                         f'未修改配置。',
-                        code='model_list_http_error' if is_text_model else None)
+                        code='model_list_http_error')
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
                     data.extend(chunk)

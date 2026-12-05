@@ -8,6 +8,7 @@ import pytest
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector_api.localization import localized_error_for_language
 from opendirector_api.main import create_app
 
 
@@ -341,6 +342,28 @@ def test_read_service_models_protocol():
     with pytest.raises(ProjectError):
         asyncio.run(read_service_models(config, httpx.MockTransport(
             lambda request: httpx.Response(200, json={'error': {'message': 'Upstream rejected the request'}}))))
+
+
+@pytest.mark.parametrize('kind', ['agent', 'image', 'video', 'audio'])
+def test_every_model_kind_keeps_the_model_list_failure_code(kind):
+    import asyncio
+    import httpx
+    from opendirector.integrations.model_capabilities import read_service_models
+
+    config = payload(kind, protocol='openai', authMode='bearer')
+    with pytest.raises(ProjectError, match='HTTP 401') as failure:
+        asyncio.run(read_service_models(
+            config, httpx.MockTransport(lambda request: httpx.Response(401))))
+    assert failure.value.code == 'model_list_http_error'
+    english = localized_error_for_language(
+        'en-US', chinese=str(failure.value), status=failure.value.status,
+        code=failure.value.code)
+    assert english.startswith(
+        'Could not load the model list (HTTP 401, GET https://models.example/v1/models): ')
+    assert 'the key is invalid' in english
+    assert localized_error_for_language(
+        'zh-CN', chinese=str(failure.value), status=failure.value.status,
+        code=failure.value.code) == str(failure.value)
 
 
 def test_minimax_video_model_list_does_not_contact_provider():
