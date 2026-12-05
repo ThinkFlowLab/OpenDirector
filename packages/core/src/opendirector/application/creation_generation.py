@@ -116,8 +116,7 @@ class CreationGeneration(GenerationRuntime):
         self.availability = availability or ModelAvailability(configs)
 
     def directory(self, project_id):
-        with self.projects.local.transaction() as db:
-            return self.projects._find(db, project_id)[0]
+        return self.projects._published_manifest(project_id)[0]
 
     def get_job(self, project_id, job_id):
         return next(
