@@ -334,8 +334,9 @@ try {
     await openAgentServices(copy["zh-CN"], manual);
     await button(copy["zh-CN"].add, manual).click();
     const manualPicker = manual.locator(".cw-model-picker");
+    let manualModelsResponse = [];
     await manual.route("**/api/model-configs/discover", (route) =>
-      route.fulfill({ json: { models: [] } }));
+      route.fulfill({ json: { models: manualModelsResponse } }));
     await manual.getByLabel("服务地址（Base URL）").fill("http://127.0.0.1:12345/v1");
     await manual.getByRole("checkbox", { name: "无需密钥", exact: true }).check();
     const manualIds = ["manual-a", "manual-b", "manual-c", "manual-d", "manual-e"];
@@ -362,6 +363,22 @@ try {
       "服务未返回模型", "an empty service response is still reported beside the manual rows");
     assert.equal(await button(copy["zh-CN"].deselectAll, manualPicker).count(), 1,
       "the bulk action covers the added rows");
+    await manual.screenshot({ path: join(output, "manual-empty-result.png"), fullPage: true });
+    manualModelsResponse = modelIds;
+    const fetchedResponse = manual.waitForResponse((response) =>
+      response.url().includes("/api/model-configs/discover") && response.request().method() === "POST");
+    await button(copy["zh-CN"].refresh, manualPicker).click();
+    await fetchedResponse;
+    await manualPicker.getByText(copy["zh-CN"].fetched, { exact: true }).waitFor();
+    await button("手动添加", manualPicker).click();
+    await manualPicker.locator(".cw-model-manual input").fill("manual-f");
+    await button("添加", manualPicker.locator(".cw-model-manual")).click();
+    assert.equal(await manualPicker.locator(".cw-model-bulk > span").innerText(),
+      copy["zh-CN"].count(modelIds.length + manualIds.length + 1),
+      "the count row includes the fetched and manual rows");
+    assert.equal(await manualPicker.locator(".cw-model-picker-status .sr-only").count(), 0,
+      "a manual row keeps the fetched status visible instead of sr-only");
+    await manual.screenshot({ path: join(output, "fetched-with-manual.png"), fullPage: true });
   } finally {
     await manual.close();
   }
