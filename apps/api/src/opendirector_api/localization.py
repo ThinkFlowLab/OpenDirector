@@ -20,6 +20,8 @@ from opendirector.domain.capability_messages import english_capability_message, 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    'model_storage_invalid': 'The object storage settings are not valid. Check the access key, secret key, bucket and region.',
+    'model_storage_incomplete': 'Object storage needs an access key, secret key, bucket and region. Fill in all four or leave them empty.',
     'video_compression_preset': 'Choose a valid compression preset.',
     'video_compression_source': 'Select one video to compress.',
     **ASSET_DOWNLOAD_ENGLISH,
@@ -57,6 +59,31 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_result': 'The model did not return a usable prompt. Your original text was kept.',
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
+    'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
+    'audio_mode_required': 'Seed Audio needs the all-purpose dubbing mode.',
+    'audio_task_unsupported': 'This Seed Audio adapter does not implement that audio task yet.',
+    'seed_audio_base_url': 'Seed Audio 1.5 needs the Ark content-generation base URL ending in /api/v3. Add the Seed Audio preset instead.',
+    'audio_reference_image': 'That reference cannot be sent: Seed Audio takes PNG, JPEG or WEBP images within the size limit.',
+    'audio_reference_audio': 'Voice references must be WAV or MP3 and 2 to 30 seconds long.',
+    'audio_reference_count': 'Seed Audio takes at most one image, one video, or six voice references up to 180 seconds in total.',
+    'audio_reference_mix': 'Seed Audio cannot combine these inputs: send one image, one video with optional voice clips, or voice clips alone.',
+    'audio_reference_video': 'A video reference must be MP4 or MOV, 4 seconds to 6 minutes.',
+    'audio_dubbing_video': 'A dubbing source must be an MP4 clip of 4 seconds to 6 minutes.',
+    'audio_dubbing_source': 'Dubbing needs a source video to re-voice.',
+    'audio_separation_video': 'Track separation takes one audio input and no video.',
+    'audio_subtitle_scope': 'A subtitle file is used only when dubbing a referenced video.',
+    'audio_subtitle_asset': 'The subtitle must be an SRT file within the size limit.',
+    'audio_subtitle_encoding': 'The subtitle file must use UTF-8 encoding.',
+    'audio_subtitle_format': 'The subtitle must be valid SRT: each cue needs a start --> end timing line.',
+    'audio_subtitle_order': 'Subtitle cue start times must increase in file order.',
+    'audio_subtitle_range': 'The subtitle timeline must fall within the referenced video duration.',
+    'audio_subtitle_transport': 'A subtitle file needs a fetchable address: configure object storage before dubbing with subtitles.',
+    'seed_audio_storage': 'This task needs media the provider can fetch. Configure the model account object storage first.',
+    'seed_audio_storage_rejected': 'Object storage rejected the upload. Check the bucket, region and access keys.',
+    'seed_audio_storage_timeout': 'The object storage upload timed out. Check the network and try again.',
+    'seed_audio_storage_unreachable': 'Object storage could not be reached. Check the endpoint, network and proxy settings.',
+    'audio_voice_scope': 'Voice selection applies to speech or voice-reference generation only. Dubbing keeps the source voice and separation has no voice.',
+    'audio_output_video_scope': 'A playable re-voiced video needs a referenced video with speech or voice-reference generation.',
     'bigmodel_video_model': 'The BigModel video protocol supports CogVideoX-3 only.',
     'bigmodel_video_output': 'Choose a supported CogVideoX-3 pixel size and a 5- or 10-second duration. The size determines the aspect ratio.',
     'bigmodel_video_image': 'CogVideoX-3 frame images must be valid PNG or JPEG files, up to 5 MB each.',
@@ -82,6 +109,13 @@ ENGLISH_BY_CODE = {
     'capability_connection_changed': 'The model connection changed during the capability check. Submit again.',
     'tool_concept_translation': 'Use a short English subject description, or add a chat model in Models to translate it automatically.',
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
+    'tool_structure_reference_duration': 'Structure reference needs a clip no longer than 30 seconds. Trim the video first.',
+    'tool_structure_reference_frames': 'Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
+    'tool_structure_reference_misaligned': 'Tracking or depth returned a different number of frames than the video, so the frames cannot be aligned. Try again.',
+    'tool_blockout_duration': 'Video blockout needs a clip no longer than 30 seconds. Trim the video first.',
+    'tool_blockout_frames': 'Video blockout processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
+    'tool_blockout_people': 'Video blockout handles at most 8,192 person-frames (each person on each frame counts once) at a time. Trim the video or use a shot with fewer people.',
+    'tool_blockout_misaligned': 'Tracking and the video differ in frame count or picture size, so they cannot be aligned frame by frame. Re-export the video as a constant-frame-rate H.264 MP4 and process that.',
     'voice_upload_type': 'Upload the voice recording using multipart/form-data.',
     'voice_upload_form': 'Check the recording, form fields and text lengths, then try the upload again.',
     'voice_model_unsupported': 'This checkpoint does not accept uploaded voices. Choose a Base model for voice cloning or a compatible built-in voice.',
@@ -140,6 +174,7 @@ ENGLISH_BY_CODE = {
     "antigravity_failed": "Antigravity did not finish this turn. Check its sign-in, the selected model, or the native trace.",
     "antigravity_denied": "Antigravity requested a tool outside OpenDirector's allowed scope. It was denied and this turn has no reply.",
     "antigravity_empty": "Antigravity returned no reply for this turn. Check the native trace.",
+    "pi_context_limit": "Pi reached the context or output token limit without generating a reply. Start a new conversation or switch to a model with a larger context window.",
     "agent_dependency_unavailable": "Bundled Agent is unavailable. Reinstall with pip install --force-reinstall opendirector; for a source checkout, use pip install -e .",
     "motion_model_missing": "No chat/agent model is configured. Add an Agent model in Model Settings first.",
     "motion_media_missing": "One or more connected media assets referenced by this composition are missing or unreadable. Reconnect the media node and try again.",
@@ -174,13 +209,15 @@ ENGLISH_BY_CODE = {
     "chat_incomplete_response": "The model response did not finish normally (it may have hit a length limit or content filter). Any generated content has been preserved.",
     "invalid_input": "The request is invalid. Check the required fields and their formats.",
     "invalid_project": "The project or asset identifier is invalid.",
+    "command_conflict": "This operation ID was already used with different input. Use a new operation ID for changed input, or inspect the original receipt.",
+    "missing_receipt": "No committed receipt was found for this command or operation ID.",
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
-    "command_conflict": "This identifier was already used with different input. Use a new identifier.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
     "role_restricted": "This item does not allow that operation.",
+    "result_not_adoptable": "A side artifact such as an audio track or subtitle cannot replace the adopted result. Generate again or adopt the primary output.",
     "canvas_run_layout_extent": "Canvas positions or dimensions are too large to arrange. Resize the affected items.",
     "canvas_run_layout_group": "Run layout is only available for top-level groups.",
     "canvas_run_layout_conflict": "Locked Run areas overlap. Unlock one of the groups and try again.",
@@ -250,6 +287,10 @@ def localized_error_for_language(
         translated = english_capability_message(chinese)
         if translated:
             return translated
+    if code == 'command_conflict' and chinese == '该工程标识已经使用。':
+        return 'This project ID is already in use.'
+    if code == 'invalid_input' and chinese == '对象标识已存在。':
+        return 'This object ID is already in use.'
     if code == 'invalid_input' and chinese == '聊天引用超过数量上限，请移除部分引用。':
         return 'The chat reference limit was exceeded. Remove some references and retry.'
     if code == 'invalid_input' and chinese == '视频裁切需要视频来源节点。':

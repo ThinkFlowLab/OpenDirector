@@ -63,13 +63,34 @@ opendirector --project PROJECT_UUID job wait --all --timeout 300
 
 CLI 输出 JSON。修改回执附带对应的 assetId、itemId、specId 及其列表，视频节点创建回执同时返回包含当前版本的下一步提交命令。参数解析错误直接显示该子命令的完整用法。成功退出码为 0，拒绝或执行失败为 1，参数解析错误及等待任务超时为 2。生成接受回执会在 `next.commands` 返回一条覆盖本次全部任务的 `job wait` 命令，带入服务地址、工程和任务身份。建议按回执等待；等待窗口超时后可以再次执行同一命令。`job wait` 超时结束等待，任务继续由后台执行。
 
-修改命令可在子命令前传 `--operation-id UUID`。相同身份及输入重试复用原回执，输入不同则拒绝。文件导入重放也核对登记文件的内容指纹。需要跨进程恢复暂存上传时，预先通过 `--session UUID` 保持相同会话身份。结果未知时先查询回执，再决定后续操作。
+修改命令可在子命令前传 `--operation-id UUID`。相同身份及输入重试复用原回执，输入不同则以错误码 `command_conflict` 拒绝，并返回省略或更换 `--operation-id` 及查看原回执的指引（Agent 模式下附带 `receiptCommand` 与 `guidance`）。文件导入重放也核对登记文件的内容指纹。需要跨进程恢复暂存上传时，预先通过 `--session UUID` 保持相同会话身份。结果未知时先用 `opendirector --project PROJECT_UUID receipt show OPERATION_OR_COMMAND_UUID`（或 `query receipt.get --object-id UUID`）查询原操作回执，未找到已提交回执时返回 404 与错误码 `missing_receipt`。
 
-读取类查询 `job.get`、`object.get`、`canvas.status` 与 `job.status` 不占用本轮执行锁，因此等待任务不会阻塞同轮其他工具调用。`job.status` 是 `job wait` 使用的批量查询：一次快照读取回答整组任务，并按需等待终态。
+Pass `--operation-id UUID` before a write subcommand for idempotent retries. Replaying the same ID with identical input returns the original receipt; changing the input is rejected with `command_conflict` (in Agent mode, with `guidance` and a `receiptCommand` when an operation UUID is present). When an outcome is unknown, run `opendirector --project PROJECT_UUID receipt show OPERATION_OR_COMMAND_UUID` (or `query receipt.get --object-id UUID`) before deciding whether to submit a new operation; missing receipts return 404 with `missing_receipt`.
+
+读取类查询 `job.get`、`object.get`、`canvas.status`、`job.status` 与 `receipt.get` 不占用本轮执行锁，因此等待任务或查询回执不会阻塞同轮其他工具调用。`job.status` 是 `job wait` 使用的批量查询：一次快照读取回答整组任务，并按需等待终态。
 
 普通终端写入申请独立编辑租约，完成后释放。浏览器窗口打开工程后会一直保留编辑权，关闭标签页也不会释放，此时 CLI 写入会返回占用错误，并提示可改用 `--take-over`。在子命令前加 `--take-over` 会把编辑权从该窗口移到本次命令：原窗口立即转为预览，未完成的保存会被拒绝，之后可用“在此编辑”收回。Agent 使用 `--take-over` 前须先征得用户同意。本次命令持有的编辑权与普通 CLI 写入一样为 60 秒且不自动续期，进程被强行终止也不会长期占用；单条命令（例如上传大文件）超过 60 秒时，写入可能因会话过期被拒，原窗口此时已转为预览，需要重新执行或在窗口中收回。使用 `--session UUID` 时，接管的编辑权留在该会话、命令结束后不释放，仍在 60 秒后过期，除非该会话自行续期。
 
 Agent 的 Shell 通过 PATH 使用同一个 `opendirector`。宿主提供受令牌保护的本轮连接、工程范围、编辑会话和执行目录，文件登记限制在本轮执行目录。每次调用产生业务活动及回执，供聊天与轨迹页展示。
+
+
+## 紧凑工程索引与生成前预检
+
+多节点工程中，除了本地精简输出 `--summary` 外，也可以用服务端紧凑摘要 `--view summary` 定位目标画布项、对象版本、活动任务与模型列表，再按 `--item-id` 读取局部对象树，避免在每轮 Agent 上下文中反复装载完整历史与长提示词（不要将 `--summary` 与 `--view summary` 或 `--item-id` 混用；Agent Shell 模式下同样保留 `turnReferences`）。批量或长时长提交前，通过 `generation precheck` 执行无副作用预检（不创建任务、不增加版本），复用提交校验提前检查模型协议、音色选择、已缓存能力状态、锁定状态、排队上限、素材可用性，并输出任务数、预计时长、服务类型及尚未检查项（`uncheckedRequirements`），由授权流程决定是否需要额外确认。
+
+```bash
+opendirector --project PROJECT_UUID project show --view summary
+opendirector --project PROJECT_UUID project show --item-id ITEM_UUID
+opendirector --project PROJECT_UUID generation precheck --spec-id SPEC_UUID_1 --spec-id SPEC_UUID_2
+```
+
+`generation precheck` 全部通过时退出码为 0，任一配置存在阻断问题时输出完整报告并返回退出码 1。Agent 工具 `read_project`（支持 `view`、`itemIds` 与 `referenceIds`）和 `query`（`generation.precheck`）共用同一后端查询契约。
+
+### Compact project views and generation precheck
+
+On multi-node projects, in addition to local `--summary`, you can inspect server-side `--view summary` first to locate canvas items, object revisions, active jobs, and models, then scope reads with `--item-id` so Agent turns do not repeatedly load unrelated long prompts and historical results (do not combine `--summary` with `--view summary` or `--item-id`; Agent Shell preserves `turnReferences`). Before submitting batch or long-duration generations, run `generation precheck` to share submission validation (model rules, voice selection, cached capability availability, locks, queue limits, and reference availability) without creating jobs or commits, returning factual task counts, estimated durations, service types, and any explicit `uncheckedRequirements` while leaving confirmation policy to the authorization flow.
+
+`generation precheck` exits with code 0 when every configuration is ready, or prints the diagnostic report and exits with code 1 when any configuration is blocked. The Agent tools `read_project` (`view`, `itemIds`, `referenceIds`) and `query` (`generation.precheck`) call the same backend query service.
 
 
 ## 检查已有生成结果
@@ -92,6 +113,10 @@ Agent 的 Shell 通过 PATH 使用同一个 `opendirector`。宿主提供受令�
 `--spec` accepts a JSON object, not a UUID, and overrides the entire `payload.spec` from `--file`. If the file already contains the configuration, use `opendirector generation-spec update --file update.json` without `--spec`. Query assets with `query object.get` and obtain preview access with `query asset.preview`; `query asset` is not supported.
 
 ## 可编辑时间线文字与跨工程包
+
+用 `opendirector timeline create --file timeline.json` 一次创建可编辑时间线及其画布节点。文件的 `payload.document` 保存完整时间线，`payload.itemId` 指定独立的新节点 ID。可选的 `title` 和 `position` 指定节点标题与画布位置。回执列出文档和节点。重试时保留相同的 `--operation-id` 和输入。仅需创建文档时使用 `editor create`。
+
+写入 `timeline.create` 历史后，请使用支持该命令的版本打开工程。若需要切回旧版，请使用执行该命令前的工程备份。
 
 时间线文字与媒体使用同一 `editor.create` / `editor.save` 文档，正文、时间、样式、层次和字体资产均保存在工程中。先通过 `query object.get` 读取文档，保留完整文档结构并携带当前 `editor_document` 版本提交；不要直接修改项目文件。`editor save --help` / `--help-field payload.document` 提供正式契约。正文来源是可选的不可变文本资产引用，不会随着来源后续变化自动改写文字。
 
@@ -122,6 +147,10 @@ Agent 在 macOS/Linux 执行目录导出失败时，输出位置可能保留不�
 Agent 执行上下文可使用相同命令，路径须位于本轮执行目录。`timeline default-font` 返回安装目录中的只读字体路径；先将该字体复制到本轮授权执行目录，再通过 `asset import` 登记，不能直接以安装路径绕过执行目录边界。不要传入其他工程或会话以绕过当前授权。包导入/导出可在编辑面板关闭时调用，MP4 合成仍需前端浏览器参与。可编辑 JSON 只描述同工程结构；含文字的时间线不能导出为 FCPXML 或旧 XML 媒体包。
 
 ### Editable timeline text and portable packages
+
+Run `opendirector timeline create --file timeline.json` to create an editable timeline and its canvas node in one command. Set `payload.document` to the complete timeline and `payload.itemId` to a fresh node ID. Use the optional `title` and `position` fields to place and name the node. The receipt lists both objects. Reuse the same `--operation-id` and inputs on retry. Use `editor create` when you only need a document.
+
+After `timeline.create` is recorded in the project history, open the project in a version that supports the command. To return to an older version, use a project backup from before the command ran.
 
 Text uses the same complete `editor.create` / `editor.save` document as media. Read the current document with `query object.get`, preserve its structure, and submit its current `editor_document` revision. The schema and nested fields are available through `editor save --help` and `--help-field payload.document`. `timeline default-font` finds the bundled offline font without opening a project; import that file into the target project before referencing its AssetRef. Text-source references retain immutable provenance and do not automatically refresh the wording.
 
@@ -243,6 +272,38 @@ From the CLI, supply the source asset ID and a stable operation ID. The operatio
 opendirector video compress --asset-id ASSET_ID --operation-id TASK_ID --preset balanced
 opendirector video compression-task TASK_ID
 opendirector video compression-task TASK_ID --action publish
+```
+
+## Structure reference / 结构参考
+
+**Structure reference** turns a clip of up to 30 seconds into a silent reference video on the source's timeline: the scene as gray relief and each tracked subject (people by default) in one solid color. It needs a video tracking model (such as SAM 3) and a model on the vLLM-Omni depth protocol. The task keeps the original; publishing a successful task places the structure reference on a new canvas node.
+
+**结构参考**把不超过 30 秒的视频转换成与原片时间对齐的无声参考视频：场景为灰色浮雕，跟踪到的对象（默认人物）各用一种纯色。需要接入视频跟踪模型（如 SAM 3）和 vLLM-Omni 深度接口上的模型。任务保留原片；任务成功后发布，会把结构参考放到新的画布节点上。
+
+From the CLI, supply the source asset ID and a stable operation ID, which is also the task ID. `--resolution` is `480P` (default) or `720P`; `--subjects` names the subjects to color, separated by commas. Query the task, request cancellation with `--action cancel`, or publish a successful result with `--action publish`. Agents use the `video_structure_reference` and `structure_reference_task` tools with the same fields.
+
+在 CLI 中传入源素材 ID 和固定的操作 ID，操作 ID 同时也是任务 ID。`--resolution` 为 `480P`（默认）或 `720P`；`--subjects` 填写要着色的对象，多个用逗号分隔。可以查询任务，用 `--action cancel` 请求取消，或用 `--action publish` 将成功结果发布到画布。Agent 使用字段相同的 `video_structure_reference` 和 `structure_reference_task` 工具。
+
+```sh
+opendirector video structure-reference --asset-id ASSET_ID --operation-id TASK_ID --resolution 720P --subjects "person, dog"
+opendirector video structure-reference-task TASK_ID
+opendirector video structure-reference-task TASK_ID --action publish
+```
+
+## Video blockout / 视频脱模
+
+**Video blockout** rebuilds a clip of up to 30 seconds in 3D and renders it from the source camera: a gray scene and one solid-colored body model per person, with the source's frame rate and size, plus a layout file with the cameras, the scale and each person's body parameters. A constant-frame-rate clip keeps its frame count; a variable-frame-rate clip is resampled at the rate its frame timestamps show, so the blockout lines up with the source by time, and the layout lists which source frame each output frame shows. It needs a video tracking model (SAM 3), Depth Anything 3 on the vLLM-Omni depth protocol and SAM 3D Body on the vLLM-Omni 3D body protocol. The task keeps the original; when it succeeds, publishing places the blockout video and the layout file on new canvas nodes at the default position. Unlike a run from the canvas toolbar, these nodes are not linked to the source node.
+
+**视频脱模**把不超过 30 秒的视频在三维中重建，并按原片机位渲染：灰色场景，每个人物一个固定颜色的人体模型，帧率和尺寸与原片一致，另附一个记录相机、比例和每个人物人体参数的布局文件。恒定帧率的素材帧数也一致；可变帧率的素材按其帧时间戳体现的帧率重采样，白模按时间与原片对齐，布局会列出每个输出帧显示的原片帧号。需要接入视频跟踪模型（SAM 3）、vLLM-Omni 深度接口上的 Depth Anything 3 和 vLLM-Omni 三维人体接口上的 SAM 3D Body。任务保留原片；成功后发布，会把白模视频和布局文件放到默认位置的新画布节点上。与从画布工具栏运行不同，这些节点不会与来源节点相连。
+
+From the CLI, supply the source asset ID and a stable operation ID, which is also the task ID. Query the task, request cancellation with `--action cancel`, or publish its successful outputs with `--action publish`. Agents use the `video_blockout` and `blockout_task` tools with the same fields.
+
+在 CLI 中传入源素材 ID 和固定的操作 ID，操作 ID 同时也是任务 ID。可以查询任务，用 `--action cancel` 请求取消，或用 `--action publish` 发布成功的结果。Agent 使用字段相同的 `video_blockout` 和 `blockout_task` 工具。
+
+```sh
+opendirector video blockout --asset-id ASSET_ID --operation-id TASK_ID
+opendirector video blockout-task TASK_ID
+opendirector video blockout-task TASK_ID --action publish
 ```
 
 ## Web Motion documents and rendering / 动效编辑文档与渲染

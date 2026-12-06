@@ -382,17 +382,26 @@ class CommitLog:
         """
         return self._current_record(db, project_id, path, manifest)[0]
 
-    def snapshot(self, project_id):
+    def _read_snapshot(self, project_id, known_head=None):
         path, manifest = self._published_manifest(project_id)
         while True:
             try:
                 record, _ = self._current_record(None, project_id, path, manifest)
-                return record.snapshot.model_copy(deep=True)
+                head = record.command.commandId
+                if known_head is not None and head == known_head:
+                    return head, None
+                return head, record.snapshot.model_copy(deep=True)
             except (OSError, ProjectError):
                 current = self._published_manifest(project_id)
                 if current == (path, manifest):
                     raise
                 path, manifest = current
+
+    def snapshot(self, project_id):
+        return self._read_snapshot(project_id)[1]
+
+    def snapshot_if_changed(self, project_id, known_head):
+        return self._read_snapshot(project_id, known_head)
 
     def head(self, project_id):
         """The current head commit, cheap enough to gate content-addressed caches.
@@ -519,11 +528,15 @@ class CommitLog:
         ) for r in records if r.visible_in_history)
 
     def receipt(self, project_id, command_id):
-        records = self.records(project_id)
-        found = next((record.receipt for record in records if str(record.command.commandId) == str(command_id)), None)
-        if found is None:
-            raise ProjectError('没有该命令的已提交回执。', 404)
-        return found.model_copy(deep=True)
+        return self.receipt_any(project_id, (command_id,))
+
+    def receipt_any(self, project_id, command_ids):
+        by_id = {str(record.command.commandId): record.receipt for record in self.records(project_id)}
+        for command_id in command_ids:
+            found = by_id.get(str(command_id))
+            if found is not None:
+                return found.model_copy(deep=True)
+        raise ProjectError('没有该命令的已提交回执。', 404, code='missing_receipt')
 
     def changes(self, project_id, *, after=0, limit=100):
         if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 200:

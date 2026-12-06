@@ -1914,6 +1914,38 @@ test("display reads stop only after every on-screen consumer leaves", async () =
   }
 });
 
+test("video first-frame reads cancel when their last observer leaves", { timeout: 2_000 }, async () => {
+  const original = globalThis.fetch;
+  const { client } = mediaFixture();
+  let requestStarted!: (signal: AbortSignal) => void;
+  const request = new Promise<AbortSignal>((resolve) => { requestStarted = resolve; });
+  globalThis.fetch = async (url, options) => {
+    assert.match(String(url), /\/assets\/video-id\/preview$/);
+    const signal = options!.signal!;
+    requestStarted(signal);
+    return new Promise<Response>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  };
+  try {
+    const first = new AbortController();
+    const second = new AbortController();
+    const reads = [first, second].map(({ signal }) => client.thumbnailUrl("video-id", signal, "video"));
+    const results = Promise.allSettled(reads);
+    const underlying = await request;
+    first.abort();
+    await assert.rejects(reads[0]!, { name: "AbortError" });
+    assert.equal(underlying.aborted, false);
+    second.abort();
+    await assert.rejects(reads[1]!, { name: "AbortError" });
+    assert.equal(underlying.aborted, true);
+    await results;
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
 test("a failed display read is reported and recovers on retry", async () => {
   const original = globalThis.fetch;
   const { client, snapshot } = mediaFixture();
