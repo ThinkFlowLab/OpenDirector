@@ -40,6 +40,11 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Windows CLI follow-up:** In PR #323 validation, the Agent saved Unicode successfully, but PowerShell 5.1 shell readback failed when Python used the Windows code page. A saved-object comparison bypasses CLI stdout. Test write and readback in the actual Agent shell with Python UTF-8 mode disabled in the parent environment, and cover BOM-prefixed JSON files produced by PowerShell 5.1. / **Windows CLI 补充：** PR #323 验收中，Agent 正确保存了 Unicode，但 Python 使用 Windows 代码页时，PowerShell 5.1 中的读回失败。应在父进程关闭 Python UTF-8 模式，用真实 Agent Shell 验证写入和读回，并覆盖 PowerShell 5.1 生成的带 BOM JSON 文件。
 
+## CLI help can contain ANSI sequences inside option names
+
+- **Evidence:** [PR #259's Release checks](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47127721468/attempts/2) failed in both pytest and the installed-wheel smoke. Rich inserted an ANSI style transition between the two hyphens of long options under GitHub Actions, even though the help commands exited successfully.
+- **Check:** Strip only ANSI control sequences before asserting exact help entries. Report the command, missing entries, installed CLI dependency versions, and cleaned output on failure. Exercise both the test runner and the installed entry point with CI color enabled.
+
 ## Asynchronous readiness must preserve newer focus
 
 - **Trigger:** Opening chat by default or retaining it while changing projects, when its data finishes loading after the user has focused another control.

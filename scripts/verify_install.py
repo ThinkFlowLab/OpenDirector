@@ -35,11 +35,21 @@ with tempfile.TemporaryDirectory(prefix='opendirector-installed-') as temporary:
         "assert 'three.js authors' in (motion_assets / 'LICENSE').read_text(encoding='utf-8'); "
         "subprocess.run([executable('default'), '--version'], check=True)"],
         cwd=temporary, env=env, check=True)
+    versions = subprocess.check_output([str(python), '-c',
+        "from importlib.metadata import version; "
+        "print(', '.join(f'{name}={version(name)}' for name in ('opendirector', 'typer', 'rich', 'click')))"],
+        cwd=temporary, env=env, text=True).strip()
+    ansi = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
     for command, expected in [(['vllm-omni'], 'verify'), (['vllm-omni', 'deploy'], '--download-backend'),
                               (['vllm-omni', 'verify'], '--audio-file')]:
-        result = subprocess.run([str(cli), *command, '--help'], cwd=temporary, env=env,
-                                capture_output=True, text=True, check=True)
-        assert expected in result.stdout
+        argv = [str(cli), *command, '--help']
+        result = subprocess.run(argv, cwd=temporary, env=env, capture_output=True, text=True)
+        # Strip style sequences, not whitespace or characters in option names.
+        stdout, stderr = (ansi.sub('', stream) for stream in (result.stdout, result.stderr))
+        diagnostics = (f'{argv!r} (exit {result.returncode}; {versions})\n'
+                       f'stdout:\n{stdout}\nstderr:\n{stderr}')
+        assert result.returncode == 0, diagnostics
+        assert expected in stdout, f'Missing help entry: {expected}\n{diagnostics}'
     model_root = Path(temporary) / 'model-data'
     for profile in ('zimage-bf16', 'qwen3-tts-06b', 'qwen3-asr-06b'):
         result = subprocess.run([str(cli), 'vllm-omni', 'deploy', '--root', str(model_root),
