@@ -63,6 +63,7 @@ const copy = {
   "zh-CN": {
     settings: "设置", models: "模型接入", agentOverview: "文本模型", add: "添加服务",
     provider: "提供商", zhipu: "智谱 BigModel", fetch: "获取模型", fetching: "正在获取模型列表",
+    fetched: "已获取 13 个模型",
     save: "保存服务", cancel: "取消", manage: "管理", refresh: "刷新列表",
     enabled: "将启用 13 个模型", none: "请选择至少一个模型",
     showDetails: id => `展开 ${id} 的服务能力`,
@@ -146,10 +147,14 @@ try {
   assert.equal(await checked(), modelIds.length, "One API key selects every discovered model");
   await footer.getByText(copy["zh-CN"].enabled, { exact: true }).waitFor();
 
-  const toolbar = await picker.evaluate(element => ({
-    heading: element.querySelector(".cw-model-picker-heading").innerText,
-    extra: element.querySelectorAll(".cw-model-filterbar, .cw-model-search, .cw-model-bulk-action").length,
-  }));
+  const toolbar = await picker.evaluate(element => {
+    const heading = element.querySelector(".cw-model-picker-heading").cloneNode(true);
+    heading.querySelectorAll(".sr-only").forEach((item) => item.remove());
+    return {
+      heading: heading.textContent,
+      extra: element.querySelectorAll(".cw-model-filterbar, .cw-model-search, .cw-model-bulk-action").length,
+    };
+  });
   assert.doesNotMatch(toolbar.heading, /已获取 13 个模型/, `the heading does not repeat the count row: ${toolbar.heading}`);
   assert.doesNotMatch(toolbar.heading, /已选/, "the heading does not repeat the selection count");
   assert.equal(
@@ -240,8 +245,9 @@ try {
     (disabled) => disabled === false,
     "refresh finished",
   );
-  assert.equal(await picker.locator(".cw-model-bulk [role=status]").innerText(),
-    copy["zh-CN"].count(modelIds.length), "the count row is a live region");
+  await picker.getByText(copy["zh-CN"].fetched, { exact: true }).waitFor();
+  assert.equal(await picker.locator(".cw-model-picker-status").evaluate((node) => node.textContent),
+    copy["zh-CN"].fetched, "the persistent status region receives the completion text");
   assert.equal(await page.getByRole("checkbox", { name: modelIds[0], exact: true }).isChecked(), false,
     "Discovery must not overwrite an edited selection");
   assert.equal(await checked(), modelIds.length - 1);
@@ -336,9 +342,11 @@ try {
     }
     assert.equal(await manualPicker.locator(".cw-model-option").count(), manualIds.length,
       "manually added models render as rows");
-    assert.equal(await manualPicker.locator(".cw-model-bulk [role=status]").innerText(),
+    assert.equal(await manualPicker.locator(".cw-model-bulk > span").innerText(),
       copy["zh-CN"].count(manualIds.length),
       "the count row counts every rendered model, not only fetched ones");
+    assert.equal(await manualPicker.locator(".cw-model-picker-status").evaluate((node) => node.textContent),
+      "", "manual rows do not claim the service returned no models");
     assert.equal(await button(copy["zh-CN"].deselectAll, manualPicker).count(), 1,
       "the bulk action covers the added rows");
   } finally {

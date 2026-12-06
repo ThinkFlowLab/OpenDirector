@@ -730,6 +730,15 @@ try {
     1,
     "checking appears only on the row action",
   );
+  assert.equal(
+    await page.locator(".cw-model-row-test").first().getAttribute("aria-label"),
+    "Checking…",
+    "the busy accessible name follows the check state",
+  );
+  assert.equal(
+    await page.locator(".cw-model-row-test").first().getAttribute("title"),
+    "Checking…",
+  );
   assert.equal(await draft.getByRole("status").count(), 0);
   await draft.getByText("Service paused", { exact: true }).waitFor();
   delay = 0;

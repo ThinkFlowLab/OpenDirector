@@ -64,14 +64,16 @@ export function ModelPicker({
   if (loading) {
     status = t("generation.picker.fetching");
   } else if (loaded && !error) {
-    status = available.length
-      ? t(
-          loadsPreset
-            ? "generation.picker.loadedPreset"
-            : "generation.picker.fetched",
-          { count: available.length },
-        )
-      : t("generation.picker.noReturned");
+    if (available.length) {
+      status = t(
+        loadsPreset
+          ? "generation.picker.loadedPreset"
+          : "generation.picker.fetched",
+        { count: available.length },
+      );
+    } else if (!ids.length) {
+      status = t("generation.picker.noReturned");
+    }
   }
   const dense = compact && ids.length > 4;
   const duplicateCount = dense && loaded && !loading && !error && available.length > 0;
@@ -101,7 +103,9 @@ export function ModelPicker({
         <div className="cw-model-picker-title">
           <h4>{t("generation.picker.heading")}</h4>
           <div className="cw-model-picker-status" role="status">
-            {status && !duplicateCount && <span>{status}</span>}
+            {status && (duplicateCount
+              ? <span className="sr-only">{status}</span>
+              : <span>{status}</span>)}
           </div>
         </div>
         <div className="cw-model-picker-actions">
@@ -204,7 +208,7 @@ export function ModelPicker({
             )}
           </div>
           <div className="cw-model-bulk">
-            <span role="status">{t("generation.picker.count", { count: ids.length })}</span>
+            <span>{t("generation.picker.count", { count: ids.length })}</span>
             <button
               type="button"
               className="cw-settings-button cw-model-bulk-action"
