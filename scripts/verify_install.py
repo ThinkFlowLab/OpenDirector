@@ -39,13 +39,12 @@ with tempfile.TemporaryDirectory(prefix='opendirector-installed-') as temporary:
         "from importlib.metadata import version; "
         "print(', '.join(f'{name}={version(name)}' for name in ('opendirector', 'typer', 'rich', 'click')))"],
         cwd=temporary, env=env, text=True).strip()
-    ansi = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+    ansi_escape = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
     for command, expected in [(['vllm-omni'], 'verify'), (['vllm-omni', 'deploy'], '--download-backend'),
                               (['vllm-omni', 'verify'], '--audio-file')]:
         argv = [str(cli), *command, '--help']
         result = subprocess.run(argv, cwd=temporary, env=env, capture_output=True, text=True)
-        # Strip style sequences, not whitespace or characters in option names.
-        stdout, stderr = (ansi.sub('', stream) for stream in (result.stdout, result.stderr))
+        stdout, stderr = (ansi_escape.sub('', stream) for stream in (result.stdout, result.stderr))
         diagnostics = (f'{argv!r} (exit {result.returncode}; {versions})\n'
                        f'stdout:\n{stdout}\nstderr:\n{stderr}')
         assert result.returncode == 0, diagnostics

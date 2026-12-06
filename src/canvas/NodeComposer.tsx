@@ -60,6 +60,15 @@ import {
   type ModelConfig,
 } from "../backend/rules.ts";
 import { resolveGenerationModel } from "./modelResolution.ts";
+import {
+  AUDIO_TASKS,
+  DUBBING_LANGUAGES,
+  SEED_AUDIO_VOICE_PRESETS,
+  chosenAudioTask,
+  declaredAudioTasks,
+  needsTargetLanguage,
+  subtitleChoices,
+} from "./audioTask.ts";
 import { GenerationComposerShell } from "./GenerationComposerShell";
 import { useI18n } from "../i18n/I18nProvider";
 import {
@@ -105,6 +114,12 @@ export interface NodeComposerProps {
 
   /** Models configured in the local API, usable alongside the catalog. */
   backendModels?: readonly ModelConfig[];
+  projectAssets?: readonly {
+    id: string;
+    name?: string;
+    kind?: string;
+    mimeType?: string;
+  }[];
   onCheckModels?: (ids: readonly string[]) => Promise<void>;
   removeWatermark?: boolean;
   referenceControls?: GenerationReferenceControls;
@@ -150,6 +165,7 @@ export function NodeComposer({
   running = false,
   imagePresets = [],
   backendModels = [],
+  projectAssets = [],
   onCheckModels,
   removeWatermark = false,
   referenceControls,
@@ -406,7 +422,21 @@ export function NodeComposer({
       ? Boolean(config && isMusicModel(config))
       : settings.audioCreationType === "music");
   const reading =
-    mode === "audio" && !music && (backend || settings.audioMode === "tts");
+    mode === "audio" &&
+    !music &&
+    !config?.inputRules.audioTasks?.length &&
+    (backend || settings.audioMode === "tts");
+  const audioTasks = mode === "audio" ? declaredAudioTasks(config?.inputRules.audioTasks) : [];
+  const audioTask = chosenAudioTask(settings, audioTasks);
+  const dubbing = audioTasks.length > 0 && audioTask === "dubbing";
+  const subtitles = dubbing ? subtitleChoices(projectAssets) : [];
+  const seedAudio = config?.inputRules.profile === "seed-audio";
+  const voiceApplies =
+    seedAudio && audioTask !== "dubbing" && audioTask !== "separation";
+  const outputVideoAvailable =
+    seedAudio &&
+    audioTask === "text2audio" &&
+    incomingNodes.some((node) => node.data.kind === "video");
   // YuE2-style music models can follow one connected recording.
   const musicReferences =
     music && Boolean(config?.inputRules.allowedKinds.includes("audio"));
@@ -1229,12 +1259,122 @@ export function NodeComposer({
                     <option value="unified">
                       {t("generation.audioMode.unified")}
                     </option>
-                    <option value="tts">{t("generation.audioMode.tts")}</option>
+                    {!config?.inputRules.audioTasks?.length && (
+                      <option value="tts">
+                        {t("generation.audioMode.tts")}
+                      </option>
+                    )}
                   </select>
                 )}
               </>
             )}
-            {mode === "audio" && backend && !music && !voiceLibrary && (
+            {mode === "audio" && audioTasks.length > 1 && (
+              <select
+                aria-label={t("generation.audioTask")}
+                value={audioTask}
+                disabled={running || optimizing}
+                onChange={(event) =>
+                  updateSettings({
+                    audioTask: event.target
+                      .value as ComposerSettings["audioTask"],
+                    ...(event.target.value === "dubbing"
+                      ? {}
+                      : { subtitleAssetId: undefined }),
+                  })
+                }
+              >
+                {audioTasks.map((task) => (
+                  <option key={task} value={task}>
+                    {t(`generation.audioTask.${task}` as MessageKey)}
+                  </option>
+                ))}
+              </select>
+            )}
+            {dubbing && (
+              <>
+                <select
+                  aria-label={t("generation.dubbing.targetLanguage")}
+                  aria-required
+                  required
+                  value={settings.targetLanguage ?? ""}
+                  disabled={running || optimizing}
+                  onChange={(event) =>
+                    updateSettings({
+                      targetLanguage: event.target.value || undefined,
+                    })
+                  }
+                >
+                  <option value="">
+                    {t("generation.dubbing.targetLanguagePlaceholder")}
+                  </option>
+                  {DUBBING_LANGUAGES.map((language) => (
+                    <option key={language} value={language}>
+                      {t(`generation.language.${language}` as MessageKey)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label={t("generation.dubbing.sourceLanguage")}
+                  value={settings.sourceLanguage ?? ""}
+                  disabled={running || optimizing}
+                  onChange={(event) =>
+                    updateSettings({
+                      sourceLanguage: event.target.value || undefined,
+                    })
+                  }
+                >
+                  <option value="">
+                    {t("generation.dubbing.sourceLanguagePlaceholder")}
+                  </option>
+                  {DUBBING_LANGUAGES.map((language) => (
+                    <option key={language} value={language}>
+                      {t(`generation.language.${language}` as MessageKey)}
+                    </option>
+                  ))}
+                </select>
+                {subtitles.length > 0 && (
+                  <select
+                    aria-label={t("generation.dubbing.subtitle")}
+                    value={settings.subtitleAssetId ?? ""}
+                    disabled={running || optimizing}
+                    onChange={(event) =>
+                      updateSettings({
+                        subtitleAssetId: event.target.value || undefined,
+                      })
+                    }
+                  >
+                    <option value="">
+                      {t("generation.dubbing.subtitlePlaceholder")}
+                    </option>
+                    {subtitles.map((subtitle) => (
+                      <option key={subtitle.id} value={subtitle.id}>
+                        {subtitle.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            )}
+            {outputVideoAvailable && (
+              <label className="cw-audio-toggle cw-duration-follow-control">
+                <span>{t("generation.outputVideo")}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.outputVideo)}
+                  disabled={running || optimizing}
+                  onChange={(event) =>
+                    updateSettings({
+                      outputVideo: event.target.checked || undefined,
+                    })
+                  }
+                />
+              </label>
+            )}
+            {mode === "audio" &&
+              backend &&
+              !music &&
+              !voiceLibrary &&
+              (seedAudio ? voiceApplies : !audioTasks.length) && (
               <input
                 aria-label={t(
                   voiceRequired
@@ -1244,19 +1384,34 @@ export function NodeComposer({
                 aria-required={voiceRequired || undefined}
                 required={voiceRequired}
                 value={settings.voiceName ?? ""}
+                list={seedAudio ? "cw-seed-audio-voices" : undefined}
                 placeholder={t(
-                  voiceRequired
-                    ? "generation.field.voiceIdPlaceholder"
-                    : "generation.field.defaultVoice",
+                  seedAudio
+                    ? "generation.field.seedVoicePlaceholder"
+                    : voiceRequired
+                      ? "generation.field.voiceIdPlaceholder"
+                      : "generation.field.defaultVoice",
                 )}
                 disabled={running || optimizing}
                 spellCheck={false}
                 onChange={(event) =>
                   updateSettings({
-                    voiceName: event.target.value.trim() || undefined,
+                    voiceName:
+                      event.target.value
+                        .trim()
+                        .replace(/^(?:speaker|file):\/\//, "") || undefined,
                   })
                 }
               />
+            )}
+            {seedAudio && voiceApplies && (
+              <datalist id="cw-seed-audio-voices">
+                {SEED_AUDIO_VOICE_PRESETS.map((voice) => (
+                  <option key={voice} value={voice}>
+                    {t(`generation.voice.seed.${voice}` as MessageKey)}
+                  </option>
+                ))}
+              </datalist>
             )}
             {reading && (!backend || voiceLibrary) && (
               <button

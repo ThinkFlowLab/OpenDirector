@@ -514,6 +514,14 @@ class ToolTasks(ToolTaskLifecycle):
                     config, adapter = frozen_model('video.motion_capture')
                     return await self._model_call(task, 'video.motion_capture', lambda _: adapter.depth(config, request))
 
+                async def camera_model(request):
+                    config, adapter = frozen_model('video.camera')
+                    return await self._model_call(task, 'video.camera', lambda _: adapter.camera(config, request))
+
+                async def body_model(request):
+                    config, adapter = frozen_model('video.body_capture')
+                    return await self._model_call(task, 'video.body_capture', lambda _: adapter.bodies(config, request))
+
                 keeps_layout, edit_max_images = True, 1
                 if 'image.edit' in task['requires']:
                     _, painter = frozen_model('image.edit')
@@ -536,7 +544,8 @@ class ToolTasks(ToolTaskLifecycle):
                                       segment_model=segment_model, track_model=track_model, edit_keeps_layout=keeps_layout,
                                       annotation=annotation, edit_max_images=edit_max_images,
                                       native_mask=task.get('imageExecutionPolicy') is not None and task.get('imageExecution', {}).get('mode') == 'native_mask',
-                                      segment_available='image.segment' in task['requires'], depth_model=depth_model)
+                                      segment_available='image.segment' in task['requires'], depth_model=depth_model,
+                                      camera_model=camera_model, body_model=body_model)
                 outputs = await spec.recipe(context)
                 # Preserve already-produced bytes even if cancellation arrives
                 # during registration. Each asset is checkpointed independently.

@@ -20,14 +20,13 @@ def source_mapping(monkeypatch):
 def test_cli_help_discovers_operations_and_options():
     runner = CliRunner()
     versions = ', '.join(f'{name}={version(name)}' for name in ('typer', 'rich', 'click'))
-    # Rich can style the two hyphens separately under GitHub Actions.
-    ansi = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+    ansi_escape = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
     for command, words in [([], ['vllm-omni']), (['vllm-omni'], ['deploy', 'verify']),
                            (['vllm-omni', 'deploy'], ['doctor', 'plan', 'download', '--root', '--gpu', 'qwen3-tts-06b']),
                            (['vllm-omni', 'verify'], ['--infer', '--audio-file', '--expected-text'])]:
         argv = [*command, '--help']
         result = runner.invoke(cli.app, argv, color=False)
-        stdout, stderr = (ansi.sub('', stream) for stream in (result.stdout, result.stderr))
+        stdout, stderr = (ansi_escape.sub('', stream) for stream in (result.stdout, result.stderr))
         diagnostics = (f'opendirector {" ".join(argv)} (exit {result.exit_code}; {versions})\n'
                        f'stdout:\n{stdout}\nstderr:\n{stderr}')
         assert result.exit_code == 0, diagnostics

@@ -40,6 +40,8 @@ assert '3 to 5 distinct suggestions' in prompt, 'missing suggested reply count'
 assert 'at most 80 characters per suggestion' in prompt, 'missing suggested reply length limit'
 assert '[opendirector-replies]: #' in prompt.splitlines(), 'missing suggested reply marker'
 assert 'Segment plan' not in prompt
+assert 'Run opendirector capabilities once' in prompt, 'missing single discovery call'
+assert 'opendirector --help' not in prompt, 'per-command help discovery contradicts SYSTEM'
 if 'Continue plan' in prompt:
  assert ('Save a plan' in prompt) == (os.environ.get('TEST_MISSING_ROLLOUT') == '1')
  runtime = os.environ['TEST_RUNTIME']
@@ -119,10 +121,17 @@ def test_cli_bridge_preserves_utf8_with_legacy_stdio_encoding():
         assert json.loads(result.stdout) == response
 
 
-@pytest.mark.parametrize('runtime', ['default', 'opencode', 'codex', 'claude'])
-@pytest.mark.parametrize("missing_rollout", [False, True])
+@pytest.mark.parametrize(
+    ('runtime', 'missing_rollout'),
+    [
+        pytest.param('default', False, id='False-default'),
+        pytest.param('opencode', False, id='False-opencode'),
+        pytest.param('codex', False, id='False-codex'),
+        pytest.param('codex', True, id='True-codex'),
+        pytest.param('claude', False, id='False-claude'),
+    ],
+)
 def test_native_events_real_cli_and_shared_write(tmp_path, monkeypatch, runtime, missing_rollout):
-    missing_rollout = missing_rollout and runtime == "codex"
     monkeypatch.setattr(native, "codex_session_available", lambda _: not missing_rollout)
     monkeypatch.setenv("TEST_MISSING_ROLLOUT", "1" if missing_rollout else "0")
     local = LocalProjects(tmp_path)

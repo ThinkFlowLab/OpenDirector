@@ -639,9 +639,10 @@ export class CreationClient {
       this.mediaListeners.delete(listener);
     };
   }
-  thumbnailUrl(assetId: string, signal?: AbortSignal) {
+  thumbnailUrl(assetId: string, signal?: AbortSignal, kind: "image" | "video" = "image") {
     signal?.throwIfAborted();
-    const key = `thumbnail:${assetId}`;
+    const rendition = kind === "video" ? "preview" : "thumbnail";
+    const key = `${rendition}:${assetId}`;
     let pending = this.media.get(key);
     if (!pending) {
       const read = { controller: new AbortController(), waiting: 0, retained: false };
@@ -651,7 +652,7 @@ export class CreationClient {
           resilientRead(
             async (signal) => {
               const response = await fetch(
-                `/api${creationPath(this.id)}/assets/${assetId}/thumbnail`,
+                `/api${creationPath(this.id)}/assets/${assetId}/${rendition}`,
                 { headers, signal },
               );
               if (!response.ok) throw await responseError(response);
