@@ -73,6 +73,11 @@ export interface GenerationSettings {
   pinnedFrames?: { nodeId: string; seconds: number }[];
   audioCreationType?: "audio" | "music";
   audioMode?: "unified" | "tts";
+  audioTask?: "text2audio" | "dubbing" | "separation" | "reference";
+  outputVideo?: boolean;
+  targetLanguage?: string;
+  sourceLanguage?: string;
+  subtitleAssetId?: string;
   voiceName?: string;
   voiceSelection?: VoiceSelection;
   /** Music models: words to sing; empty asks for an instrumental piece. */
