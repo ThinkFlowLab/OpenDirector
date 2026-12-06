@@ -177,22 +177,18 @@ try {
     await page
       .getByLabel("API Key", { exact: true })
       .fill("kling-browser-fixture-only");
+    for (const name of ["kling-4.0", "kling-4.0-flash"]) {
+      await page.getByRole("checkbox", { name, exact: true }).check();
+      const toggle = page
+        .getByRole("checkbox", { name, exact: true })
+        .locator("xpath=../..")
+        .locator(".cw-model-row-toggle");
+      if ((await toggle.getAttribute("aria-expanded")) === "false")
+        await toggle.click();
+    }
     await page.getByText(text.summary, { exact: true }).waitFor();
-    await page.getByText("720P / 1080P", { exact: true }).waitFor();
-    await page
-      .getByRole("checkbox", { name: "kling-4.0", exact: true })
-      .check();
-    await page
-      .getByRole("checkbox", { name: "kling-4.0-flash", exact: true })
-      .check();
-    const flashCard = page
-      .locator(".cw-model-option")
-      .filter({ hasText: "kling-4.0-flash" })
-      .locator(".cw-model-capability-card")
-      .first();
-    if (!(await flashCard.evaluate((element) => element.open)))
-      await flashCard.locator("summary").click();
     await page.getByText(text.flashSummary, { exact: true }).waitFor();
+    await page.getByText("720P / 1080P", { exact: true }).waitFor();
     await page.getByText("720P", { exact: true }).waitFor();
     await page
       .getByText("720P / 1080P", { exact: true })

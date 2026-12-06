@@ -711,7 +711,7 @@ export function ModelServiceForm({
           onTest={kind === "agent" ? (id) => void test(id) : undefined}
           results={results}
           compact
-          renderDetails={(id) => (
+          renderRowTest={(id) => (
             <ModelRowDetails
               modelId={id}
               connection={{ ...value, ...optionsFor(id) }}

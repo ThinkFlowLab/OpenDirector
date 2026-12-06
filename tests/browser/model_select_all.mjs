@@ -29,6 +29,16 @@ async function call(path, { method = "GET", body } = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+async function until(read, accept, label) {
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    const value = await read();
+    if (accept(value)) return value;
+    assert.ok(Date.now() < deadline, `${label}: ${JSON.stringify(value)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 async function deleteService(configId) {
   const response = await fetch(`${api}/api/model-services/${configId}`, { method: "DELETE", headers });
   assert.ok(response.ok || response.status === 404, `Fixture API DELETE model service: ${response.status}`);
@@ -120,7 +130,12 @@ try {
   await page.getByLabel("API Key", { exact: true }).fill(fixtureKey);
 
   await button(copy["zh-CN"].fetch).click();
-  await picker.getByText(copy["zh-CN"].fetched, { exact: true }).waitFor();
+  await until(
+    () => catalog.requests.length,
+    (count) => count > 0,
+    "catalogue request",
+  );
+  await picker.getByText(copy["zh-CN"].count(modelIds.length), { exact: true }).waitFor();
   assert.deepEqual(catalog.requests, [{ method: "GET", path: zhipuModelsPath, authorized: true }]);
   assert.deepEqual(
     await page.locator(".cw-model-option").evaluateAll(rows => rows.map(row => row.querySelector("label").innerText.split("\n")[0].trim())),
@@ -134,8 +149,13 @@ try {
     heading: element.querySelector(".cw-model-picker-heading").innerText,
     extra: element.querySelectorAll(".cw-model-filterbar, .cw-model-search, .cw-model-bulk-action").length,
   }));
-  assert.match(toolbar.heading, /已获取 13 个模型/, `fetch feedback stays in the heading: ${toolbar.heading}`);
+  assert.doesNotMatch(toolbar.heading, /已获取 13 个模型/, `the heading does not repeat the count row: ${toolbar.heading}`);
   assert.doesNotMatch(toolbar.heading, /已选/, "the heading does not repeat the selection count");
+  assert.equal(
+    await picker.getByText(copy["zh-CN"].count(modelIds.length), { exact: true }).count(),
+    1,
+    "the model count appears once",
+  );
   assert.equal(toolbar.extra, 3, "the picker keeps a search box and a bulk selection row");
   const bulk = picker.locator(".cw-model-bulk-action");
   const bulkLook = await bulk.evaluate(element => {
@@ -200,8 +220,14 @@ try {
 
   await page.getByRole("checkbox", { name: modelIds[0], exact: true }).uncheck();
   assert.equal(await checked(), modelIds.length - 1);
+  const requestsBeforeRefresh = catalog.requests.length;
   await button(copy["zh-CN"].refresh).click();
-  await picker.getByText(copy["zh-CN"].fetched, { exact: true }).waitFor();
+  await until(
+    () => catalog.requests.length,
+    (count) => count > requestsBeforeRefresh,
+    "catalogue refresh request",
+  );
+  await picker.getByText(copy["zh-CN"].count(modelIds.length), { exact: true }).waitFor();
   assert.equal(await page.getByRole("checkbox", { name: modelIds[0], exact: true }).isChecked(), false,
     "Discovery must not overwrite an edited selection");
   assert.equal(await checked(), modelIds.length - 1);

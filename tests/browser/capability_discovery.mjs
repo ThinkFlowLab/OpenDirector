@@ -370,6 +370,8 @@ try {
           return {
             cardTop: card.top,
             cardBottom: card.bottom,
+            rowTop: row.top,
+            rowBottom: row.bottom,
             labelBottom: label.bottom,
             labelWidth: label.width,
             cardWidth: card.width,
@@ -379,8 +381,9 @@ try {
           };
         });
         assert.ok(
-          bounds.cardTop >= bounds.labelBottom,
-          `${state}: details occupy the row below the model line`,
+          bounds.cardTop >= bounds.rowTop - 1 &&
+            bounds.cardBottom <= bounds.rowBottom + 1,
+          `${state}: the check result stays on the model row`,
         );
         assert.ok(
           bounds.cardWidth <= bounds.rowWidth,
@@ -469,7 +472,7 @@ try {
   );
   assert.match(
     (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
-    /^✕(?:\d+ms|\d+\.\d s)$/,
+    /^✕(?:\d+(?:\.\d+)?ms|\d+(?:\.\d+)?s)$/,
   );
   await captureFoldedRow("unsupported");
   assert.equal(
@@ -510,7 +513,7 @@ try {
   );
   assert.match(
     (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
-    /^✓(?:\d+ms|\d+\.\d s)$/,
+    /^✓(?:\d+(?:\.\d+)?ms|\d+(?:\.\d+)?s)$/,
     "the folded row shows the check duration",
   );
   await captureFoldedRow("passed");
@@ -619,13 +622,10 @@ try {
   );
   const failureRow =
     (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "";
-  assert.match(
-    failureRow,
-    /^Check failed · (\d+)ms$/,
-    "a failed check reports a duration",
-  );
+  const failedMs = /^Check failed · (?:(\d+)ms|(\d+(?:\.\d+)?)s)$/.exec(failureRow);
+  assert.ok(failedMs, "a failed check reports a duration");
   assert.ok(
-    Number(/^Check failed · (\d+)ms$/.exec(failureRow)?.[1]) >= 250,
+    Number(failedMs[1] ?? Number(failedMs[2]) * 1000) >= 250,
     `a failed check times the failed attempt, not the last success: ${failureRow}`,
   );
   await page.unroute(draftCheckUrl);

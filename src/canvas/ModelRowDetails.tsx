@@ -8,7 +8,8 @@ import {
 import type { ModelConfigInput } from "../backend/models.ts";
 import { useT, type Translate } from "../i18n/I18nProvider";
 import { availabilityNotice } from "./availabilityPresentation";
-import { useDraftAvailability } from "./DraftAvailabilityCheck";
+import { useDraftAvailability } from "./useDraftAvailability";
+import { CanvasIcon } from "./CanvasIcon";
 import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
 
 type RowOutcome = "passed" | "unsupported" | "unknown" | "expired";
@@ -68,6 +69,7 @@ export function ModelRowDetails({
 }) {
   const t = useT();
   const draft = useDraftAvailability({ connection, configId, modelId });
+  const [open, setOpen] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const delay = draft.value ? availabilityDelay(draft.value) : null;
@@ -113,16 +115,34 @@ export function ModelRowDetails({
             : failureLabel ?? rowLabel ?? t("availability.rowTest")}
         </button>
       )}
-      {showTest && (
-        <ModelAvailabilityCard
-          compact
-          value={draft.value}
-          checking={draft.checking}
-          error={draft.error}
-          actions={false}
-        />
+      <button
+        type="button"
+        className="cw-settings-button cw-settings-button-quiet cw-model-row-toggle"
+        aria-expanded={open}
+        aria-label={t(
+          open
+            ? "generation.picker.hideDetails"
+            : "generation.picker.showDetails",
+          { id: modelId },
+        )}
+        onClick={() => setOpen(!open)}
+      >
+        <CanvasIcon name={open ? "chevronDown" : "chevronRight"} size={14} />
+      </button>
+      {open && (
+        <div className="cw-model-option-details">
+          {showTest && (
+            <ModelAvailabilityCard
+              compact
+              value={draft.value}
+              checking={draft.checking}
+              error={draft.error}
+              actions={false}
+            />
+          )}
+          {children}
+        </div>
       )}
-      {children}
     </>
   );
 }
