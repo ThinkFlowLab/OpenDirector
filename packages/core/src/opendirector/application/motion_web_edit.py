@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import os
 import re
 import shutil
+import string
 import subprocess
 from typing import Any
 
@@ -22,10 +23,259 @@ VALID_WEB_EXIT = frozenset({
 })
 VALID_WEB_LOOP = frozenset({"none", "float", "pulse", "breathe", "sway", "shimmer"})
 
-_DANGEROUS_TAG_RE = re.compile(r"<(?:script|iframe|object|embed|meta|link)\b[^>]*>[\s\S]*?</(?:script|iframe|object|embed)>|<(?:script|iframe|object|embed|meta|link)\b[^>]*/?>", re.I)
-_INLINE_EVENT_RE = re.compile(r"\s+on[a-z]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
+_DANGEROUS_BLOCK_TAGS = frozenset({"script", "iframe", "object", "embed"})
+_DANGEROUS_VOID_TAGS = frozenset({"meta", "link"})
+_DANGEROUS_ALL_TAGS = _DANGEROUS_BLOCK_TAGS | _DANGEROUS_VOID_TAGS
+_ASCII_LOWER_TRANS = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 _JS_URL_RE = re.compile(r"javascript\s*:", re.I)
 _SAFE_ID_RE = re.compile(r"[^a-zA-Z0-9_-]")
+
+
+def _is_ascii_lower_alpha(ch: str) -> bool:
+    return "a" <= ch <= "z"
+
+
+def _strip_inline_event_attrs(html: str) -> str:
+    if not html:
+        return html
+    lower = html.translate(_ASCII_LOWER_TRANS)
+    out: list[str] = []
+    pos = 0
+    i = 0
+    n = len(html)
+    unclosed_quotes: set[str] = set()
+    while i < n:
+        if not html[i].isspace():
+            i += 1
+            continue
+        ws_start = i
+        while i < n and html[i].isspace():
+            i += 1
+        if i + 2 >= n or lower[i : i + 2] != "on" or not _is_ascii_lower_alpha(lower[i + 2]):
+            continue
+        j = i + 3
+        while j < n and _is_ascii_lower_alpha(lower[j]):
+            j += 1
+        k = j
+        while k < n and html[k].isspace():
+            k += 1
+        if k >= n or html[k] != "=":
+            i = j
+            continue
+        k += 1
+        while k < n and html[k].isspace():
+            k += 1
+        if k >= n:
+            i = j
+            continue
+        attr_end: int | None = None
+        if html[k] in ('"', "'"):
+            q = html[k]
+            if q not in unclosed_quotes:
+                end_q = html.find(q, k + 1)
+                if end_q != -1:
+                    attr_end = end_q + 1
+                else:
+                    unclosed_quotes.add(q)
+        if attr_end is None:
+            v_start = k
+            while k < n and not html[k].isspace() and html[k] != ">":
+                k += 1
+            if k == v_start:
+                i = j
+                continue
+            attr_end = k
+        out.append(html[pos:ws_start])
+        pos = attr_end
+        i = attr_end
+    out.append(html[pos:])
+    return "".join(out)
+
+
+def _strip_dangerous_html_tags(raw_html: str) -> str:
+    text = str(raw_html or "")
+    if "<" not in text:
+        return text
+    lower = text.translate(_ASCII_LOWER_TRANS)
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    unclosed_tags: set[str] = set()
+    while pos < n:
+        lt = lower.find("<", pos)
+        if lt == -1:
+            out.append(text[pos:])
+            break
+        tag_start = lt + 1
+        tag_end = tag_start
+        while tag_end < n and _is_ascii_lower_alpha(lower[tag_end]):
+            tag_end += 1
+        tag = lower[tag_start:tag_end]
+        boundary_ok = tag_end == n or lower[tag_end] in (" ", "\t", "\r", "\n", ">", "/")
+        if tag not in _DANGEROUS_ALL_TAGS or not boundary_ok:
+            out.append(text[pos : lt + 1])
+            pos = lt + 1
+            continue
+        gt = text.find(">", tag_end)
+        if gt == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:lt])
+        if tag in _DANGEROUS_BLOCK_TAGS and tag not in unclosed_tags:
+            close_token = f"</{tag}"
+            search_from = gt + 1
+            close_gt = -1
+            while True:
+                close_idx = lower.find(close_token, search_from)
+                if close_idx == -1:
+                    unclosed_tags.add(tag)
+                    break
+                after = close_idx + len(close_token)
+                if after < n and lower[after] not in (" ", "\t", "\r", "\n", ">"):
+                    search_from = after
+                    continue
+                cand_gt = text.find(">", after)
+                if cand_gt == -1:
+                    unclosed_tags.add(tag)
+                    break
+                close_gt = cand_gt
+                break
+            pos = (close_gt + 1) if close_gt != -1 else (gt + 1)
+        else:
+            pos = gt + 1
+    return "".join(out)
+
+
+def _strip_css_comments(css: str) -> str:
+    if "/*" not in css:
+        return css
+    parts: list[str] = []
+    pos = 0
+    while True:
+        start = css.find("/*", pos)
+        if start == -1:
+            parts.append(css[pos:])
+            break
+        parts.append(css[pos:start])
+        end = css.find("*/", start + 2)
+        if end == -1:
+            parts.append(css[start:])
+            break
+        pos = end + 2
+    return "".join(parts)
+
+
+def _iter_css_rules(cleaned_css: str) -> list[tuple[str, str]]:
+    rules: list[tuple[str, str]] = []
+    pos = 0
+    n = len(cleaned_css)
+    open_idx = cleaned_css.find("{", 0)
+    close_idx = -1
+    while open_idx != -1 and pos < n:
+        if close_idx <= open_idx:
+            close_idx = cleaned_css.find("}", open_idx + 1)
+            if close_idx == -1:
+                break
+        next_open = cleaned_css.find("{", open_idx + 1)
+        if next_open != -1 and next_open < close_idx:
+            pos = open_idx + 1
+            open_idx = next_open
+            continue
+        prefix = cleaned_css[pos:open_idx]
+        cut = max(prefix.rfind("}"), prefix.rfind("@"))
+        selector = prefix[cut + 1 :] if cut != -1 else prefix
+        if selector:
+            rules.append((selector, cleaned_css[open_idx + 1 : close_idx]))
+        pos = close_idx + 1
+        open_idx = next_open if next_open == -1 or next_open >= pos else cleaned_css.find("{", pos)
+    return rules
+
+
+def _strip_html_comments(html: str) -> str:
+    if "<!--" not in html:
+        return html
+    parts: list[str] = []
+    pos = 0
+    while True:
+        start = html.find("<!--", pos)
+        if start == -1:
+            parts.append(html[pos:])
+            break
+        parts.append(html[pos:start])
+        end = html.find("-->", start + 4)
+        if end == -1:
+            parts.append(html[start:])
+            break
+        pos = end + 3
+    return "".join(parts)
+
+
+def _strip_html_tags(html: str) -> str:
+    if "<" not in html:
+        return html
+    parts: list[str] = []
+    pos = 0
+    n = len(html)
+    while pos < n:
+        start = html.find("<", pos)
+        if start == -1:
+            parts.append(html[pos:])
+            break
+        end = html.find(">", start + 1)
+        if end == -1:
+            parts.append(html[pos:])
+            break
+        if end == start + 1:
+            parts.append(html[pos : end + 1])
+            pos = end + 1
+            continue
+        parts.append(html[pos:start])
+        pos = end + 1
+    return "".join(parts)
+
+
+def _strip_js_comments_and_strings(src: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    has_block_end = True
+    unclosed_quotes: set[str] = set()
+    while i < n:
+        ch = src[i]
+        if ch == "/" and i + 1 < n:
+            nxt = src[i + 1]
+            if nxt == "/":
+                nl = src.find("\n", i + 2)
+                out.append(" ")
+                i = n if nl == -1 else nl
+                continue
+            if nxt == "*" and has_block_end:
+                end = src.find("*/", i + 2)
+                if end != -1:
+                    out.append(" ")
+                    i = end + 2
+                    continue
+                has_block_end = False
+        elif ch in ("'", '"', "`") and ch not in unclosed_quotes:
+            j = i + 1
+            found = False
+            while j < n:
+                c = src[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == ch:
+                    out.append(" ")
+                    i = j + 1
+                    found = True
+                    break
+                j += 1
+            if found:
+                continue
+            unclosed_quotes.add(ch)
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _default_empty_web_doc() -> dict[str, Any]:
@@ -49,8 +299,8 @@ def _default_empty_web_doc() -> dict[str, Any]:
 
 
 def _sanitize_html_fragment(raw_html: str) -> str:
-    cleaned = _DANGEROUS_TAG_RE.sub("", str(raw_html or ""))
-    cleaned = _INLINE_EVENT_RE.sub("", cleaned)
+    cleaned = _strip_dangerous_html_tags(str(raw_html or ""))
+    cleaned = _strip_inline_event_attrs(cleaned)
     cleaned = _JS_URL_RE.sub("", cleaned)
     cleaned = _strip_outer_stage_wrapper(cleaned)
     return cleaned.strip()[:131072]
@@ -220,8 +470,6 @@ class _ClipInventoryParser(HTMLParser):
                 break
 
 
-_CSS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
-_CSS_RULE_RE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
 _CSS_ZINDEX_DECL_RE = re.compile(r"(?:^|;)\s*z-index\s*:\s*(-?\d+)\b", re.I)
 
 
@@ -242,9 +490,8 @@ def _extract_css_z_index_for_clip(css: str, attrs: dict[str, str], clip_id: str)
     best_z: int | None = None
     best_spec = -1
 
-    cleaned_css = _CSS_COMMENT_RE.sub("", css)
-    for match in _CSS_RULE_RE.finditer(cleaned_css):
-        decls = match.group(2)
+    cleaned_css = _strip_css_comments(css)
+    for selector_text, decls in _iter_css_rules(cleaned_css):
         zm = _CSS_ZINDEX_DECL_RE.search(decls)
         if not zm:
             continue
@@ -252,10 +499,10 @@ def _extract_css_z_index_for_clip(css: str, attrs: dict[str, str], clip_id: str)
             z_val = max(-100, min(1000, int(zm.group(1))))
         except ValueError:
             continue
-        selectors = [s.strip() for s in match.group(1).split(",") if s.strip()]
+        selectors = [s.strip() for s in selector_text.split(",") if s.strip()]
         for sel in selectors:
             tail = re.split(r"[\s>+~]+", sel)[-1]
-            tail = re.sub(r"::?[a-zA-Z0-9_-]+(?:\([^)]*\))?", "", tail)
+            tail = re.sub(r"::?[a-zA-Z0-9_-]+(?:\([^()]*\))?", "", tail)
             if not tail:
                 continue
             matched = False
@@ -479,18 +726,119 @@ def _replace_or_remove_clip_in_html(
     return "".join(out_parts).strip(), replaced, removed_descendants
 
 
+def _iter_clip_css_markers(css: str) -> list[tuple[int, int, str, str]]:
+    markers: list[tuple[int, int, str, str]] = []
+    if "/*" not in css:
+        return markers
+    pos = 0
+    while True:
+        start = css.find("/*", pos)
+        if start == -1:
+            break
+        end = css.find("*/", start + 2)
+        if end == -1:
+            break
+        body = css[start + 2 : end].strip()
+        if body.startswith("clip:"):
+            rest = body[5:]
+            if rest.endswith(":start"):
+                cid = rest[:-6]
+                if cid and not any(ch.isspace() or ch in ("*", ":") for ch in cid):
+                    markers.append((start, end + 2, cid, "start"))
+            elif rest.endswith(":end"):
+                cid = rest[:-4]
+                if cid and not any(ch.isspace() or ch in ("*", ":") for ch in cid):
+                    markers.append((start, end + 2, cid, "end"))
+            elif rest and not any(ch.isspace() or ch == "*" for ch in rest):
+                markers.append((start, end + 2, rest, "legacy"))
+        pos = end + 2
+    return markers
+
+
+def _expand_css_marker_left(css: str, start: int, floor: int) -> int:
+    idx = start
+    while idx > floor and css[idx - 1] in (" ", "\t"):
+        idx -= 1
+    while idx > floor and css[idx - 1] == "\n":
+        idx -= 1
+        if idx > floor and css[idx - 1] == "\r":
+            idx -= 1
+    return idx
+
+
+def _expand_css_marker_right(css: str, end: int) -> int:
+    n = len(css)
+    idx = end
+    while idx < n and css[idx] in (" ", "\t"):
+        idx += 1
+    while idx < n:
+        if css[idx] == "\n":
+            idx += 1
+        elif css[idx : idx + 2] == "\r\n":
+            idx += 2
+        else:
+            break
+    return idx
+
+
 def _remove_scoped_clip_css(existing_css: str, clip_id: str) -> str:
     if not existing_css or not clip_id:
         return existing_css or ""
-    esc = re.escape(clip_id)
-    paired_re = re.compile(
-        rf"(?:\r?\n)*[ \t]*/\*\s*clip:{esc}:start\s*\*/[\s\S]*?/\*\s*clip:{esc}:end\s*\*/[ \t]*(?:\r?\n)*",
-    )
-    cleaned = paired_re.sub("\n\n", existing_css)
-    legacy_re = re.compile(
-        rf"(?:\r?\n)*[ \t]*/\*\s*clip:{esc}\s*\*/[\s\S]*?(?=(?:\r?\n)*[ \t]*/\*\s*clip:[^\s*]+(?::start)?\s*\*/|\Z)",
-    )
-    cleaned = legacy_re.sub("\n\n", cleaned)
+    markers = _iter_clip_css_markers(existing_css)
+    if not markers:
+        return existing_css.strip()
+    end_indices = [idx for idx, m in enumerate(markers) if m[2] == clip_id and m[3] == "end"]
+    out: list[str] = []
+    pos = 0
+    ep = 0
+    i = 0
+    while i < len(markers):
+        m_start, _, cid, kind = markers[i]
+        if cid == clip_id and kind == "start":
+            while ep < len(end_indices) and end_indices[ep] <= i:
+                ep += 1
+            if ep < len(end_indices):
+                end_i = end_indices[ep]
+                left = _expand_css_marker_left(existing_css, m_start, pos)
+                right = _expand_css_marker_right(existing_css, markers[end_i][1])
+                out.append(existing_css[pos:left])
+                out.append("\n\n")
+                pos = right
+                i = end_i + 1
+                ep += 1
+                continue
+        i += 1
+    out.append(existing_css[pos:])
+    cleaned = "".join(out)
+
+    markers2 = _iter_clip_css_markers(cleaned)
+    if any(m[2] == clip_id and m[3] == "legacy" for m in markers2):
+        out2: list[str] = []
+        pos2 = 0
+        next_boundary_indices = [idx for idx, m in enumerate(markers2) if m[3] in ("legacy", "start")]
+        bp = 0
+        i = 0
+        while i < len(markers2):
+            m_start, m_end, cid, kind = markers2[i]
+            if cid == clip_id and kind == "legacy":
+                left = _expand_css_marker_left(cleaned, m_start, pos2)
+                while bp < len(next_boundary_indices) and next_boundary_indices[bp] <= i:
+                    bp += 1
+                if bp < len(next_boundary_indices):
+                    nxt_i = next_boundary_indices[bp]
+                    right = _expand_css_marker_left(cleaned, markers2[nxt_i][0], m_end)
+                    i = nxt_i
+                else:
+                    right = len(cleaned)
+                    i = len(markers2)
+                out2.append(cleaned[pos2:left])
+                out2.append("\n\n")
+                pos2 = right
+                continue
+            i += 1
+        out2.append(cleaned[pos2:])
+        cleaned = "".join(out2)
+
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
 
@@ -505,9 +853,6 @@ def _upsert_scoped_clip_css(existing_css: str, clip_id: str, extra_css: str) -> 
 
 
 _DATA_URI_RE = re.compile(r"(data:image/[a-zA-Z0-9.+-]+;base64,)([A-Za-z0-9+/=\s]{256,})")
-_JS_COMMENT_OR_STR_RE = re.compile(
-    r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`"
-)
 _FORBIDDEN_SCRIPT_RE = re.compile(
     r"\b(?:Math\.random|Date\.now|setInterval|setTimeout|requestAnimationFrame|fetch)\s*\(|\bwindow\.location\b"
 )
@@ -540,19 +885,44 @@ def _extract_clip_html(html: str, clip_id: str) -> str | None:
 def _filter_css_for_clip(css: str, clip_id: str) -> str:
     if not css or not clip_id:
         return css
-    other_paired_re = re.compile(
-        r"(?:\r?\n)*[ \t]*/\*\s*clip:([^\s*:]+):start\s*\*/[\s\S]*?/\*\s*clip:\1:end\s*\*/[ \t]*(?:\r?\n)*"
-    )
+    markers = _iter_clip_css_markers(css)
+    if not markers:
+        return css.strip()
+    ends_by_cid: dict[str, list[int]] = {}
+    for idx, m in enumerate(markers):
+        if m[3] == "end":
+            ends_by_cid.setdefault(m[2], []).append(idx)
+    cursor_by_cid: dict[str, int] = {}
     omitted: list[str] = []
-
-    def _keep_or_omit(match: re.Match[str]) -> str:
-        other_id = match.group(1).strip()
-        if other_id == clip_id:
-            return match.group(0)
-        omitted.append(other_id)
-        return "\n"
-
-    filtered = other_paired_re.sub(_keep_or_omit, css).strip()
+    out: list[str] = []
+    pos = 0
+    i = 0
+    while i < len(markers):
+        m_start, _, other_id, kind = markers[i]
+        if kind == "start":
+            cand_ends = ends_by_cid.get(other_id)
+            if cand_ends:
+                cp = cursor_by_cid.get(other_id, 0)
+                while cp < len(cand_ends) and cand_ends[cp] <= i:
+                    cp += 1
+                cursor_by_cid[other_id] = cp
+                if cp < len(cand_ends):
+                    end_i = cand_ends[cp]
+                    cursor_by_cid[other_id] = cp + 1
+                    left = _expand_css_marker_left(css, m_start, pos)
+                    right = _expand_css_marker_right(css, markers[end_i][1])
+                    if other_id == clip_id:
+                        out.append(css[pos:right])
+                    else:
+                        out.append(css[pos:left])
+                        out.append("\n")
+                        omitted.append(other_id)
+                    pos = right
+                    i = end_i + 1
+                    continue
+        i += 1
+    out.append(css[pos:])
+    filtered = "".join(out).strip()
     if omitted:
         filtered += f"\n\n/* (omitted scoped CSS blocks for sibling clips: {', '.join(sorted(set(omitted)))}) */"
     return filtered
@@ -775,7 +1145,7 @@ def _validate_frame_script(script: str) -> str | None:
     src = str(script or "").strip()
     if not src:
         return None
-    stripped = _JS_COMMENT_OR_STR_RE.sub(" ", src)
+    stripped = _strip_js_comments_and_strings(src)
     if _is_uninvoked_wrapper_script(stripped):
         return (
             "Frame `script` is wrapped in an uninvoked function/arrow expression (`(ctx) => { ... }` or `function(ctx) { ... }`), "
@@ -837,8 +1207,8 @@ def _extract_outer_attr_value(snippet: str, attr_name: str) -> str | None:
 
 
 def _extract_snippet_leaf_text(snippet: str) -> str:
-    no_comments = _HTML_COMMENT_RE.sub("", snippet or "")
-    return re.sub(r"\s+", " ", _HTML_TAG_STRIP_RE.sub("", no_comments)).strip()
+    no_comments = _strip_html_comments(snippet or "")
+    return re.sub(r"\s+", " ", _strip_html_tags(no_comments)).strip()
 
 
 def _reconcile_overrides_after_upsert(
@@ -893,16 +1263,55 @@ _ITALIC_CSS_RE = re.compile(r"font-style\s*:\s*italic\b", re.I)
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 _ATTR_ENTER_DUR_RE = re.compile(r'\bdata-enter-dur\s*=\s*["\']?([0-9.]+)', re.I)
 _CSS_INSET_ZERO_RE = re.compile(
-    r"(?:^|;)\s*inset\s*:\s*0(?:px|%|rem|em)?(?:\s+0(?:px|%|rem|em)?){0,3}\s*(?:!important\s*)?(?:;|$)",
+    r"(?:^|;)[ \t\r\n]*inset[ \t\r\n]*:[ \t\r\n]*0(?:px|%|rem|em)?(?:[ \t\r\n]+0(?:px|%|rem|em)?){0,3}(?:[ \t\r\n]*!important)?[ \t\r\n]*(?:;|$)",
     re.I,
 )
 _CSS_EDGE_ZERO_RES = tuple(
-    re.compile(rf"(?:^|;)\s*{edge}\s*:\s*0(?:px|%|rem|em)?\s*(?:!important\s*)?(?:;|$)", re.I)
+    re.compile(rf"(?:^|;)[ \t\r\n]*{edge}[ \t\r\n]*:[ \t\r\n]*0(?:px|%|rem|em)?(?:[ \t\r\n]*!important)?[ \t\r\n]*(?:;|$)", re.I)
     for edge in ("top", "right", "bottom", "left")
 )
-_HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
-_VISIBLE_COPY_TAG_RE = re.compile(r"<(?:h[1-4]|p)\b[^>]*>([\s\S]*?)</(?:h[1-4]|p)>", re.I)
-_HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+
+
+_VISIBLE_COPY_TAGS = frozenset({"h1", "h2", "h3", "h4", "p"})
+
+
+def _has_visible_copy_tags(html: str) -> bool:
+    if not html or "<" not in html:
+        return False
+    cleaned = _strip_html_comments(html)
+    lower = cleaned.translate(_ASCII_LOWER_TRANS)
+    n = len(cleaned)
+    depth = 0
+    pos = 0
+    while pos < n:
+        lt = lower.find("<", pos)
+        if lt == -1:
+            return depth > 0 and bool(cleaned[pos:].strip())
+        if depth > 0 and cleaned[pos:lt].strip():
+            return True
+        gt = lower.find(">", lt + 1)
+        if gt == -1:
+            return False
+        tag_pos = lt + 1
+        is_close = tag_pos < gt and lower[tag_pos] == "/"
+        if is_close:
+            tag_pos += 1
+        while tag_pos < gt and lower[tag_pos].isspace():
+            tag_pos += 1
+        tag_end = tag_pos
+        while tag_end < gt and (_is_ascii_lower_alpha(lower[tag_end]) or ("0" <= lower[tag_end] <= "9")):
+            tag_end += 1
+        tag = lower[tag_pos:tag_end]
+        if tag in _VISIBLE_COPY_TAGS:
+            boundary_ok = tag_end == gt or lower[tag_end] in (" ", "\t", "\r", "\n", "/")
+            if boundary_ok:
+                if is_close:
+                    if depth > 0:
+                        depth -= 1
+                elif lower[gt - 1] != "/":
+                    depth += 1
+        pos = gt + 1
+    return False
 
 
 def _decl_is_full_stage_inset(decls: str) -> bool:
@@ -929,16 +1338,16 @@ def _selector_tail_matches_clip(tail: str, attrs: dict[str, str], clip_id: str) 
 def _detect_full_stage_inset_selectors(css: str) -> tuple[bool, list[str]]:
     if not css:
         return False, []
-    cleaned = _CSS_COMMENT_RE.sub("", css)
+    cleaned = _strip_css_comments(css)
     has_global = False
     inset_tails: list[str] = []
-    for match in _CSS_RULE_RE.finditer(cleaned):
-        if not _decl_is_full_stage_inset(match.group(2)):
+    for selector_text, decls in _iter_css_rules(cleaned):
+        if not _decl_is_full_stage_inset(decls):
             continue
-        selectors = [s.strip() for s in match.group(1).split(",") if s.strip()]
+        selectors = [s.strip() for s in selector_text.split(",") if s.strip()]
         for sel in selectors:
             tail = re.split(r"[\s>+~]+", sel)[-1]
-            tail = re.sub(r"::?[a-zA-Z0-9_-]+(?:\([^)]*\))?", "", tail).strip()
+            tail = re.sub(r"::?[a-zA-Z0-9_-]+(?:\([^()]*\))?", "", tail).strip()
             if not tail:
                 continue
             if re.fullmatch(r"(?:\*|[a-zA-Z0-9_-]+)?\[data-clip-id\]", tail, re.I):
@@ -950,17 +1359,162 @@ def _detect_full_stage_inset_selectors(css: str) -> tuple[bool, list[str]]:
 _RUNTIME_UNITLESS_VAR_RE = re.compile(
     r"var\(\s*(--(?:clip-t|clip-source-t|clip-p|enter-p|t|duration|progress|frame))\b"
 )
-_CSS_TIME_CUSTOM_PROP_RE = re.compile(
-    r"(--[a-zA-Z0-9_-]+)\s*:\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:ms|s))\s*(?:!important\s*)?(?:;|}|$)",
-    re.I,
-)
 _CSS_MATH_FN_RE = re.compile(r"\b(?:calc|clamp|min|max)\s*\(", re.I)
-_CSS_MUL_TIME_LIT_RIGHT_RE = re.compile(r"\*\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:ms|s)(?![a-zA-Z0-9_-])", re.I)
-_CSS_MUL_TIME_LIT_LEFT_RE = re.compile(r"(?<![a-zA-Z0-9_-])[+-]?(?:\d+\.?\d*|\.\d+)(?:ms|s)\s*\*", re.I)
-_CSS_MUL_VAR_RIGHT_RE = re.compile(r"\*\s*var\(\s*--[a-zA-Z0-9_-]+\s*(?:,[^)]*)?\)")
-_CSS_MUL_VAR_LEFT_RE = re.compile(r"var\(\s*--[a-zA-Z0-9_-]+\s*(?:,[^)]*)?\)\s*\*")
-_CSS_BARE_TIME_LIT_RE = re.compile(r"(?<![a-zA-Z0-9_-])(\d+\.?\d*|\.\d+)(ms|s)(?![a-zA-Z0-9_-])", re.I)
-_CSS_VAR_REF_RE = re.compile(r"var\(\s*(--[a-zA-Z0-9_-]+)\b")
+
+
+def _is_css_ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch in ("_", "-")
+
+
+def _parse_css_time_token(text: str, pos: int, *, allow_sign: bool) -> tuple[int, str, str] | None:
+    n = len(text)
+    i = pos
+    if allow_sign and i < n and text[i] in ("+", "-"):
+        i += 1
+    num_start = i
+    if i < n and text[i].isdigit():
+        while i < n and text[i].isdigit():
+            i += 1
+        if i < n and text[i] == ".":
+            i += 1
+            while i < n and text[i].isdigit():
+                i += 1
+    elif i + 1 < n and text[i] == "." and text[i + 1].isdigit():
+        i += 1
+        while i < n and text[i].isdigit():
+            i += 1
+    else:
+        return None
+    num = text[num_start:i]
+    if i + 2 <= n and text[i : i + 2].lower() == "ms":
+        unit = text[i : i + 2]
+        end = i + 2
+    elif i + 1 <= n and text[i : i + 1].lower() == "s":
+        unit = text[i : i + 1]
+        end = i + 1
+    else:
+        return None
+    if end < n and _is_css_ident_char(text[end]):
+        return None
+    return end, num, unit
+
+
+def _extract_css_time_custom_props(cleaned_css: str) -> dict[str, str]:
+    time_props: dict[str, str] = {}
+    n = len(cleaned_css)
+    pos = 0
+    while pos < n:
+        end = pos
+        while end < n and cleaned_css[end] not in (";", "{", "}"):
+            end += 1
+        seg = cleaned_css[pos:end]
+        pos = end + 1
+        colon = seg.find(":")
+        if colon == -1:
+            continue
+        prop = seg[:colon].strip()
+        if len(prop) < 3 or not prop.startswith("--") or not all(_is_css_ident_char(c) for c in prop):
+            continue
+        val = seg[colon + 1 :].strip()
+        if val.lower().endswith("!important"):
+            val = val[:-10].strip()
+        parsed = _parse_css_time_token(val, 0, allow_sign=True)
+        if parsed is not None and parsed[0] == len(val):
+            time_props.setdefault(prop, val)
+    return time_props
+
+
+def _find_unmultiplied_css_time_literals(expr: str) -> list[str]:
+    lits: list[str] = []
+    n = len(expr)
+    i = 0
+    while i < n:
+        ch = expr[i]
+        if ch in ("+", "-", ".") or ch.isdigit():
+            if i == 0 or (not _is_css_ident_char(expr[i - 1]) and expr[i - 1] != "."):
+                parsed = _parse_css_time_token(expr, i, allow_sign=True)
+                if parsed is not None:
+                    end, num, unit = parsed
+                    left = i - 1
+                    while left >= 0 and expr[left].isspace():
+                        left -= 1
+                    right = end
+                    while right < n and expr[right].isspace():
+                        right += 1
+                    is_mul = (left >= 0 and expr[left] == "*") or (right < n and expr[right] == "*")
+                    if not is_mul:
+                        lits.append(f"{num}{unit}")
+                    i = end
+                    continue
+            if ch.isdigit():
+                while i < n and expr[i].isdigit():
+                    i += 1
+                continue
+        i += 1
+    return lits
+
+
+def _scan_css_vars_and_mask_multiplied(expr: str) -> tuple[str, list[str]]:
+    if "var(" not in expr:
+        return expr, []
+    unmultiplied: list[str] = []
+    out: list[str] = []
+    n = len(expr)
+    pos = 0
+    while pos < n:
+        idx = expr.find("var(", pos)
+        if idx == -1:
+            out.append(expr[pos:])
+            break
+        j = idx + 4
+        while j < n and expr[j].isspace():
+            j += 1
+        if not expr.startswith("--", j):
+            out.append(expr[pos : idx + 4])
+            pos = idx + 4
+            continue
+        k = j + 2
+        while k < n and _is_css_ident_char(expr[k]):
+            k += 1
+        if k == j + 2:
+            out.append(expr[pos : idx + 4])
+            pos = idx + 4
+            continue
+        vname = expr[j:k]
+        while k < n and expr[k].isspace():
+            k += 1
+        if k >= n or expr[k] not in (",", ")"):
+            out.append(expr[pos : idx + 4])
+            pos = idx + 4
+            continue
+        depth = 1
+        end = k
+        while end < n and depth > 0:
+            if expr[end] == "(":
+                depth += 1
+            elif expr[end] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        if depth != 0:
+            out.append(expr[pos:])
+            break
+        close_pos = end + 1
+        left = idx - 1
+        while left >= 0 and expr[left].isspace():
+            left -= 1
+        right = close_pos
+        while right < n and expr[right].isspace():
+            right += 1
+        if (left >= 0 and expr[left] == "*") or (right < n and expr[right] == "*"):
+            out.append(expr[pos:idx])
+            out.append(" ")
+        else:
+            out.append(expr[pos:close_pos])
+            unmultiplied.append(vname)
+        pos = close_pos
+    return "".join(out), unmultiplied
 
 
 def _iter_top_level_css_math_exprs(cleaned_css: str) -> list[str]:
@@ -993,12 +1547,10 @@ def _iter_top_level_css_math_exprs(cleaned_css: str) -> list[str]:
 def _detect_css_unitless_time_mismatches(css: str) -> list[str]:
     if not css:
         return []
-    cleaned = _CSS_COMMENT_RE.sub("", css)
+    cleaned = _strip_css_comments(css)
     if not _RUNTIME_UNITLESS_VAR_RE.search(cleaned):
         return []
-    time_props: dict[str, str] = {}
-    for prop, val in _CSS_TIME_CUSTOM_PROP_RE.findall(cleaned):
-        time_props.setdefault(prop, val)
+    time_props = _extract_css_time_custom_props(cleaned)
 
     issues: list[str] = []
     seen: set[str] = set()
@@ -1007,20 +1559,14 @@ def _detect_css_unitless_time_mismatches(css: str) -> list[str]:
         if not rv_m:
             continue
         rv_name = rv_m.group(1)
-        check_expr = _CSS_MUL_TIME_LIT_RIGHT_RE.sub(" ", expr)
-        check_expr = _CSS_MUL_TIME_LIT_LEFT_RE.sub(" ", check_expr)
-        check_expr = _CSS_MUL_VAR_RIGHT_RE.sub(" ", check_expr)
-        check_expr = _CSS_MUL_VAR_LEFT_RE.sub(" ", check_expr)
-
-        for tm in _CSS_BARE_TIME_LIT_RE.finditer(check_expr):
-            lit = f"{tm.group(1)}{tm.group(2)}"
+        masked_expr, unmultiplied_vars = _scan_css_vars_and_mask_multiplied(expr)
+        for lit in _find_unmultiplied_css_time_literals(masked_expr):
             sig = f"`var({rv_name})` with `{lit}`"
             if sig not in seen:
                 seen.add(sig)
                 issues.append(sig)
         if time_props:
-            for vm in _CSS_VAR_REF_RE.finditer(check_expr):
-                vname = vm.group(1)
+            for vname in unmultiplied_vars:
                 if vname in time_props:
                     sig = f"`var({rv_name})` with `var({vname})` (`{time_props[vname]}`)"
                     if sig not in seen:
@@ -1063,7 +1609,7 @@ def _lint_motion_composition(web: dict[str, Any], duration: float) -> list[str]:
         warnings.append("External http(s) URL detected in HTML/CSS; offline export may fail or render blank. Use bundled fonts/assets or generate_image.")
 
     if script:
-        stripped = _JS_COMMENT_OR_STR_RE.sub(" ", script)
+        stripped = _strip_js_comments_and_strings(script)
         if _ROOT_ORTHOGONAL_CLOBBER_RE.search(stripped):
             warnings.append("Script assigns `.style.translate/scale/rotate`; use `.style.transform` so user drag/scale/rotate overrides stay intact.")
 
@@ -1121,12 +1667,7 @@ def _lint_motion_composition(web: dict[str, Any], duration: float) -> list[str]:
 
     text_clips = [c for c in visible if c.get("track") == "text"]
     if not any(c.get("track") == "text" for c in clips) and html:
-        no_comments = _HTML_COMMENT_RE.sub("", html)
-        has_visible_copy = any(
-            bool(_HTML_TAG_STRIP_RE.sub("", m.group(1)).strip())
-            for m in _VISIBLE_COPY_TAG_RE.finditer(no_comments)
-        )
-        if has_visible_copy:
+        if _has_visible_copy_tags(html):
             warnings.append(
                 "Zero `data-track=\"text\"` clips found despite visible heading/paragraph text (`<h1>`-`<h4>`, `<p>`) in HTML; "
                 "separate headlines and captions into leaf `data-track=\"text\" data-editable=\"text\"` clips so copy is editable on stage and in the Text tab."

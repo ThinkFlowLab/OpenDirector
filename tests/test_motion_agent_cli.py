@@ -801,7 +801,7 @@ def test_motion_theme_clear_scoped_scene_bilingual_errors_and_future_revision(tm
 
     for lang, expected_sub, forbidden_sub in (
         ("en-US", "Target find snippet was not found in current css.", "inspect_scene"),
-        ("zh-CN", "在当前 css 中未找到目标 find 片段", "not found"),
+        ("zh-CN", "在当前 css 中未找到目标查找片段", "not found"),
     ):
         miss = api.post(
             "/api/creation/motion/edit",
@@ -1031,3 +1031,65 @@ def test_motion_live_empty_files_lease_scope_and_symlink_precheck(tmp_path: Path
             await gateway.close()
 
         asyncio.run(scenario())
+
+
+def test_motion_sanitizers_and_linters_stay_linear_on_adversarial_inputs() -> None:
+    import time
+    from opendirector.application.motion_generation import _normalize_hex_color
+    from opendirector.application.motion_web_edit import (
+        _detect_css_unitless_time_mismatches,
+        _detect_full_stage_inset_selectors,
+        _extract_css_z_index_for_clip,
+        _extract_snippet_leaf_text,
+        _filter_css_for_clip,
+        _has_visible_copy_tags,
+        _remove_scoped_clip_css,
+        _sanitize_html_fragment,
+        _strip_js_comments_and_strings,
+    )
+
+    assert _normalize_hex_color("rgb(255, 128, 0)", "") == "#FF8000"
+    assert _normalize_hex_color("rgba(10, 20, 30, 0.5)", "") == "#0A141E"
+    assert _normalize_hex_color("rgba(10, 20, 30, 0)", "#112233") == "#112233"
+    assert _normalize_hex_color("rgb(10, 20, 30, )", "#112233") == "#112233"
+    assert "onclick" not in _sanitize_html_fragment('<div data-clip-id="a" onclick="x()" onmouseover=y>ok</div>').lower()
+    assert "<script" not in _sanitize_html_fragment("<script>bad()</script><div data-clip-id='a'>ok</div>").lower()
+    assert _sanitize_html_fragment('İstanbul <div onclick="alert(1)">hi</div>') == "İstanbul <div>hi</div>"
+    assert _sanitize_html_fragment("\u0130" * 30 + "<script>alert(1)</script>") == "\u0130" * 30
+    assert _sanitize_html_fragment('<p data-clip-id="t1">Turn on中文=1</p>') == '<p data-clip-id="t1">Turn on中文=1</p>'
+    assert _sanitize_html_fragment('<img src=x onerror="alert(1)>') == "<img src=x>"
+    assert _extract_css_z_index_for_clip('/* c */ [data-clip-id="hero"] { z-index: 42; }', {}, "hero") == 42
+    assert _detect_full_stage_inset_selectors("[data-clip-id] { inset: 0; }")[0] is True
+    assert _detect_css_unitless_time_mismatches(":root { --d: 0.5s; } .x { transform: translateX(calc(var(--clip-t) - var(--d))); }")
+    assert not _detect_css_unitless_time_mismatches(":root { --d: 0.5s; } .x { transition-delay: calc(var(--clip-t) * var(--d)); }")
+    assert not _detect_css_unitless_time_mismatches(":root { --d: 0.5s; } .x { transform: translateX(calc(var(--clip-t) * var(--d, 0.2s))); }")
+    assert _detect_css_unitless_time_mismatches(".x { opacity: calc(var(--clip-t) + 2s); }")
+    assert not _detect_css_unitless_time_mismatches(".x { transition-delay: calc(var(--clip-t) * 1s); }")
+    assert _extract_snippet_leaf_text("<!-- hi --><h1><span>Title</span> Text</h1>") == "Title Text"
+    assert _has_visible_copy_tags("<!-- <p>hidden</p> --><h2>Visible</h2>") is True
+    assert _has_visible_copy_tags("<!-- <h2>comment</h2> --><div>box</div>") is False
+    assert "Math.random" not in _strip_js_comments_and_strings("// Math.random()\nconst s = 'Math.random()';")
+    assert "Math.random" in _strip_js_comments_and_strings("'unclosed Math.random()")
+    scoped_css = "/* clip:a:start */\n.a{color:red;}\n/* clip:a:end */\n\n/* clip:b:start */\n.b{color:blue;}\n/* clip:b:end */"
+    assert ".a{color:red;}" not in _remove_scoped_clip_css(scoped_css, "a")
+    assert ".b{color:blue;}" in _remove_scoped_clip_css(scoped_css, "a")
+    filtered_a = _filter_css_for_clip(scoped_css, "a")
+    assert ".a{color:red;}" in filtered_a and ".b{color:blue;}" not in filtered_a and "sibling clips: b" in filtered_a
+
+    t0 = time.perf_counter()
+    assert _normalize_hex_color("rgb(0,0,0" + " " * 10000, "#000000") == "#000000"
+    _sanitize_html_fragment("<script>" * 3000 + " " * 10000 + ' onx="a' * 2000)
+    _extract_css_z_index_for_clip("/*" + "a/*" * 3000 + "?" * 10000, {}, "hero")
+    _extract_css_z_index_for_clip("{" * 30000 + "a" * 50000 + "}", {}, "hero")
+    _detect_full_stage_inset_selectors("/*" + "a/*" * 3000 + "?" * 10000)
+    _detect_css_unitless_time_mismatches(
+        "/*" + "a/*" * 2000 + "--" * 3000 + "---:0" + "00" * 3000
+        + " calc(var(--clip-t) + " + "*var(---," * 1500 + "0" * 5000 + ")"
+    )
+    _strip_js_comments_and_strings("/*" + "a/*" * 2000 + "'" + "\\'" * 2000 + '"' + '\\"' * 2000 + "`" + "\\`" * 2000)
+    _extract_snippet_leaf_text("<!--" * 3000 + "<" * 10000)
+    assert _has_visible_copy_tags("<p " * 15000) is False
+    assert _has_visible_copy_tags("<!--" * 15000) is False
+    _remove_scoped_clip_css("\n" * 20000 + "x", "hero")
+    _filter_css_for_clip("\n" * 20000 + "x", "hero")
+    assert time.perf_counter() - t0 < 1.0

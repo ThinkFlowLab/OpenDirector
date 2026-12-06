@@ -13,10 +13,27 @@ _RASTER_IMAGE_DATA_URL_RE = re.compile(
     r"^data:image/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$",
     re.I,
 )
-_RGB_COLOR_RE = re.compile(
-    r"^rgba?\(\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)(?:\s*,\s*([+-]?\d*(?:\.\d+)?))?\s*\)$",
-    re.I,
-)
+_RGB_NUM_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
+
+
+def _parse_rgb_color(text: str) -> tuple[str, str, str, str | None] | None:
+    lower = text.lower()
+    if lower.startswith("rgba(") and text.endswith(")"):
+        inner = text[5:-1]
+    elif lower.startswith("rgb(") and text.endswith(")"):
+        inner = text[4:-1]
+    else:
+        return None
+    parts = [part.strip() for part in inner.split(",")]
+    if len(parts) not in (3, 4):
+        return None
+    if not all(_RGB_NUM_RE.fullmatch(part) for part in parts[:3]):
+        return None
+    if len(parts) == 4:
+        if parts[3] and not _RGB_NUM_RE.fullmatch(parts[3]):
+            return None
+        return parts[0], parts[1], parts[2], parts[3]
+    return parts[0], parts[1], parts[2], None
 
 
 def _motion_thinking(config: dict, requested: str | None = None) -> str:
@@ -67,12 +84,12 @@ def _normalize_hex_color(value: Any, fallback: str) -> str:
             if int(s[4], 16) == 0:
                 return fallback
             return ("#" + s[1] * 2 + s[2] * 2 + s[3] * 2).upper()
-        rgb = _RGB_COLOR_RE.match(s)
+        rgb = _parse_rgb_color(s)
         if rgb:
-            r = _finite_float(rgb.group(1))
-            g = _finite_float(rgb.group(2))
-            b = _finite_float(rgb.group(3))
-            alpha_raw = rgb.group(4)
+            r = _finite_float(rgb[0])
+            g = _finite_float(rgb[1])
+            b = _finite_float(rgb[2])
+            alpha_raw = rgb[3]
             if r is not None and g is not None and b is not None:
                 if alpha_raw is not None:
                     a = _finite_float(alpha_raw)
