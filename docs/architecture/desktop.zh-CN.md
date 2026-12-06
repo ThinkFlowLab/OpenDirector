@@ -18,6 +18,8 @@ flowchart LR
 
 渲染进程通过 `opendirector://app` 请求应用页面、媒体和 API 资源。主进程转发请求时附带启动凭证，Host 验证凭证后处理请求。渲染进程关闭 Node 集成并开启上下文隔离。预加载脚本提供有限的桌面接口，包括登记编辑会话、同步语言和导出状态。
 
+渲染进程权限默认全部拒绝，只对 `opendirector://app` 开放一份显式剪贴板清单（见 [`permissions.mjs`](../../apps/desktop/src/permissions.mjs)）：带用户激活的 `navigator.clipboard.writeText` 申请的 `clipboard-sanitized-write`。读写剪贴板名称不授予：界面里的复制都由点击发起，渲染进程也从不读取系统剪贴板，授予它等于给页面一项没有调用方的能力。全屏不在该清单内：主进程保留现有策略，只对应用来源下的主窗口主 frame 授予 `fullscreen`，`automatic-fullscreen` 及其他渲染进程权限继续拒绝。设置 `OPENDIRECTOR_DESKTOP_SMOKE_CLIPBOARD=1` 时，已安装包的冒烟检查还会断言带用户激活的复制确实写入系统剪贴板、渲染进程读取剪贴板被拒绝；每次冒烟都断言视频全屏按钮能够进入和退出，且无用户激活的全屏请求被拒绝。新增任何渲染进程权限都属于策略变更，不是界面细节。
+
 ## Host 管理工程状态
 
 Host 与独立 API 共用工程存储、命令校验和编辑会话规则。桌面壳管理窗口，并通过原生对话框选择文件和保存下载。

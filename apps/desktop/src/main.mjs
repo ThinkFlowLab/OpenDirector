@@ -8,6 +8,7 @@ import { Host, ownedURL, proxyRequest } from './host.mjs';
 import { resolveHostEnv } from './environment.mjs';
 import { messages, localeFor } from './locale.mjs';
 import { registerCommand, commandPath } from './command.mjs';
+import { permissionGranted } from './permissions.mjs';
 
 app.setName('OpenDirector');
 const desktopChrome = ['darwin', 'win32'].includes(process.platform);
@@ -134,10 +135,12 @@ async function start() {
   });
   await host.ready;
   const ownedSession = session.fromPartition('persist:opendirector');
-  ownedSession.setPermissionCheckHandler(() => false);
+  ownedSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
+    permissionGranted(permission, requestingOrigin));
   ownedSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    callback(permission === 'fullscreen' && contents === window?.webContents &&
-      details.isMainFrame && ownedURL(details.requestingUrl));
+    const renderer = contents === window?.webContents && details.isMainFrame;
+    callback(renderer && (permission === 'fullscreen' ?
+      ownedURL(details.requestingUrl) : permissionGranted(permission, details.requestingUrl)));
   });
   let projectSubscription;
   ownedSession.protocol.handle('opendirector', request => proxyRequest(request, host, async (url, options) => {
