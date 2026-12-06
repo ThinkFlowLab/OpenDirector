@@ -259,3 +259,36 @@ def test_turn_references_follow_the_same_boundary_as_the_messages(harness, recor
     # Earlier references are those of strictly earlier turns. Queued later turns do not leak in
     # and the turn's own references are not counted as earlier.
     assert recorded['earlier'] == {'一': set(), '二': {sources['一']}, '三': {sources['一'], sources['二']}}
+
+
+def test_a_revised_turn_with_a_queued_follow_up_keeps_both_boundaries(harness):
+    """A revision drops the replaced turn and its reply; the queued message still stays out of the revised turn."""
+    client, path, turn, queue, seen, started, held, partial, failing, ids, stored = harness
+    frames(turn('一'))
+    held['二'], partial['二'] = threading.Event(), '做到一半'
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(turn, '二')
+        assert started.setdefault('二', threading.Event()).wait(5)
+        assert client.post(path + f"/turns/{ids['二']}/stop").status_code == 200
+        frames(running.result(timeout=10))
+    cid = client.get(path).json()['conversationId']
+    held['二改'] = threading.Event()
+
+    def revise():
+        payload = {'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': '二改',
+                   'revisionOf': ids['二'],
+                   'modelSelections': {'agent': str(uuid4()), 'image': None, 'video': None, 'audio': None}}
+        ids['二改'] = payload['id']
+        return client.post(path + '/turns', json=payload)
+
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(revise)
+        assert started.setdefault('二改', threading.Event()).wait(5)
+        assert queue('四').status_code == 202
+        held['二改'].set()
+        events = frames(running.result(timeout=20))
+    assert [event for event in events if event['type'] == 'end'][-1].get('error') is None
+    wait_until(lambda: any(text == '四' for text, _ in seen))
+    contexts = dict(seen)
+    assert contexts['二改'] == [user('一'), reply('一'), user('二改', True)]
+    assert contexts['四'] == [user('一'), reply('一'), user('二改'), reply('二改'), user('四', True)]
