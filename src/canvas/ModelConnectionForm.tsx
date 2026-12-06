@@ -27,8 +27,19 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
   connection_entry_invalid: "models.connection.rejectReason.invalidInput",
   bigmodel_video_model: "models.connection.rejectReason.invalidInput",
+  bigmodel_video_output: "models.connection.rejectReason.invalidInput",
   kling_model: "models.connection.rejectReason.invalidInput",
+  kling_mode: "models.connection.rejectReason.invalidInput",
+  kling_aspect: "models.connection.rejectReason.invalidInput",
+  kling_prompt: "models.connection.rejectReason.invalidInput",
+  kling_output: "models.connection.rejectReason.invalidInput",
   higgsfield_model: "models.connection.rejectReason.invalidInput",
+  higgsfield_mode: "models.connection.rejectReason.invalidInput",
+  higgsfield_parameters: "models.connection.rejectReason.invalidInput",
+  higgsfield_output: "models.connection.rejectReason.invalidInput",
+  minimax_speech_model: "models.connection.rejectReason.invalidInput",
+  model_storage_invalid: "models.connection.rejectReason.invalidInput",
+  model_storage_incomplete: "models.connection.rejectReason.invalidInput",
   not_found: "models.connection.rejectReason.notFound",
   model_list_http_error: "models.connection.rejectReason.serviceRejected",
 };
@@ -334,9 +345,7 @@ export function ModelConnectionForm({
                 {receipt.rejected.map((item) => (
                   <li key={item.kind}>{t("models.connection.rejected", {
                     kind: t(MODEL_KINDS.find((spec) => spec.id === item.kind)?.labelKey ?? "models.category.agent"),
-                    reason: REJECT_REASONS[item.code]
-                      ? t(REJECT_REASONS[item.code])
-                      : item.message || t("models.connection.rejectReason.generic"),
+                    reason: t(REJECT_REASONS[item.code] ?? "models.connection.rejectReason.generic"),
                   })}</li>
                 ))}
               </ul>

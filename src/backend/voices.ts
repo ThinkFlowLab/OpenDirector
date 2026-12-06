@@ -30,15 +30,23 @@ export const voiceSelection = (voice: VoiceRecord): VoiceSelection => ({
   embeddingDim: voice.embeddingDim,
   refText: voice.refText,
 });
+export function voiceConnectionMatches(
+  connectionId: string | undefined,
+  capabilities: VoiceCapabilities | null | undefined,
+): boolean {
+  return Boolean(
+    connectionId &&
+    capabilities &&
+    (connectionId === capabilities.connectionId ||
+      connectionId === capabilities.legacyConnectionId),
+  );
+}
+
 export function voiceIssue(
   selection: VoiceSelection | undefined,
   capabilities: VoiceCapabilities | null | undefined,
 ) {
-  if (
-    selection &&
-    selection.connectionId !== capabilities?.connectionId &&
-    selection.connectionId !== capabilities?.legacyConnectionId
-  )
+  if (selection && !voiceConnectionMatches(selection.connectionId, capabilities))
     return "voiceLibrary.connectionChanged";
   if (
     capabilities?.supportsUploadedVoices === false &&

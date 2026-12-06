@@ -6,7 +6,11 @@ import {
   type ModelConfig,
 } from "../src/backend/rules.ts";
 import { generationDefaults } from "../src/canvas/generationCatalog.ts";
-import { createVoice, voiceIssue } from "../src/backend/voices.ts";
+import {
+  createVoice,
+  voiceConnectionMatches,
+  voiceIssue,
+} from "../src/backend/voices.ts";
 import {
   copyGenerationSettings,
   isGenerationSettings,
@@ -218,6 +222,10 @@ test("a keyless connection accepts the id released before the KDF change", () =>
   };
   assert.equal(voiceIssue(selection, capabilities), null);
   assert.equal(voiceIssue({ ...selection, connectionId: legacy }, capabilities), null);
+  assert.equal(voiceConnectionMatches(legacy, capabilities), true);
+  assert.equal(voiceConnectionMatches(capabilities.connectionId, capabilities), true);
+  assert.equal(voiceConnectionMatches("c".repeat(64), capabilities), false);
+  assert.equal(voiceConnectionMatches(undefined, capabilities), false);
   assert.equal(
     voiceIssue({ ...selection, connectionId: "c".repeat(64) }, capabilities),
     "voiceLibrary.connectionChanged",
@@ -228,6 +236,10 @@ test("a keyless connection accepts the id released before the KDF change", () =>
       legacyConnectionId: null,
     }),
     "voiceLibrary.connectionChanged",
+  );
+  assert.equal(
+    voiceConnectionMatches(legacy, { ...capabilities, legacyConnectionId: null }),
+    false,
   );
 });
 

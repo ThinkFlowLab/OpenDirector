@@ -26,6 +26,8 @@ const ttsModel = `cosyvoice3-0.5b-${suffix}`;
 const connectionUrl = `http://127.0.0.1:12345/v1/${suffix}`;
 const ttsUrl = `http://127.0.0.1:12345/tts/${suffix}`;
 const higgsfieldUrl = "https://api.higgsfield.ai";
+const minimaxUrl = "https://api.minimax.cn/v1";
+const rejectedSpeechModel = `speech-unknown-${suffix}`;
 const before = await (await fetch(base + "/api/model-configs", { headers })).json();
 const createdIds = [];
 const browser = await launchBrowser();
@@ -40,14 +42,18 @@ try {
   let discoveryCalls = 0;
   await page.route("**/api/model-configs/discover-many", async (route) => {
     discoveryCalls += 1;
-    const { kinds } = route.request().postDataJSON();
+    const { kinds, url } = route.request().postDataJSON();
     return route.fulfill({
       json: {
         results: kinds.map(({ kind, protocol }) => kind === "video"
           ? { kind, protocol, error: null,
               models: protocol === "bigmodel_video" ? [rejectedVideoModel] : [retriedVideoModel] }
           : { kind, protocol, error: null,
-              models: kind === "agent" ? chatModels : kind === "audio" ? [ttsModel] : [imageModel] }),
+              models: kind === "agent"
+                ? chatModels
+                : kind === "audio"
+                  ? url === minimaxUrl ? [rejectedSpeechModel] : [ttsModel]
+                  : [imageModel] }),
       },
     });
   });
@@ -155,6 +161,25 @@ try {
   createdIds.push(...higgsfieldRows.map((item) => item.id));
   await rejectedForm.getByRole("button", { name: "Back to service list", exact: true }).click();
 
+  // An unmapped rejection reason stays localized; the raw diagnostic is not shown.
+  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
+  const speechForm = dialog.getByRole("form", { name: "Add a connection" });
+  await speechForm.getByLabel("Service URL (Base URL)").fill(minimaxUrl);
+  await speechForm.getByRole("checkbox", { name: "No key required" }).check();
+  await speechForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await speechForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await speechForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
+  await speechForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await speechForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).check();
+  await speechForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await speechForm.getByText(
+    "Audio generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  assert.doesNotMatch(await speechForm.locator(".cw-connection-receipt").innerText(),
+    /[㐀-鿿]/, "an English receipt does not leak the server's Chinese diagnostic");
+  await speechForm.getByRole("button", { name: "Back to service list", exact: true }).click();
+
   // A keyless self-hosted vLLM TTS model keeps the voice library.
   await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
   const ttsForm = dialog.getByRole("form", { name: "Add a connection" });
@@ -197,7 +222,7 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url));
