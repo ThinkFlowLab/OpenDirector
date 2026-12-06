@@ -133,6 +133,7 @@ export interface ConnectionSaveRequest {
     kind: ConnectionKind;
     protocol: NonNullable<ModelConfig["protocol"]>;
     modelIds: string[];
+    modelOptions?: Record<string, ModelOptions>;
   }[];
 }
 

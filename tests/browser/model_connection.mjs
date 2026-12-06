@@ -22,7 +22,10 @@ const chatModels = [`connection-chat-a-${suffix}`, `connection-chat-b-${suffix}`
 const imageModel = `connection-image-${suffix}`;
 const rejectedVideoModel = `cogvideox-unknown-${suffix}`;
 const retriedVideoModel = "MiniMax-H3";
+const ttsModel = `cosyvoice3-0.5b-${suffix}`;
 const connectionUrl = `http://127.0.0.1:12345/v1/${suffix}`;
+const ttsUrl = `http://127.0.0.1:12345/tts/${suffix}`;
+const higgsfieldUrl = "https://api.higgsfield.ai";
 const before = await (await fetch(base + "/api/model-configs", { headers })).json();
 const createdIds = [];
 const browser = await launchBrowser();
@@ -43,7 +46,8 @@ try {
         results: kinds.map(({ kind, protocol }) => kind === "video"
           ? { kind, protocol, error: null,
               models: protocol === "bigmodel_video" ? [rejectedVideoModel] : [retriedVideoModel] }
-          : { kind, protocol, models: kind === "agent" ? chatModels : [imageModel], error: null }),
+          : { kind, protocol, error: null,
+              models: kind === "agent" ? chatModels : kind === "audio" ? [ttsModel] : [imageModel] }),
       },
     });
   });
@@ -99,6 +103,13 @@ try {
   assert.equal(new Set(added.map((item) => item.providerId)).size, 1);
   assert.ok(added.every((item) => item.providerId));
   const providerId = added[0].providerId;
+  for (const item of added.filter((row) => row.kind === "agent")) {
+    assert.deepEqual(
+      item.inputModalities,
+      ["text", "image"],
+      "a chat model saved through the connection form keeps image input",
+    );
+  }
   createdIds.push(...added.map((item) => item.id));
 
   await videoRegion.getByRole("combobox", { name: "Protocol" })
@@ -121,6 +132,49 @@ try {
   assert.deepEqual([...new Set(connection.map((item) => item.kind))].sort(), ["agent", "image", "video"]);
   createdIds.push(...connection.map((item) => item.id));
 
+  // A provider-specific rejection shows its own reason, not the generic one.
+  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
+  const rejectedForm = dialog.getByRole("form", { name: "Add a connection" });
+  await rejectedForm.getByLabel("Service URL (Base URL)").fill(higgsfieldUrl);
+  await rejectedForm.getByRole("checkbox", { name: "No key required" }).check();
+  await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  const rejectedVideoRegion = rejectedForm.getByRole("region", { name: "Video generation" });
+  await rejectedVideoRegion.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Higgsfield Open API" });
+  await rejectedForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await rejectedForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await rejectedForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await rejectedForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  await rejectedForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await rejectedForm.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  const higgsfieldRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => item.url === higgsfieldUrl);
+  createdIds.push(...higgsfieldRows.map((item) => item.id));
+  await rejectedForm.getByRole("button", { name: "Back to service list", exact: true }).click();
+
+  // A keyless self-hosted vLLM TTS model keeps the voice library.
+  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
+  const ttsForm = dialog.getByRole("form", { name: "Add a connection" });
+  await ttsForm.getByLabel("Service URL (Base URL)").fill(ttsUrl);
+  await ttsForm.getByRole("checkbox", { name: "No key required" }).check();
+  await ttsForm.getByRole("combobox", { name: "Connection type" })
+    .selectOption("self_hosted");
+  await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await ttsForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
+  await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).check();
+  await ttsForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await ttsForm.waitFor({ state: "hidden" });
+  const ttsRow = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .find((item) => item.url === ttsUrl);
+  assert.ok(ttsRow, "the TTS connection saved");
+  assert.equal(ttsRow.connectionType, "self_hosted");
+  assert.ok(ttsRow.inputRules.voiceLibrary, "a self-hosted vLLM TTS model exposes the voice library");
+  createdIds.push(ttsRow.id);
+
   assert.deepEqual(errors, []);
 
   const videoRow = dialog.locator(".cw-model-setup-row").filter({ hasText: "Video model" });
@@ -137,13 +191,14 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
-    const ours = after.filter((row) => row.url === connectionUrl);
+    const ours = after.filter((row) => urls.includes(row.url));
     if (!ours.length) break;
     for (const item of ours) await fetch(base + "/api/model-configs/" + item.id, { method: "DELETE", headers });
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   const remaining = await (await fetch(base + "/api/model-configs", { headers })).json();
-  assert.deepEqual(remaining.filter((item) => item.url === connectionUrl), []);
+  assert.deepEqual(remaining.filter((item) => urls.includes(item.url)), []);
 }

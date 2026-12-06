@@ -541,6 +541,24 @@ def test_connection_saves_every_kind_under_one_provider_id(api):
     assert (store.state_dir / "models.json").read_text().count("test-secret") == 1
 
 
+def test_connection_carries_per_model_options_and_connection_type(api):
+    client, store = api
+    response = client.post("/api/model-configs/connections", json=connection_payload(
+        connectionType="self_hosted", apiKey="",
+        entries=[
+            {"kind": "agent", "modelIds": ["chat-a"],
+             "modelOptions": {"chat-a": {"inputModalities": ["text", "image"]}}},
+            {"kind": "audio", "protocol": "openai", "modelIds": ["cosyvoice3-0.5b"]},
+        ]))
+    assert response.status_code == 200, response.text
+    saved = {item["kind"]: item for item in response.json()["saved"]}
+    assert saved["agent"]["inputModalities"] == ["text", "image"]
+    assert saved["agent"]["connectionType"] == "self_hosted"
+    assert saved["audio"]["connectionType"] == "self_hosted"
+    assert saved["audio"]["inputRules"]["voiceLibrary"]["provider"] == "vllm_omni"
+    assert not store.root.exists()
+
+
 def test_connection_reports_partial_failure_and_a_retry_reuses_the_same_provider_id(api):
     client, store = api
     response = client.post("/api/model-configs/connections", json=connection_payload(entries=[

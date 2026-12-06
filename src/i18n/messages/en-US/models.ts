@@ -29,7 +29,7 @@ export const models = {
   "models.connection.add": "Add a connection (multi-modal)",
   "models.connection.title": "Add a connection",
   "models.connection.subtitle": "One address and key for several modalities",
-  "models.connection.hint": "Enter the address and key, choose the modalities to configure, then fetch models. Each modality saves on its own, and a failing one is reported separately.",
+  "models.connection.hint": "Enter the address and key, choose the modalities to configure, then fetch models. Each modality saves on its own, and a failing one is reported separately. Video adapters and capabilities can be refined afterwards in the service list.",
   "models.connection.kindsLabel": "Modalities",
   "models.connection.protocol": "Protocol",
   "models.connection.discover": "Fetch models",

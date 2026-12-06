@@ -2,7 +2,7 @@
 
 ## 摘要（中文）
 
-同一 API Key 往往同时提供语言、图片、视频、语音模型，但当前配置流程是「按模态建服务」：语言、图片、视频、音频各填一次地址与密钥、各自发现模型、各自保存。本文设计「连接（connection）」为第一次类对象：一次填写地址与凭据，按模态分别发现并分组的模型，一次保存为多个 `model-configs`（同一 `providerId`），并对部分失败、能力检查、协议差异和兼容性给出明确语义。本文只描述设计，不代表已实现。
+同一 API Key 往往同时提供语言、图片、视频、语音模型，但当前配置流程是「按模态建服务」：语言、图片、视频、音频各填一次地址与密钥、各自发现模型、各自保存。本文设计「连接（connection）」为第一次类对象：一次填写地址与凭据，按模态分别发现并分组的模型，一次保存为多个 `model-configs`（同一 `providerId`），并对部分失败、能力检查、协议差异和兼容性给出明确语义。本文描述设计，并在「Delivered scope」中记录当前已交付的范围。
 
 Status: implemented for the settings entry point; the first-run wizard and the business CLI still use the per-kind form (see “Delivered scope”).
 

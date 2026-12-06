@@ -5,12 +5,13 @@ import {
   type BackendModels,
   type ConnectionKind,
   type ConnectionSaveReceipt,
+  type ModelOptions,
 } from "../backend/models.ts";
 import type { ModelConfig } from "../backend/rules.ts";
 import { useT } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/types";
 import { CanvasIcon } from "./CanvasIcon";
-import { protocolLabel } from "./modelProtocols";
+import { PROTOCOL_OPTIONS, protocolLabel } from "./modelProtocols";
 
 type Protocol = NonNullable<ModelConfig["protocol"]>;
 type KindState = {
@@ -22,22 +23,6 @@ type KindState = {
   fetched: boolean;
 };
 
-const KIND_PROTOCOLS: Record<ConnectionKind, readonly Protocol[]> = {
-  agent: ["openai"],
-  image: ["openai", "volcengine", "vllm_omni_segmentation"],
-  audio: ["openai", "volcengine", "vllm_omni_music", "vllm_omni_score"],
-  video: [
-    "minimax_video_v2",
-    "kling_video",
-    "bigmodel_video",
-    "higgsfield_open",
-    "vllm_omni",
-    "volcengine",
-    "vllm_omni_segmentation",
-    "vllm_omni_depth",
-    "vllm_omni_bodies",
-  ],
-};
 const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
   connection_entry_invalid: "models.connection.rejectReason.invalidInput",
@@ -57,7 +42,7 @@ function initialKinds(): Record<ConnectionKind, KindState> {
   for (const { id } of MODEL_KINDS) {
     state[id] = {
       enabled: id === "agent",
-      protocol: KIND_PROTOCOLS[id][0],
+      protocol: PROTOCOL_OPTIONS[id][0][0],
       models: [],
       selected: [],
       error: "",
@@ -82,6 +67,7 @@ export function ModelConnectionForm({
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [authMode, setAuthMode] = useState<"none" | "bearer">("bearer");
+  const [connectionType, setConnectionType] = useState<"api" | "self_hosted">("api");
   const [proxyMode, setProxyMode] = useState<"system" | "direct">("direct");
   const [capabilityAutoCheck, setCapabilityAutoCheck] = useState(true);
   const [kinds, setKinds] = useState(initialKinds);
@@ -115,7 +101,7 @@ export function ModelConnectionForm({
       const { results } = await catalog.discoverConnectionModels({
         url,
         apiKey: authMode === "none" ? "" : apiKey,
-        connectionType: "api",
+        connectionType,
         authMode,
         proxyMode,
         kinds: enabled.map((kind) => ({ kind, protocol: kinds[kind].protocol })),
@@ -148,7 +134,21 @@ export function ModelConnectionForm({
     if (locked) return;
     const entries = enabled
       .filter((kind) => kinds[kind].selected.length && (!retrying.size || retrying.has(kind)))
-      .map((kind) => ({ kind, protocol: kinds[kind].protocol, modelIds: kinds[kind].selected }));
+      .map((kind) => {
+        const modelIds = kinds[kind].selected;
+        const modelOptions: Record<string, ModelOptions> | undefined =
+          kind === "agent"
+            ? Object.fromEntries(
+                modelIds.map((id) => [id, { inputModalities: ["text", "image"] }]),
+              )
+            : undefined;
+        return {
+          kind,
+          protocol: kinds[kind].protocol,
+          modelIds,
+          ...(modelOptions ? { modelOptions } : {}),
+        };
+      });
     if (!entries.length) {
       setError(t("models.connection.selectAtLeastOne"));
       return;
@@ -159,7 +159,7 @@ export function ModelConnectionForm({
       const saved = await catalog.saveConnection({
         url,
         apiKey: authMode === "none" ? "" : apiKey,
-        connectionType: "api",
+        connectionType,
         authMode,
         proxyMode,
         capabilityAutoCheck,
@@ -208,8 +208,26 @@ export function ModelConnectionForm({
           </div>
           <div className="cw-model-connection-field">
             <label>
+              {t("models.service.connectionType")}
+              <select
+                value={connectionType}
+                onChange={(event) => {
+                  resetDiscovery();
+                  setConnectionType(event.currentTarget.value as "api" | "self_hosted");
+                }}
+              >
+                <option value="api">{t("models.service.providerApi")}</option>
+                <option value="self_hosted">{t("models.service.selfHosted")}</option>
+              </select>
+            </label>
+          </div>
+          <div className="cw-model-connection-field">
+            <label>
               {t("models.service.proxyMode")}
-              <select value={proxyMode} onChange={(event) => setProxyMode(event.target.value as "system" | "direct")}>
+              <select value={proxyMode} onChange={(event) => {
+                resetDiscovery();
+                setProxyMode(event.currentTarget.value as "system" | "direct");
+              }}>
                 <option value="system">{t("models.service.proxySystem")}</option>
                 <option value="direct">{t("models.service.proxyDirect")}</option>
               </select>
@@ -269,7 +287,7 @@ export function ModelConnectionForm({
                       {t("models.connection.protocol")}
                       <select value={state.protocol}
                         onChange={(event) => update(spec.id, { protocol: event.currentTarget.value as Protocol, models: [], selected: [], fetched: false, error: "" })}>
-                        {KIND_PROTOCOLS[spec.id].map((protocol) => (
+                        {PROTOCOL_OPTIONS[spec.id].map(([protocol]) => (
                           <option key={protocol} value={protocol}>{t(protocolLabel(spec.id, protocol))}</option>
                         ))}
                       </select>
@@ -308,7 +326,9 @@ export function ModelConnectionForm({
         {discoveryError && <p className="cw-model-feedback" role="alert">{discoveryError}</p>}
         {receipt && (
           <div className="cw-connection-receipt" role="status">
-            <p>{t("models.connection.savedKinds", { count: receipt.kinds.length })}</p>
+            <p>{t("models.connection.savedKinds", {
+              count: new Set(receipt.saved.map((item) => item.kind)).size,
+            })}</p>
             {receipt.rejected.length > 0 && (
               <ul>
                 {receipt.rejected.map((item) => (

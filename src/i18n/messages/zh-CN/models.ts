@@ -26,7 +26,7 @@ export const models = {
   "models.connection.add": "添加连接（多模态）",
   "models.connection.title": "添加连接",
   "models.connection.subtitle": "一个地址和密钥，配置多个模态",
-  "models.connection.hint": "填写地址与密钥，勾选需要配置的模态后获取模型；每个模态单独保存，失败会单独提示。",
+  "models.connection.hint": "填写地址与密钥，勾选需要配置的模态后获取模型；每个模态单独保存，失败会单独提示。视频适配器与能力可在服务列表中继续细化。",
   "models.connection.kindsLabel": "模态",
   "models.connection.protocol": "接口协议",
   "models.connection.discover": "获取模型",
