@@ -506,6 +506,7 @@ def test_end_to_end_motion_director_source_faithful_pipeline_and_prompt_budget(
         "references/visual-craft-and-choreography.md",
         "references/visual-recipes.md",
         "references/web-motion-cookbook.md",
+        "references/cli-workflow.md",
     }
     recipes_txt = read_motion_skill("motion-director", "references/visual-recipes.md")["content"]
     assert "prepare_reference_asset" in recipes_txt
@@ -837,6 +838,7 @@ def test_editability_contract_prompt_budget_and_structural_lint_rules():
         "references/visual-craft-and-choreography.md",
         "references/visual-recipes.md",
         "references/web-motion-cookbook.md",
+        "references/cli-workflow.md",
     }
     for lang in ("zh-CN", "en-US"):
         prompt = _build_director_system_prompt(catalog, [], lang, width=1920, height=1080, has_image_gen=True)

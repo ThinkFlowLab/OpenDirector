@@ -1992,18 +1992,18 @@ def test_motion_api_redacts_exception_text_and_localizes_provider_errors(tmp_pat
     assert secret_inspect not in json.dumps(body_insp)
     assert body_insp["errorCode"] == "motion_inspect_failed"
 
-    orig_read_text = Path.read_text
+    orig_open = Path.open
 
-    def _boom_read_text(self: Path, *args, **kwargs):
+    def _boom_open(self: Path, *args, **kwargs):
         if self.name == "SKILL.md":
             raise OSError(secret_skill)
-        return orig_read_text(self, *args, **kwargs)
+        return orig_open(self, *args, **kwargs)
 
     catalog = motion_skills.discover_motion_skills()
     assert catalog
     first_skill = catalog[0]["name"]
     monkeypatch.setattr(motion_skills, "discover_motion_skills", lambda: catalog)
-    monkeypatch.setattr(Path, "read_text", _boom_read_text)
+    monkeypatch.setattr(Path, "open", _boom_open)
     skill_res = motion_skills.read_motion_skill(first_skill, "SKILL.md")
     assert skill_res["ok"] is False
     assert skill_res["error"] == "Failed to read skill file."

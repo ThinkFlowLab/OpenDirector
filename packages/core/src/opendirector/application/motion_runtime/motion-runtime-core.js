@@ -1485,6 +1485,15 @@
     return cls ? "." + cls : (el.tagName || "el").toLowerCase();
   }
 
+  function describeNodeSelector(el) {
+    const parts = [];
+    for (let node = el; node && node !== stage; node = node.parentElement) {
+      const index = Array.prototype.indexOf.call(node.parentElement.children, node) + 1;
+      parts.unshift(`${node.localName}:nth-child(${index})`);
+    }
+    return "#stage > " + parts.join(" > ");
+  }
+
   function measureNodeStage(el, stageRect, sx, sy) {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -1735,6 +1744,7 @@
       items.push({
         clipId: cid || null,
         label: describeNodeLabel(el),
+        selector: describeNodeSelector(el),
         text: directText.slice(0, 48),
         stageFontPx,
         fontPxAt360,

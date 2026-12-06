@@ -145,6 +145,7 @@ def wait_outcome(name, arguments, value):
 
 _LEASE_MUTATION_TOOLS = frozenset({
     'execute_command',
+    'motion_edit',
     'timeline_package_import',
     'video_compress',
     'video_structure_reference',
@@ -170,6 +171,8 @@ def _read_only(name, arguments) -> bool:
     is not a mapping or whose type is not a string is simply not read-only.
     Raising here would leave the tool result contract.
     """
+    if name in {'motion_skills', 'motion_skill_read', 'motion_scene'} and isinstance(arguments, dict):
+        return True
     if name != 'query' or not isinstance(arguments, dict):
         return False
     kind = arguments.get('type')
@@ -184,6 +187,7 @@ class ToolGateway:
         self.execution_directory: Path | None = None
         self.roots: list[Path] = []
         self.closed = False
+        self.motion_inspect_session = None
         self.calls: dict[str, tuple[str, asyncio.Task[ToolResult]]] = {}
         self.lock = asyncio.Lock()
         self.execution_lock = asyncio.Lock()
@@ -229,15 +233,19 @@ class ToolGateway:
                         self.run.directory,
                         still_active=lambda: not self.closed,
                     )
+                if name == 'motion_inspect' and self.motion_inspect_session is None:
+                    from opendirector.application.motion_web_render import MotionInspectSession
+                    self.motion_inspect_session = MotionInspectSession()
                 value = await self.business.execute(self.run.project_id, self.run.turn_id, self.run.session,
                     call_id, name, forwarded, self.roots, self.run.config,
                     self.run.runtime if self.run.config is None else None,
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
-                        if name == 'prompt_optimize' else {}))
-                if name in {'execute_command', 'timeline_package_import'} and isinstance(value, dict):
+                        if name == 'prompt_optimize' else {}),
+                    **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
+                if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':
-                        for changed in receipt['changed']:
+                        for changed in receipt.get('changed', ()):
                             if changed['objectType'] == 'editor_document':
                                 self.run.edited_documents[changed['id']] = changed['revision']
                 if name == 'read_project':
@@ -285,3 +293,7 @@ class ToolGateway:
             if name == 'query' and isinstance(arguments, dict) and arguments.get('type') in WAITING_QUERIES:
                 task.cancel()
         await asyncio.gather(*(task for _, task in self.calls.values()), return_exceptions=True)
+        if self.motion_inspect_session is not None:
+            session = self.motion_inspect_session
+            self.motion_inspect_session = None
+            await asyncio.to_thread(session.close)

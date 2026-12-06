@@ -162,6 +162,7 @@ def test_wave3_prompt_budget_recipes_lint_and_lenient_json():
         "references/visual-craft-and-choreography.md",
         "references/visual-recipes.md",
         "references/web-motion-cookbook.md",
+        "references/cli-workflow.md",
     }
     recipe_doc = read_motion_skill("motion-director", "references/visual-recipes.md")
     assert recipe_doc["ok"] is True

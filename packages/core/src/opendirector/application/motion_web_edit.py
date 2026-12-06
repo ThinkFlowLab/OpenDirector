@@ -116,6 +116,7 @@ def sanitize_web_doc(raw: Any, fallback: dict[str, Any] | None = None) -> dict[s
     if not isinstance(raw, dict):
         return base
     raw_theme = raw.get("theme") if isinstance(raw.get("theme"), dict) else {}
+    has_explicit_theme = isinstance(raw.get("theme"), dict) and bool(raw.get("theme"))
     base_theme = base.get("theme") if isinstance(base.get("theme"), dict) else _default_empty_web_doc()["theme"]
     bg = _normalize_hex_color(raw_theme.get("background") or base_theme.get("background"), "#0B1120")
     theme: dict[str, Any] = {
@@ -123,13 +124,13 @@ def sanitize_web_doc(raw: Any, fallback: dict[str, Any] | None = None) -> dict[s
         "accentColor": _normalize_hex_color(raw_theme.get("accentColor") or base_theme.get("accentColor"), "#D6A85A"),
         "textColor": _normalize_hex_color(raw_theme.get("textColor") or base_theme.get("textColor"), "#F2F5FA"),
     }
-    bg2_raw = raw_theme.get("backgroundGradientTo", base_theme.get("backgroundGradientTo"))
+    bg2_raw = raw_theme.get("backgroundGradientTo") if has_explicit_theme else base_theme.get("backgroundGradientTo")
     if isinstance(bg2_raw, str) and bg2_raw.strip():
         bg2 = _normalize_hex_color(bg2_raw, "")
         if bg2 and bg2 != bg:
             theme["backgroundGradientTo"] = bg2
     for opt_c in ("surfaceColor", "borderColor"):
-        val = raw_theme.get(opt_c, base_theme.get(opt_c))
+        val = raw_theme.get(opt_c) if has_explicit_theme else base_theme.get(opt_c)
         if isinstance(val, str) and val.strip():
             norm = _normalize_hex_color(val, "")
             if norm:
@@ -1343,6 +1344,12 @@ def execute_motion_edit(
         next_dur = working_duration
         changed: list[str] = []
         for k in ("background", "accentColor", "textColor", "surfaceColor", "borderColor"):
+            if k in {"surfaceColor", "borderColor"} and k in args:
+                raw_opt = args.get(k)
+                if raw_opt is None or (isinstance(raw_opt, str) and raw_opt.strip().lower() in {"", "none", "null"}):
+                    theme.pop(k, None)
+                    changed.append(f"{k}(cleared)")
+                    continue
             if isinstance(args.get(k), str) and args[k].strip():
                 norm = _normalize_hex_color(args[k], "")
                 if norm:
@@ -1350,7 +1357,7 @@ def execute_motion_edit(
                     changed.append(k)
         if "backgroundGradientTo" in args:
             raw_grad = args.get("backgroundGradientTo")
-            if raw_grad is None or (isinstance(raw_grad, str) and not raw_grad.strip()):
+            if raw_grad is None or (isinstance(raw_grad, str) and raw_grad.strip().lower() in {"", "none", "null"}):
                 theme.pop("backgroundGradientTo", None)
                 changed.append("backgroundGradientTo(cleared)")
             elif isinstance(raw_grad, str):
@@ -1360,7 +1367,7 @@ def execute_motion_edit(
                     changed.append("backgroundGradientTo")
         if isinstance(args.get("duration"), (int, float)) and not isinstance(args.get("duration"), bool):
             d = float(args["duration"])
-            if 1.0 <= d <= 300.0:
+            if 0.5 <= d <= 300.0:
                 next_dur = round(d, 2)
                 changed.append(f"duration={next_dur}s")
         next_web["theme"] = theme
@@ -1379,7 +1386,7 @@ def execute_motion_edit(
         raw_script = str(args.get("script") or "")
         if not raw_html:
             return (
-                {"ok": False, "error": "`html` must be a non-empty HTML/SVG string containing [data-clip-id] blocks."},
+                {"ok": False, "errorReason": "motion_html_empty", "error": "`html` must be a non-empty HTML/SVG string containing [data-clip-id] blocks."},
                 working_web,
                 working_duration,
                 False,
@@ -1388,7 +1395,7 @@ def execute_motion_edit(
         script_err = _validate_frame_script(raw_script)
         if script_err:
             return (
-                {"ok": False, "error": script_err},
+                {"ok": False, "errorReason": "motion_script_invalid", "error": script_err},
                 working_web,
                 working_duration,
                 False,
@@ -1397,7 +1404,7 @@ def execute_motion_edit(
         next_dur = working_duration
         if isinstance(args.get("duration"), (int, float)) and not isinstance(args.get("duration"), bool):
             d = float(args["duration"])
-            if 1.0 <= d <= 300.0:
+            if 0.5 <= d <= 300.0:
                 next_dur = round(d, 2)
         next_web = sanitize_web_doc(
             {
@@ -1433,7 +1440,7 @@ def execute_motion_edit(
     if name == "patch_clips":
         patches = args.get("patches")
         if not isinstance(patches, list) or not patches:
-            return {"ok": False, "error": "`patches` must be a non-empty list."}, working_web, working_duration, False, "empty patches"
+            return {"ok": False, "errorReason": "motion_patches_empty", "error": "`patches` must be a non-empty list."}, working_web, working_duration, False, "empty patches"
         allowed_fields = frozenset({
             "name", "text", "color", "bgColor", "fontSize", "fontWeight", "fontFamily",
             "align", "lineHeight", "dx", "dy", "width", "height", "scale", "rotation",
@@ -1478,7 +1485,9 @@ def execute_motion_edit(
         unchanged: list[str] = []
         missing: list[str] = []
         errors: list[str] = []
+        locked_ids: list[str] = []
         changes_by_id: dict[str, list[str]] = {}
+        allow_unlock = bool(args.get("unlock", False))
 
         for patch in patches:
             if not isinstance(patch, dict):
@@ -1506,9 +1515,10 @@ def execute_motion_edit(
                 )
                 continue
 
-            if meta.get("locked") and patch_fields.get("locked") is not False:
+            if meta.get("locked") and not allow_unlock and patch_fields.get("locked") is not False:
+                locked_ids.append(cid)
                 errors.append(
-                    f"Clip '{cid}' is locked. Pass `locked: false` to unlock before editing it."
+                    f"Clip '{cid}' is locked. Pass `unlock: true` or `locked: false` to edit it."
                 )
                 continue
 
@@ -1599,10 +1609,20 @@ def execute_motion_edit(
             patched.append(cid)
             changes_by_id[cid] = diff_keys
 
-        if not patched:
+        if errors or missing or not patched:
             if errors:
+                err_payload: dict[str, Any] = {
+                    "ok": False,
+                    "error": errors[0],
+                    "errors": errors,
+                    "missingIds": missing,
+                    "unchangedIds": unchanged,
+                }
+                if locked_ids:
+                    err_payload["errorCode"] = "role_restricted"
+                    err_payload["lockedIds"] = sorted(set(locked_ids))
                 return (
-                    {"ok": False, "error": errors[0], "errors": errors, "missingIds": missing, "unchangedIds": unchanged},
+                    err_payload,
                     working_web,
                     working_duration,
                     False,
@@ -1610,14 +1630,25 @@ def execute_motion_edit(
                 )
             if missing:
                 return (
-                    {"ok": False, "error": f"No matching clips patched. Missing IDs: {missing}", "missingIds": missing},
+                    {
+                        "ok": False,
+                        "errorReason": "motion_clip_not_found",
+                        "errorArgs": {"clips": ", ".join(missing)},
+                        "error": f"No matching clips patched. Missing IDs: {missing}",
+                        "missingIds": missing,
+                    },
                     working_web,
                     working_duration,
                     False,
                     "no clips matched",
                 )
             return (
-                {"ok": False, "error": "Patch produced no effective changes (all supplied values already match current overrides).", "unchangedIds": unchanged},
+                {
+                    "ok": False,
+                    "errorReason": "motion_patch_noop",
+                    "error": "Patch produced no effective changes (all supplied values already match current overrides).",
+                    "unchangedIds": unchanged,
+                },
                 working_web,
                 working_duration,
                 False,
@@ -1634,15 +1665,13 @@ def execute_motion_edit(
         }
         if unchanged:
             res_payload["unchangedIds"] = unchanged
-        if errors:
-            res_payload["warnings"] = errors
         return res_payload, next_web, working_duration, True, f"{len(patched)} patched"
 
     if name == "upsert_clip_html":
         cid = _SAFE_ID_RE.sub("-", str(args.get("id") or "").strip())[:80].strip("-")
         snippet = _sanitize_html_fragment(str(args.get("html") or ""))
         if not cid or not snippet:
-            return {"ok": False, "error": "`id` and non-empty `html` are required."}, working_web, working_duration, False, "invalid args"
+            return {"ok": False, "errorReason": "motion_upsert_args_invalid", "error": "`id` and non-empty `html` are required."}, working_web, working_duration, False, "invalid args"
         snippet = _ensure_root_clip_id(snippet, cid)
         remove_set = {str(x).strip() for x in (args.get("removeIds") or []) if str(x).strip()}
         existing_clips = {c["id"]: c for c in _parse_web_clips_summary(working_web, working_duration)}
@@ -1651,6 +1680,8 @@ def execute_motion_edit(
             return (
                 {
                     "ok": False,
+                    "errorCode": "role_restricted",
+                    "lockedIds": locked_targets,
                     "error": (
                         f"Locked clip(s) cannot be modified or removed via upsert_clip_html: {', '.join(locked_targets)}. "
                         "Pass `unlock: true` if the user explicitly requested editing these locked clip(s)."
@@ -1693,6 +1724,15 @@ def execute_motion_edit(
                 next_overrides[cid] = reconciled
             else:
                 next_overrides.pop(cid, None)
+        if len(next_html) > 131072 or len(next_css) > 131072:
+            section = "html" if len(next_html) > 131072 else "css"
+            size = len(next_html) if section == "html" else len(next_css)
+            return {
+                "ok": False,
+                "errorReason": "motion_source_limit",
+                "errorArgs": {"section": section, "limit": 131072, "size": size},
+                "error": "The resulting HTML/CSS exceeds 131072 characters. Remove unused content before retrying.",
+            }, working_web, working_duration, False, "source too large"
         next_web = sanitize_web_doc({**working_web, "html": next_html, "css": next_css, "overrides": next_overrides})
         lint_warnings = _lint_motion_composition(next_web, working_duration)
         upsert_res: dict[str, Any] = {
@@ -1727,6 +1767,8 @@ def execute_motion_edit(
                 return (
                     {
                         "ok": False,
+                        "errorReason": "motion_find_not_found",
+                        "errorArgs": {"section": "css"},
                         "error": "Target `find` snippet was not found in current `web.css`. Call `inspect_scene(includeSource=true, sections=[\"css\"])` to read the exact stylesheet before patching.",
                     },
                     working_web,
@@ -1738,6 +1780,8 @@ def execute_motion_edit(
                 return (
                     {
                         "ok": False,
+                        "errorReason": "motion_find_ambiguous",
+                        "errorArgs": {"section": "css", "count": count},
                         "error": f"`find` matched {count} times in `web.css`. Provide more surrounding context or pass `replaceAll: true`.",
                     },
                     working_web,
@@ -1780,7 +1824,7 @@ def execute_motion_edit(
                 f"replaced ({len(next_web['css'])} chars)",
             )
         return (
-            {"ok": False, "error": "Provide either `find` + `replace` or `css`."},
+            {"ok": False, "errorReason": "motion_patch_args_invalid", "errorArgs": {"section": "css"}, "error": "Provide either `find` + `replace` or `css`."},
             working_web,
             working_duration,
             False,
@@ -1799,6 +1843,8 @@ def execute_motion_edit(
                 return (
                     {
                         "ok": False,
+                        "errorReason": "motion_find_not_found",
+                        "errorArgs": {"section": "script"},
                         "error": "Target `find` snippet was not found in current `web.script`. Call `inspect_scene(includeSource=true, sections=[\"script\"])` to read the exact script text before patching.",
                     },
                     working_web,
@@ -1810,6 +1856,8 @@ def execute_motion_edit(
                 return (
                     {
                         "ok": False,
+                        "errorReason": "motion_find_ambiguous",
+                        "errorArgs": {"section": "script", "count": count},
                         "error": f"`find` matched {count} times in `web.script`. Provide more surrounding context or pass `replaceAll: true`.",
                     },
                     working_web,
@@ -1821,7 +1869,7 @@ def execute_motion_edit(
             next_script = cur_script.replace(find_raw, replace_str) if replace_all else cur_script.replace(find_raw, replace_str, 1)
             script_err = _validate_frame_script(next_script)
             if script_err:
-                return {"ok": False, "error": script_err}, working_web, working_duration, False, "invalid script"
+                return {"ok": False, "errorReason": "motion_script_invalid", "error": script_err}, working_web, working_duration, False, "invalid script"
             replacements = count if replace_all else 1
             next_web = sanitize_web_doc({**working_web, "script": next_script})
             return (
@@ -1835,7 +1883,7 @@ def execute_motion_edit(
             next_script = str(args.get("script") or "")
             script_err = _validate_frame_script(next_script)
             if script_err:
-                return {"ok": False, "error": script_err}, working_web, working_duration, False, "invalid script"
+                return {"ok": False, "errorReason": "motion_script_invalid", "error": script_err}, working_web, working_duration, False, "invalid script"
             next_web = sanitize_web_doc({**working_web, "script": next_script})
             return (
                 {"ok": True, "mode": "replaced", "scriptChars": len(next_web["script"])},
@@ -1845,7 +1893,7 @@ def execute_motion_edit(
                 f"replaced ({len(next_web['script'])} chars)",
             )
         return (
-            {"ok": False, "error": "Provide either `find` + `replace` or `script`."},
+            {"ok": False, "errorReason": "motion_patch_args_invalid", "errorArgs": {"section": "script"}, "error": "Provide either `find` + `replace` or `script`."},
             working_web,
             working_duration,
             False,
@@ -1855,13 +1903,15 @@ def execute_motion_edit(
     if name == "remove_clips":
         ids = [str(x).strip() for x in (args.get("ids") or []) if str(x).strip()]
         if not ids:
-            return {"ok": False, "error": "`ids` must be a non-empty list."}, working_web, working_duration, False, "no ids"
+            return {"ok": False, "errorReason": "motion_ids_empty", "error": "`ids` must be a non-empty list."}, working_web, working_duration, False, "no ids"
         existing_clips = {c["id"]: c for c in _parse_web_clips_summary(working_web, working_duration)}
         locked_targets = sorted(cid for cid in set(ids) if existing_clips.get(cid, {}).get("locked"))
         if locked_targets and not bool(args.get("unlock", False)):
             return (
                 {
                     "ok": False,
+                    "errorCode": "role_restricted",
+                    "lockedIds": locked_targets,
                     "error": (
                         f"Locked clip(s) cannot be removed: {', '.join(locked_targets)}. "
                         "Pass `unlock: true` if the user explicitly requested removing these locked clip(s)."
@@ -1881,6 +1931,15 @@ def execute_motion_edit(
         for rid in removed | removed_descendants:
             next_overrides.pop(rid, None)
             next_css = _remove_scoped_clip_css(next_css, rid)
+        if len(next_html) > 131072 or len(next_css) > 131072:
+            section = "html" if len(next_html) > 131072 else "css"
+            size = len(next_html) if section == "html" else len(next_css)
+            return {
+                "ok": False,
+                "errorReason": "motion_source_limit",
+                "errorArgs": {"section": section, "limit": 131072, "size": size},
+                "error": "The resulting HTML/CSS exceeds 131072 characters. Remove unused content before retrying.",
+            }, working_web, working_duration, False, "source too large"
         next_web = sanitize_web_doc({**working_web, "html": next_html, "css": next_css, "overrides": next_overrides})
         return {"ok": True, "removedIds": sorted(removed), "removedCount": len(removed)}, next_web, working_duration, bool(removed), f"removed {len(removed)}"
 
@@ -1890,11 +1949,18 @@ def execute_motion_edit(
         clips = _parse_web_clips_summary(working_web, working_duration)
         target = next((c for c in clips if c["id"] == cid), None)
         if target is None:
-            return {"ok": False, "error": f"Clip '{cid}' not found."}, working_web, working_duration, False, "not found"
+            return {
+                "ok": False,
+                "errorReason": "motion_clip_not_found",
+                "errorArgs": {"clips": cid},
+                "error": f"Clip '{cid}' not found.",
+            }, working_web, working_duration, False, "not found"
         if target.get("locked") and not bool(args.get("unlock", False)):
             return (
                 {
                     "ok": False,
+                    "errorCode": "role_restricted",
+                    "lockedIds": [cid],
                     "error": f"Clip '{cid}' is locked and cannot be reordered. Pass `unlock: true` if the user explicitly requested reordering it.",
                 },
                 working_web,
@@ -1915,7 +1981,12 @@ def execute_motion_edit(
             below = sorted(z for z in z_vals if z < cur_z)
             next_z = (below[-1] - 1) if below else (cur_z - 1)
         else:
-            return {"ok": False, "error": f"Unknown position '{pos}'."}, working_web, working_duration, False, "invalid position"
+            return {
+                "ok": False,
+                "errorReason": "motion_position_invalid",
+                "errorArgs": {"position": pos},
+                "error": f"Unknown position '{pos}'.",
+            }, working_web, working_duration, False, "invalid position"
         next_web = copy.deepcopy(working_web)
         overrides = dict(next_web.get("overrides") or {})
         cur_ov = dict(overrides.get(cid) or {})
