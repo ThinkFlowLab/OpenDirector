@@ -7,6 +7,8 @@ recursive-include apps/api/src *.py
 include apps/api/src/opendirector_api/example-canvases.json
 recursive-include packages/agent/skills *
 recursive-include packages/agent/motion-skills *
+recursive-include tools/vllm_omni *.py *.json
+include tools/fasth3/__init__.py tools/fasth3/download_models.py
 prune packages/core/src/opendirector/_bundled
 prune node_modules
 prune dist
