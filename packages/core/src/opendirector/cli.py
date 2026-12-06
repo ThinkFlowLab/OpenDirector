@@ -30,8 +30,9 @@ import httpx
 from pydantic import ValidationError
 import typer
 from typer._click.exceptions import UsageError
+from typer.core import TyperCommand
 
-from opendirector.agent.tools import COMMANDS, command_help
+from opendirector.agent.command_help import COMMANDS, command_help
 from opendirector.domain.creation.assets import (
     ASSET_DOWNLOAD_ENGLISH, ASSET_REVISION_HEADER, AssetDownloadFile, AssetDownloadReceipt,
 )
@@ -590,9 +591,20 @@ class Client:
         self.live = bool(self.gateway.get("OPENDIRECTOR_AGENT_SOCKET") or self.gateway.get("OPENDIRECTOR_AGENT_HOST"))
         self.opened = False
         self.owns_session = session is None
-        self.http = httpx.Client(base_url=url, trust_env=False, timeout=120,
-            headers={"X-OpenDirector-Request": "1", "X-OpenDirector-Session": self.session,
-                     "Accept-Language": os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')})
+        self._url = url
+        self._http = None
+
+    @property
+    def http(self):
+        if self._http is None:
+            self._http = httpx.Client(base_url=self._url, trust_env=False, timeout=120,
+                headers={"X-OpenDirector-Request": "1", "X-OpenDirector-Session": self.session,
+                         "Accept-Language": os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')})
+        return self._http
+
+    @http.setter
+    def http(self, value):
+        self._http = value
 
     @staticmethod
     def response_error(response):
@@ -696,7 +708,7 @@ class Client:
         if value.get("status") == "accepted" and value.get("jobIds"):
             value = {**value, "next": {
                 "description": "Wait for every accepted job in one call. On timeout, run the same wait command again.",
-                "commands": [shlex.join(["opendirector", "--url", str(self.http.base_url).rstrip("/"),
+                "commands": [shlex.join(["opendirector", "--url", str(httpx.URL(self._url)).rstrip("/"),
                     "--project", value["projectId"], "job", "wait", *value["jobIds"], "--timeout", "60"])],
             }}
         canvas_versions = {item["id"]: item["revision"] for item in value.get("changed", [])
@@ -751,7 +763,8 @@ def options(ctx: typer.Context,
             if client.opened and client.owns_session:
                 client.request("DELETE", f"/api/creation/sessions/{client.session}")
         finally:
-            client.http.close()
+            if client._http is not None:
+                client._http.close()
     ctx.call_on_close(close)
 
 
@@ -1502,18 +1515,29 @@ def read_file(path):
     return value
 
 
+class LazyEpilogCommand(TyperCommand):
+    @property
+    def epilog(self):
+        if callable(self._epilog):
+            self._epilog = self._epilog()
+        return self._epilog
+
+    @epilog.setter
+    def epilog(self, value):
+        self._epilog = value
+
+
 def register_command(kind, model):
     namespace, action = kind.split(".", 1)
-    payload_schema = model.model_json_schema()
     payload = model.model_fields["payload"].annotation
-    properties = payload.model_json_schema().get("properties", {})
     parameters = [
         inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=typer.Context),
         inspect.Parameter("file", inspect.Parameter.KEYWORD_ONLY, default=None,
             annotation=Annotated[Path | None, typer.Option(help="Command JSON file with payload and expectedVersions; - reads stdin.")]),
     ]
-    for name, definition in properties.items():
-        description = definition.get("description", name)
+    for field_name, field in payload.model_fields.items():
+        name = field.alias or field_name
+        description = field.description if field.description is not None else name
         flags = ["--" + kebab(name)]
         if kind == "video.trim" and name in {"startSeconds", "endSeconds"}:
             flags.append("--" + name.removesuffix("Seconds"))
@@ -1537,27 +1561,29 @@ def register_command(kind, model):
     def execute(ctx, file=None, expected_version=None, help_field=None, turn_reference=None, **values):
         ctx.obj.command = ctx.command_path
         if help_field is not None:
-            emit(command_help(payload_schema, help_field, ctx.obj.project or UUID(int=0)))
+            emit(command_help(model.model_json_schema(), help_field, ctx.obj.project or UUID(int=0)))
             return
         body = read_file(file) if file else {"payload": {}}
         if body.get("type", kind) != kind:
             raise ValueError("Command file type does not match this subcommand.")
         arguments = dict(body.get("payload", {}))
-        for name, value in values.items():
-            if value is not None:
-                definition = properties[name]
-                alternatives = definition.get("anyOf", definition.get("oneOf", [definition]))
-                accepts_string = any(option.get("type") == "string" for option in alternatives)
-                if accepts_string and (value != "null" or len(alternatives) == 1):
-                    arguments[name] = value
-                else:
-                    try:
-                        arguments[name] = json.loads(value)
-                    except json.JSONDecodeError as error:
-                        hint = (" --spec needs a complete JSON object, not a configuration ID. Put the ID in payload.spec.id; "
-                                "if --file already contains it, omit --spec.") if name == "spec" else ""
-                        raise ValueError(f"--{kebab(name)}: invalid JSON at column {error.colno}.{hint} "
-                                         f"Inspect --help-field payload.{name}.") from None
+        if any(value is not None for value in values.values()):
+            properties = payload.model_json_schema().get("properties", {})
+            for name, value in values.items():
+                if value is not None:
+                    definition = properties[name]
+                    alternatives = definition.get("anyOf", definition.get("oneOf", [definition]))
+                    accepts_string = any(option.get("type") == "string" for option in alternatives)
+                    if accepts_string and (value != "null" or len(alternatives) == 1):
+                        arguments[name] = value
+                    else:
+                        try:
+                            arguments[name] = json.loads(value)
+                        except json.JSONDecodeError as error:
+                            hint = (" --spec needs a complete JSON object, not a configuration ID. Put the ID in payload.spec.id; "
+                                    "if --file already contains it, omit --spec.") if name == "spec" else ""
+                            raise ValueError(f"--{kebab(name)}: invalid JSON at column {error.colno}.{hint} "
+                                             f"Inspect --help-field payload.{name}.") from None
         if kind == "generationSpec.update" and isinstance(arguments.get("spec"), dict):
             required = ("purpose", "modelConfigId", "prompt", "promptContent", "parameters", "currentResultId")
             missing = [f"payload.spec.{field}" for field in required if field not in arguments["spec"]]
@@ -1597,13 +1623,17 @@ def register_command(kind, model):
             arguments.update(sourceItemId=reference["sourceItemId"], source=reference["asset"])
         emit(ctx.obj.execute(kind, arguments, versions, body.get("expectedPreview"), identity=operation))
     execute.__signature__ = inspect.Signature(parameters)
-    help = command_help(payload_schema, "", UUID(int=0)) if kind in COMMANDS else None
+
+    def epilog():
+        help = command_help(model.model_json_schema(), "", UUID(int=0))
+        return ("Example command document for --file:\n" + json.dumps(help["example"], ensure_ascii=False, indent=2) +
+                "\nUse --help-field payload to inspect structured fields and branches.")
+
     description = model.__doc__
     if kind == "generation.submit":
         description += " Accepted receipts return job wait commands; use them to wait for completion."
-    group(kebab(namespace)).command(kebab(action), help=description,
-        epilog=("Example command document for --file:\n" + json.dumps(help["example"], ensure_ascii=False, indent=2) +
-                "\nUse --help-field payload to inspect structured fields and branches.") if help else None)(execute)
+    group(kebab(namespace)).command(kebab(action), cls=LazyEpilogCommand, help=description,
+        epilog=epilog if kind in COMMANDS else None)(execute)
 
 
 for command_type, command_model in COMMAND_MODELS.items():
