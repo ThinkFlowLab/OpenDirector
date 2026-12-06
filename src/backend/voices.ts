@@ -42,6 +42,19 @@ export function voiceConnectionMatches(
   );
 }
 
+export function voiceRowSelected(
+  voice: Pick<VoiceRecord, "connectionId" | "voiceId">,
+  selection: VoiceSelection | undefined,
+  capabilities: VoiceCapabilities | null | undefined,
+): boolean {
+  return Boolean(
+    selection &&
+    voice.connectionId === capabilities?.connectionId &&
+    voiceConnectionMatches(selection.connectionId, capabilities) &&
+    selection.voiceId === voice.voiceId,
+  );
+}
+
 export function voiceIssue(
   selection: VoiceSelection | undefined,
   capabilities: VoiceCapabilities | null | undefined,

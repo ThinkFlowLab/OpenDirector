@@ -5,6 +5,7 @@ import {
   listVoices,
   VOICE_PAGE_SIZE,
   voiceConnectionMatches,
+  voiceRowSelected,
   voiceSelection,
   type VoiceCapabilities,
   type VoiceRecord,
@@ -317,12 +318,7 @@ export function VoiceLibrary({
     }
   };
   const isSelectedVoice = (voice: VoiceRecord) =>
-    Boolean(
-      selected &&
-      voice.connectionId === capabilities.connectionId &&
-      voiceConnectionMatches(selected.connectionId, capabilities) &&
-      selected.voiceId === voice.voiceId,
-    );
+    voiceRowSelected(voice, selected, capabilities);
   const relevant = voices.filter(
     (voice) =>
       tab === "all" ||

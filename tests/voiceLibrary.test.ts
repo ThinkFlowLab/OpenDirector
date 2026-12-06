@@ -10,6 +10,7 @@ import {
   createVoice,
   voiceConnectionMatches,
   voiceIssue,
+  voiceRowSelected,
 } from "../src/backend/voices.ts";
 import {
   copyGenerationSettings,
@@ -241,6 +242,26 @@ test("a keyless connection accepts the id released before the KDF change", () =>
     voiceConnectionMatches(legacy, { ...capabilities, legacyConnectionId: null }),
     false,
   );
+});
+
+test("a legacy selection still highlights its row on the current connection", () => {
+  const legacy = "b".repeat(64);
+  const capabilities = {
+    ...config.inputRules.voiceLibrary!,
+    legacyConnectionId: legacy,
+  };
+  const row = { connectionId: capabilities.connectionId, voiceId: selection.voiceId };
+  assert.equal(
+    voiceRowSelected(row, { ...selection, connectionId: legacy }, capabilities),
+    true,
+  );
+  assert.equal(voiceRowSelected(row, selection, capabilities), true);
+  assert.equal(voiceRowSelected({ ...row, voiceId: "Other" }, selection, capabilities), false);
+  assert.equal(
+    voiceRowSelected(row, { ...selection, connectionId: "c".repeat(64) }, capabilities),
+    false,
+  );
+  assert.equal(voiceRowSelected(row, undefined, capabilities), false);
 });
 
 test("scoped provider names are not coerced into legacy ASCII identifiers", () => {
