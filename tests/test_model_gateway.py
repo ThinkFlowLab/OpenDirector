@@ -238,6 +238,33 @@ def test_openai_gpt5_replaces_incoming_max_tokens_and_deepseek_matches_admission
         assert _assistant_request(cfg, thinking).parameters == ((field, limit),)
 
 
+def test_motion_max_tokens_preserves_self_hosted_and_openai_ceilings():
+    from opendirector.application.motion_generation import _motion_max_tokens
+    from opendirector.integrations.chat_completions import CHAT_MAX_TOKENS, gateway_max_tokens
+
+    self_hosted_gpt5 = {'url': 'http://localhost:8000/v1', 'modelId': 'gpt-5'}
+    self_hosted_ds_flash = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-flash'}
+    self_hosted_ds_chat = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-chat'}
+    openai_legacy = {'url': 'https://api.openai.com/v1', 'modelId': 'gpt-4o'}
+
+    assert _motion_max_tokens(self_hosted_gpt5, 'auto') == 32768
+    assert _motion_max_tokens(self_hosted_gpt5, 'high') == 65536
+    assert gateway_max_tokens(self_hosted_gpt5, 'high') == CHAT_MAX_TOKENS
+
+    assert _motion_max_tokens(self_hosted_ds_flash, 'off') == 32768
+    assert _motion_max_tokens(self_hosted_ds_flash, 'auto') == 65536
+    assert _motion_max_tokens(self_hosted_ds_flash, 'high') == 131072
+    assert gateway_max_tokens(self_hosted_ds_flash, 'high') == CHAT_MAX_TOKENS
+
+    assert _motion_max_tokens(self_hosted_ds_chat, 'off') == 16384
+    assert _motion_max_tokens(self_hosted_ds_chat, 'auto') == 32768
+    assert gateway_max_tokens(self_hosted_ds_chat, 'high') == CHAT_MAX_TOKENS
+
+    assert _motion_max_tokens(openai_legacy, 'auto') == 32768
+    assert _motion_max_tokens(openai_legacy, 'high') == 65536
+    assert gateway_max_tokens(openai_legacy, 'high') == CHAT_MAX_TOKENS
+
+
 def test_sse_and_json_usage_observability_with_turn_summary(tmp_path):
     async def run():
         responses = iter([

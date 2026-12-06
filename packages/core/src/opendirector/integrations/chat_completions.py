@@ -193,11 +193,9 @@ def structured_output_max_tokens(config: dict, thinking: str | None = None) -> i
     model_id = str(config.get("modelId") or "").lower()
     thinking_level = (thinking or "auto").strip().lower()
     thinking_off = thinking_level in {"off", "none", "disabled"}
-    if hostname == "api.openai.com":
-        if _is_openai_high_cap_model(model_id):
-            return 65536 if thinking_level == "high" else 32768
-        return 16384
-    if hostname == "api.deepseek.com":
+    if token_limit_field(config) == "max_completion_tokens":
+        return 65536 if thinking_level == "high" else 32768
+    if hostname == "api.deepseek.com" or "deepseek" in model_id:
         high_cap_model = _is_deepseek_high_cap_model(model_id)
         if thinking_off:
             return 32768 if high_cap_model else 16384
