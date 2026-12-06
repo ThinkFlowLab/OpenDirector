@@ -570,6 +570,7 @@ def test_connection_reports_partial_failure_and_a_retry_reuses_the_same_provider
     assert [item["kind"] for item in receipt["saved"]] == ["agent"]
     assert [item["kind"] for item in receipt["rejected"]] == ["video"]
     assert receipt["rejected"][0]["code"] == "invalid_input"
+    assert receipt["rejected"][0]["message"], "the receipt keeps the server diagnostic"
     assert receipt["kinds"] == ["agent"]
     retried = client.post("/api/model-configs/connections", json=connection_payload(providerId=receipt["providerId"], entries=[
         {"kind": "video", "protocol": "minimax_video_v2", "modelIds": ["MiniMax-H3"]},

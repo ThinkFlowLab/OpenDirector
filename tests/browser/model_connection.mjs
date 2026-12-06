@@ -165,6 +165,12 @@ try {
   await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await ttsForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
+  await ttsForm.getByRole("combobox", { name: "Network connection mode", exact: true })
+    .selectOption("system");
+  assert.equal(await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).count(), 0,
+    "changing the proxy clears results fetched over another route");
+  await ttsForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
   await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).check();
   await ttsForm.getByRole("button", { name: "Save connection", exact: true }).click();
   await ttsForm.waitFor({ state: "hidden" });

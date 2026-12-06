@@ -210,6 +210,27 @@ test("an upload transcript requirement permits plain speech and the default voic
   assert.equal(voiceIssue(selection, capabilities), null);
 });
 
+test("a keyless connection accepts the id released before the KDF change", () => {
+  const legacy = "b".repeat(64);
+  const capabilities = {
+    ...config.inputRules.voiceLibrary!,
+    legacyConnectionId: legacy,
+  };
+  assert.equal(voiceIssue(selection, capabilities), null);
+  assert.equal(voiceIssue({ ...selection, connectionId: legacy }, capabilities), null);
+  assert.equal(
+    voiceIssue({ ...selection, connectionId: "c".repeat(64) }, capabilities),
+    "voiceLibrary.connectionChanged",
+  );
+  assert.equal(
+    voiceIssue({ ...selection, connectionId: legacy }, {
+      ...capabilities,
+      legacyConnectionId: null,
+    }),
+    "voiceLibrary.connectionChanged",
+  );
+});
+
 test("scoped provider names are not coerced into legacy ASCII identifiers", () => {
   const value = {
     ...settings,

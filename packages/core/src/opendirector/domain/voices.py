@@ -137,7 +137,8 @@ def _scoped(config, provider, capabilities):
     connection = _connection_identity(
         provider, config.get('providerId') or config.get('id'), endpoint,
         config.get('authMode', 'none'), api_key)
-    return dict(provider=provider, connectionId=connection, **capabilities)
+    return dict(provider=provider, connectionId=connection,
+                legacyConnectionId=legacy_connection_id(config, provider), **capabilities)
 
 
 _LEGACY_EMPTY_ACCOUNT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'

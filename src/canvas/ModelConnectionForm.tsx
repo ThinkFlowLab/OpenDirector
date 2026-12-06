@@ -334,7 +334,9 @@ export function ModelConnectionForm({
                 {receipt.rejected.map((item) => (
                   <li key={item.kind}>{t("models.connection.rejected", {
                     kind: t(MODEL_KINDS.find((spec) => spec.id === item.kind)?.labelKey ?? "models.category.agent"),
-                    reason: t(REJECT_REASONS[item.code] ?? "models.connection.rejectReason.generic"),
+                    reason: REJECT_REASONS[item.code]
+                      ? t(REJECT_REASONS[item.code])
+                      : item.message || t("models.connection.rejectReason.generic"),
                   })}</li>
                 ))}
               </ul>

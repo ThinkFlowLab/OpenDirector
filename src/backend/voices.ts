@@ -34,7 +34,11 @@ export function voiceIssue(
   selection: VoiceSelection | undefined,
   capabilities: VoiceCapabilities | null | undefined,
 ) {
-  if (selection && selection.connectionId !== capabilities?.connectionId)
+  if (
+    selection &&
+    selection.connectionId !== capabilities?.connectionId &&
+    selection.connectionId !== capabilities?.legacyConnectionId
+  )
     return "voiceLibrary.connectionChanged";
   if (
     capabilities?.supportsUploadedVoices === false &&

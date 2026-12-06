@@ -263,3 +263,30 @@ def test_discover_many_reports_an_incompatible_protocol_as_that_kind_error(tmp_p
     assert results[0]['models'] == []
     assert results[0]['error']['code'] == 'invalid_input'
     assert calls == []
+
+
+def test_discover_many_route_serves_each_kind_and_rejects_more_than_five(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from opendirector.infrastructure.local_projects import LocalProjects
+    from opendirector_api.main import create_app
+
+    async def read(config):
+        if config['kind'] == 'agent':
+            raise ProjectError('读取模型声明失败（HTTP 401），未修改配置。', code='model_list_http_error')
+        assert config['url'] == 'https://models.example/v1'
+        return [{'id': f"{config['kind']}-a"}]
+
+    monkeypatch.setattr('opendirector.application.model_catalog.read_service_models', read)
+    api = TestClient(create_app(LocalProjects(tmp_path)), headers={'X-OpenDirector-Request': '1'})
+    response = api.post('/api/model-configs/discover-many', json={
+        'url': 'https://models.example/v1', 'apiKey': 'typed-secret', 'authMode': 'bearer',
+        'kinds': [{'kind': 'agent'}, {'kind': 'image', 'protocol': 'openai'}]})
+    assert response.status_code == 200
+    results = response.json()['results']
+    assert [item['kind'] for item in results] == ['agent', 'image']
+    assert results[0]['models'] == []
+    assert results[0]['error']['code'] == 'model_list_http_error'
+    assert results[1] == {'kind': 'image', 'protocol': 'openai', 'models': ['image-a'], 'error': None}
+    too_many = api.post('/api/model-configs/discover-many', json={
+        'url': 'https://models.example/v1', 'kinds': [{'kind': 'agent'}] * 6})
+    assert too_many.status_code == 422

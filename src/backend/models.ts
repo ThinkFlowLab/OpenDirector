@@ -7,6 +7,7 @@ import type {
   VideoCapabilities,
 } from "./rules.ts";
 import {
+  availabilityBatches,
   availabilityModelKey,
   availabilityMatchesModel,
   currentAvailability,
@@ -140,7 +141,7 @@ export interface ConnectionSaveRequest {
 export interface ConnectionSaveReceipt {
   providerId: string;
   saved: ModelConfig[];
-  rejected: { kind: ConnectionKind; code: string }[];
+  rejected: { kind: ConnectionKind; code: string; message?: string }[];
   kinds: ConnectionKind[];
 }
 
@@ -371,7 +372,8 @@ export function useBackendModels() {
       json("POST", value),
     );
     await refresh();
-    void refreshAvailability(receipt.saved.map((model) => model.id));
+    for (const batch of availabilityBatches(receipt.saved.map((model) => model.id)))
+      void refreshAvailability(batch);
     return receipt;
   };
 
