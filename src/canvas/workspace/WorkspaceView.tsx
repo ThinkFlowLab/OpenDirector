@@ -92,6 +92,12 @@ import { NodeTaskPanel } from "../NodeTaskPanel";
 import { layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } from "../operations";
 
 import { ProjectSelector } from "../ProjectSelector";
+import {
+  appShortcutsAvailable,
+  shortcutAriaKeys,
+  shortcutKeys,
+} from "../shortcuts";
+import { useAppShortcuts } from "./useAppShortcuts";
 import "../settings.css";
 import { dismissModelSetup, needsFirstCanvasSetup } from "../ModelSetup";
 import type { WorkspaceMode } from "../workspaceMode";
@@ -603,6 +609,26 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       runLayoutPending.current = false;
     }
   };
+  const [desktopSearchRequest, setDesktopSearchRequest] = useState(0);
+  useAppShortcuts({
+    enabled: ready && !switching && !help && !settingsOpen && !projectRenaming,
+    handlers: {
+      "new-project": createDesktopProject,
+      "switch-project": () => {
+        setDesktopSidebarOpen(true);
+        setDesktopSearchRequest((n) => n + 1);
+      },
+      settings: () => {
+        setSettingsCategory("general");
+        setSettingsOpen(true);
+      },
+      assistant: () => {
+        if (assistantOpen) setAssistantOpen(false);
+        else showAssistant();
+      },
+    },
+  });
+
   const [showSwitching, setShowSwitching] = useState(false);
   useEffect(() => {
     if (!switching) {
@@ -938,6 +964,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         </div>
       </header>
       {desktop && <DesktopSidebar open={desktopSidebarOpen} currentId={doc.id}
+        searchRequest={desktopSearchRequest}
         switchingStatus={switchingStatus}
         disabled={!ready || switching || projectRenaming}
         onToggle={() => setDesktopSidebarOpen(value => !value)}
@@ -1378,6 +1405,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <IconButton
             name="settings"
             label={t("canvas.workspace.toolbar.settings")}
+            shortcut={appShortcutsAvailable() ? shortcutKeys("settings") : undefined}
+            ariaKeyshortcuts={
+              appShortcutsAvailable() ? shortcutAriaKeys("settings") : undefined
+            }
             active={settingsOpen}
             onClick={() => {
               setZoomMenu(false);
@@ -1390,7 +1421,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <IconButton
             name={hand ? "hand" : "pointer"}
             label={hand ? t("canvas.workspace.toolbar.selectTool") : t("canvas.workspace.toolbar.handTool")}
-            shortcut={hand ? "V" : "H"}
+            shortcut={shortcutKeys(hand ? "select-tool" : "hand-tool")}
             tooltipDelay={0}
             highlighted
             onClick={() => changeTool(!hand)}
@@ -1424,7 +1455,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <IconButton
             name="undo"
             label={t("canvas.workspace.toolbar.undo")}
-            shortcut={navigator.platform.includes("Mac") ? "⌘ Z" : "Ctrl Z"}
+            shortcut={shortcutKeys("undo")}
+            ariaKeyshortcuts={shortcutAriaKeys("undo")}
             tooltipDelay={0}
             disabled={readOnly || !businessHistory.undo || historyReplaying}
             onClick={() => replayHistory()}
@@ -1432,9 +1464,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <IconButton
             name="redo"
             label={t("canvas.workspace.toolbar.redo")}
-            shortcut={
-              navigator.platform.includes("Mac") ? "⌘ ⇧ Z" : "Ctrl Shift Z"
-            }
+            shortcut={shortcutKeys("redo")}
+            ariaKeyshortcuts={shortcutAriaKeys("redo")}
             tooltipDelay={0}
             disabled={readOnly || !businessHistory.redo || historyReplaying}
             onClick={() => replayHistory(true)}
@@ -1510,11 +1541,17 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         <IconButton
           name="help"
           label={t("canvas.workspace.toolbar.help")}
-          shortcut="?"
+          shortcut={shortcutKeys("help")}
+          ariaKeyshortcuts={shortcutAriaKeys("help")}
           onClick={() => setHelp(true)}
         />
-        <button
+        <TooltipButton
           className="cw-chat-button"
+          label={t("canvas.workspace.toolbar.chat")}
+          shortcut={appShortcutsAvailable() ? shortcutKeys("assistant") : undefined}
+          aria-keyshortcuts={
+            appShortcutsAvailable() ? shortcutAriaKeys("assistant") : undefined
+          }
           aria-controls="canvas-assistant"
           aria-expanded={assistantOpen}
           onClick={() =>
@@ -1522,7 +1559,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }
         >
           <CanvasIcon name="star" size={18} />{t("canvas.workspace.toolbar.chat")}
-        </button>
+        </TooltipButton>
       </div>
       {selectedEdges.length > 0 && selected.length === 0 && (
         <div
@@ -2407,7 +2444,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 onClick={() => openFilePicker()}
               >
                 <CanvasIcon name="upload" />
-                {t("canvas.workspace.help.upload")}
+                {t("canvas.rail.uploadLocal")}
               </button>
               <h3>{t("canvas.workspace.panel.canvasAssets")}</h3>
               <div className="cw-asset-grid">
