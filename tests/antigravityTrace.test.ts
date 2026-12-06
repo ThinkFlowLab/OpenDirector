@@ -69,6 +69,24 @@ test("a failed tool, a failed agent_response, an error_message, a denied action 
   assert.equal(rows[5].native.part.text, "turn canceled");
 });
 
+test("error_message sharing a command or tool step_index preserves both rows and later trace events", () => {
+  const rows = parse([
+    step(2, "tool", "DONE", { tool_name: "run_command", tool_info: { name: "run_command", parameters: command, output: exited } }),
+    step(2, "error_message", "DONE", { duration_seconds: 1.2, message: "upstream rate limited" }),
+    step(3, "tool", "DONE", { tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "a.md" }, output: "ok" } }),
+    step(3, "error_message", "DONE", { error: { message: "tool follow-up error" } }),
+    step(4, "agent_response", "DONE", { text_delta: "Recovered summary." }),
+  ]);
+  assert.deepEqual(kinds(rows), ["item.completed:-", "error:-", "tool_use:-", "error:-", "text:assistant"]);
+  assert.equal(rows[0].native.item.command, "opendirector project show");
+  assert.equal(rows[1].native.durationMs, 1200);
+  assert.equal(rows[1].native.part.reason, "antigravity_error_message");
+  assert.equal(rows[1].native.part.error, "upstream rate limited");
+  assert.equal(rows[2].native.part.tool, "read_file");
+  assert.equal(rows[3].native.part.error, "tool follow-up error");
+  assert.equal(rows[4].native.part.text, "Recovered summary.");
+});
+
 test("diagnostics stay as raw rows and malformed lines are skipped", () => {
   const rows = parse([{ native: { type: "diagnostic", stderr: "boom", exitCode: 1 } }]);
   assert.deepEqual(rows, [{ native: { type: "diagnostic", stderr: "boom", exitCode: 1 } }]);

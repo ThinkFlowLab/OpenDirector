@@ -50,16 +50,37 @@ export function createAntigravityTraceProjection() {
         if (index === undefined) continue;
         if (step.step_type === "agent_response" || step.step_type === "error_message") {
           const position = steps.get(index);
-          const previous = position === undefined ? undefined : (rows[position] as Row).native;
+          const candidate = position === undefined ? undefined : rows[position];
+          const existingNative = candidate && "native" in candidate ? candidate.native : undefined;
+          const previous = existingNative && "part" in existingNative
+            && (existingNative.type === "text" || existingNative.type === "error")
+            ? existingNative
+            : undefined;
+          const occupiedByOther = existingNative !== undefined && previous === undefined;
           const text = (previous?.part.text ?? "") + (step.text_delta ?? "");
           if (step.state === "ERROR" || step.step_type === "error_message" || previous?.type === "error") {
-            upsert(index, { native: { type: "error", durationMs: previous?.durationMs, ...durationMs(step.duration_seconds),
-              usage: step.usage ?? previous?.usage,
-              part: { reason: `antigravity_${step.step_type}`, text,
-                error: step.error?.message ?? step.message ?? previous?.part.error } } });
+            const errorRow: Row = {
+              native: {
+                type: "error",
+                durationMs: previous?.durationMs,
+                ...durationMs(step.duration_seconds),
+                usage: step.usage ?? previous?.usage,
+                part: {
+                  reason: `antigravity_${step.step_type}`,
+                  text,
+                  error: step.error?.message ?? step.message ?? previous?.part.error,
+                },
+              },
+            };
+            if (occupiedByOther) rows.push(errorRow);
+            else upsert(index, errorRow);
             continue;
           }
-          if (text.trim()) upsert(index, { native: { type: "text", role: "assistant", part: { text } } });
+          if (text.trim()) {
+            const textRow: Row = { native: { type: "text", role: "assistant", part: { text } } };
+            if (occupiedByOther) rows.push(textRow);
+            else upsert(index, textRow);
+          }
           continue;
         }
         if (step.step_type === "tool") {
