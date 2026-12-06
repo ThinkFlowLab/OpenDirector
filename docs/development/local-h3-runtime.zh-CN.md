@@ -75,8 +75,13 @@ DynamicVRAM 流式加载会在 H3 采样阶段崩溃，估算路径可以完成�
 
 ```powershell
 python -m pytest -q tests/test_local_h3.py
+$env:OPENDIRECTOR_LOCAL_H3_E2E='1'
+python -m pytest -q -m gpu tests/test_local_h3_gpu.py
 node scripts/check-i18n.mjs
 node node_modules/typescript/bin/tsc --noEmit
 ```
+
+GPU 测试需要已安装的运行时和权重，因此默认关闭；它通过 Job 管线使用的同一个 provider
+适配器完成一次真实生成。
 
 真实生成用上面的 CLI 验证，保留产物 MP4 与 `ffprobe` 结果作为证据。

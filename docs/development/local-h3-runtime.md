@@ -85,9 +85,14 @@ path completes the same job; the threshold can be overridden with
 
 ```powershell
 python -m pytest -q tests/test_local_h3.py
+$env:OPENDIRECTOR_LOCAL_H3_E2E='1'
+python -m pytest -q -m gpu tests/test_local_h3_gpu.py
 node scripts/check-i18n.mjs
 node node_modules/typescript/bin/tsc --noEmit
 ```
+
+The GPU test is opt-in because it needs the installed runtime and weights; it drives a real
+generation through the same provider adapter the Job pipeline uses.
 
 Real generation is validated by the CLI above; keep the produced MP4 and its
 `ffprobe` facts as evidence.

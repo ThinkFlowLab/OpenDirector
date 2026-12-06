@@ -36,6 +36,10 @@
 
 下载：ModelScope 6 路 Range，实测约 18–21 MB/s，可断点续传；37 GB 权重约 30 分钟。
 
+接入路径也做了真实校验：通过 `GenerationProviders.generate_all` 调用 `comfyui` 适配器
+（与 Job 管线使用同一个入口）生成 640×384 / 2 s / 1 步视频，耗时 74.6 s，返回外部
+`prompt_id` 与可播放 MP4；对应的 opt-in 测试为 `tests/test_local_h3_gpu.py`。
+
 ## 对照
 
 | 维度 | LibTV | OpenDirector | 差异 |
