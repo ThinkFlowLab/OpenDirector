@@ -260,51 +260,52 @@ try {
     .locator(".cw-model-manual")
     .getByRole("button", { name: "Add", exact: true })
     .click();
-  const test = page.locator(".cw-model-row-test").first();
+  const row = page.locator(".cw-model-option").first();
+  const toggle = row.locator(".cw-model-row-toggle");
+  await toggle.waitFor();
+  assert.equal(
+    await toggle.getAttribute("aria-expanded"),
+    "false",
+    "capability details stay folded by default",
+  );
+  assert.equal(
+    await row.locator(".cw-model-option-details").count(),
+    0,
+    "a folded row renders no details",
+  );
+  await toggle.click();
+  await row.locator(".cw-model-option-details").waitFor();
+  const test = row.locator(".cw-model-row-test");
   await test.waitFor();
   assert.equal(
     (await test.textContent())?.trim(),
     "Test",
     "a model that was never checked offers the check action",
   );
-  const row = page.locator(".cw-model-option").first();
-  const fold = row.locator(".cw-model-row-details");
-  await fold.waitFor();
-  assert.equal(
-    await fold.evaluate((element) => element.open),
-    false,
-    "capability details stay folded by default",
-  );
-  assert.equal(
-    await row.locator("button").count(),
-    1,
-    "the folded row offers exactly one action",
-  );
-  assert.equal(
-    (await fold.locator("> summary").innerText()).trim(),
-    "Capabilities and parameters",
-    "the fold is labelled",
-  );
-  await fold.locator("> summary").click();
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   await draft.waitFor();
   const checkRow = () => page.locator(".cw-model-row-test").first().click();
   async function captureFoldedRow(state) {
     if (!process.env.CREATION_SCREENSHOT) return;
     const target = process.env.CREATION_SCREENSHOT;
-    await fold.locator("> summary").click();
+    await toggle.click();
     await row.screenshot({
       path: join(
         dirname(target),
         `${basename(target, extname(target))}-row-${state}${extname(target)}`,
       ),
     });
-    await fold.locator("> summary").click();
+    await toggle.click();
   }
   assert.equal(
-    await row.locator("button").count(),
+    await row.locator(".cw-model-row-test").count(),
     1,
-    "opening the fold does not add a second action",
+    "the row keeps exactly one check action",
+  );
+  assert.equal(
+    await row.locator(".cw-model-availability .cw-settings-button").count(),
+    0,
+    "the capability card does not repeat the check action",
   );
   async function presentInBothLanguages(state, expected) {
     for (const locale of ["en-US", "zh-CN"]) {
@@ -358,6 +359,7 @@ try {
             .querySelector(".cw-model-availability")
             .getBoundingClientRect();
           const label = element.querySelector("label").getBoundingClientRect();
+          const row = element.getBoundingClientRect();
           const scroller = element
             .closest(".cw-model-editor-scroll")
             .getBoundingClientRect();
@@ -371,17 +373,22 @@ try {
             labelBottom: label.bottom,
             labelWidth: label.width,
             cardWidth: card.width,
+            rowWidth: row.width,
             visibleTop: scroller.top,
             visibleBottom: Math.min(scroller.bottom, footer.top),
           };
         });
         assert.ok(
           bounds.cardTop >= bounds.labelBottom,
-          `${state}: capability card occupies the row below the model`,
+          `${state}: details occupy the row below the model line`,
         );
         assert.ok(
-          bounds.labelWidth >= bounds.cardWidth * 0.9,
-          `${state}: model identity retains the available width ${JSON.stringify(bounds)}`,
+          bounds.cardWidth <= bounds.rowWidth,
+          `${state}: details stay inside the model row`,
+        );
+        assert.ok(
+          Math.round(bounds.labelWidth) >= Math.round(bounds.rowWidth) - 200,
+          `${state}: model identity keeps the row width: ${JSON.stringify(bounds)}`,
         );
         assert.ok(
           bounds.cardTop >= bounds.visibleTop - 1 &&
@@ -407,13 +414,21 @@ try {
   }
   assert.equal(
     await draft.getByText("Not checked", { exact: true }).count(),
-    1,
+    0,
+    "a compact row does not spend a line on the unchecked placeholder",
   );
   const previousQueries = queries;
-  await presentInBothLanguages("unchecked", {
-    "en-US": "Not checked",
-    "zh-CN": "尚未检查",
-  });
+  await presentInBothLanguages("unchecked", null);
+  assert.equal(
+    await page.locator(".cw-model-row-test").count(),
+    1,
+    "the compact row keeps exactly one check action without a placeholder line",
+  );
+  assert.match(
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
+    /^(测试|Test)$/,
+    "the row action names the check without a placeholder line",
+  );
   await page
     .getByLabel("Service URL (Base URL)", { exact: true })
     .fill(serviceUrl + "/");

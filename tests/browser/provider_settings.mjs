@@ -54,6 +54,26 @@ try {
     await page.screenshot({ path: `/tmp/provider-${category}.png` });
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
+  await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "Volcano Ark / Content Generation", exact: true }).click();
+  await page.getByLabel("API Key", { exact: true }).fill("fixture-only");
+  const storageDetails = page
+    .locator("details.cw-model-connection-details")
+    .filter({ hasText: "Object storage" });
+  assert.equal(await storageDetails.getAttribute("open"), null);
+  assert.equal(await storageDetails.locator("fieldset").isVisible(), false);
+  assert.equal(await storageDetails.locator("fieldset input").count(), 4);
+  assert.equal(
+    await page.getByRole("button", { name: "Save service", exact: true }).isEnabled(),
+    true,
+  );
+  await storageDetails.locator("summary").click();
+  assert.equal(await storageDetails.locator("fieldset").isVisible(), true);
+  assert.equal(await storageDetails.locator("fieldset input").count(), 4);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
   await modelCategories.getByRole("button", { name: "Video", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
@@ -105,11 +125,8 @@ try {
   } finally {
     await page.unroute(discoveryEndpoint);
   }
+  await page.locator(".cw-model-row-toggle").first().click();
   await page.locator(".cw-model-row-test").first().waitFor();
-  const firstFold = page.locator(".cw-model-row-details").first();
-  await firstFold.waitFor();
-  if (!(await firstFold.evaluate((element) => element.open)))
-    await firstFold.locator("> summary").click();
   await page.locator(".cw-model-editor .cw-model-availability").first().waitFor();
   await page
     .getByText("Text-to-video / first-last frame / multimodal references", { exact: true }).first()
@@ -142,21 +159,9 @@ try {
     .locator(".cw-model-option")
     .filter({ hasText: "image-card" });
   const textCard = page.locator(".cw-model-option").filter({ hasText: "text-card" });
-  const openDetails = async (option) => {
-    const rowFold = option.locator(".cw-model-row-details").first();
-    if (
-      (await rowFold.count()) &&
-      !(await rowFold.evaluate((element) => element.open))
-    )
-      await rowFold.locator("> summary").click();
-    const card = option.locator(".cw-model-capability-card").first();
-    if (!(await card.count())) return;
-    if (!(await card.evaluate((element) => element.open)))
-      await card.locator("summary").click();
-  };
-  await openDetails(textCard);
+  await textCard.locator(".cw-model-row-toggle").click();
   await textCard.getByRole("checkbox", { name: "Image understanding", exact: true }).uncheck();
-  await openDetails(card);
+  await card.locator(".cw-model-row-toggle").click();
   await card.getByRole("checkbox", { name: "Image understanding", exact: true }).check();
   await page.screenshot({ path: "/tmp/provider-settings-agent.png" });
   await page.getByRole("button", { name: "Save service", exact: true }).click();

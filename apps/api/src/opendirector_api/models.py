@@ -5,7 +5,7 @@ from pydantic import model_validator, BaseModel, ConfigDict, Field, SecretStr
 from opendirector.domain.creation.editors import ToolDraftBinding
 from opendirector.domain.capabilities import AgentInputModality
 from opendirector.domain.video_capabilities import VideoAdapter, VideoCapabilities
-from opendirector.domain.creation.models import ModelAvailability, AvailabilityCatalog
+from opendirector.domain.creation.models import ModelAvailability, AvailabilityCatalog, ModelStorage, ModelStoragePublic
 
 
 class Model(BaseModel):
@@ -61,6 +61,7 @@ class ModelBatchInput(ModelConfigInput):
     modelIds: list[str] = Field(min_length=1, max_length=200)
     modelOptions: dict[str, ModelOptions] = Field(default_factory=dict, max_length=200)
     configId: UUID | None = None
+    storage: ModelStorage | None = None
 
 
 class ModelDiscoveryRequest(ModelConfigInput):

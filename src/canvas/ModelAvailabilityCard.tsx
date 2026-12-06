@@ -21,6 +21,7 @@ export function ModelAvailabilityCard({
   title,
   error,
   actions = true,
+  compact = false,
 }: {
   value?: ModelAvailability | null;
   onRefresh?: () => void;
@@ -28,6 +29,7 @@ export function ModelAvailabilityCard({
   title?: string;
   error?: string;
   actions?: boolean;
+  compact?: boolean;
 }) {
   const { t, locale } = useI18n();
   const [tick, setTick] = useState(0);
@@ -45,16 +47,20 @@ export function ModelAvailabilityCard({
   const message = checking
     ? null
     : error || (notice ? availabilityReason(notice) : null);
+  const showMessage = !(compact && !error && notice === "not_checked");
   const details = availabilityCardDetails(current?.operations ?? []);
   const commonSource =
     details.length > 0 &&
     details.every((detail) => detail.source === details[0].source)
       ? details[0].source
       : null;
+  const messageNode = message && showMessage ? (
+    <p role={error ? "alert" : "status"}>{message}</p>
+  ) : null;
   return (
     <section
-      className="cw-model-availability"
-      aria-label={t("availability.title")}
+      className={`cw-model-availability${compact ? " is-compact" : ""}`}
+      aria-label={title ?? t("availability.title")}
     >
       <div className="cw-model-availability-heading">
         <div className="cw-model-availability-title">
@@ -85,6 +91,7 @@ export function ModelAvailabilityCard({
             </span>
           ) : null}
         </div>
+        {compact && messageNode}
         {actions && onRefresh && (
           <button
             type="button"
@@ -104,7 +111,7 @@ export function ModelAvailabilityCard({
           </button>
         )}
       </div>
-      {message && <p role={error ? "alert" : "status"}>{message}</p>}
+      {!compact && messageNode}
       {details.length > 0 && (
         <details
           className="cw-model-input-details"

@@ -113,16 +113,16 @@ export function ModelRowDetails({
             : failureLabel ?? rowLabel ?? t("availability.rowTest")}
         </button>
       )}
-      <details className="cw-model-row-details">
-        <summary>{t("models.service.capabilityDetails")}</summary>
+      {showTest && (
         <ModelAvailabilityCard
+          compact
           value={draft.value}
           checking={draft.checking}
           error={draft.error}
           actions={false}
         />
-        {children}
-      </details>
+      )}
+      {children}
     </>
   );
 }

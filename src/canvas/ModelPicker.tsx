@@ -46,6 +46,7 @@ export function ModelPicker({
   const [query, setQuery] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [manualId, setManualId] = useState("");
   const [manualModels, setManualModels] = useState<string[]>([]);
   const [manualError, setManualError] = useState("");
@@ -57,9 +58,6 @@ export function ModelPicker({
   );
   const allSelected =
     visible.length > 0 && visible.every((id) => selected.includes(id));
-  const denseCount = compact && ids.length > 4;
-  const redundantStatus =
-    denseCount && loaded && !loading && !error && available.length > 0;
   const fetchLabel = loadsPreset
     ? "models.service.loadSupportedModels"
     : loaded ? "generation.picker.refresh" : "generation.picker.fetch";
@@ -68,7 +66,12 @@ export function ModelPicker({
     status = t("generation.picker.fetching");
   } else if (loaded && !error) {
     status = available.length
-      ? t(loadsPreset ? "generation.picker.loadedPreset" : "generation.picker.fetched", { count: available.length })
+      ? t(
+          loadsPreset
+            ? "generation.picker.loadedPreset"
+            : "generation.picker.fetched",
+          { count: available.length },
+        )
       : t("generation.picker.noReturned");
   }
   const addManual = () => {
@@ -94,11 +97,11 @@ export function ModelPicker({
       aria-label={t("generation.picker.label")}
     >
       <div className="cw-model-picker-heading">
-        <div>
+        <div className="cw-model-picker-title">
           <h4>{t("generation.picker.heading")}</h4>
-          <span>
-            {t("generation.picker.selectedCount", { count: selected.length })}
-          </span>
+          <div className="cw-model-picker-status" role="status">
+            {status && <span>{status}</span>}
+          </div>
         </div>
         <div className="cw-model-picker-actions">
           <button
@@ -124,11 +127,6 @@ export function ModelPicker({
           </button>
         </div>
       </div>
-      {(!compact || !redundantStatus) && (
-        <div role="status">
-          {status && <p className="cw-model-note">{status}</p>}
-        </div>
-      )}
       {error && (
         <p className="cw-model-feedback" role="alert">
           {error}
@@ -205,14 +203,10 @@ export function ModelPicker({
             )}
           </div>
           <div className="cw-model-bulk">
-            <span>
-              {denseCount && loaded && !loading && !error && available.length
-                ? t("generation.picker.fetched", { count: available.length })
-                : t("generation.picker.count", { count: visible.length })}
-            </span>
+            <span>{t("generation.picker.count", { count: visible.length })}</span>
             <button
               type="button"
-              className="cw-settings-button cw-settings-button-quiet"
+              className="cw-settings-button cw-model-bulk-action"
               disabled={disabled || !visible.length}
               onClick={() =>
                 onChange(
@@ -222,7 +216,10 @@ export function ModelPicker({
                 )
               }
             >
-              {allSelected ? t("generation.picker.deselectAll") : t("generation.picker.selectAll")}
+              <CanvasIcon name={allSelected ? "close" : "check"} size={14} />
+              {allSelected
+                ? t("generation.picker.deselectAll")
+                : t("generation.picker.selectAll", { count: visible.length })}
             </button>
           </div>
         </>
@@ -262,16 +259,20 @@ export function ModelPicker({
             </button>
           </div>
         ) : (
-          visible.map((id) => (
+          visible.map((id) => {
+            const isSelected = selected.includes(id);
+            const details = isSelected && renderDetails ? renderDetails : null;
+            const open = expanded.includes(id);
+            return (
             <div
               key={id}
               className="cw-model-option"
-              data-selected={selected.includes(id)}
+              data-selected={isSelected}
             >
               <label>
                 <input
                   type="checkbox"
-                  checked={selected.includes(id)}
+                  checked={isSelected}
                   disabled={disabled}
                   onChange={(event) =>
                     onChange(
@@ -302,14 +303,40 @@ export function ModelPicker({
                   </span>
                 </button>
               )}
-              {selected.includes(id) && renderDetails?.(id)}
+              {details && (
+                <button
+                  type="button"
+                  className="cw-settings-button cw-settings-button-quiet cw-model-row-toggle"
+                  aria-expanded={open}
+                  aria-label={t(
+                    open
+                      ? "generation.picker.hideDetails"
+                      : "generation.picker.showDetails",
+                    { id },
+                  )}
+                  disabled={disabled}
+                  onClick={() =>
+                    setExpanded((current) =>
+                      current.includes(id)
+                        ? current.filter((item) => item !== id)
+                        : [...current, id],
+                    )
+                  }
+                >
+                  <CanvasIcon name={open ? "chevronDown" : "chevronRight"} size={14} />
+                </button>
+              )}
+              {details && open && (
+                <div className="cw-model-option-details">{details(id)}</div>
+              )}
               {results[id]?.status === "failed" && (
                 <p className="cw-model-feedback" role="alert">
                   {results[id].message}
                 </p>
               )}
             </div>
-          ))
+            );
+          })
         )}
       </div>
       {onTest && ids.length > 0 && (
