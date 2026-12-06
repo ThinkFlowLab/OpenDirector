@@ -105,8 +105,8 @@ export function ModelRowDetails({
           className="cw-settings-button cw-settings-button-quiet cw-model-row-test"
           disabled={draft.checking}
           aria-busy={draft.checking || undefined}
-          aria-label={failureLabel ?? rowTitle}
-          title={failureLabel ?? rowTitle}
+          aria-label={draft.checking ? t("availability.checking") : failureLabel ?? rowTitle}
+          title={draft.checking ? t("availability.checking") : failureLabel ?? rowTitle}
           data-outcome={failureLabel ? "failed" : outcome?.kind}
           onClick={draft.check}
         >

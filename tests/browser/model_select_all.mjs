@@ -240,6 +240,8 @@ try {
     (disabled) => disabled === false,
     "refresh finished",
   );
+  assert.equal(await picker.locator(".cw-model-bulk [role=status]").innerText(),
+    copy["zh-CN"].count(modelIds.length), "the count row is a live region");
   assert.equal(await page.getByRole("checkbox", { name: modelIds[0], exact: true }).isChecked(), false,
     "Discovery must not overwrite an edited selection");
   assert.equal(await checked(), modelIds.length - 1);
@@ -313,6 +315,34 @@ try {
       .getByRole("button", { name: copy["en-US"].manage, exact: true }).waitFor();
   } finally {
     await english.close();
+  }
+
+  const manual = await browser.newPage({ locale: "zh-CN", viewport: { width: 1500, height: 1000 } });
+  try {
+    manual.setDefaultTimeout(15000);
+    await manual.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "zh-CN");
+    });
+    await manual.goto(await newProject("manual"));
+    await openAgentServices(copy["zh-CN"], manual);
+    await button(copy["zh-CN"].add, manual).click();
+    const manualPicker = manual.locator(".cw-model-picker");
+    const manualIds = ["manual-a", "manual-b", "manual-c", "manual-d", "manual-e"];
+    for (const id of manualIds) {
+      await button("手动添加", manualPicker).click();
+      await manualPicker.locator(".cw-model-manual input").fill(id);
+      await button("添加", manualPicker.locator(".cw-model-manual")).click();
+    }
+    assert.equal(await manualPicker.locator(".cw-model-option").count(), manualIds.length,
+      "manually added models render as rows");
+    assert.equal(await manualPicker.locator(".cw-model-bulk [role=status]").innerText(),
+      copy["zh-CN"].count(manualIds.length),
+      "the count row counts every rendered model, not only fetched ones");
+    assert.equal(await button(copy["zh-CN"].deselectAll, manualPicker).count(), 1,
+      "the bulk action covers the added rows");
+  } finally {
+    await manual.close();
   }
 
   assert.equal(catalog.requests.length, 2, "Only the Chinese page discovers models");

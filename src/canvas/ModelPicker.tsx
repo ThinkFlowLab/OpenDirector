@@ -204,7 +204,7 @@ export function ModelPicker({
             )}
           </div>
           <div className="cw-model-bulk">
-            <span>{t("generation.picker.count", { count: available.length })}</span>
+            <span role="status">{t("generation.picker.count", { count: ids.length })}</span>
             <button
               type="button"
               className="cw-settings-button cw-model-bulk-action"
