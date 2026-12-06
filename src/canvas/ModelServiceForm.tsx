@@ -1,4 +1,3 @@
-import { DraftAvailabilityCheck } from "./DraftAvailabilityCheck";
 import { ProviderPicker } from "./ProviderPicker";
 import {
   useEffect,
@@ -25,6 +24,7 @@ import {
   type ModelKind,
 } from "../backend/rules.ts";
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
+import { ModelRowDetails } from "./ModelRowDetails";
 import {
   PROVIDER_PRESETS,
   matchingConnections,
@@ -710,16 +710,13 @@ export function ModelServiceForm({
           }}
           onTest={kind === "agent" ? (id) => void test(id) : undefined}
           results={results}
-          renderDetails={(id) => (
-            <>
-              {kind !== "agent" && (
-                <DraftAvailabilityCheck
-                  compact
-                  connection={{ ...value, ...optionsFor(id) }}
-                  configId={connection?.id}
-                  modelId={id}
-                />
-              )}
+          compact
+          renderRowTest={(id) => (
+            <ModelRowDetails
+              modelId={id}
+              connection={{ ...value, ...optionsFor(id) }}
+              configId={connection?.id}
+            >
               <ModelCapabilityCard
                 compact
                 key={`${connection?.id ?? "new"}:${value.protocol}:${id}`}
@@ -739,7 +736,7 @@ export function ModelServiceForm({
                   setModelErrors((current) => ({ ...current, [id]: message }))
                 }
               />
-            </>
+            </ModelRowDetails>
           )}
         />
         {segmentation && (
