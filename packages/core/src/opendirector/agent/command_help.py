@@ -1,5 +1,5 @@
 import difflib
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import JsonValue
 
@@ -166,6 +166,9 @@ def command_help(schema: dict, path: str, project_id: UUID) -> dict:
             spec['purpose'] = 'generation'
             item['kind'] = spec['kind']
             item['binding'] = {'role': 'generation', 'objectRef': {'id': spec['id']}}
+        if command == 'timeline.create':
+            example['payload']['document']['id'] = str(uuid5(project_id, 'example:timeline-document'))
+            example['payload']['itemId'] = str(uuid5(project_id, 'example:timeline-node'))
         if command == 'generation.submit':
             example['payload']['originItemId'] = str(project_id)
         model = COMMANDS[command]
