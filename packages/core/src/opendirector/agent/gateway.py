@@ -143,6 +143,26 @@ def wait_outcome(name, arguments, value):
     return None
 
 
+_LEASE_MUTATION_TOOLS = frozenset({
+    'execute_command',
+    'timeline_package_import',
+    'video_compress',
+    'video_structure_reference',
+    'video_blockout',
+})
+_LEASE_TASK_TOOLS = frozenset({'compression_task', 'structure_reference_task', 'blockout_task'})
+
+
+def _requires_edit_lease(name: str, arguments: object) -> bool:
+    if name in _LEASE_MUTATION_TOOLS:
+        return True
+    if name == 'motion_render':
+        return isinstance(arguments, dict) and bool(arguments.get('publishItemId'))
+    if name in _LEASE_TASK_TOOLS:
+        return isinstance(arguments, dict) and arguments.get('action') in {'cancel', 'publish'}
+    return False
+
+
 def _read_only(name, arguments) -> bool:
     """Whether this call may skip the execution lock.
 
@@ -201,6 +221,14 @@ class ToolGateway:
                     validated_query.model_dump(mode='json', exclude={'projectId', 'queryId'})
                     if validated_query is not None else arguments
                 )
+                if _requires_edit_lease(name, arguments):
+                    await asyncio.to_thread(
+                        self.business.projects.renew_agent_turn_lease,
+                        self.run.project_id,
+                        self.run.session,
+                        self.run.directory,
+                        still_active=lambda: not self.closed,
+                    )
                 value = await self.business.execute(self.run.project_id, self.run.turn_id, self.run.session,
                     call_id, name, forwarded, self.roots, self.run.config,
                     self.run.runtime if self.run.config is None else None,
