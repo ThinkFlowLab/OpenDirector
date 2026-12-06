@@ -31,7 +31,7 @@ from opendirector.domain.rule_facts import MAX_REFERENCES
 from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS
 from opendirector.infrastructure.creation_projects import directory
 from opendirector.infrastructure.local_projects import child
-from opendirector.infrastructure.execution_files import execution_file
+from opendirector.infrastructure.execution_files import execution_file, validate_execution_subdir
 
 from opendirector.installation import SOURCE_ROOT, BUNDLED
 
@@ -97,13 +97,13 @@ Use the configured runtime or approved project capabilities for visual inspectio
 Source assets are read-only. Never edit project storage directly; use the opendirector CLI.
 Use opendirector asset download with the saved asset ID and revision to inspect original bytes in the execution directory.
 Register execution files with opendirector asset import FILE --kind KIND before referring to them as project assets.
-For independently processed clips, register each execution file and add a material node. The video trim command publishes its own output asset and node. For Motion canvas nodes, publish rendered MP4s with opendirector motion render --publish-item-id so the video node stays linked to its source Motion node.
+For independently processed clips, register each execution file and add a material node. The video trim command publishes its own output asset and node. For Motion canvas nodes, read directing rules with opendirector motion skill-read motion-director and command recipes with opendirector motion skill-read motion-director --file references/cli-workflow.md. Use motion inspect for visual iteration and publish rendered MP4s with motion render --publish-item-id so the video node stays linked to its source Motion node.
 Use opendirector timeline create to deliver a new editable timeline on the canvas.
 A timeline of source ranges is not a substitute for requested independent media assets.
 Successful generation results are already registered project assets. Inspect them using their existing asset identity and canvas item. Do not publish inspection copies or extracted inspection frames, or add another canvas item for the same delivery unless the user requests it. Publish newly created deliverables after editing or processing.
 A command receipt is execution evidence, not quality approval. Preserve user constraints.
 Plans and prompt requests do not authorize generation. Never resubmit an unknown job.
-Use stable operation IDs for write retries; report unsupported media editing/export capabilities honestly.
+Use stable UUID operation IDs for write retries, with the global flag before the subcommand: opendirector --operation-id <UUID> <group> <command> ...; report unsupported media editing/export capabilities honestly.
 Use the language of the user's latest request for replies and for the title and body of any plan you publish.
 If the user specifies a language for the plan, use it for the plan. Keep project content, quoted text, model names,
 identifiers and code unchanged. If a tool error is shown in another language, explain it in the user's language.
@@ -421,19 +421,50 @@ def tools() -> list[dict]:
     result.append(tool_schema('timeline_package_export', 'Export an exact saved timeline revision to a new .timeline.zip file in the active execution directory. No editing session or open editor UI is required.', TimelinePackageExportFile.model_json_schema()))
     result.append(tool_schema('timeline_package_import', 'Import a .timeline.zip file from this execution directory. Reuse operationId and archiveFingerprint on retry. Omit replacement fields to create a new editable timeline.', TimelinePackageImportFile.model_json_schema()))
 
+    from opendirector.application.motion_composition import MotionEditInput
+    edit_schema = MotionEditInput.model_json_schema()
+    edit_schema['properties'].update({
+        'operationId': {'type': 'string', 'format': 'uuid'},
+        **{key: {'type': 'string'} for key in ('htmlPath', 'cssPath', 'scriptPath', 'patchesPath')},
+    })
+    result.append(tool_schema('motion_edit',
+        'Create or incrementally edit a Motion document through shared editor commands. '
+        'Read motion_scene first, use its expectedVersion, and retain operationId on exact retry. '
+        'File paths must belong to the active execution directory.', edit_schema))
+
     for name, description, properties, required in [
-        ('motion_skills', 'List built-in Web Motion Director skills and bundled skill directory.', {}, []),
-        ('motion_inspect', 'Inspect rendered frames and layout diagnostics for a saved Motion document.',
+        ('motion_skills', 'List built-in Web Motion Director skills and how to read them.', {}, []),
+        ('motion_skill_read', 'Read a Web Motion Director skill (SKILL.md by default) or one of its reference files.',
+         {'name': {'type': 'string', 'minLength': 1, 'maxLength': 120},
+          'file': {'type': ['string', 'null'], 'maxLength': 240}}, ['name']),
+        ('motion_scene', 'Inspect a Motion document clip inventory, theme, dimensions, input slots, and optional scoped HTML/CSS/script source without an edit lease.',
+         {'editorId': {'type': 'string', 'format': 'uuid'},
+          'revision': {'type': ['integer', 'null'], 'minimum': 1},
+          'includeSource': {'type': 'boolean'},
+          'clipId': {'type': ['string', 'null'], 'maxLength': 120},
+          'sections': {'type': ['array', 'null'], 'items': {'type': 'string', 'enum': ['html', 'css', 'script']}, 'maxItems': 3},
+          'scriptOffset': {'type': 'integer', 'minimum': 0},
+          'scriptLimit': {'type': 'integer', 'minimum': 1000, 'maximum': 65536}}, ['editorId']),
+        ('motion_inspect', 'Inspect rendered frames and layout diagnostics for a saved Motion document without running a full MP4 export.',
          {'editorId': {'type': 'string', 'format': 'uuid'},
           'mode': {'type': ['string', 'null'], 'enum': ['overview', 'range', 'seam', 'mobile', None]},
-          'includeImage': {'type': 'boolean'}}, ['editorId']),
-        ('motion_render', 'Render a saved Motion document to a new MP4 file in the active execution directory, publish it as a linked video result on the canvas, or both.',
+          'clipId': {'type': ['string', 'null'], 'maxLength': 120},
+          'targets': {'type': ['array', 'null'], 'items': {'type': 'string'}, 'maxItems': 8},
+          'times': {'type': ['array', 'null'], 'items': {'type': 'number'}, 'maxItems': 8},
+          'frameIndices': {'type': ['array', 'null'], 'items': {'type': 'integer', 'minimum': 0}, 'maxItems': 8},
+          'range': {'type': ['array', 'null'], 'items': {'type': 'number'}, 'minItems': 2, 'maxItems': 2},
+          'count': {'type': ['integer', 'null'], 'minimum': 2, 'maximum': 8},
+          'seamAt': {'type': ['number', 'null'], 'minimum': 0},
+          'mobilePreview': {'type': 'boolean'},
+          'includeImage': {'type': 'boolean'},
+          'outputDir': {'type': ['string', 'null']}}, ['editorId']),
+        ('motion_render', 'Export the final saved Motion document to MP4, publish a linked video result, or both. Use motion_inspect for iterative visual review before this final export.',
          {'editorId': {'type': 'string', 'format': 'uuid'},
           'publishItemId': {'type': 'string', 'format': 'uuid'},
           'title': {'type': 'string', 'maxLength': 255},
           'operationId': {'type': 'string', 'format': 'uuid'},
           'path': {'type': 'string'},
-          'timeout': {'type': 'number', 'minimum': 5, 'maximum': 600}}, []),
+          'timeout': {'type': 'number', 'minimum': 5, 'maximum': 600, 'description': 'Maximum wait in seconds, not milliseconds.'}}, []),
         ('voice_list', 'Read the selected model voice library and compatibility requirements. For large MOSS libraries use pageSize 150. '
          'Continue with nextCursor as after and the returned connectionId until nextCursor is null.',
          {'modelConfigId': {'type': 'string', 'format': 'uuid'},
@@ -477,7 +508,8 @@ class AgentTools:
 
     async def execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
-                      execution_directory: Path | None = None, *, runtime_model=None, thinking='auto') -> JsonValue:
+                      execution_directory: Path | None = None, *, runtime_model=None, thinking='auto',
+                      motion_inspect_session=None) -> JsonValue:
         if name in {'video_compress', 'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             service = self.generation.tool_tasks
             task_id = str(UUID(arguments['taskId']))
@@ -515,16 +547,91 @@ class AgentTools:
             request = AssetDownloadFile.model_validate(arguments)
             return await asyncio.to_thread(self.assets.download_execution_file, project_id, request,
                                            execution_directory=execution_directory)
-        if name in {'motion_skills', 'motion_inspect', 'motion_render'}:
+        if name in {'motion_skills', 'motion_skill_read', 'motion_scene', 'motion_edit', 'motion_inspect', 'motion_render'}:
+            import json as _json
+            import time as _time
             from opendirector.application.creation_media_publication import (
                 prepare_motion_publication,
                 publish_rendered_motion_mp4,
             )
-            from opendirector.application.motion_skills import motion_skills_directory_hint, public_motion_skills
+            from opendirector.application.motion_composition import (
+                MotionEditInput,
+                edit_motion_document,
+                inspect_motion_document_scene,
+                write_motion_inspect_sheets,
+            )
+            from opendirector.application.motion_skills import get_motion_skill_or_raise, motion_skills_catalog
             from opendirector.application.motion_web_render import inspect_web_motion_frames, motion_web_render_manager
-            import time as _time
+
+            def _resolve_work_dir() -> Path:
+                with self.projects.local.transaction() as db:
+                    project_directory, _, _ = self.projects._load(db, project_id)
+                work_dir = execution_directory or project_directory / 'agent-runs' / str(turn_id) / 'work'
+                work_dir.mkdir(parents=True, exist_ok=True)
+                return work_dir
+
+            def _read_exec_text(work_dir: Path, raw_path: str, *, max_bytes: int = 524288, allow_empty: bool = False) -> str:
+                with execution_file(work_dir, raw_path, create=False, allow_empty=allow_empty) as stream:
+                    raw = stream.read(max_bytes + 1)
+                if len(raw) > max_bytes:
+                    raise ProjectError('执行文件超过大小上限。', 413, code='invalid_input')
+                return raw.decode('utf-8-sig')
+
             if name == 'motion_skills':
-                return {'skills': public_motion_skills(), 'skillsDir': motion_skills_directory_hint()}
+                return motion_skills_catalog()
+            if name == 'motion_skill_read':
+                return await asyncio.to_thread(
+                    get_motion_skill_or_raise,
+                    str(arguments['name']),
+                    str(arguments['file']) if arguments.get('file') is not None else None,
+                )
+            if name == 'motion_scene':
+                editor_id = UUID(str(arguments['editorId']))
+                rev_arg = int(arguments['revision']) if arguments.get('revision') is not None else None
+                obj_query = TypeAdapter(Query).validate_python(
+                    {
+                        'type': 'object.get',
+                        'projectId': project_id,
+                        'queryId': uuid5(turn_id, call_id),
+                        'objectId': editor_id,
+                        **({'revision': rev_arg} if rev_arg is not None else {}),
+                    }
+                )
+                doc_dict = await CreationCanvas(self.projects).query(obj_query)
+                return inspect_motion_document_scene(
+                    doc_dict,
+                    include_source=bool(arguments.get('includeSource', False)),
+                    clip_id=str(arguments['clipId']) if arguments.get('clipId') is not None else None,
+                    sections=list(arguments['sections']) if arguments.get('sections') is not None else None,
+                    script_offset=int(arguments.get('scriptOffset') or 0),
+                    script_limit=int(arguments.get('scriptLimit') or 65536),
+                )
+            if name == 'motion_edit':
+                raw_op = arguments.get('operationId')
+                command_id = UUID(str(raw_op)) if raw_op else agent_command_id(turn_id, call_id)
+                params = dict(arguments)
+                needs_work = any(params.get(k) is not None for k in ('htmlPath', 'cssPath', 'scriptPath', 'patchesPath'))
+                if needs_work:
+                    work_dir = await asyncio.to_thread(_resolve_work_dir)
+                    if params.get('htmlPath') is not None:
+                        params['html'] = await asyncio.to_thread(_read_exec_text, work_dir, str(params['htmlPath']))
+                    if params.get('cssPath') is not None:
+                        params['css'] = await asyncio.to_thread(_read_exec_text, work_dir, str(params['cssPath']), allow_empty=True)
+                    if params.get('scriptPath') is not None:
+                        params['script'] = await asyncio.to_thread(_read_exec_text, work_dir, str(params['scriptPath']), allow_empty=True)
+                    if params.get('patchesPath') is not None:
+                        raw_patches = _json.loads(await asyncio.to_thread(_read_exec_text, work_dir, str(params['patchesPath'])))
+                        if not isinstance(raw_patches, list):
+                            raise ProjectError('patches 文件必须是 JSON 数组。', 422, code='invalid_input')
+                        params['patches'] = raw_patches
+
+                for key in ('htmlPath', 'cssPath', 'scriptPath', 'patchesPath', 'operationId'):
+                    params.pop(key, None)
+                return await edit_motion_document(
+                    self.projects, project_id, command_id, MotionEditInput.model_validate(params),
+                    session=session, source='agent',
+                )
+
             if name == 'motion_inspect':
                 editor_id = UUID(str(arguments['editorId']))
                 snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
@@ -534,6 +641,14 @@ class AgentTools:
                 web_dump = doc.data.web.model_dump(mode='json') if doc.data.web is not None else None
                 if not isinstance(web_dump, dict) or not str(web_dump.get('html') or '').strip():
                     raise ProjectError('动效编辑文档尚未包含可渲染的 Web 画面内容。', 422, code='invalid_input')
+                raw_out_dir = arguments.get('outputDir')
+                out_dir_str = str(raw_out_dir).strip() if raw_out_dir is not None and str(raw_out_dir).strip() else None
+                work_dir = None
+                target_dir = None
+                if out_dir_str is not None:
+                    work_dir = await asyncio.to_thread(_resolve_work_dir)
+                    target_dir = await asyncio.to_thread(validate_execution_subdir, work_dir, out_dir_str, create=False)
+                want_inline_image = bool(arguments.get('includeImage', False))
                 visual_bindings = [
                     {
                         'id': str(item.id),
@@ -545,19 +660,50 @@ class AgentTools:
                     for item in doc.data.inputs
                     if item.asset.kind in {'image', 'video'}
                 ]
-                return await asyncio.to_thread(
+                inspect_res = await asyncio.to_thread(
                     inspect_web_motion_frames,
+                    chrome_session=motion_inspect_session,
                     web=web_dump,
                     width=int(doc.data.width),
                     height=int(doc.data.height),
                     fps=int(doc.data.fps),
                     duration=float(doc.data.duration),
+                    clip_id=str(arguments['clipId']) if arguments.get('clipId') is not None else None,
+                    targets=list(arguments['targets']) if arguments.get('targets') is not None else None,
+                    times=[float(x) for x in arguments['times']] if arguments.get('times') is not None else None,
+                    frame_indices=[int(x) for x in arguments['frameIndices']] if arguments.get('frameIndices') is not None else None,
+                    time_range=[float(x) for x in arguments['range']] if arguments.get('range') is not None else None,
+                    count=int(arguments['count']) if arguments.get('count') is not None else None,
+                    seam_at=float(arguments['seamAt']) if arguments.get('seamAt') is not None else None,
+                    mobile_preview=bool(arguments.get('mobilePreview', False)),
                     mode=arguments.get('mode'),
-                    include_image=bool(arguments.get('includeImage', False)),
+                    include_image=want_inline_image or (target_dir is not None),
                     media_bindings=visual_bindings,
                     project_id=str(project_id),
                     assets_service=self.assets,
                 )
+                if target_dir is not None and work_dir is not None and out_dir_str is not None and isinstance(inspect_res, dict) and inspect_res.get('ok'):
+                    def _write_inspect_sheets() -> dict:
+                        created_dir = validate_execution_subdir(work_dir, out_dir_str, create=True)
+                        work_abs = Path(os.path.abspath(work_dir))
+
+                        def _write_file(chosen: Path, img_bytes: bytes) -> None:
+                            rel_file = chosen.relative_to(work_abs).as_posix()
+                            with execution_file(work_abs, rel_file, create=True) as dst:
+                                dst.write(img_bytes)
+
+                        return write_motion_inspect_sheets(
+                            inspect_res,
+                            created_dir,
+                            revision=doc.revision,
+                            include_image=want_inline_image,
+                            writer=_write_file,
+                        )
+
+                    inspect_res = await asyncio.to_thread(_write_inspect_sheets)
+                if isinstance(inspect_res, dict) and inspect_res.get('ok') is False and 'code' not in inspect_res and inspect_res.get('errorCode'):
+                    inspect_res = {**inspect_res, 'code': inspect_res['errorCode']}
+                return inspect_res
             raw_editor = arguments.get('editorId')
             editor_id = UUID(str(raw_editor)) if raw_editor else None
             raw_publish = arguments.get('publishItemId')
