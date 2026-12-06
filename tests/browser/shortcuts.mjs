@@ -161,8 +161,6 @@ try {
   assert.equal(await projectCount(), projectsBefore);
   assert.equal(await page.locator(".cw-project-name-editor input").count(), 0);
 
-  // The page shell has no app-level accelerator: with the assistant closed,
-  // Ctrl+J must leave it closed instead of the vacuous "opens by default" pass.
   await page.locator(".cw-chat-button").click();
   await page.locator("#canvas-assistant").waitFor({ state: "hidden" });
   await page.keyboard.press("Control+j");
@@ -180,6 +178,7 @@ try {
   const desktopErrors = [];
   desktopPage.on("pageerror", (error) => desktopErrors.push(error.message));
   await desktopPage.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "Win32" });
     window.opendirectorDesktop = {
       setLocale() {},
       registerSession() {},
@@ -226,8 +225,6 @@ try {
     await desktopPage.locator(".od-sidebar-search").inputValue(),
     "Short",
   );
-  // The chevron opens the project dropdown, which Ctrl+K does not; it must
-  // not advertise that key even in the desktop shell.
   const desktopChevron = desktopPage.locator("button.cw-project-chevron");
   assert.equal(await desktopChevron.getAttribute("aria-keyshortcuts"), null);
   assert.equal(await desktopChevron.getAttribute("title"), "切换项目");
@@ -240,8 +237,6 @@ try {
   assert.equal(await desktopCount(), desktopBefore + 1);
   await nameEditor.press("Enter");
 
-  // App shortcuts bubble out of the focused composer; plain letters do not
-  // reach the canvas tool handler.
   const desktopComposer = desktopPage
     .locator("#canvas-assistant .cw-chat-reference-editor[contenteditable=true]")
     .first();
@@ -254,8 +249,6 @@ try {
   );
   assert.equal(await desktopPage.locator(".cw-project-dropdown").count(), 0);
   await desktopPage.evaluate(() => document.activeElement?.blur());
-  // Real canvas keys reach the canvas handler: `?` opens help and `h`
-  // switches to the hand tool.
   await desktopPage
     .locator(".react-flow__pane")
     .click({ position: { x: 500, y: 400 } });
@@ -273,14 +266,12 @@ try {
   );
   await desktopPage.keyboard.press("v");
 
-  // Canvas menu mnemonics use the same registry as the help rows.
   await desktopPage.locator(".cw-zoom-button").click();
   const zoomHints = desktopPage.locator(".cw-zoom-menu kbd");
   await zoomHints.first().waitFor();
   assert.deepEqual(await zoomHints.allInnerTexts(), ["Shift+1", "Shift+2"]);
   await desktopPage.locator(".cw-zoom-button").click();
 
-  // The node context menu reads the same registry, including Delete on win32.
   await addCanvasNode(desktopPage, "文本");
   const contextNode = desktopPage.locator(".react-flow__node").last();
   await contextNode.waitFor();
@@ -293,7 +284,6 @@ try {
   await desktopPage.keyboard.press("Escape");
   await desktopPage.locator(".cw-context-menu").waitFor({ state: "hidden" });
 
-  // An open dialog blocks app shortcuts, and Ctrl+J toggles the assistant.
   const desktopAssistant = desktopPage.locator("#canvas-assistant");
   await desktopPage.keyboard.press("Control+,");
   const settingsDialog = desktopPage.locator("dialog#settings-dialog[open]");
@@ -329,9 +319,6 @@ try {
   assert.deepEqual(desktopErrors, []);
   await desktopContext.close();
 
-  // A desktop shell without data-desktop-chrome (the Linux build) has the
-  // preload API but no registered app shortcuts; the sidebar must not
-  // advertise them either.
   const linuxShellContext = await browser.newContext({
     locale: "zh-CN",
     viewport: { width: 1500, height: 1000 },

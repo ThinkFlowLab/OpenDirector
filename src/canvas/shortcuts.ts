@@ -130,16 +130,11 @@ export function matchesShortcut(
   const expected = EVENT_KEYS[key] ?? key;
   const char = event.key.toLowerCase();
   if (mods.includes("shift")) {
-    // Shifted keys print a different character on most layouts ("!" for
-    // Shift+1), so the character implies the modifier when shift is not
-    // reported; an unshifted key must not match.
     const shifted = SHIFTED_KEYS[expected];
     return shifted
       ? char === shifted || (char === expected && Boolean(event.shiftKey))
       : char === expected && Boolean(event.shiftKey);
   }
-  // "?" itself arrives shifted on most layouts; every other unshifted combo
-  // must not fire while Shift is held.
   if (expected !== "?" && event.shiftKey) return false;
   return char === expected;
 }
