@@ -96,6 +96,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - The subject-library and video-review checks in Nightly run 45572808123 reached their persisted-state assertions before the lazy previews were ready. After fitting the canvas, wait for the target image to load or the video to load metadata, then verify the dimensions or duration. [Nightly run 45572808123](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/45572808123/job/139063347523)
 - [Nightly run 46322961844](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/46322961844/job/141535114491) reached a subject image fingerprint check after the element mounted but before its source was ready. Wait for a nonempty source and decode before reading bytes. The same run's history dialog test intercepted a save on a clean canvas. Make a real edit before testing the pending or failed save states, since the save queue skips unchanged content.
 
+## Keyboard picker tests need an established event subscription
+
+- **Trigger:** A test starts `waitForEvent("filechooser")` alongside an immediate keyboard activation.
+- **Evidence:** [Nightly run 47300922130](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47300922130/job/144931968554) timed out after the upload button's focus assertion passed. A local Chromium probe with Playwright 1.58.2 reproduced the missing event by delaying interception enablement by 150 ms; keeping the subscription active before navigation preserved the event and the bilingual upload's original bytes. The unmodified narrow interaction passed 25 local repetitions, so the probe demonstrates a possible failure mechanism, not the exact CI schedule.
+- **Check:** Keep chooser observation active for the page lifetime, retain the keyboard focus assertion and verify exactly one chooser plus persisted bytes. Preserve complete script logs and bounded input events, screenshots and traces on failure. A rerun or a longer timeout alone does not explain a missing chooser.
+
 ## Browser clock pauses must precede short-lived observations
 
 - **Trigger:** Freezing browser time to inspect a short-lived response in both languages.
