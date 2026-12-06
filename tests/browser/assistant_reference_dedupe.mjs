@@ -78,6 +78,8 @@ try {
   await chips.first().waitFor();
   await tray.waitFor({ state: "detached" });
   assert.equal(await chips.count(), 1, "the text node is inserted as a single chip");
+  assert.equal(await panel.locator(".cw-assistant-composer .cw-chat-attachments").count(), 0,
+    "the composer does not repeat attachments the editor already shows as chips");
   await page.waitForTimeout(400);
   await textNode.click();
   await page.waitForTimeout(800);

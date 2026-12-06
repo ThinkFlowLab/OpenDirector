@@ -813,7 +813,6 @@ export function AssistantPanel({
               void chat.send();
             }}
           />
-          <AttachmentStrip projectId={documentId} assets={value.assets.map(resolveAsset)} />
           <div className="cw-assistant-toolbar">
             {!readOnly && projectAssetsButton}
             <button
