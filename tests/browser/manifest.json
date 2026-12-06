@@ -208,6 +208,12 @@
       "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
     },
     {
+      "file": "model_connection.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "One connection configures several modalities in one pass with per-kind discovery, one providerId and a reported per-modality failure."
+    },
+    {
       "file": "model_editor_hosts.mjs",
       "previewSafe": true,
       "lanes": ["gate"],
