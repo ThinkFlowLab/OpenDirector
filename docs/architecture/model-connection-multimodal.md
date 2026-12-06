@@ -71,6 +71,7 @@ New endpoint: `POST /api/model-configs/discover-many` with `{url, apiKey, connec
 Rules:
 
 - One kind failing does not abort the others; each result carries its own error.
+- The form renders the error from `code` with a localized message; the raw domain `message` is diagnostic only and is never shown.
 - Total discovery is bounded (kinds requested, response sizes, timeout) so a hung upstream cannot block the form.
 - The draft is never written to disk; a failed discovery leaves configuration untouched (same contract as `read_service_models` today).
 
@@ -85,11 +86,11 @@ Server behavior:
 2. Allocate or reuse `providerId`.
 3. Save each entry through the existing `save_many()` path so per-kind rules, duplicate checks and capability declarations still apply.
 4. Apply the connection fields to every peer carrying that `providerId`, as `save()` already does.
-5. Return `{providerId, saved: [ModelConfig], rejected: [{kind, code, message}], remaining: [...]}`.
+5. Return `{providerId, saved: [ModelConfig], rejected: [{kind, code}], kinds: [kind]}`.
 
-Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets and the UI offers "retry failed kinds" which reuses the same connection fields. This must not be described as all-or-nothing success.
+Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets and the UI offers "retry failed kinds" which sends the same `providerId` so the retry reuses the connection. This must not be described as all-or-nothing success.
 
-Idempotency: the request carries an operation id; replaying it with identical input returns the original receipt, and replaying it with different input is rejected, consistent with other mutations.
+Replay: the request carries no operation id. Replaying a save without `providerId` allocates a new connection; replaying with the returned `providerId` reuses it. The endpoint is not idempotent on its own.
 
 ## Capability checks
 
@@ -99,30 +100,33 @@ Idempotency: the request carries an operation id; replaying it with identical in
 
 ## UI flow
 
-1. `添加服务` becomes `添加连接`: provider preset, address, auth, proxy, capability-check policy.
-2. `获取模型` runs discovery for every supported kind in one request; results render as collapsible kind sections with per-kind counts and errors.
-3. Selecting models across sections enables one `保存连接` action; the footer reports `将启用 N 个模型（语言 x、图片 y、视频 z）`.
-4. Save result screen lists saved kinds and rejected kinds with reasons, each with `重试` and `编辑`.
-5. First-run wizard (`src/canvas/WelcomeScreen.tsx`) reuses the same component: after saving, the task step only asks for kinds the connection did not provide.
-6. Settings → model access lists connections with their kinds, so the user can add a missing kind to an existing connection instead of creating a duplicate service.
+1. `Add a connection (multi-modal)` opens the form with address, authentication, proxy mode, the
+   capability-check policy, and one section per kind.
+2. Each enabled kind picks its protocol and `Fetch models` runs one discovery request for all enabled
+   kinds. A section shows its own models, selection count and error.
+3. Selecting models across sections enables one `Save connection` action; the footer reports
+   `Will enable N models` (pluralized) for the current selection.
+4. The save receipt lists the saved kinds and, for rejected kinds, a localized reason with a
+   `Retry failed modalities` action that reuses the returned `providerId`.
 
 Existing single-kind editing stays available for configurations that are not part of a connection and for self-hosted servers.
 
 ## Bilingual and accessibility
 
 - Every new message key ships in `zh-CN` and `en-US`; stable values (`providerId`, kind ids, protocol ids) are never translated.
-- Kind counts and partial-failure summaries use plural messages, not string concatenation.
-- The save footer and the partial-failure list are announced via `role="status"`/`role="alert"`; focus moves to the first rejected entry.
+- Count messages that vary by number use ICU plural forms; rejected entries render a localized reason
+  from their `code`, with a generic localized fallback for unknown codes.
+- Per-kind discovery errors are rendered from their `code`; the domain message is not shown.
+- The save footer and the partial-failure list are announced via `role="status"`/`role="alert"`.
 
 ## Testing
 
 - Application tests: connection save creates one `providerId` across kinds; credential edit propagates to peers; duplicate model ids within a kind rejected; partially failing entries report saved/rejected sets and stay retryable.
 - Discovery tests: one kind returning HTTP 401 while another succeeds; built-in declaration protocols skip the network; oversized responses rejected.
-- Browser workflow: `tests/browser/first_run.mjs`-style isolated journey that configures text+image through one connection and asserts the assistant and image selections point at different kinds of the same `providerId`.
-- CLI/agent parity: creating the same connection through the business CLI produces identical configuration rows.
+- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry.
 
 ## Compatibility and rollout
 
 - Existing per-kind endpoints and configurations keep working; no migration, no rewriting of stored `providerId` values.
-- The new connection entry point ships behind the same capability contract, so agent tools and CLI gain it only after the application service exists.
+- The connection entry point is wired to the application service (`ModelCatalog`); the per-kind CLI and agent tools keep their existing entry points.
 - Open question: whether `audio` and `vision` kinds should appear in the default multi-kind discovery, or only after the user picks a task that needs them.

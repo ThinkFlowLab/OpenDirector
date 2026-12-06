@@ -111,9 +111,10 @@ def _connection_identity(provider: str, service_id: str, endpoint: str, auth_mod
     """Opaque identity of the connection a stored voice belongs to.
 
     The id is a persisted comparison key, never a password check. A
-    deliberately slow KDF keeps it from acting as an offline verifier for a
-    guessable API key. The cache preserves the same id across repeated
-    catalog reads without redoing the KDF.
+    deliberately slow KDF raises the cost of testing a candidate API key
+    against a stored id; it does not remove that offline guess. The cache
+    preserves the same id across repeated catalog reads without redoing the
+    KDF.
     """
     material = json.dumps([provider, service_id, endpoint, auth_mode, api_key],
                           separators=(',', ':'))

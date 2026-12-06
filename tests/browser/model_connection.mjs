@@ -121,15 +121,13 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const leftovers = [chatModels[0], imageModel, retriedVideoModel];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
-    if (!after.some((item) => leftovers.includes(item.modelId))) break;
-    for (const item of after.filter((row) => leftovers.includes(row.modelId))) {
-      await fetch(base + "/api/model-configs/" + item.id, { method: "DELETE", headers });
-    }
+    const ours = after.filter((row) => row.url === connectionUrl);
+    if (!ours.length) break;
+    for (const item of ours) await fetch(base + "/api/model-configs/" + item.id, { method: "DELETE", headers });
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   const remaining = await (await fetch(base + "/api/model-configs", { headers })).json();
-  assert.deepEqual(remaining.filter((item) => leftovers.includes(item.modelId)), []);
+  assert.deepEqual(remaining.filter((item) => item.url === connectionUrl), []);
 }

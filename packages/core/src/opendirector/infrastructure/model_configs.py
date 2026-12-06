@@ -307,9 +307,6 @@ class ModelConfigs:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         model_fields(url, 'connection', api_key)
-        kinds = [item['kind'] for item in entries]
-        if len(set(kinds)) != len(kinds):
-            raise ProjectError('同一连接中每个模态只能出现一次。')
         with self.lock:
             existing = self._read()
             reused = next((item for item in existing if provider_id and item.get('providerId') == str(provider_id)), None)

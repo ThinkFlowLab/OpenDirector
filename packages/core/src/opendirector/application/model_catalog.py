@@ -63,28 +63,18 @@ class ModelCatalog:
     def delete(self, config_id):
         self.configs.delete(config_id)
 
-    async def discover_many(self, kinds, url, api_key, *, connection_type='api', auth_mode=None, proxy_mode=None,
-                            provider_id=None):
+    async def discover_many(self, kinds, url, api_key, *, connection_type='api', auth_mode=None, proxy_mode=None):
         """Read model declarations for several modalities of one address.
 
         One modality failing does not abort the others; each result carries its
         own error so the caller can retry only that part.
         """
-        existing = self._connection_key_source(provider_id)
-        if existing and existing.get('url') == (url or '').strip() and not api_key:
-            api_key = existing.get('apiKey', '')
         outcomes = await asyncio.gather(*(
             self._discover_one(kind['kind'], url, api_key, connection_type=connection_type,
                                protocol=kind.get('protocol'), auth_mode=auth_mode, proxy_mode=proxy_mode)
             for kind in kinds))
         return [{'kind': kind['kind'], 'protocol': outcome['protocol'], 'models': outcome['models'], 'error': outcome['error']}
                 for kind, outcome in zip(kinds, outcomes)]
-
-    def _connection_key_source(self, provider_id):
-        if not provider_id:
-            return None
-        return next((dict(row) for row, private in self.configs.catalog_snapshot()
-                     if row.get('providerId') == str(provider_id)), None)
 
     async def _discover_one(self, kind, url, api_key, *, connection_type, protocol, auth_mode, proxy_mode):
         try:

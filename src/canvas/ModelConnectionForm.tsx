@@ -23,9 +23,19 @@ type KindState = {
 
 const KIND_PROTOCOLS: Record<ConnectionKind, readonly Protocol[]> = {
   agent: ["openai"],
-  image: ["openai", "volcengine"],
-  audio: ["openai", "volcengine"],
-  video: ["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open", "vllm_omni"],
+  image: ["openai", "volcengine", "vllm_omni_segmentation"],
+  audio: ["openai", "volcengine", "vllm_omni_music", "vllm_omni_score"],
+  video: [
+    "minimax_video_v2",
+    "kling_video",
+    "bigmodel_video",
+    "higgsfield_open",
+    "vllm_omni",
+    "volcengine",
+    "vllm_omni_segmentation",
+    "vllm_omni_depth",
+    "vllm_omni_bodies",
+  ],
 };
 const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
@@ -34,6 +44,10 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   kling_model: "models.connection.rejectReason.invalidInput",
   not_found: "models.connection.rejectReason.notFound",
   model_list_http_error: "models.connection.rejectReason.serviceRejected",
+};
+const DISCOVERY_REASONS: Record<string, MessageKey> = {
+  not_found: "models.connection.discoveryNotFound",
+  model_list_http_error: "models.connection.discoveryRejected",
 };
 const PROTOCOL_LABELS: Record<string, MessageKey> = {
   openai: "models.protocolOption.openaiAgent",
@@ -96,6 +110,13 @@ export function ModelConnectionForm({
   const locked = busy || discovering;
   const update = (kind: ConnectionKind, patch: Partial<KindState>) =>
     setKinds((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
+  const resetDiscovery = () =>
+    setKinds((current) => {
+      const next = {} as Record<ConnectionKind, KindState>;
+      for (const kind of Object.keys(current) as ConnectionKind[])
+        next[kind] = { ...current[kind], models: [], selected: [], error: "", fetched: false };
+      return next;
+    });
 
   const discover = async () => {
     if (locked || !enabled.length) return;
@@ -120,7 +141,7 @@ export function ModelConnectionForm({
             ...state,
             models: result.models,
             selected: result.error ? [] : result.models.filter((id) => state.selected.includes(id)),
-            error: result.error?.message ?? "",
+            error: result.error?.code ?? "",
             fetched: !result.error,
           };
         }
@@ -191,7 +212,10 @@ export function ModelConnectionForm({
               {t("models.service.url")}
               <input type="url" required maxLength={2048} value={url}
                 placeholder={t("models.service.urlPlaceholder")}
-                onChange={(event) => setUrl(event.target.value)} />
+                onChange={(event) => {
+                  resetDiscovery();
+                  setUrl(event.target.value);
+                }} />
             </label>
           </div>
           <div className="cw-model-connection-field">
@@ -216,7 +240,10 @@ export function ModelConnectionForm({
             <label htmlFor={`${fieldId}-key`}>API Key</label>
             <label className="cw-model-no-auth">
               <input type="checkbox" checked={authMode === "none"}
-                onChange={(event) => setAuthMode(event.currentTarget.checked ? "none" : "bearer")} />
+                onChange={(event) => {
+                  resetDiscovery();
+                  setAuthMode(event.currentTarget.checked ? "none" : "bearer");
+                }} />
               {t("models.service.noKey")}
             </label>
           </div>
@@ -225,7 +252,10 @@ export function ModelConnectionForm({
               disabled={authMode === "none"} required={authMode === "bearer"}
               maxLength={8192} value={authMode === "none" ? "" : apiKey} autoComplete="off" spellCheck={false}
               placeholder={authMode === "none" ? t("models.service.noAuthPlaceholder") : t("models.service.apiKeyPlaceholder")}
-              onChange={(event) => setApiKey(event.target.value)} />
+              onChange={(event) => {
+                resetDiscovery();
+                setApiKey(event.target.value);
+              }} />
             <button type="button" disabled={authMode === "none"}
               aria-label={showKey ? t("models.service.hideKey") : t("models.service.showKey")}
               onClick={() => setShowKey(!showKey)}>
@@ -263,7 +293,11 @@ export function ModelConnectionForm({
                     </span>
                   )}
                 </div>
-                {state.enabled && state.error && <p className="cw-model-feedback" role="alert">{state.error}</p>}
+                {state.enabled && state.error && (
+                  <p className="cw-model-feedback" role="alert">
+                    {t(DISCOVERY_REASONS[state.error] ?? "models.connection.discoveryError")}
+                  </p>
+                )}
                 {state.enabled && state.models.length > 0 && (
                   <div className="cw-connection-kind-models" role="group" aria-label={t("models.connection.modelsFor", { kind: kindLabel })}>
                     {state.models.map((id) => (
@@ -292,7 +326,7 @@ export function ModelConnectionForm({
                 {receipt.rejected.map((item) => (
                   <li key={item.kind}>{t("models.connection.rejected", {
                     kind: t(MODEL_KINDS.find((spec) => spec.id === item.kind)?.labelKey ?? "models.category.agent"),
-                    reason: REJECT_REASONS[item.code] ? t(REJECT_REASONS[item.code]) : item.code,
+                    reason: t(REJECT_REASONS[item.code] ?? "models.connection.rejectReason.generic"),
                   })}</li>
                 ))}
               </ul>
