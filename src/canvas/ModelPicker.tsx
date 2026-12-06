@@ -74,7 +74,7 @@ export function ModelPicker({
       : t("generation.picker.noReturned");
   }
   const dense = compact && ids.length > 4;
-  const duplicateCount = dense && loaded && !error && available.length > 0;
+  const duplicateCount = dense && loaded && !loading && !error && available.length > 0;
   const addManual = () => {
     const id = manualId.trim();
     if (!id || id.length > 200 || /[\x00-\x1f]/.test(id)) {
@@ -204,7 +204,7 @@ export function ModelPicker({
             )}
           </div>
           <div className="cw-model-bulk">
-            <span>{t("generation.picker.count", { count: visible.length })}</span>
+            <span>{t("generation.picker.count", { count: available.length })}</span>
             <button
               type="button"
               className="cw-settings-button cw-model-bulk-action"

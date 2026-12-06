@@ -62,7 +62,7 @@ await mkdir(output, { recursive: true });
 const copy = {
   "zh-CN": {
     settings: "设置", models: "模型接入", agentOverview: "文本模型", add: "添加服务",
-    provider: "提供商", zhipu: "智谱 BigModel", fetch: "获取模型", fetched: "已获取 13 个模型",
+    provider: "提供商", zhipu: "智谱 BigModel", fetch: "获取模型", fetching: "正在获取模型列表",
     save: "保存服务", cancel: "取消", manage: "管理", refresh: "刷新列表",
     enabled: "将启用 13 个模型", none: "请选择至少一个模型",
     showDetails: id => `展开 ${id} 的服务能力`,
@@ -73,7 +73,7 @@ const copy = {
   },
   "en-US": {
     settings: "Settings", models: "Model connections", agentOverview: "Text model", add: "Add service",
-    provider: "Provider", zhipu: "Zhipu BigModel", fetch: "Fetch models", fetched: "13 models fetched",
+    provider: "Provider", zhipu: "Zhipu BigModel", fetch: "Fetch models",
     save: "Save service", cancel: "Cancel", manage: "Manage", refresh: "Refresh list",
     enabled: "Will enable 13 models", none: "Select at least one model",
     showDetails: id => `Show service capabilities for ${id}`,
@@ -94,7 +94,8 @@ try {
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
     localStorage.setItem("opendirector.locale.v1", "zh-CN");
   });
-  catalog = await startZhipuCatalog(page, () => ({ status: 200, ids: modelIds, ready: Promise.resolve() }));
+  let catalogGate = Promise.resolve();
+  catalog = await startZhipuCatalog(page, () => ({ status: 200, ids: modelIds, ready: catalogGate }));
   const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
   const picker = page.locator(".cw-model-picker");
   const footer = page.locator(".cw-model-save-status");
@@ -157,6 +158,8 @@ try {
     "the model count appears once",
   );
   assert.equal(toolbar.extra, 3, "the picker keeps a search box and a bulk selection row");
+  assert.equal(await picker.locator(".cw-model-filter").count(), 0,
+    "the compact form does not offer the selected-only filter");
   const bulk = picker.locator(".cw-model-bulk-action");
   const bulkLook = await bulk.evaluate(element => {
     const style = getComputedStyle(element);
@@ -185,9 +188,10 @@ try {
   const search = picker.getByLabel(copy["zh-CN"].search, { exact: true });
   await search.fill("4.7");
   assert.equal(await page.locator(".cw-model-option").count(), 3, "search filters the visible rows");
-  assert.equal(await picker.locator(".cw-model-bulk").innerText(), [copy["zh-CN"].count(3), copy["zh-CN"].deselectAll].join("\n"));
+  assert.equal(await picker.locator(".cw-model-bulk").innerText(), [copy["zh-CN"].count(modelIds.length), copy["zh-CN"].deselectAll].join("\n"));
   await page.locator(".cw-model-option").first().getByRole("checkbox").uncheck();
   assert.equal(await bulk.innerText(), "全选 3 个模型", "the bulk label counts only the visible rows");
+  await picker.screenshot({ path: join(output, "zh-CN-search-count.png") });
   await bulk.click();
   assert.equal(await checked(), 3, "select all checks every visible row");
   assert.equal(await bulk.innerText(), copy["zh-CN"].deselectAll);
@@ -220,14 +224,22 @@ try {
 
   await page.getByRole("checkbox", { name: modelIds[0], exact: true }).uncheck();
   assert.equal(await checked(), modelIds.length - 1);
+  let releaseRefresh;
+  catalogGate = new Promise((resolve) => { releaseRefresh = resolve; });
   const requestsBeforeRefresh = catalog.requests.length;
   await button(copy["zh-CN"].refresh).click();
+  await picker.getByText(copy["zh-CN"].fetching, { exact: true }).waitFor();
   await until(
     () => catalog.requests.length,
     (count) => count > requestsBeforeRefresh,
     "catalogue refresh request",
   );
-  await picker.getByText(copy["zh-CN"].count(modelIds.length), { exact: true }).waitFor();
+  releaseRefresh();
+  await until(
+    () => button(copy["zh-CN"].refresh).isDisabled(),
+    (disabled) => disabled === false,
+    "refresh finished",
+  );
   assert.equal(await page.getByRole("checkbox", { name: modelIds[0], exact: true }).isChecked(), false,
     "Discovery must not overwrite an edited selection");
   assert.equal(await checked(), modelIds.length - 1);
