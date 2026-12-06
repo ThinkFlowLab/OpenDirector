@@ -208,6 +208,11 @@
       "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
     },
     {
+      "file": "node_media_upload.mjs",
+      "lanes": ["gate"],
+      "note": "Media uploaded into an existing node is saved as an asset instead of a page-local preview that disappears on refresh."
+    },
+    {
       "file": "model_editor_hosts.mjs",
       "previewSafe": true,
       "lanes": ["gate"],
