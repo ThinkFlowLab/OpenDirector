@@ -916,7 +916,10 @@ def test_chrome_warm_inspect_session_reuse_and_cleanup():
 
 
 def test_validate_frame_script_catches_reference_error_and_preserves_working_script():
-    from opendirector.application.motion_director_agent import _execute_director_tool, _validate_frame_script
+    from opendirector.application.motion_web_edit import (
+        _validate_frame_script,
+        execute_motion_edit as _execute_director_tool,
+    )
 
     valid_script = (
         "const R = ctx.root, T = ctx.t;\n"
