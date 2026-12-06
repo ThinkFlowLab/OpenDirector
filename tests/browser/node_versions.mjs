@@ -107,6 +107,10 @@ try {
     if (client.snapshot.jobs[0]?.status !== "succeeded")
       throw new Error(JSON.stringify(client.snapshot.jobs));
     const snapshot = client.snapshot;
+    const previousAssetId = currentAsset(
+      snapshot,
+      snapshot.canvasItems.find((item) => item.id === target.id),
+    ).id;
     const old = currentAsset(
       snapshot,
       snapshot.canvasItems.find((item) => item.id === source.id),
@@ -141,6 +145,11 @@ try {
     }
     if (client.snapshot.jobs.at(-1)?.status !== "succeeded")
       throw new Error("Second generation failed");
+    const latest = client.snapshot;
+    const currentAssetId = currentAsset(
+      latest,
+      latest.canvasItems.find((item) => item.id === target.id),
+    ).id;
     client.close();
     await (await import("/src/backend/projects.ts")).releaseBackendProject();
     return {
@@ -149,20 +158,21 @@ try {
       target: target.id,
       originalAsset: old.id,
       newAsset: written.assetId,
-      previewAsset: client.snapshot.jobs[0].asset.assetId,
+      previousAssetId,
+      currentAssetId,
     };
   });
   await page.unroute(bootstrap);
   const previewResponses = [];
   page.on("response", response => {
-    if (response.url().includes(`/assets/${fixture.previewAsset}/thumbnail`))
+    if (response.url().includes(`/assets/${fixture.previousAssetId}/thumbnail`))
       previewResponses.push({ url: response.url(), status: response.status() });
   });
   // Optional fault probes exercise the same wait and diagnostic as the journey.
   const previewProbe = process.env.HISTORY_PREVIEW_PROBE;
   if (previewProbe) {
     assert.ok(["delay", "missing"].includes(previewProbe));
-    await page.route(`**/assets/${fixture.previewAsset}/thumbnail`, async route => {
+    await page.route(`**/assets/${fixture.previousAssetId}/thumbnail`, async route => {
       if (previewProbe === "missing")
         await route.fulfill({ status: 404, contentType: "application/json",
           body: JSON.stringify({ detail: "History preview probe missing" }) });
@@ -256,20 +266,15 @@ try {
   const versionAssets = await dialog
     .locator(".cw-version-entry")
     .evaluateAll((items) => items.map((item) => item.dataset.versionAssetId));
-  const generatedAssets = await page.evaluate(
-    async (id) =>
-      (await import("/src/backend/creationClient.ts"))
-        .creationClient(id)
-        .snapshot.jobs.map((job) => job.asset.assetId),
-    fixture.id,
-  );
-  // The current image version is promoted ahead of older results.
-  assert.deepEqual(versionAssets, [generatedAssets[1], generatedAssets[0]]);
+  const { previousAssetId, currentAssetId } = fixture;
+  assert.notEqual(previousAssetId, currentAssetId);
+  assert.deepEqual(versionAssets.toSorted(), [previousAssetId, currentAssetId].sort());
+  assert.equal(versionAssets[0], currentAssetId);
   assert.equal(
     await dialog
       .locator('[data-current-version="true"]')
       .getAttribute("data-version-asset-id"),
-    generatedAssets.at(-1),
+    currentAssetId,
   );
   assert.equal(
     await dialog.getByRole("button", { name: "重新读取" }).count(),
@@ -283,7 +288,7 @@ try {
   const versionEntry = (assetId) => dialog.locator(
     `.cw-version-entry[data-version-asset-id="${assetId}"]`,
   );
-  const originalVersion = versionEntry(generatedAssets[0]);
+  const originalVersion = versionEntry(previousAssetId);
   const details = originalVersion.locator(".cw-version-details");
   try {
     await details.locator("img").waitFor({ state: "visible", timeout: 10000 });
@@ -293,10 +298,10 @@ try {
       );
       return image instanceof HTMLImageElement && image.complete &&
         image.naturalWidth > 0 && image.naturalHeight > 0;
-    }, generatedAssets[0], { timeout: 10000 });
+    }, previousAssetId, { timeout: 10000 });
   } catch (error) {
     throw new Error(`History preview unavailable: ${JSON.stringify({
-      assetId: generatedAssets[0], responses: previewResponses,
+      assetId: previousAssetId, responses: previewResponses,
       media: await details.locator(".cw-version-media").allTextContents(),
       images: await details.locator("img").evaluateAll(images => images.map(image => ({
         src: image.currentSrc || image.src, complete: image.complete,
@@ -335,7 +340,7 @@ try {
       .querySelector(`.cw-version-entry[data-version-asset-id="${assetId}"] .cw-version-prompt [data-history-reference]`)
       ?.getAttribute("title")
       ?.includes("Reference version one"),
-    generatedAssets[0],
+    previousAssetId,
   );
   assert.equal(await inlineReference.getAttribute("data-asset-id"), fixture.originalAsset);
   const inlineOrder = await originalPrompt.evaluate((element) =>
@@ -406,7 +411,7 @@ try {
   const stoppedJob = before.jobs.find((job) => job.id === blockedJobId);
   assert.equal(stoppedJob?.status, "cancelled");
   assert.equal(stoppedJob?.cancelRequested, true);
-  assert.deepEqual(before.jobs.filter((job) => job.status === "succeeded").map(job => job.asset.assetId), generatedAssets);
+  assert.deepEqual(before.jobs.filter((job) => job.status === "succeeded").map(job => job.asset.assetId), [previousAssetId, currentAssetId]);
   await applyVersion.click();
   await dialog.waitFor({ state: "hidden" });
   await page
@@ -453,13 +458,13 @@ try {
     await dialog
       .locator(".cw-version-entry")
       .evaluateAll((items) => items.map((item) => item.dataset.versionAssetId)),
-    generatedAssets,
+    [previousAssetId, currentAssetId],
   );
   assert.equal(
     await dialog
       .locator('[data-current-version="true"]')
       .getAttribute("data-version-asset-id"),
-    generatedAssets[0],
+    previousAssetId,
   );
   await dialog.getByRole("button", { name: "关闭历史版本" }).click();
   await target.click();
