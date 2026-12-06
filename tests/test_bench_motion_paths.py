@@ -751,6 +751,8 @@ def test_command_run_resume_rejects_config_changes_before_provider_dispatch(tmp_
     assert dispatched["count"] == 1
     manifest_raw = (out_dir / "experiment.json").read_text(encoding="utf-8")
     assert secret not in manifest_raw
+    manifest_data = json.loads(manifest_raw)
+    assert manifest_data["spec"]["model"]["endpoint"] == "https://api.deepseek.com/v1"
     isolated_models_path = out_dir / "isolated-root" / ".opendirector" / "models.json"
     original_isolated_models = isolated_models_path.read_text(encoding="utf-8")
 
@@ -778,6 +780,28 @@ def test_command_run_resume_rejects_config_changes_before_provider_dispatch(tmp_
     with pytest.raises(ValueError, match="experiment configuration mismatch"):
         bench.command_run(make_opts(resume=True, runs=2, base_url=None))
     current_sha["value"] = "commit-111111"
+
+    models_cfg_path = cfg_dir / "models.json"
+    orig_models_cfg = models_cfg_path.read_text(encoding="utf-8")
+    for changed_url in (
+        "https://api.deepseek.com/v2",
+        "https://api.deepseek.com:8443/v1",
+        "http://api.deepseek.com/v1",
+    ):
+        updated = json.loads(orig_models_cfg)
+        updated["services"]["svc-1"]["url"] = changed_url
+        models_cfg_path.write_text(json.dumps(updated), encoding="utf-8")
+        with pytest.raises(ValueError, match="experiment configuration mismatch"):
+            bench.command_run(make_opts(resume=True, runs=2, base_url=None))
+        assert isolated_models_path.read_text(encoding="utf-8") == original_isolated_models
+
+    cred_url_cfg = json.loads(orig_models_cfg)
+    cred_url_cfg["services"]["svc-1"]["url"] = "https://user:secret-pass@api.deepseek.com:443/v1/?api_key=leak#frag"
+    models_cfg_path.write_text(json.dumps(cred_url_cfg), encoding="utf-8")
+    assert bench.command_run(make_opts(resume=True, base_url=None)) == 0
+    assert "secret-pass" not in (out_dir / "experiment.json").read_text(encoding="utf-8")
+    assert "leak" not in (out_dir / "experiment.json").read_text(encoding="utf-8")
+    models_cfg_path.write_text(orig_models_cfg, encoding="utf-8")
 
     (out_dir / "experiment.json").unlink()
     with pytest.raises(ValueError, match="experiment.json"):

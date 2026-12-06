@@ -453,7 +453,11 @@ def previous_delivery(snapshot, job):
         (item["binding"]["role"] == "generation" and item["binding"]["objectRef"]["id"] in adopted_specs
          and not item["binding"].get("materialOverride")) or
         (item["binding"]["role"] == "material" and item["binding"]["objectRef"]["assetId"] == asset_id)]
-    return {"registered": True, "asset": job["asset"], "adopted": bool(adopted_specs),
+    artifacts = [{"id": value["id"], "role": value["role"], "variant": value["variant"],
+                  "track": value["track"], "asset": value["asset"]}
+                 for value in snapshot["results"]
+                 if value["jobId"] == job["id"] and value["role"] != "primary"]
+    return {"registered": True, "asset": job["asset"], "artifacts": artifacts, "adopted": bool(adopted_specs),
             "canvasItems": [{key: item[key] for key in ("id", "revision", "visible", "position", "width", "height")}
                             for item in items], "guidance": DELIVERY_GUIDANCE}
 
@@ -800,6 +804,16 @@ def test_capabilities_names_commands_that_have_no_command_model(help_color):
     assert "--action" in detailed["video structure-reference-task"]["options"]
     assert {"--asset-id", "--operation-id"} <= set(detailed["video blockout"]["options"])
     assert "--action" in detailed["video blockout-task"]["options"]
+
+
+def test_agent_cli_discovers_one_command_for_a_visible_timeline(help_color):
+    result = CliRunner().invoke(cli.app, ["capabilities", "--compact"])
+    assert result.exit_code == 0, result.output
+    commands = {entry["command"]: entry for entry in json.loads(result.output)["commands"]}
+    assert "timeline create" in commands, "Agent CLI needs a command that creates a timeline on the canvas"
+    assert commands["timeline create"]["type"] == "timeline.create"
+    assert set(commands["timeline create"]["required"]) == {"document", "itemId"}
+    assert "timeline create" in commands["editor create"]["summary"]
 
 
 @pytest.mark.parametrize("live", [False, True], ids=["http", "agent"])

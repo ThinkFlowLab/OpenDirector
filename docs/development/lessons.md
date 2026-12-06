@@ -52,6 +52,13 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Evidence:** [PR #380](https://github.com/ThinkFlowLab/OpenDirector/pull/380) reproduced delayed assistant reads closing the project picker and ending new-project renaming. Project creation and opening succeeded; the chat's readiness effect moved focus and triggered the other controls' dismissal handlers.
 - **Check:** Hold the assistant read until the project picker or name editor is active, then release it and verify that both the control and its focus remain. Preserve focus requested by explicitly opening chat or changing conversations, while respecting a later user focus change. Distinguish a controlled reproduction from proof of the original CI event order.
 - In a narrow chat, dismissing the pending canvas references on pointer-down moved a result button before pointer-up. The click landed on the card and never reached the button. Exercise a real pointer click after returning from a selected canvas node and verify that the node becomes visible again. / 窄屏聊天曾在按下鼠标时收起待引用面板，使结果按钮在松开鼠标前移位。回归应从已有选区的画布返回对话，实际点击结果按钮，并检查对应节点是否重新进入视口。
+- **Clipboard follow-up:** Chromium can target a prior DOM selection when the canvas already owns focus. A toast, project title, or file picker input can receive the clipboard event even though the canvas is the active element. Check both the active element and selection. Use real copy, cut, and paste keystrokes after moving focus between the canvas and a text field. [Browser regression](../../tests/browser/canvas_system_clipboard.mjs)
+
+## Clipboard HTML parsing stays outside the browser document
+
+- **Trigger:** Reading HTML from the system clipboard before deciding what to paste.
+- **Evidence:** [CodeQL on PR #698](https://github.com/ThinkFlowLab/OpenDirector/runs/145564305656) flagged assignment of clipboard HTML to a template element.
+- **Check:** Parse the clipboard string into a data tree without a browser document. Verify known markers, mixed text and images, and inline image paste with the [parser tests](../../tests/canvasSystemClipboard.test.ts) and the real browser clipboard.
 
 ## Pointer capture does not transfer keyboard focus
 
@@ -196,6 +203,11 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Lesson:** [#645](https://github.com/ThinkFlowLab/OpenDirector/issues/645) needed `generation.submit` to require the origin node version. Commit records also store rejected commands and are parsed with the same models on load, so a submission rejected for that missing version would make the project unreadable if the parser required it.
 - **Check:** Enforce new preconditions in `validate_command` against the project, and keep parse-time rules unchanged for recorded commands. Verify that a command rejected under the old rule still parses.
 
+## One provider key can reach several incompatible bases
+
+- **Trigger:** Wiring a second Ark speech model into an adapter whose preset already pointed at the Agent Plan base.
+- **Lesson:** Issue #650's probe measured the same key on both bases: `/api/plan/v3` answered `404 UnsupportedModel` for `doubao-seed-audio-1-5-261128` while `/api/v3` served it. Inline reference support also differed per media type: `data:audio/mp3;base64` was accepted, `data:video/mp4;base64` was rejected with "base64 data URLs are not supported for video_url", and `data:audio/mpeg` was rejected because only the `mp3` and `wav` subtypes are allowed. A profile that published both would have reached the user as a provider `400` after the input was already accepted.
+- **Check:** Probe the real service per model before publishing capabilities, and publish only the measured operations. Refuse the known-incompatible base in `validate()` with a stable error code instead of forwarding a confusing `404`, and keep one response parser per artifact shape. Verify the built request body, the rejected base and one durable job with real bytes; a payload unit test alone would not have found the base mismatch.
 ## GUI-launched desktop apps do not inherit the user's shell PATH
 
 - **Trigger:** Launching the packaged desktop app from macOS Finder/Dock or a desktop launcher and probing an external CLI harness whose entry point uses `#!/usr/bin/env <interpreter>`.

@@ -1164,6 +1164,26 @@ def build_sanitized_archive(
     return zip_path
 
 
+def normalize_endpoint(raw_url: str | None) -> str | None:
+    text = str(raw_url or "").strip()
+    if not text:
+        return None
+    parts = urlsplit(text)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if not scheme or not host:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+    host_display = f"[{host}]" if ":" in host else host
+    port_part = "" if port is None or default_port else f":{port}"
+    path = parts.path.rstrip("/") or "/"
+    return f"{scheme}://{host_display}{port_part}{path}"
+
+
 def resolve_selected_model_config(
     source_root: Path,
     model_selector: str | None,
@@ -1210,6 +1230,7 @@ def resolve_selected_model_config(
         "id": selected["id"],
         "modelId": selected["modelId"],
         "host": urlsplit(str(resolved_url or "")).hostname,
+        "endpoint": normalize_endpoint(str(resolved_url or "")),
         "inputModalities": selected.get("inputModalities") or ["text"],
     }
     return public_meta, out_models, tuple(secrets_found)
@@ -1405,6 +1426,7 @@ def build_experiment_spec(
             "id": str(model_meta.get("id") or ""),
             "modelId": str(model_meta.get("modelId") or ""),
             "host": model_meta.get("host"),
+            "endpoint": model_meta.get("endpoint"),
             "inputModalities": list(model_meta.get("inputModalities") or []),
         },
         "canvas": {

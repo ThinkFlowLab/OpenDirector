@@ -76,11 +76,24 @@ export const models = {
   "models.service.showKey": "Show key",
   "models.service.hide": "Hide",
   "models.service.show": "Show",
+  "models.service.storage": "Object storage",
+  "models.service.storageNote":
+    "Video references, dubbing and translation upload the source to object storage your account can read; fill all four or leave all four empty. Speech-only generation needs none.",
+  "models.service.storageOptionalHint": "Optional · video references and dubbing only",
+  "models.service.storageConfiguredStatus": "Configured",
+  "models.service.storageConfiguredNote":
+    "Object storage is saved. Leave Access Key / Secret Key blank to keep the stored values; Bucket and Region can be changed on their own.",
+  "models.service.storageAccessKey": "Access Key",
+  "models.service.storageSecretKey": "Secret Key",
+  "models.service.storageBucket": "Bucket",
+  "models.service.storageRegion": "Region",
+  "models.service.storageIncomplete":
+    "Fill in the access key, secret key, bucket and region together, or leave all four empty.",
   "models.service.urlNote":
     "Enter the API base URL provided by your service.",
   "models.service.beijingWorkspaceUrl":
     "Use a Beijing API key. To use your workspace endpoint, enter https://<workspace-id>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 with your workspace ID.",
-  "models.service.inputCapabilities": "Input capabilities",
+  "models.service.capabilities": "Service capabilities",
   "models.service.referenceOutput": "References and output",
   "models.service.textInput": "Text",
   "models.service.imageInput": "Image understanding",

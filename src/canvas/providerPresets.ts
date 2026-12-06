@@ -18,6 +18,7 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax 官方语音": "MiniMax Official Speech",
   "MOSS 开放平台": "MOSS Open Platform",
   "火山方舟 / Agent Plan": "Volcano Ark / Agent Plan",
+  "火山方舟 / 内容生成": "Volcano Ark / Content Generation",
   "vLLM-Omni 图片接口": "vLLM-Omni image API",
   "vLLM-Omni 语音合成接口": "vLLM-Omni speech synthesis API",
   "vLLM-Omni 音乐生成接口": "vLLM-Omni music generation API",
@@ -303,6 +304,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       audio: ["seed-tts-2.0"],
     },
   },
+  {
+    id: "ark-content",
+    logoOrganization: "ByteDance-Seed",
+    name: "火山方舟 / 内容生成",
+    kinds: ["audio"],
+    url: "https://ark.cn-beijing.volces.com/api/v3",
+    protocol: "volcengine",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { audio: ["doubao-seed-audio-1-5-261128"] },
+  },
   ...(
     [
       ["vllm-omni-image", "vLLM-Omni 图片接口", "openai", ["image"]],
@@ -338,14 +350,28 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   })),
 ];
 
+export function needsObjectStorage(
+  protocol: ModelConfig["protocol"],
+  modelIds: readonly string[],
+): boolean {
+  return (
+    protocol === "volcengine" &&
+    modelIds.includes("doubao-seed-audio-1-5-261128")
+  );
+}
+
 export function providerPresetFor(model: ModelConfig): string {
-  const explicit = PROVIDER_PRESETS.find(
+  const url = model.url.replace(/\/+$/, "");
+  const candidates = PROVIDER_PRESETS.filter(
     (preset) =>
       preset.connectionType === "api" &&
       preset.protocol !== "openai" &&
       preset.protocol === model.protocol &&
       preset.kinds.includes(model.kind),
   );
+  const explicit =
+    candidates.find((preset) => preset.url.replace(/\/+$/, "") === url) ??
+    candidates[0];
   if (explicit) return explicit.id;
   const deployed = PROVIDER_PRESETS.find(
     (preset) =>
@@ -355,7 +381,6 @@ export function providerPresetFor(model: ModelConfig): string {
   );
   if (deployed && model.connectionType === "self_hosted") return deployed.id;
   if (model.connectionType === "self_hosted") return "custom";
-  const url = model.url.replace(/\/+$/, "");
   return (
     PROVIDER_PRESETS.find(
       (preset) =>
