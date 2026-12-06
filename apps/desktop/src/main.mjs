@@ -135,10 +135,13 @@ async function start() {
   });
   await host.ready;
   const ownedSession = session.fromPartition('persist:opendirector');
-  ownedSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
-    callback(permissionGranted(permission, details.requestingUrl)));
   ownedSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
     permissionGranted(permission, requestingOrigin));
+  ownedSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const renderer = contents === window?.webContents && details.isMainFrame;
+    callback(renderer && (permission === 'fullscreen' ?
+      ownedURL(details.requestingUrl) : permissionGranted(permission, details.requestingUrl)));
+  });
   let projectSubscription;
   ownedSession.protocol.handle('opendirector', request => proxyRequest(request, host, async (url, options) => {
     const pathname = new URL(url).pathname;

@@ -60,14 +60,31 @@ def query_guidance(failure):
             hint = f' Did you mean {closest[0]}?' if closest else ''
             return f'Unsupported query type {given!r}.{hint} Valid types: {", ".join(QUERY_TYPES)}.'
     return str(failure)
+
+
+def parse_query(project_id: UUID, turn_id: UUID, call_id: str, arguments: dict[str, JsonValue]):
+    if {'projectId', 'queryId'} & arguments.keys():
+        raise ProjectError('查询身份与工程范围由宿主提供。')
+    try:
+        return TypeAdapter(Query).validate_python({
+            **arguments,
+            'projectId': project_id,
+            'queryId': uuid5(turn_id, call_id),
+        })
+    except ValidationError as failure:
+        raise ProjectError(query_guidance(failure)) from None
 COMMANDS = {name: model for name, model in COMMAND_MODELS.items()
             if name not in EXCLUDED}
 for command_name, command_model in COMMANDS.items():
     assert command_model.__doc__ and command_model.__doc__.strip(), f'Missing command metadata: {command_name}'
-SYSTEM = '''You are OpenDirector, a video creation assistant.
+CLI_DISCOVERY_RULE = (
+    'Run opendirector capabilities once, and inspect a command with opendirector COMMAND --help-field payload '
+    'only when one field\'s shape is unclear. Do not run --help for each command.'
+)
+SYSTEM = f'''You are OpenDirector, a video creation assistant.
 Respond directly when the user's request can be answered without project state or tool execution.
 When the task needs project capabilities, run the opendirector executable on PATH through the harness's native shell tool.
-Run opendirector capabilities once, and inspect a command with opendirector COMMAND --help-field payload only when one field's shape is unclear. Do not run --help for each command.
+{CLI_DISCOVERY_RULE}
 Accepted receipts return ready-to-run next commands with current revisions; use them instead of re-reading the project.
 Wait for generation with opendirector job wait --all; one call covers every unfinished job, so do not start one wait per job.
 After performing requested creative work, summarize the delivered result and material limitations. Keep execution IDs, revisions and receipts in tool details unless requested.
@@ -80,6 +97,7 @@ Source assets are read-only. Never edit project storage directly; use the opendi
 Use opendirector asset download with the saved asset ID and revision to inspect original bytes in the execution directory.
 Register execution files with opendirector asset import FILE --kind KIND before referring to them as project assets.
 For independently processed clips, register each execution file and add a material node. The video trim command publishes its own output asset and node. For Motion canvas nodes, publish rendered MP4s with opendirector motion render --publish-item-id so the video node stays linked to its source Motion node.
+Use opendirector timeline create to deliver a new editable timeline on the canvas.
 A timeline of source ranges is not a substitute for requested independent media assets.
 Successful generation results are already registered project assets. Inspect them using their existing asset identity and canvas item. Do not publish inspection copies or extracted inspection frames, or add another canvas item for the same delivery unless the user requests it. Publish newly created deliverables after editing or processing.
 A command receipt is execution evidence, not quality approval. Preserve user constraints.
@@ -90,6 +108,7 @@ If the user specifies a language for the plan, use it for the plan. Keep project
 identifiers and code unchanged. If a tool error is shown in another language, explain it in the user's language.
 '''
 
+CLI_DISCOVERY = f'{CLI_DISCOVERY_RULE} Use opendirector for project changes.\n'
 SUGGESTED_REPLIES = (
     'When there are useful next steps, finish the reply with 3 to 5 distinct suggestions the user '
     'could send verbatim. Use single-line plain-text phrases in the language of the user, '
@@ -280,6 +299,9 @@ def command_help(schema: dict, path: str, project_id: UUID) -> dict:
             spec['purpose'] = 'generation'
             item['kind'] = spec['kind']
             item['binding'] = {'role': 'generation', 'objectRef': {'id': spec['id']}}
+        if command == 'timeline.create':
+            example['payload']['document']['id'] = str(uuid5(project_id, 'example:timeline-document'))
+            example['payload']['itemId'] = str(uuid5(project_id, 'example:timeline-node'))
         if command == 'generation.submit':
             example['payload']['originItemId'] = str(project_id)
         model = COMMANDS[command]
@@ -735,15 +757,7 @@ class AgentTools:
                     [str(item) for item in config_ids] if config_ids is not None else None, manual=manual)
             return self.availability.list()
         if name == 'query':
-            if {'projectId', 'queryId'} & arguments.keys():
-                raise ProjectError('查询身份与工程范围由宿主提供。')
-            try:
-                query = TypeAdapter(Query).validate_python({**arguments, 'projectId': project_id,
-                    'queryId': uuid5(turn_id, call_id)})
-            except ValidationError as failure:
-                # A rejected query must name the accepted types rather than echo a
-                # tag list the model has to reinterpret.
-                raise ProjectError(query_guidance(failure)) from None
+            query = parse_query(project_id, turn_id, call_id, arguments)
             if query.type == 'receipt.get':
                 candidates = (
                     query.objectId,

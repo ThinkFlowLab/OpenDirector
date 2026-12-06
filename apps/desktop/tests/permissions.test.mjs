@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { permissionGranted } from '../src/permissions.mjs';
 
 const app = 'opendirector://app/';
-const allowed = ['clipboard-sanitized-write', 'fullscreen', 'automatic-fullscreen'];
+const allowed = ['clipboard-sanitized-write'];
 
-test('The application page receives the permissions its controls use', () => {
+test('The application page receives the clipboard permission its controls use', () => {
   for (const permission of allowed) {
     assert.equal(permissionGranted(permission, app), true, permission);
     assert.equal(permissionGranted(permission, 'opendirector://app/canvas?x=1'), true, permission);
@@ -20,8 +20,9 @@ test('Clipboard reads stay denied while sanitized writes are granted', () => {
 });
 
 test('Other renderer permissions stay denied', () => {
-  for (const permission of ['media', 'display-capture', 'geolocation', 'notifications',
-    'midi', 'pointerLock', 'openExternal', 'fileSystem', 'serial', 'usb', 'unknown', '']) {
+  for (const permission of ['fullscreen', 'automatic-fullscreen', 'media', 'display-capture',
+    'geolocation', 'notifications', 'midi', 'pointerLock', 'openExternal', 'fileSystem', 'serial',
+    'usb', 'unknown', '']) {
     assert.equal(permissionGranted(permission, app), false, permission);
   }
 });
