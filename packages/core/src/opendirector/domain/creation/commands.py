@@ -506,6 +506,11 @@ class CommandBase(Contract):
         return contract_text('version_required', entries=', '.join(entries), options=' '.join(options))
 
 
+class CreationCommitCommandBase(CommandBase):
+    clientIntentFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Caller-supplied SHA-256 of its original request before it was expanded into a command.')
+
+
 # HTTP/application contracts; Agent tool registration is a separate boundary.
 _COMMANDS = (
     ('ProjectCreateCommand', 'project.create', ProjectCreate, 'Create a project.'),
@@ -563,7 +568,8 @@ _COMMANDS = (
 )
 COMMAND_MODELS = {}
 for _name, _type, _payload, _description in _COMMANDS:
-    _model = create_model(_name, __base__=CommandBase, __doc__=_description, type=(Literal[_type], Field(description='Command discriminator.')),
+    _base = CommandBase if _type.startswith('pipeline.') else CreationCommitCommandBase
+    _model = create_model(_name, __base__=_base, __doc__=_description, type=(Literal[_type], Field(description='Command discriminator.')),
         payload=(_payload, Field(description=_description)))
     COMMAND_MODELS[_type] = _model
     globals()[_name] = _model
@@ -582,7 +588,7 @@ class BatchPayload(Contract):
     operations: tuple[Operation, ...] = Field(min_length=1, max_length=500, description='Ordered operations committed as one atomic transaction.')
 
 
-BatchCommand = create_model('BatchCommand', __base__=CommandBase,
+BatchCommand = create_model('BatchCommand', __base__=CreationCommitCommandBase,
                             __doc__='Apply multiple operations atomically; all succeed or none are committed.',
                             type=(Literal['creation.batch'], Field(description='Batch command discriminator.')),
                             payload=(BatchPayload, Field(description='Ordered operations committed atomically.')))
@@ -654,6 +660,8 @@ class CommandReceipt(Contract):
     commandId: UUID = Field(description='Stable command ID for idempotent replay.')
     projectId: UUID = Field(description='Owning project ID.')
     inputFingerprint: Digest = Field(description='Fingerprint of the fixed execution input.')
+    clientIntentFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Original request fingerprint supplied by the caller, if present in the recorded command.')
     status: Literal['applied', 'accepted', 'noop', 'rejected'] = Field(description='Current operation lifecycle state.')
     changed: tuple[ObjectVersion, ...] = Field(default=(), description='Business objects changed by the operation.')
     jobIds: tuple[UUID, ...] = Field(default=(), description='Generation jobs associated with this operation.')
