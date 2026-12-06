@@ -1,10 +1,11 @@
 """Shared HTTP/Agent command and query schemas. No operation is executed here."""
 import json
 import shlex
+from hashlib import sha256
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
+from pydantic import ConfigDict, Field, TypeAdapter, create_model, field_serializer, model_validator
 from pydantic_core import PydanticCustomError
 
 from .assets import AssetRef, MediaMetadata
@@ -128,6 +129,24 @@ class CanvasCreateGeneration(CanvasPlacement):
     spec: GenerationSpec = Field(description='New configuration with purpose=generation.')
     item: CanvasItem = Field(description='Visible item bound to spec.id with role=generation.')
     references: tuple[Reference, ...] = Field(default=(), description='Input references. Every canvas-derived reference must retain its source node: source.id for follow_current, sourceVersion for pinned. Never replace a canvas reference with an asset-only binding.')
+
+    def ordered_references(self) -> tuple[Reference, ...]:
+        return tuple(
+            reference if 'order' in reference.model_fields_set else reference.model_copy(update={'order': position})
+            for position, reference in enumerate(self.references)
+        )
+
+    @field_serializer('references', mode='wrap', when_used='json')
+    def serialize_reference_orders(self, references, serialize, info):
+        order_rule = (info.context or {}).get('reference_order')
+        if order_rule == 'position':
+            return serialize(self.ordered_references())
+        values = serialize(references)
+        if order_rule != 'legacy':
+            for reference, value in zip(references, values):
+                if 'order' not in reference.model_fields_set:
+                    value.pop('order', None)
+        return values
 
     @model_validator(mode='after')
     def bindings(self):
@@ -596,8 +615,26 @@ def parse_command(value) -> Command:
     return COMMAND_ADAPTER.validate_python(value)
 
 
-def command_fingerprint(command: Command) -> str:
-    return digest(command)
+def has_ambiguous_reference_orders(command: Command) -> bool:
+    operations = command.payload.operations if command.type == 'creation.batch' else (command,)
+    return any(
+        operation.type == 'canvas.createGeneration'
+        and any(reference.order == 0 for reference in operation.payload.references[1:])
+        for operation in operations
+    )
+
+
+def materialize_reference_orders(command: Command) -> Command:
+    return parse_command(command.model_dump(mode='json', context={'reference_order': 'position'}))
+
+
+def command_fingerprint(command: Command, *, order_rule: Literal['legacy', 'position'] | None = None) -> str:
+    if order_rule is None:
+        order_rule = 'position' if has_ambiguous_reference_orders(command) else 'legacy'
+    fingerprint = digest(command, context={'reference_order': order_rule})
+    if order_rule == 'position':
+        return sha256(f'reference-order-by-position:{fingerprint}'.encode()).hexdigest()
+    return fingerprint
 
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
