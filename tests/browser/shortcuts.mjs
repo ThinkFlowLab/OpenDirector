@@ -16,18 +16,6 @@ async function call(path, body) {
   return response.json();
 }
 
-const pressCtrl = (page, key) =>
-  page.evaluate((pressed) => {
-    const event = new KeyboardEvent("keydown", {
-      key: pressed,
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-  }, key);
-
 async function helpRows(page) {
   const help = page.locator(".cw-help");
   await help.waitFor();
@@ -94,10 +82,10 @@ try {
     "切换项目",
   );
 
-  assert.equal(await pressCtrl(page, ","), false);
+  await page.keyboard.press("Control+,");
   await page.waitForTimeout(300);
   assert.equal(await page.locator("dialog#settings-dialog[open]").count(), 0);
-  assert.equal(await pressCtrl(page, "k"), false);
+  await page.keyboard.press("Control+k");
   await page.waitForTimeout(300);
   assert.equal(await page.locator(".cw-project-dropdown").count(), 0);
 
@@ -120,6 +108,8 @@ try {
   assert.equal(findRow("全选画布"), "Ctrl+A");
   assert.equal(findRow("撤销"), "Ctrl+Z");
   assert.equal(findRow("重做"), "Ctrl+Shift+Z");
+  assert.equal(findRow("适应内容 / 选区"), "Shift+1 / Shift+2");
+  assert.equal(findRow("删除选中节点或连线"), "Delete / Backspace");
   assert.equal(findRow("平移画布"), "滚动 / 空格＋拖动");
   assert.equal(new Set(helpRowsZh.map(([name]) => name)).size, helpRowsZh.length);
 
@@ -137,6 +127,8 @@ try {
   assert.equal(findEnglishRow("Settings"), undefined);
   assert.equal(findEnglishRow("Chat with AI"), undefined);
   assert.equal(findEnglishRow("Undo"), "Ctrl+Z");
+  assert.equal(findEnglishRow("Fit content / selection"), "Shift+1 / Shift+2");
+  assert.equal(findEnglishRow("Delete selected nodes or connections"), "Delete / Backspace");
   assert.equal(findEnglishRow("Pan canvas"), "Scroll / Space + drag");
   await page.keyboard.press("Escape");
   await page.locator(".cw-help").waitFor({ state: "hidden" });
@@ -152,7 +144,7 @@ try {
     ),
     true,
   );
-  assert.equal(await pressCtrl(page, ","), false);
+  await page.keyboard.press("Control+,");
   await page.waitForTimeout(300);
   assert.equal(await page.locator("dialog#settings-dialog[open]").count(), 0);
   assert.equal(
@@ -163,12 +155,18 @@ try {
   );
   const projectCount = async () => (await call("/api/creation/projects")).projects.length;
   const projectsBefore = await projectCount();
-  assert.equal(await pressCtrl(page, "n"), false);
+  await page.keyboard.press("Control+n");
   await page.waitForTimeout(300);
   assert.equal(await projectCount(), projectsBefore);
   assert.equal(await page.locator(".cw-project-name-editor input").count(), 0);
-  assert.equal(await pressCtrl(page, "j"), false);
-  await page.locator("#canvas-assistant").waitFor({ state: "visible" });
+
+  // The page shell has no app-level accelerator: with the assistant closed,
+  // Ctrl+J must leave it closed instead of the vacuous "opens by default" pass.
+  await page.locator(".cw-chat-button").click();
+  await page.locator("#canvas-assistant").waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+j");
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("#canvas-assistant").isVisible(), false);
 
   assert.deepEqual(errors, []);
   await page.close();
@@ -204,7 +202,7 @@ try {
       .getAttribute("aria-keyshortcuts"),
     "Control+K Meta+K",
   );
-  assert.equal(await pressCtrl(desktopPage, "k"), true);
+  await desktopPage.keyboard.press("Control+k");
   await desktopPage.waitForFunction(
     () => document.activeElement === document.querySelector(".od-sidebar-search"),
     null,
@@ -217,7 +215,7 @@ try {
     "Short",
   );
   await desktopPage.evaluate(() => document.activeElement?.blur());
-  assert.equal(await pressCtrl(desktopPage, "k"), true);
+  await desktopPage.keyboard.press("Control+k");
   await desktopPage.waitForFunction(
     () => document.activeElement === document.querySelector(".od-sidebar-search"),
     null,
@@ -230,11 +228,54 @@ try {
 
   const desktopCount = async () => (await call("/api/creation/projects")).projects.length;
   const desktopBefore = await desktopCount();
-  assert.equal(await pressCtrl(desktopPage, "n"), true);
+  await desktopPage.keyboard.press("Control+n");
   const nameEditor = desktopPage.locator(".cw-project-name-editor input");
   await nameEditor.waitFor();
   assert.equal(await desktopCount(), desktopBefore + 1);
   await nameEditor.press("Enter");
+
+  // App shortcuts bubble out of the focused composer; plain letters do not
+  // reach the canvas tool handler.
+  const desktopComposer = desktopPage
+    .locator("#canvas-assistant .cw-chat-reference-editor[contenteditable=true]")
+    .first();
+  await desktopComposer.click();
+  await desktopPage.keyboard.press("Control+k");
+  await desktopPage.waitForFunction(
+    () => document.activeElement === document.querySelector(".od-sidebar-search"),
+    null,
+    { timeout: 15000 },
+  );
+  assert.equal(await desktopPage.locator(".cw-project-dropdown").count(), 0);
+  await desktopComposer.click();
+  await desktopPage.keyboard.type("t");
+  assert.equal(
+    await desktopPage
+      .getByRole("button", { name: "切换到抓手工具", exact: true })
+      .count(),
+    1,
+  );
+  await desktopPage.evaluate(() => document.activeElement?.blur());
+
+  // An open dialog blocks app shortcuts, and Ctrl+J toggles the assistant.
+  const desktopAssistant = desktopPage.locator("#canvas-assistant");
+  await desktopPage.keyboard.press("Control+,");
+  const settingsDialog = desktopPage.locator("dialog#settings-dialog[open]");
+  await settingsDialog.waitFor();
+  const assistantOpen = await desktopAssistant.isVisible();
+  await desktopPage.keyboard.press("Control+j");
+  await desktopPage.waitForTimeout(300);
+  assert.equal(await desktopAssistant.isVisible(), assistantOpen);
+  await desktopPage.keyboard.press("Escape");
+  await settingsDialog.waitFor({ state: "hidden" });
+  await desktopPage.keyboard.press("Control+j");
+  await desktopAssistant.waitFor({
+    state: assistantOpen ? "hidden" : "visible",
+  });
+  await desktopPage.keyboard.press("Control+j");
+  await desktopAssistant.waitFor({
+    state: assistantOpen ? "visible" : "hidden",
+  });
 
   await desktopPage.getByRole("button", { name: "使用帮助", exact: true }).click();
   const desktopRows = await helpRows(desktopPage);
@@ -244,6 +285,8 @@ try {
   assert.equal(findDesktopRow("设置"), "Ctrl+,");
   assert.equal(findDesktopRow("与 AI 对话"), "Ctrl+J");
   assert.equal(findDesktopRow("撤销"), "Ctrl+Z");
+  assert.equal(findDesktopRow("适应内容 / 选区"), "Shift+1 / Shift+2");
+  assert.equal(findDesktopRow("删除选中节点或连线"), "Delete / Backspace");
   await desktopPage.keyboard.press("Escape");
   await desktopPage.locator(".cw-help").waitFor({ state: "hidden" });
 

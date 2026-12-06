@@ -42,13 +42,13 @@ export function appShortcutsAvailable(): boolean {
   );
 }
 
-export const SHORTCUT_LABELS: Partial<Record<ShortcutId, MessageKey>> = {
+export const SHORTCUT_LABELS = {
   "new-project": "canvas.project.create",
   "switch-project": "canvas.project.switch",
   settings: "canvas.workspace.toolbar.settings",
   assistant: "canvas.workspace.toolbar.chat",
   help: "canvas.workspace.toolbar.help",
-};
+} as const satisfies Record<AppShortcutId | "help", MessageKey>;
 
 const KEY_NAMES: Record<string, string> = {
   comma: ",",
@@ -110,6 +110,7 @@ export function shortcutAriaKeys(id: ShortcutId): string {
 }
 
 const EVENT_KEYS: Record<string, string> = { comma: ",", slash: "/" };
+const SHIFTED_KEYS: Record<string, string> = { "1": "!", "2": "@", "/": "?", "?": "?" };
 
 export function matchesShortcut(
   event: {
@@ -124,10 +125,23 @@ export function matchesShortcut(
   const { key, mods } = parts(SHORTCUT_COMBOS[id]);
   const mod = Boolean(event.ctrlKey || event.metaKey);
   if (mods.includes("mod") !== mod) return false;
-  if (mods.includes("shift") !== Boolean(event.shiftKey)) return false;
   if (mods.includes("alt") !== Boolean(event.altKey)) return false;
   if (mods.includes("ctrl") && !event.ctrlKey) return false;
-  return event.key.toLowerCase() === (EVENT_KEYS[key] ?? key);
+  const expected = EVENT_KEYS[key] ?? key;
+  const char = event.key.toLowerCase();
+  if (mods.includes("shift")) {
+    // Shifted keys print a different character on most layouts ("!" for
+    // Shift+1), so the character implies the modifier when shift is not
+    // reported; an unshifted key must not match.
+    const shifted = SHIFTED_KEYS[expected];
+    return shifted
+      ? char === shifted || (char === expected && Boolean(event.shiftKey))
+      : char === expected && Boolean(event.shiftKey);
+  }
+  // "?" itself arrives shifted on most layouts; every other unshifted combo
+  // must not fire while Shift is held.
+  if (expected !== "?" && event.shiftKey) return false;
+  return char === expected;
 }
 
 export function helpShortcutRows(
@@ -137,7 +151,7 @@ export function helpShortcutRows(
   const rows: Array<[ShortcutId, MessageKey]> = [
     ...(appShortcutsAvailable()
       ? APP_SHORTCUTS.map(
-          (id) => [id, SHORTCUT_LABELS[id]!] as [ShortcutId, MessageKey],
+          (id) => [id, SHORTCUT_LABELS[id]] as [ShortcutId, MessageKey],
         )
       : []),
     ["upload", "canvas.rail.upload"],
@@ -149,5 +163,15 @@ export function helpShortcutRows(
     ["add-text", "canvas.kind.text"],
     ["help", "canvas.workspace.toolbar.help"],
   ];
-  return rows.map(([id, key]) => [t(key), shortcutKeys(id, mac)]);
+  const keys = (id: ShortcutId) => shortcutKeys(id, mac);
+  return rows.map(([id, key]) => [
+    t(key),
+    id === "fit"
+      ? `${keys("fit")} / ${keys("fit-selection")}`
+      : id === "delete"
+        ? mac
+          ? `Delete / ${keys("delete")}`
+          : `${keys("delete")} / Backspace`
+        : keys(id),
+  ]);
 }

@@ -32,8 +32,10 @@ A provider can continue running a submitted job and charge for it after the loca
 
 ## Keyboard shortcuts belong to the page
 
-Shortcut handling, hints, and the help dialog read one registry in the renderer, and the packaged application adds no accelerators of its own. The application-level shortcuts (new project, switch project, settings, assistant) are registered and advertised only when the shell marks the document with `data-desktop-chrome`. Chromium inside the shell has no browser-level shortcut table, so `Ctrl+N`, `Ctrl+K` and `Ctrl+J` reach the page and run the registered action. In a normal browser those combinations belong to the browser (new window, address-bar search, downloads), which runs its own action instead and never delivers the key; the page therefore leaves them unhandled and shows no hint for them.
+The application-level shortcuts (new project, switch project, settings, assistant) are registered, hinted, and listed in the help dialog by one registry in the renderer. They are registered and advertised only when the shell marks the document with `data-desktop-chrome`. Chromium inside the shell has no browser-level shortcut table, so `Ctrl+N`, `Ctrl+K` and `Ctrl+J` reach the page and run the registered action. In a normal browser those combinations belong to the browser (new window, address-bar search, downloads), which runs its own action instead and never delivers the key; the page therefore leaves them unhandled and shows no hint for them.
 
-A menu accelerator would therefore duplicate work rather than enable it: the menu action and the page handler both run for one keypress. The shell keeps only window-level menus (fullscreen, developer tools, quit) and leaves every application shortcut to the renderer.
+Canvas editing shortcuts are handled separately by the canvas workspace, which owns camera, selection, clipboard, and tool keys in both shells.
+
+The packaged application registers hidden menu accelerators for window-level actions only: fullscreen, developer tools, quit (`CmdOrCtrl+Q`), and the standard edit roles (`undo`, `redo`, `cut`, `copy`, `paste`, `select all`) that keep native text fields working inside the shell. Those edit roles are not application shortcuts and the renderer advertises no hint for them; every application shortcut stays with the renderer.
 
 See [Desktop application development](../development/desktop.md) for build commands, CLI registration, and release checks.

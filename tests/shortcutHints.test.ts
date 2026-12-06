@@ -41,6 +41,17 @@ test("a printed key matches its spelled combo", () => {
   assert.equal(matchesShortcut({ key: "n", ctrlKey: true, shiftKey: true }, "new-project"), false);
 });
 
+test("shifted characters match their combo and unshifted keys do not", () => {
+  assert.ok(matchesShortcut({ key: "?", shiftKey: true }, "help"));
+  assert.ok(matchesShortcut({ key: "!", shiftKey: true }, "fit"));
+  assert.ok(matchesShortcut({ key: "1", shiftKey: true }, "fit"));
+  assert.ok(matchesShortcut({ key: "@", shiftKey: true }, "fit-selection"));
+  assert.ok(matchesShortcut({ key: "2", shiftKey: true }, "fit-selection"));
+  assert.equal(matchesShortcut({ key: "1", shiftKey: false }, "fit"), false);
+  assert.equal(matchesShortcut({ key: "2", shiftKey: false }, "fit-selection"), false);
+  assert.equal(matchesShortcut({ key: "t", shiftKey: true }, "add-text"), false);
+});
+
 test("every help row has a label and a key hint", () => {
   for (const [label, keys] of helpShortcutRows(t, false)) {
     assert.ok(label.length > 0, `label for ${keys}`);
@@ -60,6 +71,8 @@ test("the help dialog only lists the app shortcuts in the desktop shell", () => 
   }
   assert.ok(keys.includes("Ctrl+Z"));
   assert.ok(keys.includes("Ctrl+A"));
+  assert.ok(keys.includes("Shift+1 / Shift+2"));
+  assert.ok(keys.includes("Delete / Backspace"));
 });
 
 test("the desktop chrome marker turns the app shortcut rows on", () => {
