@@ -67,11 +67,24 @@ export const models = {
   "models.service.showKey": "显示密钥",
   "models.service.hide": "隐藏",
   "models.service.show": "显示",
+  "models.service.storage": "对象存储",
+  "models.service.storageNote":
+    "视频参考、重配音和翻译会把素材上传到该账号可读取的对象存储；四项要么都填，要么都留空。只用文生音频无需填写。",
+  "models.service.storageOptionalHint": "可选 · 仅视频参考/重配音需要",
+  "models.service.storageConfiguredStatus": "已配置",
+  "models.service.storageConfiguredNote":
+    "已保存对象存储配置。留空的 Access Key / Secret Key 保持原值，可只修改 Bucket 或 Region。",
+  "models.service.storageAccessKey": "Access Key",
+  "models.service.storageSecretKey": "Secret Key",
+  "models.service.storageBucket": "Bucket",
+  "models.service.storageRegion": "Region",
+  "models.service.storageIncomplete":
+    "请同时填写 Access Key、Secret Key、Bucket 和 Region，或全部留空。",
   "models.service.urlNote":
     "填写服务提供的 API 根地址。",
   "models.service.beijingWorkspaceUrl":
     "使用北京地域的 API Key。如需使用业务空间专属地址，请将 https://<workspace-id>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 中的 <workspace-id> 替换为你的业务空间 ID。",
-  "models.service.inputCapabilities": "输入能力",
+  "models.service.capabilities": "服务能力",
   "models.service.referenceOutput": "参考与输出能力",
   "models.service.textInput": "文本",
   "models.service.imageInput": "图片理解",
