@@ -225,6 +225,11 @@ try {
     await desktopPage.locator(".od-sidebar-search").inputValue(),
     "Short",
   );
+  // The chevron opens the project dropdown, which Ctrl+K does not; it must
+  // not advertise that key even in the desktop shell.
+  const desktopChevron = desktopPage.locator("button.cw-project-chevron");
+  assert.equal(await desktopChevron.getAttribute("aria-keyshortcuts"), null);
+  assert.equal(await desktopChevron.getAttribute("title"), "切换项目");
 
   const desktopCount = async () => (await call("/api/creation/projects")).projects.length;
   const desktopBefore = await desktopCount();
@@ -247,21 +252,25 @@ try {
     { timeout: 15000 },
   );
   assert.equal(await desktopPage.locator(".cw-project-dropdown").count(), 0);
-  await desktopComposer.click();
-  const textNodesBefore = await desktopPage.locator(".cw-text-display").count();
-  await desktopPage.keyboard.type("t");
-  assert.equal(
-    await desktopPage.locator(".cw-text-display").count(),
-    textNodesBefore,
-    "typing t in the composer does not add a canvas text node",
-  );
+  await desktopPage.evaluate(() => document.activeElement?.blur());
+  // Real canvas keys reach the canvas handler: `?` opens help and `h`
+  // switches to the hand tool.
+  await desktopPage
+    .locator(".react-flow__pane")
+    .click({ position: { x: 500, y: 400 } });
+  await desktopPage.keyboard.press("?");
+  await desktopPage.locator(".cw-help").waitFor();
+  await desktopPage.keyboard.press("Escape");
+  await desktopPage.locator(".cw-help").waitFor({ state: "hidden" });
+  await desktopPage.keyboard.press("h");
   assert.equal(
     await desktopPage
-      .getByRole("button", { name: "切换到抓手工具", exact: true })
+      .getByRole("button", { name: "切换到选择工具", exact: true })
       .count(),
     1,
+    "h switches the canvas to the hand tool",
   );
-  await desktopPage.evaluate(() => document.activeElement?.blur());
+  await desktopPage.keyboard.press("v");
 
   // An open dialog blocks app shortcuts, and Ctrl+J toggles the assistant.
   const desktopAssistant = desktopPage.locator("#canvas-assistant");
