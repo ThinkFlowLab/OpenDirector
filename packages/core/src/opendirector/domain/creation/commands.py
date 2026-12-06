@@ -610,6 +610,8 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 've
                     'higgsfield_model', 'higgsfield_key', 'higgsfield_output', 'higgsfield_parameters', 'higgsfield_mode',
                     'higgsfield_image', 'higgsfield_format', 'higgsfield_media_size', 'higgsfield_duration',
                     'higgsfield_reference_count', 'higgsfield_reference_changed', 'higgsfield_frames', 'higgsfield_references', 'higgsfield_prompt',
+                    'opendev_magi_model', 'opendev_magi_key', 'opendev_magi_prompt', 'opendev_magi_url',
+                    'opendev_magi_reference_count', 'opendev_magi_local_reference', 'opendev_magi_reference_model',
                     'capability_unavailable', 'capability_paused', 'capability_connection_changed',
                     'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown', 'provider_error',
                     'audio_music_unsupported', 'audio_mode_required', 'audio_task_unsupported', 'seed_audio_base_url',

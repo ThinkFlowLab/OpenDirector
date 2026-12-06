@@ -1,5 +1,9 @@
 /** Model connection and service forms. */
 export const models = {
+  "models.service.nextLabsToken": "NextLabs 上传令牌",
+  "models.service.nextLabsNote": "配置 NextLabs 个人令牌（works:write 权限），即可连接本地图片生成视频。生成时图片将上传至 NextLabs，并产生可公开访问的临时链接。此令牌与模型 API Key 不同；留空保留已保存令牌。",
+  "models.service.nextLabsRemove": "移除已保存的上传令牌",
+
   "models.protocolOption.bigmodelVideo": "智谱 BigModel 视频接口（CogVideoX-3）",
   "models.service.bigmodelVideoSummary": "文生视频 / 单图生视频 / 首尾帧",
   "models.service.bigmodelVideoReferences": "PNG 或 JPEG，单张最多 5 MB。提示词最多 512 字符；选择像素尺寸和 5 或 10 秒时长。",
@@ -147,6 +151,9 @@ export const models = {
   "models.protocolOption.minimaxVideo": "MiniMax 官方视频 V2",
   "models.protocolOption.klingVideo": "可灵官方视频接口",
   "models.protocolOption.higgsfieldOpen": "Higgsfield Open 接口",
+  "models.protocolOption.opendevMagi": "OpenDev MAGI-2 接口",
+  "models.service.opendevMagiSummary": "文生视频和素材参考生视频",
+  "models.service.opendevMagiReferences": "使用公网 HTTPS 链接添加图片、视频和音频参考。",
   "models.service.higgsfieldNote": "填写 Higgsfield Open 的 KEY_ID:KEY_SECRET。",
   "models.service.higgsfieldSummary": "文生视频 / 首尾帧 / 图片、视频和音频参考",
   "models.service.higgsfieldReferences": "参考：最多 10 张 JPEG/PNG/WebP/GIF 图片、5 段 MP4 视频和 5 段 WAV 音频。每段须为 2–30 秒，视频和音频各自总计不超过 30 秒。MOV 请先转换为 MP4，MP3 请先转换为 WAV。",
