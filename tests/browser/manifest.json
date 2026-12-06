@@ -357,6 +357,12 @@
       ]
     },
     {
+      "file": "assistant_reference_dedupe.mjs",
+      "lanes": [
+        "gate"
+      ]
+    },
+    {
       "file": "creation_ripple.mjs",
       "lanes": [
         "extended"
