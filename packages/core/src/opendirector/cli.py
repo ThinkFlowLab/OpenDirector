@@ -36,6 +36,7 @@ from opendirector.domain.creation.assets import (
     ASSET_DOWNLOAD_ENGLISH, ASSET_REVISION_HEADER, AssetDownloadFile, AssetDownloadReceipt,
 )
 from opendirector.domain.creation.commands import COMMAND_MODELS, command_fingerprint, parse_command
+from opendirector.domain.creation.generation import VoiceSelection
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message, kebab
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
@@ -50,9 +51,14 @@ _STARTUP_REPORTED = False
 app = typer.Typer(no_args_is_help=True, help="Start OpenDirector and create or edit projects.",
     epilog="Run opendirector COMMAND --help for subcommands and usage. "
            "Place --project, --url and other global options before the command.")
+def cli_text(english, chinese):
+    return chinese if os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US").lower().startswith("zh") else english
+
+
 GROUP_HELP = {
     "project": "List, inspect, create, rename, trash or restore projects.",
     "model": "Inspect available model configurations and input capabilities.",
+    "audio": cli_text("Configure editable audio generation nodes in the project.", "配置工程中的可编辑音频生成节点。"),
     "voice": "List, create or delete voices on a configured speech service.",
     "asset": "Import or download files and manage registered project assets.",
     "canvas": "Display, arrange, hide and configure canvas items.",
@@ -1364,17 +1370,91 @@ def video_create(ctx: typer.Context,
                  "binding": {"role": "generation", "objectRef": {"id": spec_id}}},
         "references": references,
     }, identity=operation)
+    emit_generation_plan(receipt, project_id, operation, spec_id, item_id, "Submit this configured video generation.")
+
+
+def emit_generation_plan(receipt, project_id, operation, spec_id, item_id, description, route=()):
     changed = {item["objectType"]: item for item in receipt["changed"]}
     spec_revision = changed["generation_spec"]["revision"]
     item_revision = changed["canvas_item"]["revision"]
-    submit = ["opendirector", "--project", project_id, "--operation-id", str(uuid5(operation, "submit")), "generation", "submit",
+    submit = ["opendirector", *route, "--project", project_id, "--operation-id", str(uuid5(operation, "submit")), "generation", "submit",
               "--spec-id", spec_id, "--expected-spec-revision", str(spec_revision),
               "--origin-item-id", item_id,
               "--expected-version", f"generation_spec:{spec_id}:{spec_revision}",
               "--expected-version", f"canvas_item:{item_id}:{item_revision}"]
     emit({**receipt, "specId": spec_id, "itemId": item_id,
-          "next": {"description": "Submit this configured video generation.",
+          "next": {"description": description,
                    "command": shlex.join(submit)}})
+
+
+@group("audio").command("create-speech", help=cli_text("Create a visible speech node and return its submit command.",
+                                                       "创建可见的语音节点并返回提交命令。"))
+def audio_create_speech(ctx: typer.Context,
+                       model: Annotated[str, typer.Option(help=cli_text("TTS model configuration UUID or unique exact name.", "TTS 模型配置 UUID 或唯一的完整模型名。"))],
+                       text: Annotated[str, typer.Option(help=cli_text("Exact words to speak.", "需要朗读的原文。"))],
+                       x: Annotated[float, typer.Option(help=cli_text("Canvas X coordinate.", "画布 X 坐标。"))],
+                       y: Annotated[float, typer.Option(help=cli_text("Canvas Y coordinate.", "画布 Y 坐标。"))],
+                       voice: Annotated[str | None, typer.Option(help=cli_text("Provider voice ID or name.", "服务端音色 ID 或名称。"))] = None,
+                       voice_selection: Annotated[Path | None, typer.Option(help=cli_text("Saved voice record from this connection.", "当前连接中保存的音色记录文件。"))] = None):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if not text.strip():
+        raise ProjectError(cli_text("Enter the text to speak.", "请输入需要朗读的文本。"))
+    parameters = {"creationType": "audio", "mode": "tts"}
+    selection = None
+    if voice_selection is not None:
+        try:
+            record = read_file(voice_selection)
+            selection = VoiceSelection.model_validate({k: v for k, v in record.items() if k in VoiceSelection.model_fields})
+        except (OSError, ValueError) as error:
+            raise ProjectError(cli_text("Use a voice record from opendirector voice list for this connection.",
+                                        "请使用 opendirector voice list 返回的当前连接音色记录。")) from error
+        if not selection.voiceId.strip():
+            raise ProjectError(cli_text("The saved voice record needs a voice ID.", "保存的音色记录需要包含音色 ID。"))
+        if voice is not None and voice != selection.voiceId:
+            raise ProjectError(cli_text("The voice selection must match --voice.", "音色记录必须与 --voice 一致。"))
+        voice = selection.voiceId
+        parameters["voiceSelection"] = selection.model_dump(mode="json", exclude_none=True)
+    if voice is not None:
+        if not voice.strip():
+            raise ProjectError(cli_text("Enter a voice ID or omit --voice.", "请输入音色 ID 或省略 --voice。"))
+        parameters["voice"] = voice
+    context = client.call("read_project", {}) if client.live else None
+    snapshot = context["project"] if context is not None else client.snapshot()
+    project_id = snapshot["project"]["id"]
+    operation = client.operation_id or uuid4()
+    spec_id = str(uuid5(operation, f"speech:{model}"))
+    item_id = str(uuid5(operation, "item"))
+    saved = next((s for s in snapshot["generationSpecs"] if s["id"] == spec_id), None)
+    if saved is not None:
+        original = saved if saved["revision"] == 1 else client.query("object.get", objectId=spec_id, revision=1)
+        model_id = original["modelConfigId"]
+    else:
+        from opendirector.integrations.model_adapters import capabilities_of
+
+        models = context["models"] if context is not None else client.models()
+        config = select_model([m for m in models if m["kind"] == "audio"], model)
+        rules = config.get("inputRules") or {}
+        if "audio.speech" not in capabilities_of(config):
+            raise ProjectError(cli_text("Select a text-to-speech model. See opendirector model list --kind audio.",
+                                        "请选择文本转语音模型。可运行 opendirector model list --kind audio 查看。"))
+        if selection and selection.connectionId != (rules.get("voiceLibrary") or {}).get("connectionId"):
+            raise ProjectError(cli_text("Choose a voice from this model connection.", "请选择此模型连接中的音色。"))
+        model_id = config["id"]
+    receipt = client.execute("canvas.createGeneration", {
+        "spec": {"id": spec_id, "projectId": project_id, "kind": "audio", "purpose": "generation",
+                 "modelConfigId": model_id, "prompt": text, "parameters": parameters},
+        "item": {"id": item_id, "projectId": project_id, "kind": "audio",
+                 "position": {"x": x, "y": y},
+                 "binding": {"role": "generation", "objectRef": {"id": spec_id}}},
+    }, identity=operation)
+    route = []
+    if not client.live:
+        route.extend(["--url", str(client.http.base_url).rstrip("/")])
+        if not client.owns_session:
+            route.extend(["--session", client.session])
+    description = cli_text("Submit this configured speech generation.", "提交此语音生成配置。")
+    emit_generation_plan(receipt, project_id, operation, spec_id, item_id, description, route)
 
 
 @group("job").command("show", help="Read job status once. Use job wait to wait for completion.")
