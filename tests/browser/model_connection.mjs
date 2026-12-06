@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
 import { launchBrowser } from "./engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
+const output = process.env.MODEL_CONNECTION_SCREENSHOT_DIR;
+if (output) await mkdir(output, { recursive: true });
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
 const health = await fetch(base + "/api/creation-test-health", { headers });
 assert.ok(health.ok && (await health.json()).isolated, "Requires an isolated creation API");
@@ -138,7 +141,6 @@ try {
   assert.deepEqual([...new Set(connection.map((item) => item.kind))].sort(), ["agent", "image", "video"]);
   createdIds.push(...connection.map((item) => item.id));
 
-  // A provider-specific rejection shows its own reason, not the generic one.
   await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
   const rejectedForm = dialog.getByRole("form", { name: "Add a connection" });
   await rejectedForm.getByLabel("Service URL (Base URL)").fill(higgsfieldUrl);
@@ -161,7 +163,6 @@ try {
   createdIds.push(...higgsfieldRows.map((item) => item.id));
   await rejectedForm.getByRole("button", { name: "Back to service list", exact: true }).click();
 
-  // An unmapped rejection reason stays localized; the raw diagnostic is not shown.
   await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
   const speechForm = dialog.getByRole("form", { name: "Add a connection" });
   await speechForm.getByLabel("Service URL (Base URL)").fill(minimaxUrl);
@@ -178,9 +179,41 @@ try {
   ).waitFor();
   assert.doesNotMatch(await speechForm.locator(".cw-connection-receipt").innerText(),
     /[㐀-鿿]/, "an English receipt does not leak the server's Chinese diagnostic");
+  if (output) {
+    const receipt = speechForm.locator(".cw-connection-receipt");
+    await receipt.scrollIntoViewIfNeeded();
+    await receipt.screenshot({ path: `${output}/mapped-rejection-en.png` });
+  }
   await speechForm.getByRole("button", { name: "Back to service list", exact: true }).click();
 
-  // A keyless self-hosted vLLM TTS model keeps the voice library.
+  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
+  const genericForm = dialog.getByRole("form", { name: "Add a connection" });
+  await genericForm.getByLabel("Service URL (Base URL)").fill(minimaxUrl);
+  await genericForm.getByRole("checkbox", { name: "No key required" }).check();
+  await genericForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await genericForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await genericForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
+  await genericForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).check();
+  await page.route("**/api/model-configs/connections", (route) => route.fulfill({
+    json: { providerId: "unmapped-provider", saved: [], rejected: [
+      { kind: "audio", code: "provider_code_from_the_future", message: "服务端的中文诊断" },
+    ] },
+  }));
+  await genericForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await genericForm.getByText(
+    "Audio generation was not saved: the service rejected the configuration",
+    { exact: false },
+  ).waitFor();
+  assert.doesNotMatch(await genericForm.locator(".cw-connection-receipt").innerText(),
+    /[㐀-鿿]/, "an unmapped code falls back to the localized generic reason");
+  if (output) {
+    const receipt = genericForm.locator(".cw-connection-receipt");
+    await receipt.scrollIntoViewIfNeeded();
+    await receipt.screenshot({ path: `${output}/unmapped-rejection-en.png` });
+  }
+  await page.unroute("**/api/model-configs/connections");
+  await genericForm.getByRole("button", { name: "Back to service list", exact: true }).click();
+
   await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
   const ttsForm = dialog.getByRole("form", { name: "Add a connection" });
   await ttsForm.getByLabel("Service URL (Base URL)").fill(ttsUrl);
