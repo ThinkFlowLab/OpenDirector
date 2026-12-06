@@ -1513,7 +1513,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               setZoomMenu(false);
             }}
           >
-            {t("canvas.workspace.toolbar.fitAll")} <kbd>⇧ 1</kbd>
+            {t("canvas.workspace.toolbar.fitAll")} <kbd>{shortcutKeys("fit")}</kbd>
           </button>
           <button
             onClick={() => {
@@ -1521,7 +1521,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               setZoomMenu(false);
             }}
           >
-            {t("canvas.workspace.toolbar.fitSelection")} <kbd>⇧ 2</kbd>
+            {t("canvas.workspace.toolbar.fitSelection")} <kbd>{shortcutKeys("fit-selection")}</kbd>
           </button>
           {[0.5, 1, 2].map((z) => (
             <button
@@ -2262,14 +2262,14 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 <CanvasIcon name="plus" size={16} />
                 <span>{t("canvas.workspace.menu.addDownstream")}</span>
               </button>
-              {menuButton(t("canvas.workspace.menu.copy"), "copy", copy, "⌘ C")}
-              {menuButton(t("canvas.workspace.menu.cut"), "copy", cut, "⌘ X")}
-              {menuButton(t("canvas.workspace.menu.paste"), "copy", () => void paste(menu.world), "⌘ V")}
-              {menuButton(t("canvas.workspace.selection.duplicate"), "copy", () => duplicate(), "⌘ D")}
+              {menuButton(t("canvas.workspace.menu.copy"), "copy", copy, shortcutKeys("copy"))}
+              {menuButton(t("canvas.workspace.menu.cut"), "copy", cut, shortcutKeys("cut"))}
+              {menuButton(t("canvas.workspace.menu.paste"), "copy", () => void paste(menu.world), shortcutKeys("paste"))}
+              {menuButton(t("canvas.workspace.selection.duplicate"), "copy", () => duplicate(), shortcutKeys("duplicate"))}
               <hr />
-              {menuButton(t("canvas.workspace.selection.group"), "group", group, "⌘ G")}
+              {menuButton(t("canvas.workspace.selection.group"), "group", group, shortcutKeys("group"))}
               {selected.length > 1 && menuButton(t("canvas.workspace.kind.stack"), "stack", stack)}
-              {menuButton(t("canvas.workspace.menu.ungroup"), "group", ungroup, "⌘ ⇧ G")}
+              {menuButton(t("canvas.workspace.menu.ungroup"), "group", ungroup, shortcutKeys("ungroup"))}
               {runLayoutGroup && !lockedIds.has(runLayoutGroup.id) &&
                 menuButton(
                   t(Boolean(runLayoutGroup.autoLayout)

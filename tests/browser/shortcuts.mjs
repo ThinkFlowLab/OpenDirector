@@ -272,6 +272,13 @@ try {
   );
   await desktopPage.keyboard.press("v");
 
+  // Canvas menu mnemonics use the same registry as the help rows.
+  await desktopPage.locator(".cw-zoom-button").click();
+  const zoomHints = desktopPage.locator(".cw-zoom-menu kbd");
+  await zoomHints.first().waitFor();
+  assert.deepEqual(await zoomHints.allInnerTexts(), ["Shift+1", "Shift+2"]);
+  await desktopPage.locator(".cw-zoom-button").click();
+
   // An open dialog blocks app shortcuts, and Ctrl+J toggles the assistant.
   const desktopAssistant = desktopPage.locator("#canvas-assistant");
   await desktopPage.keyboard.press("Control+,");
