@@ -887,12 +887,20 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             chain.events.put({'type': 'start', 'conversation': saved})
             renewal = asyncio.create_task(renew_session())
             active = active_messages(saved['messages'])
-            previous_sources = {source['id']: source for reply in active[:-2]
+            # The history ends at this turn's own user message. Queued messages that
+            # arrived later sit after the streaming placeholder, so the end of the list
+            # is not the current turn.
+            current = next((index for index, item in enumerate(active)
+                            if item['role'] == 'user' and item['id'] == message['id']), None)
+            if current is None:
+                raise RuntimeError(f'turn {turn_id} has no user message in its conversation')
+            history = active[:current + 1]
+            previous_sources = {source['id']: source for reply in history[:-1]
                                 for source in reply.get('sources', [])}
             snapshot = await asyncio.to_thread(projects.snapshot, project_id)
             assets = {str(asset.id): asset for asset in snapshot.assets}
             context = []
-            for reply in active[:-1]:
+            for reply in history:
                 content = reply['text'] or '(empty reply)'
                 bound = [TurnReference.model_validate(ref).observation() for ref in reply.get('turnReferences', [])]
                 if bound:
@@ -917,7 +925,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
                 skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
-                earlier_references=tuple(TurnReference.model_validate(ref) for reply in active[:-2]
+                earlier_references=tuple(TurnReference.model_validate(ref) for reply in history[:-1]
                     for ref in reply.get('turnReferences', [])))
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
