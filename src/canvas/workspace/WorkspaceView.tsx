@@ -1421,7 +1421,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <IconButton
             name={hand ? "hand" : "pointer"}
             label={hand ? t("canvas.workspace.toolbar.selectTool") : t("canvas.workspace.toolbar.handTool")}
-            shortcut={hand ? "V" : "H"}
+            shortcut={shortcutKeys(hand ? "select-tool" : "hand-tool")}
             tooltipDelay={0}
             highlighted
             onClick={() => changeTool(!hand)}

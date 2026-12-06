@@ -358,12 +358,7 @@ export function ProjectSelector({
           ref={trigger}
           disabled={disabled || busy}
           aria-label={t("canvas.project.switch")}
-          aria-keyshortcuts={appHints ? shortcutAriaKeys("switch-project") : undefined}
-          title={
-            appHints
-              ? `${t("canvas.project.switch")} (${shortcutKeys("switch-project")})`
-              : t("canvas.project.switch")
-          }
+          title={t("canvas.project.switch")}
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}

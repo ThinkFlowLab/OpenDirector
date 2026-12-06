@@ -248,7 +248,13 @@ try {
   );
   assert.equal(await desktopPage.locator(".cw-project-dropdown").count(), 0);
   await desktopComposer.click();
+  const textNodesBefore = await desktopPage.locator(".cw-text-display").count();
   await desktopPage.keyboard.type("t");
+  assert.equal(
+    await desktopPage.locator(".cw-text-display").count(),
+    textNodesBefore,
+    "typing t in the composer does not add a canvas text node",
+  );
   assert.equal(
     await desktopPage
       .getByRole("button", { name: "切换到抓手工具", exact: true })
@@ -292,6 +298,38 @@ try {
 
   assert.deepEqual(desktopErrors, []);
   await desktopContext.close();
+
+  // A desktop shell without data-desktop-chrome (the Linux build) has the
+  // preload API but no registered app shortcuts; the sidebar must not
+  // advertise them either.
+  const linuxShellContext = await browser.newContext({
+    locale: "zh-CN",
+    viewport: { width: 1500, height: 1000 },
+  });
+  const linuxShellPage = await linuxShellContext.newPage();
+  await linuxShellPage.addInitScript(() => {
+    window.opendirectorDesktop = {
+      setLocale() {},
+      registerSession() {},
+      setExporting() {},
+    };
+    localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+    localStorage.setItem("opendirector.desktop.sidebar.v1", "open");
+  });
+  linuxShellPage.setDefaultTimeout(15000);
+  await linuxShellPage.goto(`${base}/ai-tool/ai-canvas/${desktopProjectId}`);
+  await linuxShellPage.getByText("已保存到本机", { exact: true }).waitFor();
+  const linuxSearchToggle = linuxShellPage.locator(".od-sidebar-search-toggle");
+  assert.equal(await linuxSearchToggle.getAttribute("aria-keyshortcuts"), null);
+  assert.doesNotMatch(await linuxSearchToggle.getAttribute("title"), /Ctrl\+K/);
+  assert.equal(await linuxShellPage.locator(".od-sidebar-create-shortcut").count(), 0);
+  await linuxShellPage.keyboard.press("Control+k");
+  await linuxShellPage.waitForTimeout(300);
+  assert.equal(
+    await linuxShellPage.evaluate(() => document.activeElement === document.querySelector(".od-sidebar-search")),
+    false,
+  );
+  await linuxShellContext.close();
 } finally {
   await browser.close();
 }
