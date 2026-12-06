@@ -5,16 +5,19 @@ type StepUpdate = {
   step_type?: string;
   tool_name?: string;
   text_delta?: string;
+  message?: string;
   duration_seconds?: number;
+  usage?: unknown;
+  error?: { type?: string; message?: string };
   tool_info?: ToolInfo;
 };
 type DeniedAction = { action?: string; display_name?: string };
 type Result = { status?: string; response?: string; error?: string; denied_actions?: DeniedAction[] };
 type AntigravityEvent = { event?: string; step_update?: StepUpdate; result?: Result; type?: string };
 type AntigravityRecord = { native?: AntigravityEvent; [key: string]: unknown };
-type Part = { text?: string; tool?: string; state?: { status: string; input?: unknown; output?: unknown } };
+type Part = { text?: string; reason?: string; error?: string; tool?: string; state?: { status: string; input?: unknown; output?: unknown } };
 type Row = {
-  native: { type: string; role?: string; durationMs?: number; part: Part };
+  native: { type: string; role?: string; durationMs?: number; usage?: unknown; part: Part };
   [key: string]: unknown;
 };
 type CommandRow = {
@@ -45,10 +48,17 @@ export function createAntigravityTraceProjection() {
         const step = event.step_update ?? {};
         const index = step.step_index;
         if (index === undefined) continue;
-        if (step.step_type === "agent_response") {
+        if (step.step_type === "agent_response" || step.step_type === "error_message") {
           const position = steps.get(index);
-          const previous = position === undefined ? "" : (rows[position] as Row).native.part.text ?? "";
-          const text = previous + (step.text_delta ?? "");
+          const previous = position === undefined ? undefined : (rows[position] as Row).native;
+          const text = (previous?.part.text ?? "") + (step.text_delta ?? "");
+          if (step.state === "ERROR" || step.step_type === "error_message" || previous?.type === "error") {
+            upsert(index, { native: { type: "error", durationMs: previous?.durationMs, ...durationMs(step.duration_seconds),
+              usage: step.usage ?? previous?.usage,
+              part: { reason: `antigravity_${step.step_type}`, text,
+                error: step.error?.message ?? step.message ?? previous?.part.error } } });
+            continue;
+          }
           if (text.trim()) upsert(index, { native: { type: "text", role: "assistant", part: { text } } });
           continue;
         }
