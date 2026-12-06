@@ -10048,6 +10048,7 @@
               "video-compress",
               "video-structure-reference",
               "video-blockout",
+              "audio-transcribe",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -10536,6 +10537,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -10725,6 +10727,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -10891,6 +10894,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -11025,6 +11029,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -30990,6 +30995,7 @@
               "video-compress",
               "video-structure-reference",
               "video-blockout",
+              "audio-transcribe",
               "extract-audio",
               "audio-separation",
               "video-trim",
@@ -31495,6 +31501,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -31674,6 +31681,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -31845,6 +31853,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",
@@ -31983,6 +31992,7 @@
               "vllm_omni_depth",
               "vllm_omni_score",
               "vllm_omni_bodies",
+              "vllm_omni_asr",
               "comfyui"
             ],
             "title": "Protocol",

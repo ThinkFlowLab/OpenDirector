@@ -18,6 +18,7 @@ from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
+from opendirector.domain.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
@@ -40,6 +41,9 @@ ENGLISH_BY_CODE = {
     'local_h3_uninstall_empty': 'Select at least one local model item to remove.',
     'local_h3_path': 'That install path cannot be used. Choose an empty absolute folder.',
     'local_h3_folder_picker': 'The folder picker could not be opened.',
+    'transcription_source': 'Provide one audio or video recording.',
+    'transcription_generation': 'Speech recognition models serve the transcription tool. Choose a speech synthesis model for generation.',
+    **{code: text[1] for code, text in LOCAL_MODEL_ERRORS.items()},
     'model_storage_invalid': 'The object storage settings are not valid. Check the access key, secret key, bucket and region.',
     'model_storage_incomplete': 'Object storage needs an access key, secret key, bucket and region. Fill in all four or leave them empty.',
     'video_compression_preset': 'Choose a valid compression preset.',

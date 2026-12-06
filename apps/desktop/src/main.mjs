@@ -147,6 +147,7 @@ async function start() {
   if (typeof manifest.python !== 'string' || manifest.python.startsWith('/') || manifest.python.split(/[\\/]/).includes('..')) throw new Error('Invalid runtime Python path');
   if (manifest.version !== 1 || manifest.platform !== process.platform || manifest.arch !== process.arch) throw new Error('Runtime platform does not match this application');
   const hostEnv = await resolveHostEnv({ runtimeBin: join(runtime, 'bin'), log });
+  hostEnv.OPENDIRECTOR_LOCAL_MODELS_ROOT ||= join(userData, 'local-inference');
   host = new Host({ python: join(runtime, manifest.python), log,
     env: hostEnv,
     onExit: () => { if (!quitting) void fatal(new Error(text().interrupted)); },

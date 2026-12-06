@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
+import { useLocalModels } from "./localModels.ts";
 import type {
   ModelConfig,
   ModelKind,
@@ -357,7 +358,9 @@ export function useBackendModels() {
       throw failure;
     }
   };
+  const localModels = useLocalModels(refresh);
   return {
+    localModels,
     models,
     settings,
     error,

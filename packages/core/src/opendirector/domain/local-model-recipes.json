@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "runtime": {
+    "id": "omni-metal-034-mps-1",
+    "python": "3.12",
+    "installer": "pip==26.3",
+    "versions": {
+      "vllm": "0.34.0+cpu",
+      "vllm-omni": "0.34.0rc1+cpu",
+      "vllm-metal": "0.34.0",
+      "torch": "2.16.0.dev20261013"
+    },
+    "requirements": [
+      "https://github.com/vllm-project/vllm/releases/download/v0.34.0/vllm-0.34.0%2Bcpu-cp38-abi3-macosx_11_0_arm64.whl",
+      "https://github.com/vllm-project/vllm-metal/releases/download/v0.34.0/vllm_metal-0.34.0-cp312-cp312-macosx_15_0_arm64.whl#sha256=27141e0134e92358b494b3609df3a3f4be611852a9201b34ad7dbc0cbad8029f",
+      "https://github.com/vllm-project/vllm-omni/archive/161e0044b29e8cbc9cdaf3d87dcb3a026005c786.zip",
+      "transformers==5.22.2",
+      "diffusers==0.42.0",
+      "huggingface-hub==2.4.0"
+    ],
+    "extraIndex": "https://download.pytorch.org/whl/nightly/cpu",
+    "torchRequirements": [
+      "torch==2.16.0.dev20261013",
+      "torchvision==0.30.0.dev20261013",
+      "torchaudio==2.11.0.dev20261013"
+    ]
+  },
+  "models": [
+    {
+      "id": "moss-image-sft",
+      "name": "MOSS-Image-SFT",
+      "modelId": "OpenMOSS-Team/MOSS-Image-SFT",
+      "kind": "image",
+      "operation": "image",
+      "revision": "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9",
+      "downloadBytes": 27229060886,
+      "experimental": true,
+      "referenceAudio": false,
+      "args": [
+        "--omni",
+        "--dtype",
+        "bfloat16",
+        "--enforce-eager",
+        "--max-num-seqs",
+        "1"
+      ]
+    },
+    {
+      "id": "moss-image-base",
+      "name": "MOSS-Image-Base",
+      "modelId": "OpenMOSS-Team/MOSS-Image-Base",
+      "kind": "image",
+      "operation": "image",
+      "revision": "85975793d8b3d432f1b6e27f352abaa4c2a4c0d3",
+      "downloadBytes": 27229010543,
+      "experimental": true,
+      "referenceAudio": false,
+      "args": [
+        "--omni",
+        "--dtype",
+        "bfloat16",
+        "--enforce-eager",
+        "--max-num-seqs",
+        "1"
+      ]
+    },
+    {
+      "id": "moss-tts-nano",
+      "name": "MOSS-TTS-Nano",
+      "modelId": "OpenMOSS-Team/MOSS-TTS-Nano",
+      "kind": "audio",
+      "operation": "tts",
+      "revision": "06763950eac213fec40672af7aed85b025716a59",
+      "downloadBytes": 325944791,
+      "experimental": true,
+      "referenceAudio": true,
+      "args": [
+        "--omni",
+        "--enforce-eager",
+        "--max-num-seqs",
+        "1",
+        "--trust-remote-code",
+        "--dtype",
+        "bfloat16",
+        "--hf-overrides",
+        "{\"head_dim\":64,\"num_attention_heads\":12,\"num_hidden_layers\":12,\"intermediate_size\":3072}"
+      ],
+      "dependencies": [
+        {
+          "modelId": "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano",
+          "revision": "6aa02b01e445cc585582cf0ba480bc3ea6c8dd68",
+          "downloadBytes": 88136424
+        }
+      ]
+    },
+    {
+      "id": "moss-transcribe-diarize",
+      "name": "MOSS-Transcribe-Diarize",
+      "modelId": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
+      "kind": "audio",
+      "operation": "asr",
+      "revision": "10304d926740cf5a5cee05a268086e3265197910",
+      "downloadBytes": 1833165385,
+      "experimental": true,
+      "referenceAudio": false,
+      "args": [
+        "--enforce-eager",
+        "--max-num-seqs",
+        "1",
+        "--trust-remote-code"
+      ]
+    }
+  ]
+}
