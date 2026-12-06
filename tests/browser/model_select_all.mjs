@@ -334,6 +334,10 @@ try {
     await openAgentServices(copy["zh-CN"], manual);
     await button(copy["zh-CN"].add, manual).click();
     const manualPicker = manual.locator(".cw-model-picker");
+    await manual.route("**/api/model-configs/discover", (route) =>
+      route.fulfill({ json: { models: [] } }));
+    await manual.getByLabel("服务地址（Base URL）").fill("http://127.0.0.1:12345/v1");
+    await manual.getByRole("checkbox", { name: "无需密钥", exact: true }).check();
     const manualIds = ["manual-a", "manual-b", "manual-c", "manual-d", "manual-e"];
     for (const id of manualIds) {
       await button("手动添加", manualPicker).click();
@@ -347,6 +351,14 @@ try {
       "the count row counts every rendered model, not only fetched ones");
     assert.equal(await manualPicker.locator(".cw-model-picker-status").evaluate((node) => node.textContent),
       "", "manual rows do not claim the service returned no models");
+    const emptyResponse = manual.waitForResponse((response) =>
+      response.url().includes("/api/model-configs/discover") && response.request().method() === "POST");
+    await button(copy["zh-CN"].fetch, manualPicker).click();
+    await emptyResponse;
+    assert.equal(await manualPicker.locator(".cw-model-option").count(), manualIds.length,
+      "an empty service response keeps the manually added rows");
+    assert.equal(await manualPicker.locator(".cw-model-picker-status").evaluate((node) => node.textContent),
+      "", "an empty service response does not contradict the manual rows");
     assert.equal(await button(copy["zh-CN"].deselectAll, manualPicker).count(), 1,
       "the bulk action covers the added rows");
   } finally {

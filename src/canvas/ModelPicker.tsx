@@ -71,7 +71,7 @@ export function ModelPicker({
           : "generation.picker.fetched",
         { count: available.length },
       );
-    } else if (!ids.length) {
+    } else if (!manualModels.length) {
       status = t("generation.picker.noReturned");
     }
   }
