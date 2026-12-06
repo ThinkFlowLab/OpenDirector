@@ -9,6 +9,7 @@ import type {
   EditorDocumentInput,
   EditorInputConnection,
   EditorInputConnectionInput,
+  EditorRef,
   GenerationSpec,
   GenerationSpecInput,
   ObjectVersion,
@@ -507,6 +508,8 @@ export class CreationProjection {
             height: doc.data.height,
           },
         };
+      case "shot_breakdown":
+        return {};
       case "media_edit": {
         // A changed source starts a fresh edit; keep the old document in history
         // rather than applying its mask to unrelated pixels of the same size.
@@ -1194,12 +1197,12 @@ export class CreationProjection {
 
   private async editorInput(
     node: CanvasNode,
-    kind: EditorDocument["kind"],
+    kind: EditorRef["kind"],
     current?: EditorDocument,
     edges: CanvasDocument["edges"] = [],
     nodes: readonly CanvasNode[] = [],
     materializedAssets?: ReadonlyMap<string, AssetRef>,
-  ): Promise<EditorDocumentInput> {
+  ): Promise<Exclude<EditorDocumentInput, { kind: "shot_breakdown" }>> {
     // A link the domain already recorded is retained: the source may have moved
     // on since, and the snapshot deliberately keeps the original relation.
     const retained = new Map(
@@ -1761,7 +1764,7 @@ export class CreationProjection {
           : undefined;
         const doc = await this.editorInput(
           node,
-          kind as EditorDocument["kind"],
+          kind as EditorRef["kind"],
           current,
           document.edges,
           [...document.nodes, ...(document.hiddenNodes ?? [])],
@@ -1775,7 +1778,7 @@ export class CreationProjection {
         else {
           const previous = await this.editorInput(
             old ?? node,
-            kind as EditorDocument["kind"],
+            kind as EditorRef["kind"],
             current,
             this.baseline.edges,
             [...this.baseline.nodes, ...(this.baseline.hiddenNodes ?? [])],

@@ -105,7 +105,9 @@ export function backgroundRead<T>(task: () => Promise<T>, signal?: AbortSignal) 
 
 const BACKGROUND_PROJECT_READ = /^\/creation\/projects\/[^/]+\/(?:assistant(?:\/[^?]*)?|reference-catalog(?!\?nodeId=)|reference-evidence|canvas-texts|history|version-counts)(?:\?|$)/;
 
-export function request<T>(path: string, options: RequestInit = {}, leaseRenewed = false): Promise<T> {
+type RequestOptions = RequestInit & { onResponseHeaders?: (headers: Headers) => void };
+
+export function request<T>(path: string, options: RequestOptions = {}, leaseRenewed = false): Promise<T> {
   const run = () => requestNow<T>(path, options, leaseRenewed);
   if ((options.method === undefined || options.method === "GET") && BACKGROUND_PROJECT_READ.test(path))
     return backgroundRead(run, options.signal ?? undefined);
@@ -114,15 +116,16 @@ export function request<T>(path: string, options: RequestInit = {}, leaseRenewed
 
 async function requestNow<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestOptions = {},
   leaseRenewed = false,
 ): Promise<T> {
   await sessionReady;
   const requestedSession = sessionId;
+  const { onResponseHeaders, ...init } = options;
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
-      ...options,
+      ...init,
       headers: { ...headers, ...options.headers },
     });
   } catch (failure) {
@@ -146,6 +149,7 @@ async function requestNow<T>(
     }
     throw error;
   }
+  onResponseHeaders?.(response.headers);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }

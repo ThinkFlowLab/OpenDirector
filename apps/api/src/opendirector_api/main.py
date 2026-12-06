@@ -98,7 +98,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     app = FastAPI(title="OpenDirector Local API", version="0.1.7", lifespan=lifespan)
     app.include_router(creation_routes(creation_projects, creation_generation,
         PromptOptimization(creation_projects, model_configs, chat_provider or ChatCompletions(),
-            cli_rewrite=_cli_prompt_rewrite)))
+            cli_rewrite=_cli_prompt_rewrite), model_configs=model_configs))
     app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents))
     app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
