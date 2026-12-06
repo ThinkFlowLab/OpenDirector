@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { launchBrowser } from "./engine.mjs";
 
-// One address and credential must configure several modalities in one pass:
-// per-kind discovery, per-kind save, one providerId, and a failing modality
-// that is reported without discarding the ones that saved.
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
 const health = await fetch(base + "/api/creation-test-health", { headers });
@@ -59,6 +56,24 @@ try {
   await form.getByRole("checkbox", { name: "No key required" }).check();
   await form.getByRole("checkbox", { name: "Image generation", exact: true }).check();
   await form.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  const protocolLabels = (name) => form.getByRole("region", { name })
+    .getByRole("combobox", { name: "Protocol" }).locator("option").allInnerTexts();
+  assert.deepEqual(await protocolLabels("Image generation"), [
+    "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
+    "Volcengine Ark / Agent Plan",
+    "vLLM-Omni segmentation API (SAM 3)",
+  ]);
+  const videoLabels = await protocolLabels("Video generation");
+  assert.equal(new Set(videoLabels).size, videoLabels.length, "video protocol labels are distinct");
+  assert.ok(videoLabels.includes("vLLM-Omni 3D body API (SAM 3D Body)"));
+  await form.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  assert.deepEqual(await protocolLabels("Audio generation"), [
+    "OpenAI-compatible speech synthesis (including vLLM-Omni TTS)",
+    "Volcengine Speech / Agent Plan",
+    "vLLM-Omni music generation (MiniMax Music 3, YuE2)",
+    "vLLM-Omni transcription API (SheetSage2)",
+  ]);
+  await form.getByRole("checkbox", { name: "Audio generation", exact: true }).uncheck();
   const videoRegion = form.getByRole("region", { name: "Video generation" });
   await videoRegion.getByRole("combobox", { name: "Protocol" })
     .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
@@ -69,15 +84,18 @@ try {
   assert.equal(await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).count(), 1);
 
   await form.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await form.getByRole("checkbox", { name: chatModels[1], exact: true }).check();
   await form.getByRole("checkbox", { name: imageModel, exact: true }).check();
   await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
   await form.getByRole("button", { name: "Save connection", exact: true }).click();
+  await form.getByText("Saved 2 modalities", { exact: true }).waitFor();
   await form.getByText("Video generation was not saved", { exact: false }).waitFor();
   assert.ok(await form.getByRole("button", { name: "Retry failed modalities", exact: true }).isVisible());
 
   const partial = await (await fetch(base + "/api/model-configs", { headers })).json();
-  const added = partial.filter((item) => item.modelId === chatModels[0] || item.modelId === imageModel);
-  assert.deepEqual(added.map((item) => item.kind).sort(), ["agent", "image"]);
+  const added = partial.filter((item) => chatModels.includes(item.modelId) || item.modelId === imageModel);
+  assert.deepEqual([...new Set(added.map((item) => item.kind))].sort(), ["agent", "image"]);
+  assert.equal(added.filter((item) => item.kind === "agent").length, 2);
   assert.equal(new Set(added.map((item) => item.providerId)).size, 1);
   assert.ok(added.every((item) => item.providerId));
   const providerId = added[0].providerId;
@@ -100,13 +118,11 @@ try {
 
   const listed = await (await fetch(base + "/api/model-configs", { headers })).json();
   const connection = listed.filter((item) => item.providerId === providerId);
-  assert.deepEqual(connection.map((item) => item.kind).sort(), ["agent", "image", "video"]);
+  assert.deepEqual([...new Set(connection.map((item) => item.kind))].sort(), ["agent", "image", "video"]);
   createdIds.push(...connection.map((item) => item.id));
 
   assert.deepEqual(errors, []);
 
-  // Each category shows the same address as one service, and the retried
-  // video model is listed under it rather than as a second service.
   const videoRow = dialog.locator(".cw-model-setup-row").filter({ hasText: "Video model" });
   await videoRow.getByRole("button").first().click();
   const service = dialog.locator(".cw-model-service").filter({ hasText: connectionUrl });

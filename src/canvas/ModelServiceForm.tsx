@@ -35,8 +35,8 @@ import { CanvasIcon } from "./CanvasIcon";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
 import { useT } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/types";
 import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
+import { PROTOCOL_OPTIONS } from "./modelProtocols";
 
 export type SettingsModelKind = Exclude<ModelKind, "vision">;
 
@@ -45,34 +45,6 @@ const NO_STORAGE: ModelStorageInput = {
   secretKey: "",
   bucket: "",
   region: "",
-};
-const PROTOCOLS: Record<
-  SettingsModelKind,
-  readonly [ModelConfigInput["protocol"], MessageKey][]
-> = {
-  agent: [["openai", "models.protocolOption.openaiAgent"]],
-  image: [
-    ["openai", "models.protocolOption.openaiImage"],
-    ["volcengine", "models.protocolOption.volcengine"],
-    ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
-  ],
-  video: [
-    ["vllm_omni", "models.protocolOption.videos"],
-    ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
-    ["kling_video", "models.protocolOption.klingVideo"],
-    ["higgsfield_open", "models.protocolOption.higgsfieldOpen"],
-    ["bigmodel_video", "models.protocolOption.bigmodelVideo"],
-    ["volcengine", "models.protocolOption.volcengine"],
-    ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
-    ["vllm_omni_depth", "models.protocolOption.depth"],
-    ["vllm_omni_bodies", "models.protocolOption.bodies"],
-  ],
-  audio: [
-    ["openai", "models.protocolOption.tts"],
-    ["volcengine", "models.protocolOption.volcengineAudio"],
-    ["vllm_omni_music", "models.protocolOption.music"],
-    ["vllm_omni_score", "models.protocolOption.score"],
-  ],
 };
 
 export function ModelServiceForm({
@@ -97,7 +69,7 @@ export function ModelServiceForm({
   const t = useT();
   const connectionFieldId = useId();
   const audioPreset = capability === "lyrics_to_music" ? "vllm-omni-music" : "vllm-omni-speech";
-  const initialProtocol = capability === "lyrics_to_music" ? "vllm_omni_music" : PROTOCOLS[kind][0][0];
+  const initialProtocol = capability === "lyrics_to_music" ? "vllm_omni_music" : PROTOCOL_OPTIONS[kind][0][0];
   const [connection, setConnection] = useState(existing);
   const [presetId, setPresetId] = useState(
     existing
@@ -373,7 +345,7 @@ export function ModelServiceForm({
       apiKey: "",
       videoAdapter: "auto",
       url: preset?.url ?? "",
-      protocol: preset?.protocol ?? PROTOCOLS[kind][0][0],
+      protocol: preset?.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
       connectionType: preset?.connectionType ?? "self_hosted",
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
@@ -390,7 +362,7 @@ export function ModelServiceForm({
       inputModalities: model.inputModalities,
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
-      protocol: model.protocol ?? PROTOCOLS[kind][0][0],
+      protocol: model.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",

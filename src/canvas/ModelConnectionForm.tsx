@@ -10,6 +10,7 @@ import type { ModelConfig } from "../backend/rules.ts";
 import { useT } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/types";
 import { CanvasIcon } from "./CanvasIcon";
+import { protocolLabel } from "./modelProtocols";
 
 type Protocol = NonNullable<ModelConfig["protocol"]>;
 type KindState = {
@@ -42,21 +43,13 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   connection_entry_invalid: "models.connection.rejectReason.invalidInput",
   bigmodel_video_model: "models.connection.rejectReason.invalidInput",
   kling_model: "models.connection.rejectReason.invalidInput",
+  higgsfield_model: "models.connection.rejectReason.invalidInput",
   not_found: "models.connection.rejectReason.notFound",
   model_list_http_error: "models.connection.rejectReason.serviceRejected",
 };
 const DISCOVERY_REASONS: Record<string, MessageKey> = {
   not_found: "models.connection.discoveryNotFound",
   model_list_http_error: "models.connection.discoveryRejected",
-};
-const PROTOCOL_LABELS: Record<string, MessageKey> = {
-  openai: "models.protocolOption.openaiAgent",
-  volcengine: "models.protocolOption.volcengine",
-  minimax_video_v2: "models.protocolOption.minimaxVideo",
-  kling_video: "models.protocolOption.klingVideo",
-  bigmodel_video: "models.protocolOption.bigmodelVideo",
-  higgsfield_open: "models.protocolOption.higgsfieldOpen",
-  vllm_omni: "models.protocolOption.videos",
 };
 
 function initialKinds(): Record<ConnectionKind, KindState> {
@@ -74,11 +67,6 @@ function initialKinds(): Record<ConnectionKind, KindState> {
   return state;
 }
 
-/**
- * Adds one connection (address + credential) that carries several modalities.
- * Discovery and saving stay per kind so a modality can fail without discarding
- * the ones that succeeded.
- */
 export function ModelConnectionForm({
   catalog,
   onClose,
@@ -282,7 +270,7 @@ export function ModelConnectionForm({
                       <select value={state.protocol}
                         onChange={(event) => update(spec.id, { protocol: event.currentTarget.value as Protocol, models: [], selected: [], fetched: false, error: "" })}>
                         {KIND_PROTOCOLS[spec.id].map((protocol) => (
-                          <option key={protocol} value={protocol}>{t(PROTOCOL_LABELS[protocol] ?? "models.protocolOption.openaiAgent")}</option>
+                          <option key={protocol} value={protocol}>{t(protocolLabel(spec.id, protocol))}</option>
                         ))}
                       </select>
                     </label>
@@ -320,7 +308,7 @@ export function ModelConnectionForm({
         {discoveryError && <p className="cw-model-feedback" role="alert">{discoveryError}</p>}
         {receipt && (
           <div className="cw-connection-receipt" role="status">
-            <p>{t("models.connection.savedKinds", { count: receipt.saved.length })}</p>
+            <p>{t("models.connection.savedKinds", { count: receipt.kinds.length })}</p>
             {receipt.rejected.length > 0 && (
               <ul>
                 {receipt.rejected.map((item) => (

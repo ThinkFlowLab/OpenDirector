@@ -192,15 +192,12 @@ def test_legacy_selection_ids_load_only_when_the_connection_is_verifiable():
         service.validate_selection(value, 'narrator', {'connectionId': 'stale', 'voiceId': 'narrator'})
     assert error.value.code == 'voice_connection_changed'
 
-    # The same legacy id no longer names this connection once its identity moves.
     moved = config('IndexTeam/IndexTTS-2')
     moved.update(id='legacy-keyless', authMode='none', apiKey='', url='http://other.test/v1')
     with pytest.raises(ProjectError) as error:
         library(moved, handler).list(moved['id'], connection_id=legacy)
     assert error.value.code == 'voice_connection_changed'
 
-    # A keyed connection cannot verify the old id without rehashing its key, so
-    # the selection must be made again instead of being matched by shape.
     keyed = config('IndexTeam/IndexTTS-2')
     keyed['id'] = 'legacy-keyless'
     with pytest.raises(ProjectError) as error:

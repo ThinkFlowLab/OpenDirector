@@ -563,6 +563,22 @@ def test_connection_reports_partial_failure_and_a_retry_reuses_the_same_provider
     assert {item["providerId"] for item in client.get("/api/model-configs").json()} == {receipt["providerId"]}
 
 
+def test_rotating_a_connection_credential_updates_every_kind(api):
+    client, store = api
+    receipt = client.post("/api/model-configs/connections", json=connection_payload()).json()
+    provider_id = receipt["providerId"]
+    rotated = client.post("/api/model-configs/connections", json=connection_payload(
+        apiKey="rotated-secret", providerId=provider_id,
+        entries=[{"kind": "image", "protocol": "openai", "modelIds": ["image-a"]}]))
+    assert rotated.status_code == 200, rotated.text
+    raw = (store.state_dir / "models.json").read_text()
+    assert "test-secret" not in raw
+    saved = json.loads(raw)
+    assert {item["kind"] for item in saved["models"]} == {"agent", "image"}
+    assert {item["providerId"] for item in saved["models"]} == {provider_id}
+    assert saved["services"][provider_id]["apiKey"] == "rotated-secret"
+
+
 def test_deleting_a_connection_during_a_save_cannot_resurrect_it(tmp_path, monkeypatch):
     configs = ModelConfigs(tmp_path)
     created = configs.save_connection('https://models.example/v1', 'test-secret',
