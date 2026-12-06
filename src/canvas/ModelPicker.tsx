@@ -71,12 +71,13 @@ export function ModelPicker({
           : "generation.picker.fetched",
         { count: available.length },
       );
-    } else if (!manualModels.length) {
+    } else {
       status = t("generation.picker.noReturned");
     }
   }
   const dense = compact && ids.length > 4;
-  const duplicateCount = dense && loaded && !loading && !error && available.length > 0;
+  const duplicateCount = dense && loaded && !loading && !error &&
+    available.length > 0 && ids.length === available.length;
   const addManual = () => {
     const id = manualId.trim();
     if (!id || id.length > 200 || /[\x00-\x1f]/.test(id)) {

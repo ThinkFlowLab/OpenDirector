@@ -355,10 +355,11 @@ try {
       response.url().includes("/api/model-configs/discover") && response.request().method() === "POST");
     await button(copy["zh-CN"].fetch, manualPicker).click();
     await emptyResponse;
+    await manualPicker.getByText("服务未返回模型", { exact: true }).waitFor();
     assert.equal(await manualPicker.locator(".cw-model-option").count(), manualIds.length,
       "an empty service response keeps the manually added rows");
     assert.equal(await manualPicker.locator(".cw-model-picker-status").evaluate((node) => node.textContent),
-      "", "an empty service response does not contradict the manual rows");
+      "服务未返回模型", "an empty service response is still reported beside the manual rows");
     assert.equal(await button(copy["zh-CN"].deselectAll, manualPicker).count(), 1,
       "the bulk action covers the added rows");
   } finally {
