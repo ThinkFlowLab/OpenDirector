@@ -1,0 +1,216 @@
+import hashlib
+import json
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import httpx
+import pytest
+
+pytestmark = pytest.mark.cpu
+
+from opendirector.local_h3 import modelscope
+from opendirector.local_h3.client import ComfyUIClient, video_outputs
+from opendirector.local_h3.errors import LocalH3Error
+from opendirector.local_h3.workflow import align_frames, build_h3_workflow
+
+PAYLOAD = bytes(range(256)) * 4096  # 1 MiB
+
+
+class _RangeHandler(BaseHTTPRequestHandler):
+    payload = PAYLOAD
+
+    def do_GET(self):
+        header = self.headers.get('Range')
+        if not header:
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(self.payload)))
+            self.end_headers()
+            self.wfile.write(self.payload)
+            return
+        start, end = header.removeprefix('bytes=').split('-')
+        start = int(start)
+        end = int(end) if end else len(self.payload) - 1
+        body = self.payload[start:end + 1]
+        self.send_response(206)
+        self.send_header('Content-Range', f'bytes {start}-{end}/{len(self.payload)}')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):  # silence test output
+        pass
+
+
+@pytest.fixture
+def range_server():
+    server = ThreadingHTTPServer(('127.0.0.1', 0), _RangeHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f'http://127.0.0.1:{server.server_address[1]}'
+    finally:
+        server.shutdown()
+
+
+def test_download_verifies_and_reports(tmp_path, range_server):
+    destination = tmp_path / 'model.safetensors'
+    events = []
+    with httpx.Client() as client:
+        status = modelscope.download(client, f'{range_server}/model', destination, size=len(PAYLOAD),
+                                     sha256=hashlib.sha256(PAYLOAD).hexdigest(), workers=2,
+                                     chunk_bytes=256 * 1024, progress=lambda done, total: events.append((done, total)))
+    assert status == 'downloaded'
+    assert destination.read_bytes() == PAYLOAD
+    assert events[-1] == (len(PAYLOAD), len(PAYLOAD))
+    assert not destination.with_name(destination.name + '.part').exists()
+
+    with httpx.Client() as client:
+        assert modelscope.download(client, f'{range_server}/model', destination, size=len(PAYLOAD),
+                                   sha256=hashlib.sha256(PAYLOAD).hexdigest()) == 'reused'
+
+
+def test_download_is_resumable(tmp_path, range_server):
+    destination = tmp_path / 'model.safetensors'
+    part = destination.with_name(destination.name + '.part')
+    part.write_bytes(b''.join([PAYLOAD[:512 * 1024], b'\0' * (len(PAYLOAD) - 512 * 1024)]))
+    part.with_name(part.name + '.json').write_text(json.dumps({
+        'size': len(PAYLOAD), 'sha256': hashlib.sha256(PAYLOAD).hexdigest(),
+        'done': [[0, 0, 256 * 1024 - 1], [1, 256 * 1024, 512 * 1024 - 1]]}))
+    with httpx.Client() as client:
+        modelscope.download(client, f'{range_server}/model', destination, size=len(PAYLOAD),
+                            sha256=hashlib.sha256(PAYLOAD).hexdigest(), workers=2, chunk_bytes=256 * 1024)
+    assert destination.read_bytes() == PAYLOAD
+
+
+def test_download_rejects_bad_digest(tmp_path, range_server):
+    destination = tmp_path / 'model.safetensors'
+    with httpx.Client() as client, pytest.raises(LocalH3Error) as error:
+        modelscope.download(client, f'{range_server}/model', destination, size=len(PAYLOAD),
+                            sha256='0' * 64, workers=2, chunk_bytes=256 * 1024)
+    assert error.value.code == 'local_h3_integrity'
+    assert not destination.exists()
+
+
+def test_align_frames_follows_h3_grid():
+    assert align_frames(5) == 124
+    assert align_frames(2) % 17 == 5
+    assert align_frames(10) % 17 == 5
+
+
+def test_workflow_links_first_frame_and_turbo():
+    workflow = build_h3_workflow(prompt='fox', width=864, height=480, frames=124, seed=7, steps=8,
+                                 unet='u.safetensors', clip='c.safetensors', video_vae='v.safetensors',
+                                 audio_vae='a.safetensors', lora='l.safetensors', first_frame='frame_1.jpg')
+    assert workflow['6']['class_type'] == 'MiniMaxH3ImageToVideo'
+    assert workflow['6']['inputs']['first_frame'] == ['20', 0]
+    assert workflow['2']['class_type'] == 'LoraLoaderModelOnly'
+    assert workflow['7']['inputs']['model'] == ['2', 0]
+    assert workflow['8']['inputs']['steps'] == 8
+    assert workflow['15']['class_type'] == 'SaveVideo'
+    plain = build_h3_workflow(prompt='fox', width=864, height=480, frames=124, seed=7, steps=20,
+                              unet='u.safetensors', clip='c.safetensors', video_vae='v.safetensors',
+                              audio_vae='a.safetensors')
+    assert '2' not in plain and plain['8']['inputs']['model'] == ['1', 0]
+
+
+def test_client_reads_history_and_video_outputs():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == '/history/p1':
+            return httpx.Response(200, json={'p1': {'status': {'completed': True}, 'outputs': {
+                '15': {'images': [{'filename': 'h3_00001_.mp4', 'subfolder': 'h3', 'type': 'output'}],
+                       'animated': [True]}}}})
+        if request.url.path == '/view':
+            return httpx.Response(200, content=b'mp4-bytes')
+        return httpx.Response(404)
+
+    import asyncio
+
+    async def run():
+        client = ComfyUIClient('http://127.0.0.1:9',
+                               client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        history = await client.history('p1')
+        outputs = video_outputs(history)
+        return outputs, await client.view(outputs[0]['filename'], outputs[0]['subfolder'])
+
+    outputs, data = asyncio.run(run())
+    assert outputs[0]['filename'] == 'h3_00001_.mp4'
+    assert data == b'mp4-bytes'
+    assert calls == ['/history/p1', '/view']
+
+
+def test_frames_follow_image_roles():
+    import base64
+
+    from opendirector.integrations.comfyui import ComfyLocalGeneration
+
+    adapter = ComfyLocalGeneration(None, manager=object())
+    uri = 'data:image/png;base64,' + base64.b64encode(b'x').decode()
+    first, last = adapter._frames({'images': [uri], 'imageRoles': ['last_frame']})
+    assert first is None and last[1] == b'x'
+    first, last = adapter._frames({'images': [uri, uri], 'imageRoles': ['first_frame', 'last_frame']})
+    assert first[1] == b'x' and last[1] == b'x'
+
+
+def test_adapter_requires_installed_runtime():
+    from opendirector.domain.projects import ProjectError
+    from opendirector.integrations.comfyui import ComfyLocalGeneration
+
+    class Manager:
+        def status(self):
+            return {'installed': False}
+
+    with pytest.raises(ProjectError) as error:
+        ComfyLocalGeneration(None, manager=Manager()).validate('video', {})
+    assert error.value.code == 'local_h3_not_installed'
+
+
+def test_requirements_keep_torchsde():
+    from opendirector.local_h3.installer import requirements_without_torch
+
+    filtered = requirements_without_torch('torch\ntorchvision\ntorchsde==0.2.6\n# comment\ntorchaudio\n')
+    assert 'torchsde==0.2.6' in filtered
+    assert 'torch\n' not in filtered and 'torchvision' not in filtered and 'torchaudio' not in filtered
+
+
+def test_memory_policy_for_small_machines(monkeypatch):
+    from opendirector.local_h3 import supervisor
+
+    monkeypatch.setattr(supervisor, '_total_ram_bytes', lambda: 32 * 1024 ** 3)
+    monkeypatch.setattr(supervisor, '_total_vram_mb', lambda: 8151)
+    assert '--cache-none' in supervisor.low_memory_args()
+    assert '--disable-dynamic-vram' in supervisor.low_vram_args()
+    monkeypatch.setattr(supervisor, '_total_ram_bytes', lambda: 64 * 1024 ** 3)
+    monkeypatch.setattr(supervisor, '_total_vram_mb', lambda: 24576)
+    assert supervisor.low_memory_args() == [] and supervisor.low_vram_args() == []
+
+
+def test_runtime_state_accepts_bom(tmp_path):
+    from opendirector.local_h3.installer import Installer
+    from opendirector.local_h3.supervisor import Supervisor
+
+    installer = Installer(tmp_path)
+    installer.layout.ensure()
+    installer.layout.runtime_state.write_text('{"pid": 1, "port": 18188, "startedAt": 0}',
+                                              encoding='utf-8-sig')
+    assert Supervisor(installer).running().port == 18188
+
+
+def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+
+    headers = {'x-opendirector-request': '1'}
+    with TestClient(create_app(), headers=headers) as client:
+        status = client.get('/api/local-h3/status')
+        assert status.status_code == 200
+        body = status.json()
+        assert body['installed'] is False and body['root'] == str(tmp_path / 'h3')
+        rejected = client.post('/api/local-h3/install', json={'acceptLicense': False})
+        assert rejected.status_code == 409
+        assert rejected.json()['code'] == 'local_h3_license'

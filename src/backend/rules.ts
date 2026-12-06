@@ -94,6 +94,7 @@ export interface ModelConfig {
     | "vllm_omni_depth"
     | "vllm_omni_score"
     | "vllm_omni_bodies"
+    | "comfyui"
     | null;
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";

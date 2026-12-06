@@ -1,0 +1,100 @@
+"""HTTP adapter for the managed local H3 runtime."""
+from __future__ import annotations
+
+import json
+import threading
+
+from fastapi import APIRouter
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+from opendirector.domain.projects import ProjectError
+from opendirector.local_h3.errors import LocalH3Error
+from opendirector.local_h3.manager import LocalH3Manager
+
+
+class InstallRequest(BaseModel):
+    acceptLicense: bool = False
+    reference: bool = False
+
+
+def _translate(error: Exception) -> ProjectError:
+    if isinstance(error, LocalH3Error):
+        return ProjectError(str(error), error.status, code=error.code)
+    return error
+
+
+def _installing(thread: threading.Thread | None) -> bool:
+    return bool(thread and thread.is_alive())
+
+
+def local_h3_routes(manager: LocalH3Manager, model_configs):
+    router = APIRouter(prefix='/api/local-h3')
+    job: dict = {'thread': None, 'error': None}
+
+    def progress() -> dict | None:
+        try:
+            return json.loads(manager.installer.layout.state.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None
+
+    @router.get('/status')
+    async def status():
+        try:
+            value = await run_in_threadpool(manager.status)
+        except LocalH3Error as error:
+            raise _translate(error) from None
+        value['install'] = {'running': _installing(job['thread']), 'error': job['error'], 'progress': progress()}
+        return value
+
+    @router.post('/install', status_code=202)
+    async def install(body: InstallRequest):
+        if _installing(job['thread']):
+            raise ProjectError('本地 H3 运行时正在安装。', 409, code='local_h3_installing')
+        if not body.acceptLicense:
+            raise ProjectError('安装会下载并运行 ComfyUI（GPL-3.0）与 MiniMax H3 权重，请先确认许可。',
+                               409, code='local_h3_license')
+
+        def run() -> None:
+            job['error'] = None
+            try:
+                manager.installer.install(accept_license=True, reference=body.reference)
+            except Exception as error:  # surfaced through status for the UI
+                job['error'] = str(error)
+
+        job['thread'] = threading.Thread(target=run, name='local-h3-install', daemon=True)
+        job['thread'].start()
+        return {'started': True}
+
+    @router.post('/start')
+    async def start():
+        try:
+            running = await run_in_threadpool(manager.start)
+        except LocalH3Error as error:
+            raise _translate(error) from None
+        return {'pid': running.pid, 'port': running.port}
+
+    @router.post('/stop')
+    async def stop():
+        return {'stopped': await run_in_threadpool(manager.stop)}
+
+    @router.post('/connection')
+    async def connection():
+        try:
+            value = await run_in_threadpool(manager.connection)
+        except LocalH3Error as error:
+            raise _translate(error) from None
+        except LookupError:
+            raise ProjectError('本地 H3 运行时尚未启动。', 409, code='local_h3_not_running') from None
+        try:
+            existing = next((item for item in model_configs.list()
+                             if item.get('protocol') == 'comfyui' and item.get('kind') == 'video'), None)
+            saved = await run_in_threadpool(model_configs.save, 'video', value['url'], value['modelId'], '',
+                                            existing['id'] if existing else None,
+                                            connection_type='self_hosted', protocol='comfyui',
+                                            auth_mode='none')
+        except ProjectError as error:
+            raise ProjectError(str(error), error.status, code=error.code) from None
+        return saved
+
+    return router

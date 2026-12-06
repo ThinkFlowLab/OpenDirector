@@ -105,6 +105,16 @@ def _adapter_rules(config):
                      frameRoles=['first_frame', 'last_frame'], audioReferenceStandalone=True,
                      aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
         return rules
+    if kind == 'video' and config.get('protocol') == 'comfyui':
+        # The managed local runtime runs MiniMax H3 through ComfyUI. The lite
+        # tier ships the fl2va model, so text-to-video and first/last frames are
+        # available; reference-to-video needs the ref2va model artifact.
+        rules.update(profile='comfyui-h3', allowedKinds=['text', 'image'], maxImages=2,
+                     imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024,
+                     videoModes=['first_frame'], frameRoles=['first_frame', 'last_frame'],
+                     outputResolutions=['480P', '768P'],
+                     aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
+        return rules
     adapter = config.get('videoAdapter', 'auto')
     name = model.rsplit('/', 1)[-1].lower()
     if adapter == 'auto':

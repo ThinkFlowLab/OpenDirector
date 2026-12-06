@@ -8,6 +8,7 @@ import { MODEL_KINDS, type BackendModels } from "../backend/models.ts";
 import type { ModelConfig } from "../backend/rules.ts";
 import { useT } from "../i18n/I18nProvider";
 import { ModelServiceForm, type SettingsModelKind } from "./ModelServiceForm";
+import { LocalH3Panel } from "./LocalH3Panel";
 import { CanvasIcon } from "./CanvasIcon";
 import "./model-settings.css";
 
@@ -85,6 +86,7 @@ export function ModelSettings({
           />
         ) : (
           <>
+            <LocalH3Panel catalog={catalog} />
             <nav
               className="cw-model-categories"
               aria-label={t("models.categories")}
