@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { addCanvasNode } from "./canvas_creation.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright-core");
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
@@ -278,6 +279,19 @@ try {
   await zoomHints.first().waitFor();
   assert.deepEqual(await zoomHints.allInnerTexts(), ["Shift+1", "Shift+2"]);
   await desktopPage.locator(".cw-zoom-button").click();
+
+  // The node context menu reads the same registry, including Delete on win32.
+  await addCanvasNode(desktopPage, "文本");
+  const contextNode = desktopPage.locator(".react-flow__node").last();
+  await contextNode.waitFor();
+  await contextNode.click({ button: "right" });
+  const contextHints = desktopPage.locator(".cw-context-menu kbd");
+  await contextHints.first().waitFor();
+  assert.deepEqual(await contextHints.allInnerTexts(), [
+    "Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+D", "Ctrl+G", "Ctrl+Shift+G", "Delete",
+  ]);
+  await desktopPage.keyboard.press("Escape");
+  await desktopPage.locator(".cw-context-menu").waitFor({ state: "hidden" });
 
   // An open dialog blocks app shortcuts, and Ctrl+J toggles the assistant.
   const desktopAssistant = desktopPage.locator("#canvas-assistant");

@@ -2339,7 +2339,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                   ),
                 )}
               <hr />
-              {menuButton(t("canvas.workspace.menu.delete"), "trash", removeSelected, "⌫")}
+              {menuButton(t("canvas.workspace.menu.delete"), "trash", removeSelected, shortcutKeys("delete"))}
             </>
           ) : (
             <CreationMenuContent
