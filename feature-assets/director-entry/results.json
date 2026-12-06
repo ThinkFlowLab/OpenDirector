@@ -1,0 +1,54 @@
+[
+  {
+    "locale": "en-US",
+    "projectId": "1f1740e0-97a0-44d1-8b94-0033b12b097f",
+    "associations": [
+      {
+        "id": "1e9a05ed-65e1-4971-b9d1-1210978bc412",
+        "title": "Blocking A",
+        "position": {
+          "x": 280.29951455530437,
+          "y": 490.89477767271495
+        },
+        "editorId": "0d866726-e955-4a6e-8bda-e2336d04c9ce"
+      },
+      {
+        "id": "c413ba8a-3fe5-4f81-bcc8-c1ead44a1911",
+        "title": "Blocking B",
+        "position": {
+          "x": 566.9061256668955,
+          "y": 395.2362935755431
+        },
+        "editorId": "80ee6131-c9dc-4707-b2d3-fdb1c728c60f"
+      }
+    ],
+    "personId": "4d9743b5-3221-4524-bf38-507b9bfbaed6",
+    "passed": true
+  },
+  {
+    "locale": "zh-CN",
+    "projectId": "281b796f-3c46-44ba-938b-be58c3ce4e39",
+    "associations": [
+      {
+        "id": "16e0a757-c904-4b5d-ae4b-ac317fa0af77",
+        "title": "Blocking A",
+        "position": {
+          "x": 280.29951455530437,
+          "y": 490.89477767271495
+        },
+        "editorId": "c67ee9ff-0d1c-4822-a103-1042d6422203"
+      },
+      {
+        "id": "72e1af45-6c8d-4a01-9cc5-8f557ab26b7f",
+        "title": "Blocking B",
+        "position": {
+          "x": 566.9061256668955,
+          "y": 395.2362935755431
+        },
+        "editorId": "8e5bcbdd-7832-466f-bacd-905ac735b05c"
+      }
+    ],
+    "personId": "23f3663f-b5de-4292-ad83-b9d9832e5e4d",
+    "passed": true
+  }
+]

@@ -1,6 +1,11 @@
 {
   "scripts": [
     {
+      "file": "director_entry.mjs",
+      "lanes": ["extended"],
+      "note": "Bilingual director entry, canvas gestures, independent scenes, rejected save/retry and reload through the isolated local API."
+    },
+    {
       "file": "canvas_creation.mjs",
       "helper": true
     },

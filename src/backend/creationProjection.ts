@@ -29,7 +29,7 @@ import {
 } from "../canvas/model.ts";
 import { tNow } from "../i18n/messages.ts";
 import {
-  createLocalStage,
+  createEmptyStage,
   parseLocalStageValue,
 } from "../canvas/stageDocument.ts";
 import { mediaBlobDataUrl } from "../canvas/localMediaRuntime.ts";
@@ -1449,7 +1449,7 @@ export class CreationProjection {
           format: _format,
           version: _version,
           ...data
-        } = node.data.localStage ?? createLocalStage();
+        } = node.data.localStage ?? createEmptyStage();
         return { ...common, kind, data };
       }
       case "image_crop": {
