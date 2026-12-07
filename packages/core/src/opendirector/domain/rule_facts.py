@@ -107,7 +107,7 @@ def aspect_ratio_choices(spec):
     if kind == 'image':
         return ['auto', *_unique(ratio for ratio in spec.get('imageOutputRatios') or [] if ratio != 'auto')]
     if kind == 'video' and published is not None:
-        if video_mode == 'control' or video_mode == 'first-last' and spec.get('protocol') != 'higgsfield_open':
+        if video_mode == 'control' or (video_mode == 'first-last' and spec.get('protocol') not in {'higgsfield_open', 'comfyui'}):
             return ['auto']
         return ['auto', *list(published)]
     framed = spec.get('protocol') == 'volcengine' or bool(spec.get('dimensioned'))
@@ -212,6 +212,9 @@ _CASES = (
     ('video-published-first-last-is-auto-only', 'aspectRatioChoices', {
         'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['9:16', '16:9'],
         'protocol': 'minimax_video_v2', 'dimensioned': False, 'imageOutputRatios': []}),
+    ('video-first-last-comfyui-keeps-ratios', 'aspectRatioChoices', {
+        'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16'],
+        'protocol': 'comfyui', 'dimensioned': True, 'imageOutputRatios': []}),
     ('video-published-ratios-keep-order', 'aspectRatioChoices', {
         'kind': 'video', 'videoMode': 'reference', 'publishedRatios': ['9:16', '9:16'],
         'protocol': None, 'dimensioned': False, 'imageOutputRatios': []}),
@@ -359,7 +362,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "control" || input.videoMode === "first-last" && input.protocol !== "higgsfield_open") return ["auto"];
+    if (input.videoMode === "control" || (input.videoMode === "first-last" && input.protocol !== "higgsfield_open" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;
