@@ -77,6 +77,8 @@ export const models = {
   "models.service.hide": "Hide",
   "models.service.show": "Show",
   "models.service.storage": "Object storage",
+  "models.service.videoStorageNote":
+    "Video references need this connection's Volcengine TOS storage so the model can download the source. Fill in all four fields. Text-only and image-to-video tasks do not need it.",
   "models.service.storageNote":
     "Video references, dubbing and translation upload the source to object storage your account can read; fill all four or leave all four empty. Speech-only generation needs none.",
   "models.service.storageOptionalHint": "Optional · video references and dubbing only",

@@ -134,7 +134,9 @@ def _adapter_rules(config):
         rules.update(allowedKinds=['text', 'image', 'video', 'audio'], maxImages=MAX_REFERENCES, imageBytes=AGENT_IMAGE_BYTES)
         if host == 'api.deepseek.com' and path in {'', '/v1'} and model == 'deepseek-flash':
             rules['profile'] = 'deepseek-flash'
-    elif host == 'ark.cn-beijing.volces.com' and path == '/api/plan/v3':
+    elif ((host == 'ark.cn-beijing.volces.com' and path == '/api/plan/v3')
+          or (kind == 'video' and config.get('protocol') == 'volcengine'
+              and (seedance_20_variant(model) or seedance_25_variant(model)))):
         seedance = seedance_20_variant(model) if kind == 'video' else None
         seedance25 = seedance_25_variant(model) if kind == 'video' else None
         if kind == 'image' and model in {'doubao-seedream-5.5', 'doubao-seedream-5.0-pro', 'doubao-seedream-5-0-pro',

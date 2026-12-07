@@ -68,6 +68,8 @@ export const models = {
   "models.service.hide": "隐藏",
   "models.service.show": "显示",
   "models.service.storage": "对象存储",
+  "models.service.videoStorageNote":
+    "视频参考需要配置此连接的火山引擎 TOS 存储，供模型下载原视频，请填写以下四项。文生视频和图生视频无需配置。",
   "models.service.storageNote":
     "视频参考、重配音和翻译会把素材上传到该账号可读取的对象存储；四项要么都填，要么都留空。只用文生音频无需填写。",
   "models.service.storageOptionalHint": "可选 · 仅视频参考/重配音需要",

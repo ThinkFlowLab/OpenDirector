@@ -66,8 +66,11 @@ def seedance_20_variant(model):
 
 
 def seedance_25_variant(model):
-    """Ark's Seedance 2.5 ids: the full model and flash, with an optional date suffix."""
-    match = SEEDANCE_25.fullmatch(model.rsplit('/', 1)[-1].lower())
+    """Ark IDs and the observed full-model gateway alias; preserve wire model IDs."""
+    name = model.rsplit('/', 1)[-1].lower()
+    if name == 'bytedance-seedance-2.5':
+        return 'full'
+    match = SEEDANCE_25.fullmatch(name)
     return None if match is None else (match.group(1) or 'full')
 
 

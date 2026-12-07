@@ -205,7 +205,7 @@ export function ModelServiceForm({
       ? "generation.picker.keyRequired"
       : null;
   const canFetch = fetchPrerequisite === null;
-  const storageNeeded = needsObjectStorage(value.protocol, selectedModels);
+  const storageNeeded = needsObjectStorage(value.protocol, selectedModels, kind);
   const storageEntered = [
     storage.accessKey,
     storage.secretKey,
@@ -629,7 +629,9 @@ export function ModelServiceForm({
                 {t(
                   storageConfigured
                     ? "models.service.storageConfiguredNote"
-                    : "models.service.storageNote",
+                    : kind === "video"
+                      ? "models.service.videoStorageNote"
+                      : "models.service.storageNote",
                 )}
               </p>
               <div className="cw-model-connection-grid">

@@ -353,10 +353,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 export function needsObjectStorage(
   protocol: ModelConfig["protocol"],
   modelIds: readonly string[],
+  kind?: ModelConfig["kind"],
 ): boolean {
   return (
     protocol === "volcengine" &&
-    modelIds.includes("doubao-seed-audio-1-5-261128")
+    (modelIds.includes("doubao-seed-audio-1-5-261128") ||
+      (kind === "video" && modelIds.length > 0))
   );
 }
 
