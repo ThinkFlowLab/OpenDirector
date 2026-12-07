@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import json
 import os
 import threading
@@ -197,6 +197,59 @@ def test_runtime_state_accepts_bom(tmp_path):
     installer.layout.runtime_state.write_text('{"pid": 1, "port": 18188, "startedAt": 0}',
                                               encoding='utf-8-sig')
     assert Supervisor(installer).running().port == 18188
+
+
+def test_capability_artifact_sets():
+    from opendirector.local_h3 import catalog
+
+    frame = catalog.artifacts_for(['t2v', 'i2v', 'flf2v'])
+    reference = catalog.artifacts_for(['r2v'])
+    assert catalog.FRAME_MODEL in frame and catalog.REFERENCE_MODEL not in frame
+    assert catalog.REFERENCE_MODEL in reference and catalog.REFERENCE_LORA in reference
+    assert catalog.TEXT_ENCODER in frame and catalog.TEXT_ENCODER in reference
+    assert len(frame) == len(set(frame))
+    assert catalog.catalog()['models'][0]['capabilities'][3]['id'] == 'r2v'
+
+
+def test_hardware_checks_pass_on_this_machine(monkeypatch, tmp_path):
+    from opendirector.local_h3 import hardware
+
+    monkeypatch.setattr(hardware, 'gpu', lambda: hardware.Gpu('NVIDIA GeForce RTX 5060', 8151, '616.56'))
+    monkeypatch.setattr(hardware, 'total_ram_bytes', lambda: 32 * 1024 ** 3)
+    monkeypatch.setattr(hardware, 'disk_free_bytes', lambda root: 100 * 1024 ** 3)
+    value = hardware.checks(['t2v', 'i2v', 'flf2v', 'r2v'], tmp_path)
+    rows = {row['id']: row for row in value['checks']}
+    assert rows['vram']['ok'] is True
+    assert rows['ram']['ok'] is True
+    assert rows['disk']['ok'] is True
+    assert value['ok'] is True
+
+
+def test_input_rules_follow_local_capabilities():
+    from opendirector.domain.input_rules import input_rules
+
+    base = {'kind': 'video', 'protocol': 'comfyui', 'modelId': 'minimax-h3-lite',
+            'url': 'http://127.0.0.1:18188', 'apiKey': '',
+            'connectionType': 'self_hosted', 'videoAdapter': 'auto'}
+    frames = input_rules({**base, 'localCapabilities': ['t2v', 'i2v', 'flf2v']})
+    reference = input_rules({**base, 'localCapabilities': ['t2v', 'r2v']})
+    assert frames['videoModes'] == ['first_frame'] and frames['maxImages'] == 2
+    assert reference['videoModes'] == ['first_frame', 'reference'] and reference['maxImages'] == 9
+
+
+def test_local_h3_api_catalog_and_hardware(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+
+    with TestClient(create_app(), headers={'x-opendirector-request': '1'}) as client:
+        catalog = client.get('/api/local-h3/catalog')
+        assert catalog.status_code == 200
+        assert [item['id'] for item in catalog.json()['models'][0]['capabilities']] == ['t2v', 'i2v', 'flf2v', 'r2v']
+        hardware = client.get('/api/local-h3/hardware?capabilities=t2v,i2v')
+        assert hardware.status_code == 200
+        assert {row['id'] for row in hardware.json()['checks']} >= {'os', 'gpu', 'vram', 'ram', 'disk', 'driver'}
 
 
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):

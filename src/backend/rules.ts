@@ -242,7 +242,13 @@ export function serviceVoice(
       : undefined;
 }
 
+const LOCAL_MODEL_NAMES: Record<string, "models.localH3.liteModelName"> = {
+  "minimax-h3-lite": "models.localH3.liteModelName",
+};
+
 export function modelLabel(config: Pick<ModelConfig, "modelId">) {
+  const local = LOCAL_MODEL_NAMES[config.modelId];
+  if (local) return tNow(local);
   return config.modelId.split("/").at(-1) || config.modelId;
 }
 

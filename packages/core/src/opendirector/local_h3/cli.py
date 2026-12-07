@@ -15,6 +15,7 @@ def main(argv=None) -> int:
     parser.add_argument('--root', type=Path, default=None)
     parser.add_argument('--accept-license', action='store_true')
     parser.add_argument('--reference', action='store_true', help='also download the r2v diffusion model')
+    parser.add_argument('--capabilities', default='', help='comma separated: t2v,i2v,flf2v,r2v')
     parser.add_argument('--prompt', default='A cinematic shot of a red fox walking through fresh snow at sunrise.')
     parser.add_argument('--out', type=Path, default=None)
     parser.add_argument('--seconds', type=float, default=5.0)
@@ -32,7 +33,9 @@ def main(argv=None) -> int:
         print(json.dumps(manager.status(), ensure_ascii=False, indent=2))
         return 0
     if args.command == 'install':
-        status = manager.installer.install(accept_license=args.accept_license, reference=args.reference,
+        capabilities = [item for item in args.capabilities.split(',') if item] or None
+        status = manager.installer.install(accept_license=args.accept_license, capabilities=capabilities,
+                                           reference=args.reference,
                                            progress=lambda event: print(json.dumps(event, ensure_ascii=False),
                                                                         flush=True))
         print(json.dumps(status.as_dict(), ensure_ascii=False, indent=2))

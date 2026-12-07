@@ -69,20 +69,37 @@ class ComfyLocalGeneration:
         parameters = task['parameters']
         size = str(parameters.get('size') or '').lower()
         width, height = (int(part) for part in size.split('x', 1)) if 'x' in size else (864, 480)
-        first, last = self._frames(prepared)
+        mode = task.get('videoMode', 'first_frame')
         external_id = task.get('externalTaskId')
         try:
             await asyncio.to_thread(self.manager.start)
-            result = await self.manager.generate(
-                prepared['prompt'], width=width, height=height,
-                seconds=float(parameters.get('duration') or 5.0),
-                seed=parameters.get('seed'), turbo=bool(parameters.get('turbo', True)),
-                steps=parameters.get('steps'), first_frame=first, last_frame=last,
-                on_submitted=None if external_id else submitted, poll=self.poll_interval,
-                client=self._client(), resume_prompt_id=external_id)
+            if mode == 'reference':
+                references = [self._decode(uri, index)
+                              for index, uri in enumerate((prepared.get('images') or [])[:9], 1)]
+                result = await self.manager.generate(
+                    prepared['prompt'], width=width, height=height,
+                    seconds=float(parameters.get('duration') or 5.0),
+                    seed=parameters.get('seed'), turbo=bool(parameters.get('turbo', True)),
+                    steps=parameters.get('steps'), mode='reference', reference_images=references,
+                    on_submitted=None if external_id else submitted, poll=self.poll_interval,
+                    client=self._client(), resume_prompt_id=external_id)
+            else:
+                first, last = self._frames(prepared)
+                result = await self.manager.generate(
+                    prepared['prompt'], width=width, height=height,
+                    seconds=float(parameters.get('duration') or 5.0),
+                    seed=parameters.get('seed'), turbo=bool(parameters.get('turbo', True)),
+                    steps=parameters.get('steps'), first_frame=first, last_frame=last,
+                    on_submitted=None if external_id else submitted, poll=self.poll_interval,
+                    client=self._client(), resume_prompt_id=external_id)
         except LocalH3Error as error:
             raise ProjectError(str(error), 502, code=error.code) from None
         return 'mp4', result['data']
+
+    @staticmethod
+    def _decode(uri: str, index: int) -> tuple[str, bytes]:
+        name, data = _decode_frame(uri, index)
+        return name, data
 
     async def resume_result(self, config, suffix, url):
         raise ProjectError('本地生成结果保存在本机，不能通过远端地址恢复。', 409, code='local_h3_resume')

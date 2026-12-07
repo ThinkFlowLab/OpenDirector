@@ -55,6 +55,27 @@ python -m opendirector.local_h3.cli generate --prompt "雪地里的狐狸" --sec
 服务只监听 `127.0.0.1:18188`（可用 `OPENDIRECTOR_LOCAL_H3_PORT` 修改），按需启动，
 API 关闭时一并停止。
 
+## 设置界面与能力
+
+**设置 → 模型** 有两页：**接口服务** 与 **本地模型**。本地模型页展示 MiniMax H3
+（轻量版）的安装/运行状态，以及部署模型、停止模型、查看详情、移除操作。点部署会
+打开能力选择弹窗：
+
+- **文生视频**、**图生视频**、**首尾帧** 共用 `fl2va` 扩散模型与 8 步 Turbo LoRA。
+- **全能参考**（`r2v`）额外下载 `ref2va` 扩散模型与 4 步 LoRA，解锁视频节点的参考模式。
+
+弹窗内是推荐配置表（系统、显卡、显存、内存、磁盘、驱动），按本机实测结果打 ✓/✕，
+并按能力显示下载进度（数据来自 `/api/local-h3/status`）。所选能力安装完成后可
+**一键拉起环境**，再点 **添加到模型列表** 创建 `comfyui` 视频连接；该连接会以
+**本地模型** 分组、**MiniMax H3 轻量版** 条目出现在视频节点的模型选择中。
+
+命令行等价操作：
+
+```powershell
+python -m opendirector.local_h3.cli install --accept-license --capabilities t2v,i2v,flf2v
+python -m opendirector.local_h3.cli install --accept-license --capabilities t2v,r2v
+```
+
 ## 生成契约
 
 `comfyui` 视频协议使用 ComfyUI 原生节点：`UNETLoader`、`CLIPLoader`（`minimax`）、

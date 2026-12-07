@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import threading
 
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from opendirector.domain.projects import ProjectError
@@ -15,7 +15,11 @@ from opendirector.local_h3.manager import LocalH3Manager
 
 class InstallRequest(BaseModel):
     acceptLicense: bool = False
-    reference: bool = False
+    capabilities: list[str] = Field(default_factory=list)
+
+
+class ConnectionRequest(BaseModel):
+    capabilities: list[str] = Field(default_factory=list)
 
 
 def _translate(error: Exception) -> ProjectError:
@@ -28,6 +32,10 @@ def _installing(thread: threading.Thread | None) -> bool:
     return bool(thread and thread.is_alive())
 
 
+def _selected(value: str | None) -> list[str] | None:
+    return [item for item in value.split(',') if item] if value else None
+
+
 def local_h3_routes(manager: LocalH3Manager, model_configs):
     router = APIRouter(prefix='/api/local-h3')
     job: dict = {'thread': None, 'error': None}
@@ -38,11 +46,22 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
         except (OSError, ValueError):
             return None
 
-    @router.get('/status')
-    async def status():
+    @router.get('/catalog')
+    async def catalog():
+        return await run_in_threadpool(manager.catalog)
+
+    @router.get('/hardware')
+    async def hardware(capabilities: str | None = Query(default=None)):
         try:
-            value = await run_in_threadpool(manager.status)
-        except LocalH3Error as error:
+            return await run_in_threadpool(manager.hardware, _selected(capabilities))
+        except ValueError as error:
+            raise ProjectError(str(error), 422, code='local_h3_capabilities') from None
+
+    @router.get('/status')
+    async def status(capabilities: str | None = Query(default=None)):
+        try:
+            value = await run_in_threadpool(manager.status, _selected(capabilities))
+        except (LocalH3Error, ValueError) as error:
             raise _translate(error) from None
         value['install'] = {'running': _installing(job['thread']), 'error': job['error'], 'progress': progress()}
         return value
@@ -58,7 +77,7 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
         def run() -> None:
             job['error'] = None
             try:
-                manager.installer.install(accept_license=True, reference=body.reference)
+                manager.installer.install(accept_license=True, capabilities=body.capabilities or None)
             except Exception as error:  # surfaced through status for the UI
                 job['error'] = str(error)
 
@@ -79,20 +98,23 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
         return {'stopped': await run_in_threadpool(manager.stop)}
 
     @router.post('/connection')
-    async def connection():
+    async def connection(body: ConnectionRequest | None = None):
         try:
-            value = await run_in_threadpool(manager.connection)
+            value = await run_in_threadpool(manager.connection, body.capabilities if body else None)
         except LocalH3Error as error:
             raise _translate(error) from None
         except LookupError:
             raise ProjectError('本地 H3 运行时尚未启动。', 409, code='local_h3_not_running') from None
+        if not value['localCapabilities']:
+            raise ProjectError('尚未安装可用的本地 H3 能力。', 409, code='local_h3_not_installed')
         try:
             existing = next((item for item in model_configs.list()
                              if item.get('protocol') == 'comfyui' and item.get('kind') == 'video'), None)
-            saved = await run_in_threadpool(model_configs.save, 'video', value['url'], value['modelId'], '',
-                                            existing['id'] if existing else None,
-                                            connection_type='self_hosted', protocol='comfyui',
-                                            auth_mode='none')
+            saved = await run_in_threadpool(
+                model_configs.save, 'video', value['url'], value['modelId'], '',
+                existing['id'] if existing else None,
+                connection_type='self_hosted', protocol='comfyui', auth_mode='none',
+                local_capabilities=value['localCapabilities'])
         except ProjectError as error:
             raise ProjectError(str(error), error.status, code=error.code) from None
         return saved

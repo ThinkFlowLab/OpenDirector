@@ -106,12 +106,16 @@ def _adapter_rules(config):
                      aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
         return rules
     if kind == 'video' and config.get('protocol') == 'comfyui':
-        # The managed local runtime runs MiniMax H3 through ComfyUI. The lite
-        # tier ships the fl2va model, so text-to-video and first/last frames are
-        # available; reference-to-video needs the ref2va model artifact.
-        rules.update(profile='comfyui-h3', allowedKinds=['text', 'image'], maxImages=2,
+        # The managed local runtime runs MiniMax H3 through ComfyUI. Installed
+        # capabilities decide whether first/last frames or reference mode is
+        # offered; r2v needs the ref2va diffusion model and its 4-step LoRA.
+        local = config.get('localCapabilities') or ['t2v', 'i2v', 'flf2v']
+        modes = ['first_frame']
+        if 'r2v' in local:
+            modes.append('reference')
+        rules.update(profile='comfyui-h3', allowedKinds=['text', 'image'], maxImages=9 if 'r2v' in local else 2,
                      imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024,
-                     videoModes=['first_frame'], frameRoles=['first_frame', 'last_frame'],
+                     videoModes=modes, frameRoles=['first_frame', 'last_frame'],
                      outputResolutions=['480P', '768P'],
                      aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
         return rules

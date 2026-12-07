@@ -64,6 +64,7 @@ class InstallStatus:
     weights_ready: bool
     weights_bytes: int
     missing: list[str] = field(default_factory=list)
+    capabilities: dict[str, bool] = field(default_factory=dict)
     running: bool = False
     port: int | None = None
     pid: int | None = None
@@ -74,7 +75,7 @@ class InstallStatus:
 
 def _read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        return json.loads(path.read_text(encoding='utf-8-sig'))
     except (OSError, ValueError):
         return {}
 
@@ -178,57 +179,98 @@ class Installer:
             return self._client, False
         return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(120, connect=20)), True
 
-    def model_files(self, *, reference: bool = False) -> list[catalog.Artifact]:
-        return [*catalog.LITE_ARTIFACTS, *([catalog.REFERENCE_ARTIFACT] if reference else [])]
+    def model_files(self, capabilities=None, reference: bool = False) -> list[catalog.Artifact]:
+        selected = list(capabilities) if capabilities else ['t2v', 'i2v', 'flf2v']
+        if reference:
+            selected.append('r2v')
+        return list(catalog.artifacts_for(selected))
 
-    def weights_ready(self) -> bool:
+    def capability_ready(self, capability: str, files) -> bool:
+        capability_spec = next((item for item in catalog.CAPABILITIES if item.id == capability), None)
+        return bool(capability_spec) and all(
+            (self.layout.models / artifact.path).is_file()
+            and (self.layout.models / artifact.path).stat().st_size == artifact.size
+            for artifact in capability_spec.artifacts) and all(
+            (self.layout.models / artifact.path).is_file()
+            and (self.layout.models / artifact.path).stat().st_size == artifact.size
+            for artifact in catalog.COMMON_ARTIFACTS)
+
+    def weights_ready(self, capabilities=None, reference: bool = False) -> bool:
         return all((self.layout.models / artifact.path).is_file()
                    and (self.layout.models / artifact.path).stat().st_size == artifact.size
-                   for artifact in self.model_files())
+                   for artifact in self.model_files(capabilities, reference))
 
-    def ensure_models(self, *, reference: bool = False,
-                      progress: Callable[[int, int], None] | None = None) -> dict[str, str]:
+    def ensure_models(self, *, capabilities=None, reference: bool = False,
+                      progress: Callable[[str, int, int], None] | None = None) -> dict[str, str]:
         layout = self.layout
         layout.models.mkdir(parents=True, exist_ok=True)
         client, owned = self._client_or_new()
         try:
-            entries = [(artifact.path,
-                        modelscope.resolve_url(catalog.MODELSCOPE_REPO, catalog.MODELSCOPE_REVISION, artifact.path),
-                        artifact.size, artifact.sha256)
-                       for artifact in self.model_files(reference=reference)]
-            return modelscope.download_all(client, layout.models, entries, progress=progress)
+            files = self.model_files(capabilities, reference)
+            total = sum(artifact.size for artifact in files)
+            finished = 0
+            results = {}
+            for artifact in files:
+                url = modelscope.resolve_url(catalog.MODELSCOPE_REPO, catalog.MODELSCOPE_REVISION, artifact.path)
+                offset = finished
+
+                def report(done: int, _size: int, *, name=artifact.path, base=offset) -> None:
+                    if progress:
+                        progress(name, base + done, total)
+
+                results[artifact.path] = modelscope.download(
+                    client, url, layout.models / artifact.path, size=artifact.size, sha256=artifact.sha256,
+                    progress=report)
+                finished += artifact.size
+            if progress:
+                progress('', total, total)
+            return results
         finally:
             if owned:
                 client.close()
 
     # -- orchestration ---------------------------------------------------
-    def status(self, *, running: bool = False, port: int | None = None, pid: int | None = None) -> InstallStatus:
+    def status(self, *, capabilities=None, reference: bool = False,
+               running: bool = False, port: int | None = None, pid: int | None = None) -> InstallStatus:
         source_version = self._version() if (self.layout.source / 'main.py').is_file() else None
-        missing = [artifact.path for artifact in self.model_files()
+        files = self.model_files(capabilities, reference)
+        missing = [artifact.path for artifact in files
                    if not (self.layout.models / artifact.path).is_file()
                    or (self.layout.models / artifact.path).stat().st_size != artifact.size]
         weights_bytes = sum((self.layout.models / artifact.path).stat().st_size
-                            for artifact in catalog.LITE_ARTIFACTS
+                            for artifact in catalog.artifacts_for(catalog.CAPABILITY_IDS)
                             if (self.layout.models / artifact.path).is_file())
-        return InstallStatus(installed=source_version == catalog.COMFYUI_VERSION and self.env_ready() and not missing,
-                             root=str(self.layout.root), platform_ok=sys.platform == 'win32',
-                             source_version=source_version, env_ready=self.env_ready(),
-                             weights_ready=not missing, weights_bytes=weights_bytes,
-                             missing=missing, running=running, port=port, pid=pid)
+        installed = source_version == catalog.COMFYUI_VERSION and self.env_ready() and self.weights_ready(
+            capabilities, reference)
+        return InstallStatus(installed=installed, root=str(self.layout.root),
+                             platform_ok=sys.platform == 'win32', source_version=source_version,
+                             env_ready=self.env_ready(), weights_ready=not missing,
+                             weights_bytes=weights_bytes, missing=missing,
+                             capabilities={capability.id: self.capability_ready(capability.id, files)
+                                           for capability in catalog.CAPABILITIES},
+                             running=running, port=port, pid=pid)
 
-    def install(self, *, accept_license: bool, reference: bool = False,
+    def artifact_state(self) -> list[dict]:
+        return [{'path': artifact.path, 'bytes': artifact.size,
+                 'installed': (self.layout.models / artifact.path).is_file()
+                 and (self.layout.models / artifact.path).stat().st_size == artifact.size}
+                for artifact in catalog.artifacts_for(catalog.CAPABILITY_IDS)]
+
+    def install(self, *, accept_license: bool, capabilities=None, reference: bool = False,
                 progress: Callable[[dict], None] | None = None) -> InstallStatus:
         if sys.platform != 'win32':
             raise LocalH3Error('local_h3_platform')
         if not accept_license:
             raise LocalH3Error('local_h3_license')
-        needed = catalog.install_bytes(self.model_files(reference=reference))
-        free = shutil.disk_usage(self.layout.root.parent if self.layout.root.parent.exists() else Path.home()).free
-        if free < needed:
+        needed = catalog.install_bytes(self.model_files(capabilities, reference))
+        probe = self.layout.root.parent if self.layout.root.parent.exists() else Path.home()
+        if shutil.disk_usage(probe).free < needed:
             raise LocalH3Error('local_h3_space', needed=f'{needed / 1024 ** 3:.0f}')
         self.layout.ensure()
         state = _read_json(self.layout.state)
-        state.update({'startedAt': int(time.time()), 'comfyuiVersion': catalog.COMFYUI_VERSION})
+        started = int(time.time())
+        state.update({'startedAt': started, 'comfyuiVersion': catalog.COMFYUI_VERSION,
+                      'capabilities': list(capabilities) if capabilities else ['t2v', 'i2v', 'flf2v']})
 
         def emit(step: str, **extra) -> None:
             state['step'] = step
@@ -243,11 +285,14 @@ class Installer:
             raise LocalH3Error('local_h3_source', detail=f'ComfyUI {version} != {catalog.COMFYUI_VERSION}')
         emit('environment')
         self.ensure_env()
-        emit('weights', total=needed)
-        self.ensure_models(reference=reference, progress=lambda done, total: emit(
-            'weights', downloaded=done, total=total, percent=round(done * 100 / total) if total else 0))
-        state.update({'installedAt': int(time.time()), 'step': 'installed'})
+        emit('weights', total=needed, artifact='', downloaded=0, percent=0)
+        self.ensure_models(capabilities=capabilities, reference=reference,
+                           progress=lambda name, done, total: emit(
+                               'weights', artifact=name, downloaded=done, total=total,
+                               percent=round(done * 100 / total) if total else 0))
+        state.update({'installedAt': int(time.time()), 'step': 'installed',
+                      'downloaded': needed, 'percent': 100})
         self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
         if progress:
             progress({'step': 'installed'})
-        return self.status()
+        return self.status(capabilities=capabilities, reference=reference)

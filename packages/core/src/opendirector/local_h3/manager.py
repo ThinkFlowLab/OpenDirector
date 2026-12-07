@@ -6,12 +6,12 @@ import time
 import uuid
 from pathlib import Path
 
-from opendirector.local_h3 import catalog
+from opendirector.local_h3 import catalog, hardware
 from opendirector.local_h3.client import ComfyUIClient, video_outputs
 from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.installer import Installer, InstallStatus
 from opendirector.local_h3.supervisor import Running, Supervisor
-from opendirector.local_h3.workflow import align_frames, build_h3_workflow
+from opendirector.local_h3.workflow import align_frames, build_h3_reference_workflow, build_h3_workflow
 
 
 class LocalH3Manager:
@@ -24,15 +24,29 @@ class LocalH3Manager:
     def root(self) -> Path:
         return self.installer.layout.root
 
-    def status(self) -> dict:
+    def status(self, capabilities=None) -> dict:
         running = self.supervisor.running()
         healthy = bool(running and self.supervisor.healthy(running.port))
         status: InstallStatus = self.installer.status(
-            running=healthy, port=running.port if healthy else None, pid=running.pid if healthy else None)
+            capabilities=capabilities, running=healthy,
+            port=running.port if healthy else None, pid=running.pid if healthy else None)
         value = status.as_dict()
         value.update({'tier': 'lite', 'license': 'GPL-3.0 (ComfyUI) + MiniMax H3 Community License',
-                      'totalBytes': catalog.install_bytes(), 'modelsBytes': catalog.artifact_bytes()})
+                      'totalBytes': catalog.install_bytes(catalog.CAPABILITY_IDS),
+                      'modelsBytes': catalog.artifact_bytes(catalog.artifacts_for(catalog.CAPABILITY_IDS)),
+                      'artifacts': self.installer.artifact_state()})
         return value
+
+    def catalog(self) -> dict:
+        return catalog.catalog()
+
+    def hardware(self, capabilities=None) -> dict:
+        return hardware.checks(capabilities, self.layout.root.parent if self.layout.root.parent.exists()
+                               else self.root)
+
+    @property
+    def layout(self):
+        return self.installer.layout
 
     def start(self) -> Running:
         return self.supervisor.start()
@@ -46,19 +60,24 @@ class LocalH3Manager:
             raise LookupError('local H3 runtime is not running')
         return ComfyUIClient(f'http://127.0.0.1:{running.port}')
 
-    def connection(self) -> dict:
+    def connection(self, capabilities=None) -> dict:
         """A video model connection pointing at this machine's runtime."""
         running = self.supervisor.running()
         if running is None:
             raise LookupError('local H3 runtime is not running')
+        installed = self.installer.status().capabilities
+        selected = [capability for capability in (capabilities or catalog.CAPABILITY_IDS)
+                    if installed.get(capability)]
         return {'kind': 'video', 'url': f'http://127.0.0.1:{running.port}',
-                'modelId': 'minimax-h3-local', 'connectionType': 'self_hosted', 'protocol': 'comfyui',
-                'authMode': 'none'}
+                'modelId': 'minimax-h3-lite', 'connectionType': 'self_hosted', 'protocol': 'comfyui',
+                'authMode': 'none', 'localCapabilities': selected}
 
     async def generate(self, prompt: str, *, width: int = 864, height: int = 480, seconds: float = 5.0,
                        seed: int | None = None, turbo: bool = True, steps: int | None = None,
                        first_frame: tuple[str, bytes] | None = None,
                        last_frame: tuple[str, bytes] | None = None,
+                       reference_images: list[tuple[str, bytes]] | None = None,
+                       mode: str = 'first_frame',
                        on_submitted=None, poll: float = 2.0, timeout: float = 3600.0,
                        client: ComfyUIClient | None = None,
                        resume_prompt_id: str | None = None) -> dict:
@@ -81,23 +100,24 @@ class LocalH3Manager:
                                      output.get('type') or 'output')
             return {'promptId': resume_prompt_id, 'filename': output['filename'], 'data': data,
                     'seconds': round(time.monotonic() - started, 1), 'frames': 0}
-        first = None
-        last = None
-        if first_frame:
-            first = await client.upload_image(first_frame[0], first_frame[1])
-        if last_frame:
-            last = await client.upload_image(last_frame[0], last_frame[1])
+
         frames = align_frames(seconds)
-        workflow = build_h3_workflow(
+        reference = mode == 'reference'
+        uploaded = []
+        for index, (name, data) in enumerate(reference_images or [], 1):
+            uploaded.append(await client.upload_image(f'ref_{index}_{name}', data))
+        workflow = (build_h3_reference_workflow if reference else build_h3_workflow)(
             prompt=prompt, width=width, height=height, frames=frames,
             seed=seed if seed is not None else uuid.uuid4().int % (2 ** 31),
-            steps=steps or (8 if turbo else 20),
-            unet=catalog.MODEL_NAMES['diffusion'],
+            steps=steps or ((4 if reference else 8) if turbo else 20),
+            unet=catalog.MODEL_NAMES['reference_diffusion' if reference else 'diffusion'],
             clip=catalog.MODEL_NAMES['text_encoder'],
             video_vae=catalog.MODEL_NAMES['video_vae'],
             audio_vae=catalog.MODEL_NAMES['audio_vae'],
-            lora=catalog.MODEL_NAMES['turbo_lora'] if turbo else None,
-            first_frame=first, last_frame=last)
+            lora=catalog.MODEL_NAMES['reference_lora' if reference else 'turbo_lora'] if turbo else None,
+            **({'reference_images': uploaded} if reference else
+               {'first_frame': (await client.upload_image(*first_frame)) if first_frame else None,
+                'last_frame': (await client.upload_image(*last_frame)) if last_frame else None}))
         started = time.monotonic()
         prompt_id = await client.queue_prompt(workflow, str(uuid.uuid4()))
         if on_submitted:

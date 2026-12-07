@@ -59,6 +59,31 @@ HTTP endpoints used by the UI:
 The server listens on `127.0.0.1:18188` (`OPENDIRECTOR_LOCAL_H3_PORT`). It is
 started on demand and stopped when the API shuts down.
 
+## Settings and capabilities
+
+**Settings → Models** has two tabs: **API services** and **Local models**. The
+local tab lists MiniMax H3 (lite) with its install/run state and the actions
+deploy, stop, details and remove. Deploying opens a capability dialog:
+
+- **Text to video**, **Image to video**, **First and last frames** share the
+  `fl2va` diffusion model and the 8-step turbo LoRA.
+- **Full reference** (`r2v`) downloads the `ref2va` diffusion model and its
+  4-step LoRA, and unlocks reference mode in the video node.
+
+The dialog shows a recommended-configuration table (OS, GPU, VRAM, RAM, disk,
+driver), checked against the detected machine with ✓/✕, and per-capability
+progress bars driven by `/api/local-h3/status`. When the selected capabilities
+are installed it offers **Start environment** and then **Add to model list**,
+which creates a `comfyui` video connection. That connection appears in the
+video node model picker as group **Local model**, entry **MiniMax H3 Lite**.
+
+CLI equivalents:
+
+```powershell
+python -m opendirector.local_h3.cli install --accept-license --capabilities t2v,i2v,flf2v
+python -m opendirector.local_h3.cli install --accept-license --capabilities t2v,r2v
+```
+
 ## Generation contract
 
 The `comfyui` video protocol uses stock ComfyUI nodes:

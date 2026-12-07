@@ -3,9 +3,65 @@ import { json, request } from "./api.ts";
 
 export interface LocalH3InstallProgress {
   step?: string;
+  artifact?: string;
   downloaded?: number;
   total?: number;
   percent?: number;
+}
+
+export interface LocalH3Capability {
+  id: "t2v" | "i2v" | "flf2v" | "r2v";
+  bytes: number;
+  totalBytes: number;
+  artifacts: string[];
+}
+
+export interface LocalH3Model {
+  id: string;
+  tier: string;
+  kind: string;
+  version: string;
+  license: string;
+  capabilities: LocalH3Capability[];
+  totalBytes: number;
+  commonArtifacts: string[];
+}
+
+export interface LocalH3Catalog {
+  models: LocalH3Model[];
+}
+
+export interface LocalH3Check {
+  id: string;
+  ok: boolean;
+  detected: string;
+  required: string;
+}
+
+export interface LocalH3Hardware {
+  ok: boolean;
+  detected: {
+    gpu: string | null;
+    vramMb: number | null;
+    driver: string | null;
+    ramBytes: number;
+    diskFreeBytes: number;
+  };
+  required: {
+    vramMb: number;
+    recommendedVramMb: number;
+    ramBytes: number;
+    recommendedRamBytes: number;
+    driverMajor: number;
+    diskBytes: number;
+  };
+  checks: LocalH3Check[];
+}
+
+export interface LocalH3Artifact {
+  path: string;
+  bytes: number;
+  installed: boolean;
 }
 
 export interface LocalH3Status {
@@ -17,6 +73,8 @@ export interface LocalH3Status {
   weights_ready: boolean;
   weights_bytes: number;
   missing: string[];
+  capabilities: Record<string, boolean>;
+  artifacts: LocalH3Artifact[];
   running: boolean;
   port: number | null;
   pid: number | null;
@@ -31,14 +89,24 @@ export interface LocalH3Status {
   };
 }
 
-export function localH3Status() {
-  return request<LocalH3Status>("/local-h3/status");
+export function localH3Catalog() {
+  return request<LocalH3Catalog>("/local-h3/catalog");
 }
 
-export function installLocalH3(acceptLicense: boolean) {
+export function localH3Hardware(capabilities: string[]) {
+  const query = capabilities.length ? `?capabilities=${capabilities.join(",")}` : "";
+  return request<LocalH3Hardware>(`/local-h3/hardware${query}`);
+}
+
+export function localH3Status(capabilities: string[] = []) {
+  const query = capabilities.length ? `?capabilities=${capabilities.join(",")}` : "";
+  return request<LocalH3Status>(`/local-h3/status${query}`);
+}
+
+export function installLocalH3(acceptLicense: boolean, capabilities: string[]) {
   return request<{ started: boolean }>(
     "/local-h3/install",
-    json("POST", { acceptLicense }),
+    json("POST", { acceptLicense, capabilities }),
   );
 }
 
@@ -53,6 +121,9 @@ export function stopLocalH3() {
   return request<{ stopped: boolean }>("/local-h3/stop", json("POST", {}));
 }
 
-export function connectLocalH3() {
-  return request<{ id: string }>("/local-h3/connection", json("POST", {}));
+export function connectLocalH3(capabilities: string[]) {
+  return request<{ id: string }>(
+    "/local-h3/connection",
+    json("POST", { capabilities }),
+  );
 }

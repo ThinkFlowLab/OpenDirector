@@ -16,6 +16,7 @@ from opendirector.domain.video_capabilities import check_video_config
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 
 MODEL_KINDS = ("agent", "image", "video", "audio", "vision")
+LOCAL_CAPABILITIES = ("t2v", "i2v", "flf2v", "r2v")
 STORAGE_KEYS = ("accessKey", "secretKey", "bucket", "region")
 
 
@@ -61,7 +62,7 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
@@ -80,6 +81,11 @@ class ModelConfigs:
                                             else 'fasth3') if item['kind'] == 'video' and item['protocol'] == 'vllm_omni' else 'auto'
                 item['inputModalities'] = agent_input_modalities(item['kind'], item.get('inputModalities'))
                 item['videoCapabilities'] = check_video_config(item['kind'], item['protocol'], item['videoAdapter'], item.get('videoCapabilities'))
+                if 'localCapabilities' in item:
+                    capabilities = item['localCapabilities']
+                    if (not isinstance(capabilities, list) or not capabilities
+                            or any(value not in LOCAL_CAPABILITIES for value in capabilities)):
+                        raise ValueError()
                 if item['authMode'] == 'bearer' and not fields['apiKey']:
                     raise ValueError()
             return value["models"]
@@ -90,7 +96,9 @@ class ModelConfigs:
     def _public(item: dict) -> dict:
         return {**({'providerId': item['providerId']} if 'providerId' in item else {}),
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
-                **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")}, 'inputRules': input_rules(item)}
+                **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
+                **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
+                'inputRules': input_rules(item)}
 
     def list(self) -> list[dict]:
         with self.lock:
@@ -116,7 +124,7 @@ class ModelConfigs:
                 raise ProjectError("所选模型不存在或类别不符，请在设置中配置并重新选择。", 409)
             return dict(item)
 
-    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None) -> dict:
+    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, local_capabilities=None) -> dict:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS:
@@ -151,6 +159,12 @@ class ModelConfigs:
             if existing and 'storage' in existing:
                 item['storage'] = existing['storage']
             item['videoCapabilities'] = check_video_config(kind, connection['protocol'], item['videoAdapter'], raw)
+            local = local_capabilities if local_capabilities is not None else (existing or {}).get('localCapabilities')
+            if local is not None:
+                if (connection['protocol'] != 'comfyui' or not isinstance(local, (list, tuple)) or not local
+                        or any(value not in LOCAL_CAPABILITIES for value in local)):
+                    raise ProjectError('本地模型能力配置无效。', 409, code='local_h3_capabilities')
+                item['localCapabilities'] = list(dict.fromkeys(local))
             profile = input_rules(item)['profile']
             if item['videoCapabilities'] is not None and profile in {'fasth3-omni', 'vllm-omni-h3'}:
                 check_video_config(kind, 'vllm_omni', 'fasth3' if profile == 'fasth3-omni' else 'minimax_h3', item['videoCapabilities'])
