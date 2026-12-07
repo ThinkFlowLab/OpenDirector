@@ -2998,6 +2998,8 @@ def _compute_legibility_report(
     below_floor_map: dict[tuple[str, str], dict[str, Any]] = {}
     overflow_keys: set[tuple[str, str]] = set()
     bleed_keys: set[tuple[str, str]] = set()
+    overflow_map: dict[tuple[str, str], dict[str, Any]] = {}
+    bleed_map: dict[tuple[str, str], dict[str, Any]] = {}
     overlap_counts: dict[tuple[str, str], dict[str, Any]] = {}
 
     n_frames = len(frame_typos)
@@ -3029,8 +3031,36 @@ def _compute_legibility_report(
                 min_short_pct = spct if min_short_pct is None else min(min_short_pct, spct)
             if item.get("overflowing"):
                 overflow_keys.add(key)
+                ov_rec = overflow_map.get(key)
+                if ov_rec is None:
+                    overflow_map[key] = {
+                        "clipId": cid or None,
+                        "text": txt[:48],
+                        "frames": 1,
+                        "times": [sample_t],
+                        **{k: item[k] for k in ("selector", "box") if k in item},
+                        **({"stageFontPx": round(s_px, 1)} if s_px is not None else {}),
+                    }
+                else:
+                    ov_rec["frames"] += 1
+                    if sample_t not in ov_rec["times"]:
+                        ov_rec["times"].append(sample_t)
             if item.get("safeZoneBleed"):
                 bleed_keys.add(key)
+                bl_rec = bleed_map.get(key)
+                if bl_rec is None:
+                    bleed_map[key] = {
+                        "clipId": cid or None,
+                        "text": txt[:48],
+                        "frames": 1,
+                        "times": [sample_t],
+                        **{k: item[k] for k in ("selector", "box") if k in item},
+                        **({"stageFontPx": round(s_px, 1)} if s_px is not None else {}),
+                    }
+                else:
+                    bl_rec["frames"] += 1
+                    if sample_t not in bl_rec["times"]:
+                        bl_rec["times"].append(sample_t)
 
         seen_this_frame: set[tuple[str, str]] = set()
         for ov in overlaps:
@@ -3062,6 +3092,14 @@ def _compute_legibility_report(
                 rec["times"].append(sample_t)
 
     below_sorted = sorted(below_floor_map.values(), key=lambda x: float(x["stageFontPx"]))
+    overflow_sorted = sorted(
+        overflow_map.values(),
+        key=lambda x: (-int(x["frames"]), float(x["times"][0]) if x["times"] else 0.0, str(x.get("clipId") or "")),
+    )
+    bleed_sorted = sorted(
+        bleed_map.values(),
+        key=lambda x: (-int(x["frames"]), float(x["times"][0]) if x["times"] else 0.0, str(x.get("clipId") or "")),
+    )
 
     held_overlaps: list[dict[str, Any]] = []
     transient_overlaps: list[dict[str, Any]] = []
@@ -3080,7 +3118,9 @@ def _compute_legibility_report(
         "belowFloorCount": len(below_sorted),
         "belowFloorTexts": below_sorted[:5],
         "textOverflowCount": len(overflow_keys),
+        "overflowingClips": overflow_sorted[:8],
         "safeZoneBleedCount": len(bleed_keys),
+        "safeZoneBleedClips": bleed_sorted[:8],
         "textOverlapPairs": held_overlaps[:4],
     }
     if transient_overlaps:

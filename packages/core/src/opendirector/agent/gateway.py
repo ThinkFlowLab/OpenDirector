@@ -11,9 +11,9 @@ from uuid import UUID
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
 from opendirector.agent.context import AgentEvent, RunContext
-from opendirector.agent.tools import AgentTools, tools
+from opendirector.agent.tools import AgentTools, parse_query, tools
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.creation.commands import COMMAND_MODELS
+from opendirector.domain.creation.commands import COMMAND_MODELS, CanvasStatusQuery, JobStatusQuery
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
 from opendirector.domain.rule_facts import MAX_REFERENCES
 
@@ -24,6 +24,7 @@ REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1, max_length
 class ToolResult:
     value: JsonValue
     error: str | None = None
+    wait_outcome: dict[str, JsonValue] | None = None
 
     def event(self, name: str) -> AgentEvent:
         code = self.value.get('code') if isinstance(self.value, dict) else None
@@ -45,6 +46,7 @@ READ_ONLY_QUERIES = frozenset({'job.status', 'job.get', 'object.get', 'canvas.st
 # Queries that wait for a business state. Closing a turn cancels them; a read
 # that has not been answered is worth nothing once the turn is over.
 WAITING_QUERIES = frozenset({'job.status', 'canvas.status'})
+TERMINAL_JOB_STATES = frozenset({'succeeded', 'failed', 'cancelled', 'interrupted'})
 
 COMMAND_CONFLICT_ZH = (
     '工具调用标识被用于不同输入。修改输入后请省略 --operation-id 或使用新的操作标识；'
@@ -77,27 +79,89 @@ def _command_conflict(call_id: str) -> ToolResult:
     return ToolResult(value=value, error=COMMAND_CONFLICT_ZH)
 
 
-def wait_outcome(name, arguments, value):
-    """What a completed wait actually observed, recorded beside the tool record.
+_PLACEHOLDER_ID = UUID(int=0)
 
-    A wait window is a successful call even when its jobs are still running, so
-    the record's status alone cannot tell a finished wait from one that timed
-    out (#449). This records the observed states as data; how the execution
-    record presents them is left to the interface.
-    """
-    if name != 'query' or not isinstance(arguments, dict) or not isinstance(value, dict):
+
+def wait_outcome_for_query(query, value):
+    if not isinstance(value, dict):
         return None
-    kind = arguments.get('type')
-    if kind == 'job.status' and isinstance(value.get('jobs'), list):
+    if isinstance(query, JobStatusQuery) and isinstance(value.get('jobs'), list):
         statuses = {}
         for job in value['jobs']:
             status = job.get('status') if isinstance(job, dict) else None
             if isinstance(status, str):
                 statuses[status] = statuses.get(status, 0) + 1
-        return {'kind': kind, 'settled': value.get('terminal') is True, 'statuses': statuses}
-    if kind == 'canvas.status' and isinstance(value.get('status'), str):
-        return {'kind': kind, 'settled': value['status'] not in {'queued', 'running'}, 'status': value['status']}
+        all_terminal = value.get('terminal') is True
+        has_terminal = any(state in TERMINAL_JOB_STATES for state in statuses)
+        satisfied = query.waitSeconds <= 0 or all_terminal or (query.until == 'any' and has_terminal)
+        return {
+            'kind': query.type,
+            'settled': all_terminal,
+            'satisfied': satisfied,
+            'until': query.until,
+            'waitSeconds': query.waitSeconds,
+            'statuses': statuses,
+        }
+    if isinstance(query, CanvasStatusQuery) and isinstance(value.get('status'), str):
+        settled = value['status'] not in {'queued', 'running'}
+        return {
+            'kind': query.type,
+            'settled': settled,
+            'satisfied': query.waitSeconds <= 0 or settled,
+            'waitSeconds': query.waitSeconds,
+            'status': value['status'],
+        }
     return None
+
+
+def wait_outcome(name, arguments, value):
+    """What a completed status query or wait observed, recorded beside the tool record."""
+    if name != 'query' or not isinstance(arguments, dict) or not isinstance(value, dict):
+        return None
+    kind = arguments.get('type')
+    if kind == 'job.status':
+        try:
+            query = JobStatusQuery.model_validate({
+                'projectId': _PLACEHOLDER_ID,
+                'queryId': _PLACEHOLDER_ID,
+                **arguments,
+            })
+        except ValidationError:
+            return None
+        return wait_outcome_for_query(query, value)
+    if kind == 'canvas.status':
+        try:
+            query = CanvasStatusQuery.model_validate({
+                'projectId': _PLACEHOLDER_ID,
+                'queryId': _PLACEHOLDER_ID,
+                'objectId': _PLACEHOLDER_ID,
+                **arguments,
+            })
+        except ValidationError:
+            return None
+        return wait_outcome_for_query(query, value)
+    return None
+
+
+_LEASE_MUTATION_TOOLS = frozenset({
+    'execute_command',
+    'motion_edit',
+    'timeline_package_import',
+    'video_compress',
+    'video_structure_reference',
+    'video_blockout',
+})
+_LEASE_TASK_TOOLS = frozenset({'compression_task', 'structure_reference_task', 'blockout_task'})
+
+
+def _requires_edit_lease(name: str, arguments: object) -> bool:
+    if name in _LEASE_MUTATION_TOOLS:
+        return True
+    if name == 'motion_render':
+        return isinstance(arguments, dict) and bool(arguments.get('publishItemId'))
+    if name in _LEASE_TASK_TOOLS:
+        return isinstance(arguments, dict) and arguments.get('action') in {'cancel', 'publish'}
+    return False
 
 
 def _read_only(name, arguments) -> bool:
@@ -107,6 +171,8 @@ def _read_only(name, arguments) -> bool:
     is not a mapping or whose type is not a string is simply not read-only.
     Raising here would leave the tool result contract.
     """
+    if name in {'motion_skills', 'motion_skill_read', 'motion_scene'} and isinstance(arguments, dict):
+        return True
     if name != 'query' or not isinstance(arguments, dict):
         return False
     kind = arguments.get('type')
@@ -121,6 +187,7 @@ class ToolGateway:
         self.execution_directory: Path | None = None
         self.roots: list[Path] = []
         self.closed = False
+        self.motion_inspect_session = None
         self.calls: dict[str, tuple[str, asyncio.Task[ToolResult]]] = {}
         self.lock = asyncio.Lock()
         self.execution_lock = asyncio.Lock()
@@ -153,15 +220,32 @@ class ToolGateway:
                 schema = next(item['function']['parameters'] for item in tools() if item['function']['name'] == name)
                 if 'properties' in schema and (set(arguments) - set(schema['properties']) or set(schema.get('required', [])) - set(arguments)):
                     raise ProjectError('工具参数缺失或包含未定义字段。')
+                validated_query = parse_query(self.run.project_id, self.run.turn_id, call_id, arguments) if name == 'query' else None
+                forwarded = (
+                    validated_query.model_dump(mode='json', exclude={'projectId', 'queryId'})
+                    if validated_query is not None else arguments
+                )
+                if _requires_edit_lease(name, arguments):
+                    await asyncio.to_thread(
+                        self.business.projects.renew_agent_turn_lease,
+                        self.run.project_id,
+                        self.run.session,
+                        self.run.directory,
+                        still_active=lambda: not self.closed,
+                    )
+                if name == 'motion_inspect' and self.motion_inspect_session is None:
+                    from opendirector.application.motion_web_render import MotionInspectSession
+                    self.motion_inspect_session = MotionInspectSession()
                 value = await self.business.execute(self.run.project_id, self.run.turn_id, self.run.session,
-                    call_id, name, arguments, self.roots, self.run.config,
+                    call_id, name, forwarded, self.roots, self.run.config,
                     self.run.runtime if self.run.config is None else None,
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
-                        if name == 'prompt_optimize' else {}))
-                if name in {'execute_command', 'timeline_package_import'} and isinstance(value, dict):
+                        if name == 'prompt_optimize' else {}),
+                    **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
+                if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':
-                        for changed in receipt['changed']:
+                        for changed in receipt.get('changed', ()):
                             if changed['objectType'] == 'editor_document':
                                 self.run.edited_documents[changed['id']] = changed['revision']
                 if name == 'read_project':
@@ -182,7 +266,8 @@ class ToolGateway:
                         error = '; '.join(issue['message'] for issue in value.get('issues', (value.get('receipt') or {}).get('issues', []))) or 'Timeline package import was rejected.'
                     elif value.get('error'):
                         error = str(value['error'])
-                return ToolResult(value={**value, 'error': error} if error else value, error=error)
+                observed = None if error or validated_query is None else wait_outcome_for_query(validated_query, value)
+                return ToolResult(value={**value, 'error': error} if error else value, error=error, wait_outcome=observed)
             except ValidationError as failure:
                 messages, codes = [], []
                 for issue in failure.errors(include_input=False, include_url=False):
@@ -208,3 +293,7 @@ class ToolGateway:
             if name == 'query' and isinstance(arguments, dict) and arguments.get('type') in WAITING_QUERIES:
                 task.cancel()
         await asyncio.gather(*(task for _, task in self.calls.values()), return_exceptions=True)
+        if self.motion_inspect_session is not None:
+            session = self.motion_inspect_session
+            self.motion_inspect_session = None
+            await asyncio.to_thread(session.close)

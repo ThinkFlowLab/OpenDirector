@@ -1942,7 +1942,8 @@
                   "reference.remove": "#/$defs/ReferenceRemoveCommandOperation",
                   "reference.restore": "#/$defs/ReferenceRestoreCommandOperation",
                   "reference.update": "#/$defs/ReferenceUpdateCommandOperation",
-                  "result.select": "#/$defs/ResultSelectCommandOperation"
+                  "result.select": "#/$defs/ResultSelectCommandOperation",
+                  "timeline.create": "#/$defs/TimelineCreateCommandOperation"
                 },
                 "propertyName": "type"
               },
@@ -1973,6 +1974,9 @@
                 },
                 {
                   "$ref": "#/$defs/CanvasApplyEditCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/TimelineCreateCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/CanvasConfigureCommandOperation"
@@ -5152,6 +5156,7 @@
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
+                "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
                 "video.trim": "#/$defs/VideoTrimCommand"
               },
@@ -5223,6 +5228,9 @@
               },
               {
                 "$ref": "#/$defs/CanvasPublishMediaCommand"
+              },
+              {
+                "$ref": "#/$defs/TimelineCreateCommand"
               },
               {
                 "$ref": "#/$defs/TimelinePublishRenderCommand"
@@ -5330,6 +5338,7 @@
                 "asset.usage": "#/$defs/AssetUsageQuery",
                 "canvas.status": "#/$defs/CanvasStatusQuery",
                 "canvas.versions": "#/$defs/VersionsQuery",
+                "generation.precheck": "#/$defs/GenerationPrecheckQuery",
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
                 "job.status": "#/$defs/JobStatusQuery",
@@ -5378,6 +5387,9 @@
               },
               {
                 "$ref": "#/$defs/PipelineExecutionsQuery"
+              },
+              {
+                "$ref": "#/$defs/GenerationPrecheckQuery"
               }
             ],
             "title": "Query"
@@ -5937,7 +5949,7 @@
       },
       "EditorCreateCommand": {
         "additionalProperties": false,
-        "description": "Create an editable document.",
+        "description": "Create an editable document only. Use timeline create for a visible timeline.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -5982,7 +5994,7 @@
           },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
-            "description": "Create an editable document."
+            "description": "Create an editable document only. Use timeline create for a visible timeline."
           }
         },
         "required": [
@@ -5996,7 +6008,7 @@
       },
       "EditorCreateCommandOperation": {
         "additionalProperties": false,
-        "description": "Create an editable document.",
+        "description": "Create an editable document only. Use timeline create for a visible timeline.",
         "properties": {
           "type": {
             "const": "editor.create",
@@ -6006,7 +6018,7 @@
           },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
-            "description": "Create an editable document."
+            "description": "Create an editable document only. Use timeline create for a visible timeline."
           }
         },
         "required": [
@@ -6802,6 +6814,48 @@
           "suggestion"
         ],
         "title": "GenerationFailure",
+        "type": "object"
+      },
+      "GenerationPrecheckQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "generation.precheck",
+            "description": "Validate and estimate generation configurations without creating jobs.",
+            "title": "Type",
+            "type": "string"
+          },
+          "specIds": {
+            "description": "Target generation configuration IDs.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Specids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "specIds"
+        ],
+        "title": "GenerationPrecheckQuery",
         "type": "object"
       },
       "GenerationSpecBase": {
@@ -13964,6 +14018,27 @@
             "description": "Read the current project.",
             "title": "Type",
             "type": "string"
+          },
+          "view": {
+            "default": "full",
+            "description": "Full snapshot or compact object summary.",
+            "enum": [
+              "full",
+              "summary"
+            ],
+            "title": "View",
+            "type": "string"
+          },
+          "itemIds": {
+            "default": [],
+            "description": "Canvas item IDs to scope the returned objects.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Itemids",
+            "type": "array"
           }
         },
         "required": [
@@ -17327,6 +17402,119 @@
         "title": "TimelineClip",
         "type": "object"
       },
+      "TimelineCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/TimelineDocument",
+            "description": "New editable timeline document. Assign a fresh document ID."
+          },
+          "itemId": {
+            "description": "Fresh canvas node ID, distinct from the document ID.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "description": "User-visible canvas node title.",
+            "maxLength": 255,
+            "title": "Title",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Point",
+            "description": "Position on the root canvas."
+          }
+        },
+        "required": [
+          "document",
+          "itemId"
+        ],
+        "title": "TimelineCreate",
+        "type": "object"
+      },
+      "TimelineCreateCommand": {
+        "additionalProperties": false,
+        "description": "Create an editable timeline and its visible canvas node in one command.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "timeline.create",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/TimelineCreate",
+            "description": "Create an editable timeline and its visible canvas node in one command."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "TimelineCreateCommand",
+        "type": "object"
+      },
+      "TimelineCreateCommandOperation": {
+        "additionalProperties": false,
+        "description": "Create an editable timeline and its visible canvas node in one command.",
+        "properties": {
+          "type": {
+            "const": "timeline.create",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/TimelineCreate",
+            "description": "Create an editable timeline and its visible canvas node in one command."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "TimelineCreateCommandOperation",
+        "type": "object"
+      },
       "TimelineData": {
         "additionalProperties": false,
         "properties": {
@@ -20076,6 +20264,7 @@
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
             "result.select": "#/$defs/ResultSelectCommand",
+            "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
             "video.trim": "#/$defs/VideoTrimCommand"
           },
@@ -20147,6 +20336,9 @@
           },
           {
             "$ref": "#/$defs/CanvasPublishMediaCommand"
+          },
+          {
+            "$ref": "#/$defs/TimelineCreateCommand"
           },
           {
             "$ref": "#/$defs/TimelinePublishRenderCommand"
@@ -20254,6 +20446,7 @@
             "asset.usage": "#/$defs/AssetUsageQuery",
             "canvas.status": "#/$defs/CanvasStatusQuery",
             "canvas.versions": "#/$defs/VersionsQuery",
+            "generation.precheck": "#/$defs/GenerationPrecheckQuery",
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
             "job.status": "#/$defs/JobStatusQuery",
@@ -20302,6 +20495,9 @@
           },
           {
             "$ref": "#/$defs/PipelineExecutionsQuery"
+          },
+          {
+            "$ref": "#/$defs/GenerationPrecheckQuery"
           }
         ],
         "title": "Query"
@@ -22429,7 +22625,8 @@
                   "reference.remove": "#/$defs/ReferenceRemoveCommandOperation",
                   "reference.restore": "#/$defs/ReferenceRestoreCommandOperation",
                   "reference.update": "#/$defs/ReferenceUpdateCommandOperation",
-                  "result.select": "#/$defs/ResultSelectCommandOperation"
+                  "result.select": "#/$defs/ResultSelectCommandOperation",
+                  "timeline.create": "#/$defs/TimelineCreateCommandOperation"
                 },
                 "propertyName": "type"
               },
@@ -22460,6 +22657,9 @@
                 },
                 {
                   "$ref": "#/$defs/CanvasApplyEditCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/TimelineCreateCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/CanvasConfigureCommandOperation"
@@ -25710,6 +25910,7 @@
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
+                "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
                 "video.trim": "#/$defs/VideoTrimCommand"
               },
@@ -25781,6 +25982,9 @@
               },
               {
                 "$ref": "#/$defs/CanvasPublishMediaCommand"
+              },
+              {
+                "$ref": "#/$defs/TimelineCreateCommand"
               },
               {
                 "$ref": "#/$defs/TimelinePublishRenderCommand"
@@ -25888,6 +26092,7 @@
                 "asset.usage": "#/$defs/AssetUsageQuery",
                 "canvas.status": "#/$defs/CanvasStatusQuery",
                 "canvas.versions": "#/$defs/VersionsQuery",
+                "generation.precheck": "#/$defs/GenerationPrecheckQuery",
                 "generationSpec.versions": "#/$defs/VersionsQuery",
                 "job.get": "#/$defs/ObjectQuery",
                 "job.status": "#/$defs/JobStatusQuery",
@@ -25936,6 +26141,9 @@
               },
               {
                 "$ref": "#/$defs/PipelineExecutionsQuery"
+              },
+              {
+                "$ref": "#/$defs/GenerationPrecheckQuery"
               }
             ],
             "title": "Query"
@@ -26523,7 +26731,7 @@
       },
       "EditorCreateCommand": {
         "additionalProperties": false,
-        "description": "Create an editable document.",
+        "description": "Create an editable document only. Use timeline create for a visible timeline.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -26568,7 +26776,7 @@
           },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
-            "description": "Create an editable document."
+            "description": "Create an editable document only. Use timeline create for a visible timeline."
           }
         },
         "required": [
@@ -26584,7 +26792,7 @@
       },
       "EditorCreateCommandOperation": {
         "additionalProperties": false,
-        "description": "Create an editable document.",
+        "description": "Create an editable document only. Use timeline create for a visible timeline.",
         "properties": {
           "type": {
             "const": "editor.create",
@@ -26594,7 +26802,7 @@
           },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
-            "description": "Create an editable document."
+            "description": "Create an editable document only. Use timeline create for a visible timeline."
           }
         },
         "required": [
@@ -27416,6 +27624,48 @@
           "suggestion"
         ],
         "title": "GenerationFailure",
+        "type": "object"
+      },
+      "GenerationPrecheckQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "generation.precheck",
+            "description": "Validate and estimate generation configurations without creating jobs.",
+            "title": "Type",
+            "type": "string"
+          },
+          "specIds": {
+            "description": "Target generation configuration IDs.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Specids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type",
+          "specIds"
+        ],
+        "title": "GenerationPrecheckQuery",
         "type": "object"
       },
       "GenerationSpecBase": {
@@ -34832,12 +35082,35 @@
             "description": "Read the current project.",
             "title": "Type",
             "type": "string"
+          },
+          "view": {
+            "default": "full",
+            "description": "Full snapshot or compact object summary.",
+            "enum": [
+              "full",
+              "summary"
+            ],
+            "title": "View",
+            "type": "string"
+          },
+          "itemIds": {
+            "default": [],
+            "description": "Canvas item IDs to scope the returned objects.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Itemids",
+            "type": "array"
           }
         },
         "required": [
           "queryId",
           "projectId",
-          "type"
+          "type",
+          "view",
+          "itemIds"
         ],
         "title": "ProjectQuery",
         "type": "object"
@@ -38322,6 +38595,123 @@
         "title": "TimelineClip",
         "type": "object"
       },
+      "TimelineCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/TimelineDocument",
+            "description": "New editable timeline document. Assign a fresh document ID."
+          },
+          "itemId": {
+            "description": "Fresh canvas node ID, distinct from the document ID.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "description": "User-visible canvas node title.",
+            "maxLength": 255,
+            "title": "Title",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Point",
+            "description": "Position on the root canvas."
+          }
+        },
+        "required": [
+          "document",
+          "itemId",
+          "title",
+          "position"
+        ],
+        "title": "TimelineCreate",
+        "type": "object"
+      },
+      "TimelineCreateCommand": {
+        "additionalProperties": false,
+        "description": "Create an editable timeline and its visible canvas node in one command.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "timeline.create",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/TimelineCreate",
+            "description": "Create an editable timeline and its visible canvas node in one command."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "TimelineCreateCommand",
+        "type": "object"
+      },
+      "TimelineCreateCommandOperation": {
+        "additionalProperties": false,
+        "description": "Create an editable timeline and its visible canvas node in one command.",
+        "properties": {
+          "type": {
+            "const": "timeline.create",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/TimelineCreate",
+            "description": "Create an editable timeline and its visible canvas node in one command."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "TimelineCreateCommandOperation",
+        "type": "object"
+      },
       "TimelineData": {
         "additionalProperties": false,
         "properties": {
@@ -41174,6 +41564,7 @@
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
             "result.select": "#/$defs/ResultSelectCommand",
+            "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
             "video.trim": "#/$defs/VideoTrimCommand"
           },
@@ -41245,6 +41636,9 @@
           },
           {
             "$ref": "#/$defs/CanvasPublishMediaCommand"
+          },
+          {
+            "$ref": "#/$defs/TimelineCreateCommand"
           },
           {
             "$ref": "#/$defs/TimelinePublishRenderCommand"
@@ -41352,6 +41746,7 @@
             "asset.usage": "#/$defs/AssetUsageQuery",
             "canvas.status": "#/$defs/CanvasStatusQuery",
             "canvas.versions": "#/$defs/VersionsQuery",
+            "generation.precheck": "#/$defs/GenerationPrecheckQuery",
             "generationSpec.versions": "#/$defs/VersionsQuery",
             "job.get": "#/$defs/ObjectQuery",
             "job.status": "#/$defs/JobStatusQuery",
@@ -41400,6 +41795,9 @@
           },
           {
             "$ref": "#/$defs/PipelineExecutionsQuery"
+          },
+          {
+            "$ref": "#/$defs/GenerationPrecheckQuery"
           }
         ],
         "title": "Query"

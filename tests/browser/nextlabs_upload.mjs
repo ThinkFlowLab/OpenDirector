@@ -77,7 +77,11 @@ try {
     assert.equal(await page.getByLabel(text.url, { exact: true }).inputValue(), "https://api.openai-next.com");
     await page.getByLabel("API Key", { exact: true }).fill("fixture-model-key");
     await page.getByLabel(locale === "zh-CN" ? "NextLabs 上传令牌" : "NextLabs upload token", { exact: true }).fill("nlab_fixture_upload");
-    await page.getByRole("checkbox", { name: "magi-2", exact: true }).check();
+    const modelRow = page.locator(".cw-model-option").filter({
+      has: page.getByRole("checkbox", { name: "magi-2", exact: true }),
+    });
+    await modelRow.getByRole("checkbox", { name: "magi-2", exact: true }).check();
+    await modelRow.locator(".cw-model-row-toggle").click();
     await page.getByText(text.summary, { exact: true }).waitFor();
     await page.getByText("1080P", { exact: true }).waitFor();
     await page.screenshot({ path: join(output, `provider-${locale}.png`), fullPage: true });
