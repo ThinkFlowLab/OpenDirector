@@ -37,9 +37,12 @@ def build_h3_reference_workflow(*, prompt: str, width: int, height: int, frames:
                       'inputs': {'model': ['1', 0], 'lora_name': lora, 'strength_model': 1.0}}
     h3_inputs = {'clip': ['3', 0], 'vae': ['4', 0], 'audio_vae': ['5', 0], 'prompt': prompt,
                  'width': width, 'height': height, 'length': frames, 'ref_image_size': 'match'}
-    for index, image in enumerate(reference_images[:9], 1):
-        nodes[f'3{index}'] = {'class_type': 'LoadImage', 'inputs': {'image': image}}
-        h3_inputs[f'ref_image_{index}'] = [f'3{index}', 0]
+    for index, image in enumerate(reference_images[:9]):
+        # Autogrow inputs are addressed as "<input id>.<template name>" in the
+        # API prompt; names are 0-based (ref_image_0 .. ref_image_8).
+        node_id = str(30 + index)
+        nodes[node_id] = {'class_type': 'LoadImage', 'inputs': {'image': image}}
+        h3_inputs[f'ref_images.ref_image_{index}'] = [node_id, 0]
     nodes['6'] = {'class_type': 'MiniMaxH3ReferenceToVideo', 'inputs': h3_inputs}
     nodes['7'] = {'class_type': 'BasicGuider', 'inputs': {'model': ['2' if lora else '1', 0],
                                                           'conditioning': ['6', 0]}}

@@ -323,6 +323,19 @@ def test_public_model_ignores_private_capability_fields():
     assert public.modelId == 'minimax-h3-lite' and public.inputRules.profile == 'comfyui-h3'
 
 
+def test_reference_workflow_uses_dotted_autogrow_keys():
+    from opendirector.local_h3.workflow import build_h3_reference_workflow
+
+    workflow = build_h3_reference_workflow(
+        prompt='fox', width=640, height=384, frames=124, seed=7, steps=4,
+        unet='u.safetensors', clip='c.safetensors', video_vae='v.safetensors',
+        audio_vae='a.safetensors', lora=None, reference_images=['a.jpg', 'b.jpg'])
+    inputs = workflow['6']['inputs']
+    assert inputs['ref_images.ref_image_0'] == ['30', 0]
+    assert inputs['ref_images.ref_image_1'] == ['31', 0]
+    assert 'ref_image_0' not in inputs
+
+
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
