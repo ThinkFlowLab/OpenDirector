@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "../backend/api.ts";
 import {
   connectLocalH3,
@@ -44,6 +44,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
   const [dialog, setDialog] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const synced = useRef("");
 
   const refresh = useCallback(async () => {
     try {
@@ -70,6 +71,16 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
     })();
   }, []);
 
+  const installedKey = Object.entries(status?.capabilities ?? {}).filter(([, ok]) => ok)
+    .map(([id]) => id).sort().join(",");
+  useEffect(() => {
+    if (!status?.installed || !installedKey || synced.current === installedKey) return;
+    synced.current = installedKey;
+    void connectLocalH3(installedKey.split(","), true)
+      .then(() => catalog.refresh())
+      .catch(() => { synced.current = ""; });
+  }, [status?.installed, installedKey, catalog]);
+
   useEffect(() => {
     if (!status?.install.running) return;
     const timer = window.setInterval(() => void refresh(), 2000);
@@ -89,6 +100,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
     try {
       await stopLocalH3();
       await refresh();
+      await catalog.refresh();
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -275,6 +287,7 @@ function LocalModelDialog({
     try {
       await startLocalH3();
       await refresh();
+      onRefreshCatalog();
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -327,8 +340,12 @@ function LocalModelDialog({
               const isSelected = selected.has(ability.id);
               return (
                 <label key={ability.id} className={`cw-local-ability${isSelected ? " is-selected" : ""}`}>
-                  <input type="checkbox" checked={isSelected && !isInstalled} onChange={() => toggle(ability.id)}
-                         disabled={isInstalled || installing} />
+                  {isInstalled ? (
+                    <span className="cw-local-ability-check" aria-hidden="true">{"\u2713"}</span>
+                  ) : (
+                    <input type="checkbox" checked={isSelected} onChange={() => toggle(ability.id)}
+                           disabled={installing} />
+                  )}
                   <span>
                     <strong>{t(ability.label as MessageKey)}</strong>
                     <em>{t(ability.hint as MessageKey)}</em>

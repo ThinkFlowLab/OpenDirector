@@ -99,6 +99,8 @@ export interface ModelConfig {
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
   inputRules: InputRules;
+  localCapabilities?: ("t2v" | "i2v" | "flf2v" | "r2v")[] | null;
+  localRuntimeRunning?: boolean | null;
   inputModalities?: ("text" | "image" | "video" | "audio")[] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
@@ -612,6 +614,14 @@ export function serviceVideoSettings(
     !config.inputRules.videoModes.includes(next.videoMode)
   )
     next.videoMode = "reference";
+  if (
+    next.videoMode === "reference" &&
+    !config.inputRules.videoModes.includes("reference") &&
+    config.inputRules.videoModes.includes("first_frame")
+  )
+    // A first-frame-only model treats a single reference image as its first
+    // frame instead of asking for unsupported universal-reference mode.
+    next.videoMode = "first-last";
   const resolutions = backendResolutions(next, config, incoming);
   if (modelChanged || !resolutions.includes(next.resolution)) {
     const preferred =

@@ -121,9 +121,9 @@ export function stopLocalH3() {
   return request<{ stopped: boolean }>("/local-h3/stop", json("POST", {}));
 }
 
-export function connectLocalH3(capabilities: string[]) {
+export function connectLocalH3(capabilities: string[], allowStopped = false) {
   return request<{ id: string }>(
     "/local-h3/connection",
-    json("POST", { capabilities }),
+    json("POST", { capabilities, allowStopped }),
   );
 }

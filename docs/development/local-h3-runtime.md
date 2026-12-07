@@ -77,6 +77,13 @@ are installed it offers **Start environment** and then **Add to model list**,
 which creates a `comfyui` video connection. That connection appears in the
 video node model picker as group **Local model**, entry **MiniMax H3 Lite**.
 
+The connection is also created automatically once a capability set is
+installed, even while the service is stopped. In that state the picker entry is
+disabled and explains that the local service is not running; starting the
+runtime from the local model card enables it again. Models that only expose
+first/last frames treat a single reference image as the first frame, so an
+image-to-video request does not require universal-reference mode.
+
 CLI equivalents:
 
 ```powershell

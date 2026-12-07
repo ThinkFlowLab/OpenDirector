@@ -76,6 +76,15 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     motion_generation = MotionGeneration(model_configs, chat_provider or ChatCompletions())
     local_h3 = LocalH3Manager()
 
+    def local_runtime_state(item: dict) -> dict:
+        if item.get('protocol') == 'comfyui':
+            try:
+                port = urlparse(item['url']).port or local_h3.supervisor.port
+                item['localRuntimeRunning'] = local_h3.supervisor.healthy(port)
+            except (ValueError, TypeError):
+                item['localRuntimeRunning'] = False
+        return item
+
     active_agents = {}
 
     @asynccontextmanager
@@ -243,7 +252,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
 
     @app.get("/api/model-configs", response_model=list[ModelConfigPublic])
     def list_model_configs():
-        return catalog.list()
+        return [local_runtime_state(dict(item)) for item in catalog.list()]
 
     @app.get('/api/model-configs/availability', response_model=AvailabilityCatalog)
     def model_availability():

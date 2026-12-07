@@ -571,3 +571,19 @@ test("Seed Audio keeps a reusable voice and clears fields that do not apply", ()
   assert.equal(separated.voiceName, undefined);
   assert.equal(separated.outputVideo, undefined);
 });
+
+
+test("first-frame local model maps a single image to first-last mode", () => {
+  const local = config("video", {
+    profile: "comfyui-h3", allowedKinds: ["text", "image"], maxImages: 2,
+    videoModes: ["first_frame"], frameRoles: ["first_frame", "last_frame"],
+  });
+  local.protocol = "comfyui";
+  local.modelId = "minimax-h3-lite";
+  local.localCapabilities = ["t2v", "i2v", "flf2v"];
+  const settings = serviceGenerationSettings({
+    ...generationDefaults("video"), modelConfigId: local.id, videoMode: "reference", prompt: "fox",
+  }, local);
+  assert.equal(settings.videoMode, "first-last");
+  assert.equal(backendBlocker(settings, [media("image")], [local]), null);
+});

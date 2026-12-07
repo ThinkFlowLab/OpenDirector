@@ -7,6 +7,7 @@ export const generation = {
     "BigModel requires a signed waiver to remove watermarks. Complete it in Personal Center → Security Management → Watermark Removal Management; otherwise outputs may still contain watermarks.",
   "generation.model.unconfigured":
     "No generation model is configured yet. Add one in Settings → Model services.",
+  "generation.model.localStopped": "The local service is not running. Start it in Settings → Model services → Local models.",
   "generation.model.unavailable": "The selected model is unavailable",
   "generation.model.unavailableTag": " (unavailable)",
   "generation.model.select": "Generation model",

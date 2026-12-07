@@ -395,11 +395,15 @@ export function NodeComposer({
     ...settings,
     prompt: promptWithPreset(settings.prompt, presetPromptText),
   };
+  const localStopped =
+    config?.protocol === "comfyui" && config.localRuntimeRunning === false;
   const blocker = unconfigured
     ? t("generation.model.unconfigured")
-    : backend
-      ? backendBlocker(checkedSettings, incomingNodes, backendModels, pinnedPrecheck)
-      : generationBlocker(checkedSettings, incomingNodes, t);
+    : localStopped
+      ? t("generation.model.localStopped")
+      : backend
+        ? backendBlocker(checkedSettings, incomingNodes, backendModels, pinnedPrecheck)
+        : generationBlocker(checkedSettings, incomingNodes, t);
   const canRun = !blocker;
   // A blank prompt falls back to connected text references.
   const implicitTextPrompt = Boolean(
@@ -565,6 +569,13 @@ export function NodeComposer({
         : next,
     });
   };
+  useEffect(() => {
+    if (mode !== "video" || !config) return;
+    const modes = config.inputRules.videoModes;
+    const current = settings.videoMode ?? "reference";
+    if (current === "reference" && !modes.includes("reference") && modes.includes("first_frame"))
+      updateSettings({ videoMode: "first-last" });
+  }, [config?.id, settings.videoMode, mode]);
   const presetHelp = activePreset ? PRESET_HELP[activePreset.value] : undefined;
   const availableRatios = config ? backendAspectRatios(settings, config) : undefined;
   const recommendedRatio = availableRatios
@@ -1085,9 +1096,13 @@ export function NodeComposer({
                   id: `config:${item.id}`,
                   name: modelLabel(item),
                   modelId: item.modelId,
+                  disabled: item.protocol === "comfyui" && item.localRuntimeRunning === false,
                   description:
                     [
                       modelDescription(item),
+                      item.protocol === "comfyui" && item.localRuntimeRunning === false
+                        ? t("generation.model.localStopped")
+                        : undefined,
                       availabilitySummary(item.availability),
                     ]
                       .filter(Boolean)

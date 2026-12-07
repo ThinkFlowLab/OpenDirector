@@ -60,15 +60,17 @@ class LocalH3Manager:
             raise LookupError('local H3 runtime is not running')
         return ComfyUIClient(f'http://127.0.0.1:{running.port}')
 
-    def connection(self, capabilities=None) -> dict:
+    def connection(self, capabilities=None, *, require_running: bool = True) -> dict:
         """A video model connection pointing at this machine's runtime."""
         running = self.supervisor.running()
-        if running is None:
+        healthy = bool(running and self.supervisor.healthy(running.port))
+        if require_running and not healthy:
             raise LookupError('local H3 runtime is not running')
         installed = self.installer.status().capabilities
         selected = [capability for capability in (capabilities or catalog.CAPABILITY_IDS)
                     if installed.get(capability)]
-        return {'kind': 'video', 'url': f'http://127.0.0.1:{running.port}',
+        port = running.port if healthy else self.supervisor.port
+        return {'kind': 'video', 'url': f'http://127.0.0.1:{port}',
                 'modelId': 'minimax-h3-lite', 'connectionType': 'self_hosted', 'protocol': 'comfyui',
                 'authMode': 'none', 'localCapabilities': selected}
 

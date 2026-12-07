@@ -252,6 +252,22 @@ def test_local_h3_api_catalog_and_hardware(tmp_path, monkeypatch):
         assert {row['id'] for row in hardware.json()['checks']} >= {'os', 'gpu', 'vram', 'ram', 'disk', 'driver'}
 
 
+def test_model_list_reports_stopped_local_runtime(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+
+    with TestClient(create_app(), headers={'x-opendirector-request': '1'}) as client:
+        saved = client.post('/api/model-configs', json={
+            'kind': 'video', 'url': 'http://127.0.0.1:18999', 'modelId': 'minimax-h3-lite',
+            'connectionType': 'self_hosted', 'protocol': 'comfyui', 'authMode': 'none'})
+        assert saved.status_code == 200
+        rows = client.get('/api/model-configs').json()
+        local = next(item for item in rows if item['protocol'] == 'comfyui')
+        assert local['localRuntimeRunning'] is False
+
+
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))

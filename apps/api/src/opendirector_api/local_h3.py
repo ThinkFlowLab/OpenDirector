@@ -20,6 +20,7 @@ class InstallRequest(BaseModel):
 
 class ConnectionRequest(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
+    allowStopped: bool = False
 
 
 def _translate(error: Exception) -> ProjectError:
@@ -100,7 +101,9 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
     @router.post('/connection')
     async def connection(body: ConnectionRequest | None = None):
         try:
-            value = await run_in_threadpool(manager.connection, body.capabilities if body else None)
+            value = await run_in_threadpool(
+                manager.connection, body.capabilities if body else None,
+                require_running=not (body.allowStopped if body else False))
         except LocalH3Error as error:
             raise _translate(error) from None
         except LookupError:
