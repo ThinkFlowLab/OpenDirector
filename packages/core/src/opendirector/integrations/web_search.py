@@ -107,6 +107,13 @@ class _FetchPayloadTooLargeError(Exception):
     pass
 
 
+class _RedirectError(Exception):
+    def __init__(self, message: str, final_url: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.final_url = final_url
+
+
 def _host_of(raw: Any) -> str:
     text = str(raw or "").strip()
     if not text:
@@ -1029,24 +1036,60 @@ def _decode_text_bytes(raw_bytes: bytes, encoding: str | None) -> str | None:
         return raw_bytes.decode("utf-8", errors="replace")
 
 
-async def _stream_github_response(
+async def _stream_public_text(
     client: httpx.AsyncClient,
     target_url: str,
     *,
+    resolver: Callable[[str], Awaitable[tuple[httpx.URL, dict[str, str], dict[str, Any]]]] | None,
     headers: dict[str, str] | None = None,
     params: dict[str, str] | None = None,
-) -> tuple[int, str, str | None, str | None]:
-    async with client.stream("GET", target_url, headers=headers, params=params, timeout=12.0) as resp:
-        ct = (resp.headers.get("content-type") or "").lower()
-        if resp.status_code != 200:
-            return resp.status_code, ct, None, None
-        if _is_binary_content_type(ct):
-            return 200, ct, None, ct.split(";", 1)[0] or "application/octet-stream"
-        raw_bytes = await _read_bounded_bytes(resp, _MAX_FETCH_BYTES)
-        decoded = _decode_text_bytes(raw_bytes, resp.encoding)
-        if decoded is None:
-            return 200, ct, None, (ct.split(";", 1)[0] or "application/octet-stream")
-        return 200, ct, decoded, None
+    timeout: float | httpx.Timeout = 12.0,
+) -> tuple[int, str, str, str | None, str | None]:
+    current = httpx.URL(target_url, params=params) if params else httpx.URL(target_url)
+    final_url = str(current)
+    for _ in range(6):
+        req_headers: dict[str, str] = {"User-Agent": _USER_AGENT}
+        if headers:
+            req_headers.update(headers)
+        req_target: httpx.URL = current
+        req_extensions: dict[str, Any] = {}
+        if resolver is not None:
+            pinned, pin_headers, pin_extensions = await resolver(str(current))
+            req_target = pinned
+            req_headers.update(pin_headers)
+            req_extensions.update(pin_extensions)
+        async with client.stream(
+            "GET",
+            req_target,
+            headers=req_headers,
+            extensions=req_extensions,
+            timeout=timeout,
+        ) as resp:
+            if resp.is_redirect:
+                loc = resp.headers.get("location")
+                if not loc:
+                    raise _RedirectError("Redirect missing Location header.", final_url)
+                try:
+                    joined = current.join(loc)
+                except httpx.InvalidURL:
+                    raise _RedirectError("Invalid redirect URL.", final_url) from None
+                safe_next = _safe_http_url(str(joined))
+                if not safe_next:
+                    raise _RedirectError("Redirect pointed to an unsupported URL scheme.", final_url)
+                current = httpx.URL(safe_next)
+                final_url = safe_next
+                continue
+            ct = (resp.headers.get("content-type") or "").lower()
+            if resp.status_code != 200:
+                return resp.status_code, final_url, ct, None, None
+            if _is_binary_content_type(ct):
+                return 200, final_url, ct, None, (ct.split(";", 1)[0] or "application/octet-stream")
+            raw_bytes = await _read_bounded_bytes(resp, _MAX_FETCH_BYTES)
+            decoded = _decode_text_bytes(raw_bytes, resp.encoding)
+            if decoded is None:
+                return 200, final_url, ct, None, (ct.split(";", 1)[0] or "application/octet-stream")
+            return 200, final_url, ct, decoded, None
+    raise _RedirectError("Too many HTTP redirects.", final_url)
 
 
 async def _fetch_github_public(
@@ -1055,6 +1098,8 @@ async def _fetch_github_public(
     gh: dict[str, str],
     max_chars: int,
     warnings: list[str],
+    *,
+    resolver: Callable[[str], Awaitable[tuple[httpx.URL, dict[str, str], dict[str, Any]]]] | None,
 ) -> dict[str, Any] | None:
     owner = gh["owner"]
     repo = gh["repo"]
@@ -1067,18 +1112,20 @@ async def _fetch_github_public(
 
     if gh["kind"] == "repo":
         readme_params = {"ref": ref} if ref else None
-        meta_task = _stream_github_response(
+        meta_task = _stream_public_text(
             client,
             f"https://api.github.com/repos/{q_owner}/{q_repo}",
+            resolver=resolver,
             headers=gh_headers,
         )
-        readme_task = _stream_github_response(
+        readme_task = _stream_public_text(
             client,
             f"https://api.github.com/repos/{q_owner}/{q_repo}/readme",
+            resolver=resolver,
             headers=raw_headers,
             params=readme_params,
         )
-        (meta_code, _m_ct, meta_text, _m_bin), (readme_code, _r_ct, readme_body, _r_bin) = await asyncio.gather(
+        (meta_code, _m_url, _m_ct, meta_text, _m_bin), (readme_code, _r_url, _r_ct, readme_body, _r_bin) = await asyncio.gather(
             meta_task,
             readme_task,
         )
@@ -1128,9 +1175,10 @@ async def _fetch_github_public(
         warnings.append(f"github_api:http_{meta_code}")
         raw_ref = quote(ref or "HEAD", safe="")
         for candidate_name in ("README.md", "readme.md", "README.rst"):
-            raw_code, _rc_ct, raw_text, _rc_bin = await _stream_github_response(
+            raw_code, _rc_url, _rc_ct, raw_text, _rc_bin = await _stream_public_text(
                 client,
                 f"https://raw.githubusercontent.com/{q_owner}/{q_repo}/{raw_ref}/{candidate_name}",
+                resolver=resolver,
             )
             if raw_code == 200 and raw_text and raw_text.strip():
                 content, truncated = _truncate_markdown(raw_text, max_chars)
@@ -1147,9 +1195,10 @@ async def _fetch_github_public(
     q_path = "/".join(quote(seg, safe="") for seg in subpath.split("/") if seg)
     q_ref = quote(ref, safe="")
     api_url = f"https://api.github.com/repos/{q_owner}/{q_repo}/contents/{q_path}"
-    code, ct, body_text, bin_mime = await _stream_github_response(
+    code, _api_furl, ct, body_text, bin_mime = await _stream_public_text(
         client,
         api_url,
+        resolver=resolver,
         headers=raw_headers if gh["kind"] == "blob" else gh_headers,
         params={"ref": ref} if ref else None,
     )
@@ -1192,9 +1241,10 @@ async def _fetch_github_public(
         }
     if code == 404:
         if gh["kind"] == "blob" and q_ref and "/" in subpath:
-            raw_code, _raw_ct, raw_body, raw_bin = await _stream_github_response(
+            raw_code, _raw_furl, _raw_ct, raw_body, raw_bin = await _stream_public_text(
                 client,
                 f"https://raw.githubusercontent.com/{q_owner}/{q_repo}/{q_ref}/{q_path}",
+                resolver=resolver,
             )
             if raw_bin is not None:
                 return {
@@ -1224,9 +1274,10 @@ async def _fetch_github_public(
         }
     warnings.append(f"github_api:http_{code}")
     if gh["kind"] == "blob" and q_ref:
-        raw_code, _raw_ct, raw_body, raw_bin = await _stream_github_response(
+        raw_code, _raw_furl, _raw_ct, raw_body, raw_bin = await _stream_public_text(
             client,
             f"https://raw.githubusercontent.com/{q_owner}/{q_repo}/{q_ref}/{q_path}",
+            resolver=resolver,
         )
         if raw_bin is not None:
             return {
@@ -1309,94 +1360,62 @@ async def _fetch_direct_public(
     if transport is not None:
         client_kwargs["transport"] = transport
 
-    current = httpx.URL(url)
-    final_url = url
     async with httpx.AsyncClient(**client_kwargs) as client:
-        for _ in range(6):
-            req_headers = {
-                "User-Agent": _USER_AGENT,
-                "Accept": "text/markdown, text/html, text/plain, application/xhtml+xml, application/json;q=0.9",
-            }
-            req_target: httpx.URL = current
-            req_extensions: dict[str, Any] = {}
-            if resolver is not None:
-                pinned, pin_headers, pin_extensions = await resolver(str(current))
-                req_target = pinned
-                req_headers.update(pin_headers)
-                req_extensions.update(pin_extensions)
-            async with client.stream("GET", req_target, headers=req_headers, extensions=req_extensions) as resp:
-                if resp.is_redirect:
-                    loc = resp.headers.get("location")
-                    if not loc:
-                        return {"ok": False, "url": final_url, "provider": "direct", "error": "Redirect missing Location header."}
-                    try:
-                        joined = current.join(loc)
-                    except httpx.InvalidURL:
-                        return {"ok": False, "url": final_url, "provider": "direct", "error": "Invalid redirect URL."}
-                    safe_next = _safe_http_url(str(joined))
-                    if not safe_next:
-                        return {"ok": False, "url": final_url, "provider": "direct", "error": "Redirect pointed to an unsupported URL scheme."}
-                    current = httpx.URL(safe_next)
-                    final_url = safe_next
-                    continue
+        try:
+            code, final_url, ct, decoded, bin_mime = await _stream_public_text(
+                client,
+                url,
+                resolver=resolver,
+                headers={"Accept": "text/markdown, text/html, text/plain, application/xhtml+xml, application/json;q=0.9"},
+                timeout=httpx.Timeout(18.0, connect=10.0),
+            )
+        except _RedirectError as err:
+            return {"ok": False, "url": err.final_url, "provider": "direct", "error": err.message}
 
-                if resp.status_code != 200:
-                    return {
-                        "ok": False,
-                        "url": final_url,
-                        "provider": "direct",
-                        "statusCode": resp.status_code,
-                        "error": f"Remote page returned HTTP {resp.status_code}.",
-                    }
+    if bin_mime is not None:
+        return {
+            "ok": False,
+            "url": final_url,
+            "provider": "direct",
+            "error": f"Unsupported binary content-type '{bin_mime}'.",
+        }
+    if code != 200 or decoded is None:
+        return {
+            "ok": False,
+            "url": final_url,
+            "provider": "direct",
+            "statusCode": code,
+            "error": f"Remote page returned HTTP {code}.",
+        }
 
-                ct = (resp.headers.get("content-type") or "").lower()
-                if _is_binary_content_type(ct):
-                    return {
-                        "ok": False,
-                        "url": final_url,
-                        "provider": "direct",
-                        "error": f"Unsupported binary content-type '{ct.split(';', 1)[0]}'.",
-                    }
+    if "html" in ct or (not ct and "<html" in decoded[:1000].lower()):
+        title, md_body = _html_to_markdown(decoded)
+    elif "json" in ct:
+        title = urlparse(final_url).netloc
+        try:
+            md_body = json.dumps(json.loads(decoded), ensure_ascii=False, indent=2)
+        except ValueError:
+            md_body = decoded
+    else:
+        title = urlparse(final_url).netloc
+        md_body = decoded
 
-                raw_bytes = await _read_bounded_bytes(resp, _MAX_FETCH_BYTES)
-                decoded = _decode_text_bytes(raw_bytes, resp.encoding)
-                if decoded is None:
-                    return {
-                        "ok": False,
-                        "url": final_url,
-                        "provider": "direct",
-                        "error": "Unsupported binary content-type 'application/octet-stream'.",
-                    }
-
-                if "html" in ct or (not ct and "<html" in decoded[:1000].lower()):
-                    title, md_body = _html_to_markdown(decoded)
-                elif "json" in ct:
-                    title = urlparse(final_url).netloc
-                    try:
-                        md_body = json.dumps(json.loads(decoded), ensure_ascii=False, indent=2)
-                    except ValueError:
-                        md_body = decoded
-                else:
-                    title = urlparse(final_url).netloc
-                    md_body = decoded
-
-                content, truncated = _truncate_markdown(md_body, max_chars)
-                if not content:
-                    return {
-                        "ok": False,
-                        "url": final_url,
-                        "provider": "direct",
-                        "error": "Fetched page contained no readable text content.",
-                    }
-                return {
-                    "ok": True,
-                    "url": final_url,
-                    "provider": "direct",
-                    "title": title or urlparse(final_url).netloc,
-                    "content": content,
-                    "truncated": truncated,
-                }
-    return {"ok": False, "url": final_url, "provider": "direct", "error": "Too many HTTP redirects."}
+    content, truncated = _truncate_markdown(md_body, max_chars)
+    if not content:
+        return {
+            "ok": False,
+            "url": final_url,
+            "provider": "direct",
+            "error": "Fetched page contained no readable text content.",
+        }
+    return {
+        "ok": True,
+        "url": final_url,
+        "provider": "direct",
+        "title": title or urlparse(final_url).netloc,
+        "content": content,
+        "truncated": truncated,
+    }
 
 
 async def run_web_fetch(
@@ -1434,17 +1453,54 @@ async def run_web_fetch(
     if gh_target is not None:
         gh_kwargs: dict[str, Any] = {
             "timeout": 15.0,
-            "follow_redirects": True,
-            "trust_env": trust_environment("https://api.github.com") if transport is None else False,
+            "follow_redirects": False,
+            "trust_env": False,
             "headers": {"User-Agent": _USER_AGENT},
         }
         if transport is not None:
             gh_kwargs["transport"] = transport
         try:
             async with httpx.AsyncClient(**gh_kwargs) as gh_client:
-                gh_res = await _fetch_github_public(gh_client, clean_url, gh_target, char_limit, warnings)
+                gh_res = await _fetch_github_public(
+                    gh_client,
+                    clean_url,
+                    gh_target,
+                    char_limit,
+                    warnings,
+                    resolver=resolver,
+                )
             if gh_res is not None:
                 return _with_warnings(gh_res, warnings)
+        except _UnsafeFetchTargetError:
+            return _with_warnings(
+                {
+                    "ok": False,
+                    "url": clean_url,
+                    "provider": "github",
+                    "error": "Redirect target resolved to a non-public or private network address.",
+                },
+                warnings,
+            )
+        except _UnresolvedFetchTargetError:
+            return _with_warnings(
+                {
+                    "ok": False,
+                    "url": clean_url,
+                    "provider": "github",
+                    "error": "Could not resolve redirect target hostname.",
+                },
+                warnings,
+            )
+        except _RedirectError as err:
+            return _with_warnings(
+                {
+                    "ok": False,
+                    "url": err.final_url,
+                    "provider": "github",
+                    "error": err.message,
+                },
+                warnings,
+            )
         except _FetchPayloadTooLargeError:
             return _with_warnings(
                 {

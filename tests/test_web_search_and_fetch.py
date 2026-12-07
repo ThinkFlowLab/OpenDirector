@@ -506,3 +506,129 @@ def test_exa_api_key_search_and_web_fetch_size_binary_and_slash_ref_bounds(
     assert gh_slash_branch["ok"] is True
     assert gh_slash_branch["provider"] == "github_raw"
     assert "Slash branch README." in gh_slash_branch["content"]
+
+
+def test_github_fast_path_enforces_per_hop_public_target_before_contacting_transport() -> None:
+    from opendirector.integrations.web_search import _UnsafeFetchTargetError
+
+    contacted: list[tuple[str, str, str | None]] = []
+    checked_urls: list[str] = []
+
+    host_ip_map = {
+        "github.com": "140.82.121.4",
+        "api.github.com": "140.82.121.6",
+        "raw.githubusercontent.com": "185.199.108.133",
+    }
+
+    async def strict_resolver(target_url: str) -> tuple[httpx.URL, dict[str, str], dict[str, Any]]:
+        checked_urls.append(target_url)
+        parsed = httpx.URL(target_url)
+        pinned_ip = host_ip_map.get(parsed.host)
+        if not pinned_ip:
+            raise _UnsafeFetchTargetError()
+        return (
+            parsed.copy_with(host=pinned_ip),
+            {"Host": parsed.host, "Connection": "close"},
+            {"sni_hostname": parsed.host},
+        )
+
+    def mock_github_transport(request: httpx.Request) -> httpx.Response:
+        host_hdr = request.headers.get("host", "")
+        sni_ext = request.extensions.get("sni_hostname")
+        contacted.append((str(request.url), host_hdr, sni_ext))
+        path = request.url.path
+        if request.url.host not in {"140.82.121.6", "185.199.108.133"}:
+            raise AssertionError(f"Unpinned or non-public destination contacted: {request.url}")
+        if path == "/repos/org/evil-redirect":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1:18000/api/model-configs"})
+        if path == "/repos/org/evil-redirect/readme":
+            return httpx.Response(404)
+        if path == "/repos/org/evil-dns-redirect":
+            return httpx.Response(301, headers={"location": "https://private.internal.example/secret"})
+        if path == "/repos/org/evil-dns-redirect/readme":
+            return httpx.Response(404)
+        if path in {"/repos/org/raw-evil", "/repos/org/raw-evil/readme"}:
+            return httpx.Response(403, json={"message": "rate limit"})
+        if path == "/org/raw-evil/HEAD/README.md":
+            return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
+        if path == "/repos/org/renamed":
+            return httpx.Response(301, headers={"location": "https://api.github.com/repositories/42"})
+        if path == "/repositories/42":
+            return httpx.Response(
+                200,
+                json={
+                    "full_name": "org/new-name",
+                    "description": "Renamed repository",
+                    "stargazers_count": 99,
+                    "language": "Python",
+                },
+            )
+        if path == "/repos/org/renamed/readme":
+            return httpx.Response(301, headers={"location": "https://api.github.com/repositories/42/readme"})
+        if path == "/repositories/42/readme":
+            return httpx.Response(200, text="# Renamed Repo\n\nValidated per hop.")
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(mock_github_transport)
+
+    blocked_api_calls: list[httpx.Request] = []
+
+    async def reject_api_host(target_url: str) -> tuple[httpx.URL, dict[str, str], dict[str, Any]]:
+        parsed = httpx.URL(target_url)
+        if parsed.host == "github.com":
+            return (
+                parsed.copy_with(host="140.82.121.4"),
+                {"Host": "github.com", "Connection": "close"},
+                {"sni_hostname": "github.com"},
+            )
+        raise _UnsafeFetchTargetError()
+
+    res_pre_req = asyncio.run(
+        run_web_fetch(
+            "https://github.com/org/never-sent",
+            transport=httpx.MockTransport(lambda req: blocked_api_calls.append(req) or httpx.Response(200)),
+            resolve_public=reject_api_host,
+        )
+    )
+    assert res_pre_req["ok"] is False
+    assert res_pre_req["provider"] == "github"
+    assert blocked_api_calls == []
+
+    contacted.clear()
+    res_loopback_hop = asyncio.run(
+        run_web_fetch("https://github.com/org/evil-redirect", transport=transport, resolve_public=strict_resolver)
+    )
+    assert res_loopback_hop["ok"] is False
+    assert res_loopback_hop["provider"] == "github"
+    assert "non-public" in res_loopback_hop["error"]
+    assert all("127.0.0.1" not in url for url, _, _ in contacted)
+
+    contacted.clear()
+    res_dns_hop = asyncio.run(
+        run_web_fetch("https://github.com/org/evil-dns-redirect", transport=transport, resolve_public=strict_resolver)
+    )
+    assert res_dns_hop["ok"] is False
+    assert res_dns_hop["provider"] == "github"
+    assert all("private.internal" not in url and "private.internal" not in (host or "") for url, host, _ in contacted)
+
+    contacted.clear()
+    res_raw_hop = asyncio.run(
+        run_web_fetch("https://github.com/org/raw-evil", transport=transport, resolve_public=strict_resolver)
+    )
+    assert res_raw_hop["ok"] is False
+    assert res_raw_hop["provider"] == "github"
+    assert all("169.254.169.254" not in url for url, _, _ in contacted)
+
+    contacted.clear()
+    checked_urls.clear()
+    res_valid_rename = asyncio.run(
+        run_web_fetch("https://github.com/org/renamed", transport=transport, resolve_public=strict_resolver)
+    )
+    assert res_valid_rename["ok"] is True
+    assert res_valid_rename["provider"] == "github"
+    assert "Validated per hop." in res_valid_rename["content"]
+    assert "https://api.github.com/repositories/42" in checked_urls
+    assert "https://api.github.com/repositories/42/readme" in checked_urls
+    assert len(contacted) == 4
+    assert all(url.startswith("https://140.82.121.6/") for url, _, _ in contacted)
+    assert all(host == "api.github.com" and sni == "api.github.com" for _, host, sni in contacted)
