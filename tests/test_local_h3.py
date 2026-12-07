@@ -354,6 +354,55 @@ def test_stop_all_clears_state_and_stops_orphans(tmp_path, monkeypatch):
     assert not installer.layout.runtime_state.exists()
 
 
+def test_uninstall_disables_capabilities_and_keeps_shared_files(tmp_path, monkeypatch):
+    import json
+
+    from opendirector.local_h3.installer import Installer
+
+    installer = Installer(tmp_path)
+    installer.layout.ensure()
+    installer.layout.state.write_text(json.dumps({
+        'enabledCapabilities': ['t2v', 'i2v', 'flf2v'], 'capabilities': ['t2v', 'i2v', 'flf2v']}),
+        encoding='utf-8')
+    monkeypatch.setattr(installer, 'capability_ready', lambda capability, files: capability in {'t2v', 'i2v', 'flf2v'})
+    status = installer.uninstall(capabilities=['i2v'])
+    assert status.capabilities['i2v'] is False
+    assert status.capabilities['t2v'] is True
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['enabledCapabilities'] == ['flf2v', 't2v']
+    installer.uninstall(capabilities=['t2v', 'flf2v'])
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert state['enabledCapabilities'] == []
+    status = installer.uninstall(models=True)
+    assert status.weights_bytes == 0 and not any(status.capabilities.values())
+
+
+def test_uninstall_framework_removes_runtime(tmp_path):
+    from opendirector.local_h3.installer import Installer
+
+    installer = Installer(tmp_path)
+    installer.layout.ensure()
+    runtime = installer.layout.root / 'runtime'
+    (runtime / 'comfyui').mkdir(parents=True)
+    (runtime / 'comfyui' / 'main.py').write_text('x', encoding='utf-8')
+    installer.uninstall(framework=True)
+    assert not runtime.exists()
+
+
+def test_local_h3_api_uninstall(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+
+    with TestClient(create_app(), headers={'x-opendirector-request': '1'}) as client:
+        empty = client.post('/api/local-h3/uninstall', json={})
+        assert empty.status_code == 422
+        result = client.post('/api/local-h3/uninstall', json={'capabilities': ['i2v']})
+        assert result.status_code == 200, result.text
+        assert result.json()['capabilities']['i2v'] is False
+
+
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))

@@ -110,6 +110,19 @@ streaming crashed during H3 sampling on an 8 GB RTX 5060, while the estimate
 path completes the same job; the threshold can be overridden with
 `OPENDIRECTOR_LOCAL_H3_ARGS`.
 
+## Uninstalling
+
+The capability dialog can also remove installed capabilities. Shared weights
+stay while another enabled capability still needs them (t2v/i2v/flf2v share the
+fl2va diffusion model); uninstalling the last capability that needs a file
+deletes it, while the common text encoder and VAEs remain for future installs.
+
+The model card's **Remove** action offers two independent choices: uninstall the
+inference framework (ComfyUI source and virtual environment, keeping weights) or
+remove all model weights (all four capabilities, keeping the framework). Both
+together delete everything. When no capability remains, the saved local video
+connection is removed as well, so video nodes stop offering it.
+
 ## Port conflicts
 
 The runtime prefers `18188`. On start it first adopts a healthy ComfyUI whose

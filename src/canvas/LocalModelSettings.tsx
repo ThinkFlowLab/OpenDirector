@@ -8,6 +8,7 @@ import {
   localH3Status,
   startLocalH3,
   stopLocalH3,
+  uninstallLocalH3,
   type LocalH3Catalog,
   type LocalH3Hardware,
   type LocalH3Status,
@@ -42,6 +43,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
   const [status, setStatus] = useState<LocalH3Status | null>(null);
   const [hardware, setHardware] = useState<LocalH3Hardware | null>(null);
   const [dialog, setDialog] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const synced = useRef("");
@@ -94,6 +96,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
   const size = status?.modelsBytes ?? model?.totalBytes ?? 0;
   const installError = status?.install.error;
   const banner = error || installError || "";
+  const removable = Boolean(status && (status.env_ready || status.weights_bytes > 0));
 
   const stop = async () => {
     setBusy(true);
@@ -194,7 +197,9 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
               <button className="cw-settings-button" onClick={() => setDialog(true)}>
                 {t("models.localH3.details")}
               </button>
-              <button className="cw-settings-button cw-settings-button-quiet" disabled>
+              <button className="cw-settings-button cw-settings-button-quiet"
+                      disabled={!removable || busy}
+                      onClick={() => setRemoveOpen(true)}>
                 {t("models.localH3.remove")}
               </button>
             </div>
@@ -217,6 +222,19 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
           setError={setError}
           onClose={() => setDialog(false)}
           refresh={refresh}
+          onRefreshCatalog={() => void catalog.refresh()}
+        />
+      )}
+      {removeOpen && status && (
+        <RemoveLocalModelDialog
+          t={t}
+          status={status}
+          busy={busy}
+          setBusy={setBusy}
+          setError={setError}
+          onClose={() => setRemoveOpen(false)}
+          refresh={refresh}
+          onRefreshCatalog={() => void catalog.refresh()}
         />
       )}
     </section>
@@ -224,7 +242,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
 }
 
 function LocalModelDialog({
-  t, model, status, hardware, busy, setBusy, setError, onClose, refresh,
+  t, model, status, hardware, busy, setBusy, setError, onClose, refresh, onRefreshCatalog,
 }: {
   t: ReturnType<typeof useT>;
   model: LocalH3Catalog["models"][number];
@@ -235,6 +253,7 @@ function LocalModelDialog({
   setError: (value: string) => void;
   onClose: () => void;
   refresh: () => Promise<void>;
+  onRefreshCatalog: () => void;
 }) {
   const installed = new Set(Object.entries(status?.capabilities ?? {}).filter(([, ok]) => ok).map(([id]) => id));
   const initial = useMemo(
@@ -267,6 +286,7 @@ function LocalModelDialog({
   };
 
   const selectedCaps = [...selected].filter((id) => !installed.has(id));
+  const selectedInstalled = [...selected].filter((id) => installed.has(id));
   const capabilityProgress = (capabilityId: string) => {
     const capability = model.capabilities.find((item) => item.id === capabilityId);
     if (!capability || !status) return 0;
@@ -285,6 +305,22 @@ function LocalModelDialog({
     try {
       await installLocalH3(true, selectedCaps);
       await refresh();
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uninstall = async () => {
+    if (!selectedInstalled.length) return;
+    setBusy(true);
+    setError("");
+    try {
+      await uninstallLocalH3({ capabilities: selectedInstalled });
+      setSelected(new Set());
+      await refresh();
+      onRefreshCatalog();
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -321,12 +357,8 @@ function LocalModelDialog({
               const isSelected = selected.has(ability.id);
               return (
                 <label key={ability.id} className={`cw-local-ability${isSelected ? " is-selected" : ""}`}>
-                  {isInstalled ? (
-                    <span className="cw-local-ability-check" aria-hidden="true">{"\u2713"}</span>
-                  ) : (
-                    <input type="checkbox" checked={isSelected} onChange={() => toggle(ability.id)}
-                           disabled={installing} />
-                  )}
+                  <input type="checkbox" checked={isSelected} onChange={() => toggle(ability.id)}
+                         disabled={installing} />
                   <span>
                     <strong>{t(ability.label as MessageKey)}</strong>
                     <em>{t(ability.hint as MessageKey)}</em>
@@ -345,6 +377,7 @@ function LocalModelDialog({
               );
             })}
           </div>
+          <p className="cw-local-hint">{t("models.localH3.uninstallHint")}</p>
           <aside className="cw-local-hardware">
             <h4>{t("models.localH3.recommendTable")}</h4>
             <table>
@@ -382,6 +415,13 @@ function LocalModelDialog({
                   : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
                     : t("models.localH3.installSelected")}
               </button>
+              {selectedInstalled.length > 0 && (
+                <button className="cw-settings-button"
+                        disabled={busy || installing}
+                        onClick={() => void uninstall()}>
+                  {busy ? t("models.localH3.uninstalling") : t("models.localH3.uninstallSelected")}
+                </button>
+              )}
               {installing && (
                 <button className="cw-settings-button" onClick={onClose}>
                   {t("models.localH3.backgroundInstall")}
@@ -389,6 +429,88 @@ function LocalModelDialog({
               )}
             </div>
           </aside>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RemoveLocalModelDialog({
+  t, status, busy, setBusy, setError, onClose, refresh, onRefreshCatalog,
+}: {
+  t: ReturnType<typeof useT>;
+  status: LocalH3Status;
+  busy: boolean;
+  setBusy: (value: boolean) => void;
+  setError: (value: string) => void;
+  onClose: () => void;
+  refresh: () => Promise<void>;
+  onRefreshCatalog: () => void;
+}) {
+  const [framework, setFramework] = useState(false);
+  const [models, setModels] = useState(false);
+  const canFramework = Boolean(status.env_ready || status.source_version);
+  const canModels = status.weights_bytes > 0;
+  const confirm = async () => {
+    if (!framework && !models) {
+      setError(t("models.localH3.removeNothing"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await uninstallLocalH3({ framework, models });
+      await refresh();
+      onRefreshCatalog();
+      onClose();
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="cw-local-dialog-backdrop" role="presentation" onClick={onClose}>
+      <div className="cw-local-dialog" role="dialog" aria-modal="true"
+           aria-label={t("models.localH3.removeTitle")} onClick={(event) => event.stopPropagation()}>
+        <header>
+          <div>
+            <h3>{t("models.localH3.removeTitle")}</h3>
+            <p>{t("models.localH3.removeDescription")}</p>
+          </div>
+          <button type="button" className="cw-settings-button" onClick={onClose}>
+            {t("models.localH3.close")}
+          </button>
+        </header>
+        <div className="cw-local-dialog-body">
+          <div className="cw-local-abilities">
+            <label className={`cw-local-ability${framework ? " is-selected" : ""}`}>
+              <input type="checkbox" checked={framework} disabled={!canFramework || busy}
+                     onChange={(event) => setFramework(event.target.checked)} />
+              <span>
+                <strong>{t("models.localH3.removeFramework")}</strong>
+                <em>{t("models.localH3.removeFrameworkHint")}</em>
+              </span>
+            </label>
+            <label className={`cw-local-ability${models ? " is-selected" : ""}`}>
+              <input type="checkbox" checked={models} disabled={!canModels || busy}
+                     onChange={(event) => setModels(event.target.checked)} />
+              <span>
+                <strong>{t("models.localH3.removeModels")}</strong>
+                <em>{t("models.localH3.removeModelsHint", { size: gigabytes(status.modelsBytes) })}</em>
+              </span>
+            </label>
+          </div>
+          <div className="cw-local-dialog-actions">
+            <button className="cw-settings-button" onClick={onClose}>
+              {t("models.localH3.close")}
+            </button>
+            <button className="cw-settings-button cw-settings-button-primary"
+                    disabled={busy || (!framework && !models)}
+                    onClick={() => void confirm()}>
+              {busy ? t("models.localH3.removing") : t("models.localH3.removeConfirm")}
+            </button>
+          </div>
         </div>
       </div>
     </div>

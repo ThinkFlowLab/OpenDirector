@@ -59,6 +59,16 @@ class LocalH3Manager:
         """Stop every local deployment; called when OpenDirector exits."""
         return self.supervisor.stop_all()
 
+    def uninstall(self, capabilities=None, *, models: bool = False,
+                  framework: bool = False) -> InstallStatus:
+        """Stop the runtime before deleting files it may have open."""
+        try:
+            self.supervisor.stop()
+        except Exception:
+            pass
+        return self.installer.uninstall(capabilities=capabilities, models=models,
+                                        framework=framework)
+
     def client(self) -> ComfyUIClient:
         running = self.supervisor.running()
         if running is None:

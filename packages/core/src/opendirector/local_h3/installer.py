@@ -237,9 +237,12 @@ class Installer:
         missing = [artifact.path for artifact in files
                    if not (self.layout.models / artifact.path).is_file()
                    or (self.layout.models / artifact.path).stat().st_size != artifact.size]
-        weights_bytes = sum((self.layout.models / artifact.path).stat().st_size
-                            for artifact in catalog.artifacts_for(catalog.CAPABILITY_IDS)
-                            if (self.layout.models / artifact.path).is_file())
+        weights_bytes = 0
+        for artifact in catalog.artifacts_for(catalog.CAPABILITY_IDS):
+            weight_path = self.layout.models / artifact.path
+            if weight_path.is_file():
+                weights_bytes += weight_path.stat().st_size
+        enabled = self._enabled_capabilities()
         installed = source_version == catalog.COMFYUI_VERSION and self.env_ready() and self.weights_ready(
             capabilities, reference)
         return InstallStatus(installed=installed, root=str(self.layout.root),
@@ -247,6 +250,7 @@ class Installer:
                              env_ready=self.env_ready(), weights_ready=not missing,
                              weights_bytes=weights_bytes, missing=missing,
                              capabilities={capability.id: self.capability_ready(capability.id, files)
+                                           and capability.id in enabled
                                            for capability in catalog.CAPABILITIES},
                              running=running, port=port, pid=pid)
 
@@ -255,6 +259,59 @@ class Installer:
                  'installed': (self.layout.models / artifact.path).is_file()
                  and (self.layout.models / artifact.path).stat().st_size == artifact.size}
                 for artifact in catalog.artifacts_for(catalog.CAPABILITY_IDS)]
+
+    def _enabled_capabilities(self) -> set[str]:
+        state = _read_json(self.layout.state)
+        stored = state.get('enabledCapabilities')
+        if stored is None:
+            # Legacy installs recorded only the last downloaded set; derive the
+            # active capabilities from the files that are actually present.
+            return {capability for capability in catalog.CAPABILITY_IDS
+                    if self.capability_ready(capability, ())}
+        return {capability for capability in stored if capability in catalog.CAPABILITY_IDS}
+
+    def _write_enabled(self, enabled: set[str]) -> None:
+        state = _read_json(self.layout.state)
+        state['enabledCapabilities'] = sorted(enabled)
+        state['capabilities'] = sorted(enabled)
+        self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+
+    def uninstall(self, *, capabilities=None, models: bool = False,
+                  framework: bool = False) -> InstallStatus:
+        """Remove selected capabilities, all weights, or the inference runtime."""
+        layout = self.layout
+        layout.ensure()
+        enabled = self._enabled_capabilities()
+        if framework:
+            shutil.rmtree(layout.root / 'runtime', ignore_errors=True)
+            layout.runtime_state.unlink(missing_ok=True)
+        if models:
+            for artifact in catalog.artifacts_for(catalog.CAPABILITY_IDS):
+                (layout.models / artifact.path).unlink(missing_ok=True)
+            enabled = set()
+        elif capabilities:
+            selected = set(capabilities)
+            unknown = selected - set(catalog.CAPABILITY_IDS)
+            if unknown:
+                raise ValueError(f'unknown local H3 capability: {sorted(unknown)[0]}')
+            remaining = enabled - selected
+            needed = {artifact.path for capability in remaining
+                      for artifact in next(item for item in catalog.CAPABILITIES
+                                           if item.id == capability).artifacts}
+            for capability in selected:
+                for artifact in next(item for item in catalog.CAPABILITIES
+                                     if item.id == capability).artifacts:
+                    if artifact.path not in needed:
+                        (layout.models / artifact.path).unlink(missing_ok=True)
+            enabled = remaining
+        self._write_enabled(enabled)
+        for folder in ('diffusion_models', 'text_encoders', 'vae', 'loras'):
+            path = layout.models / folder
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+        return self.status()
 
     def install(self, *, accept_license: bool, capabilities=None, reference: bool = False,
                 progress: Callable[[dict], None] | None = None) -> InstallStatus:
@@ -269,8 +326,11 @@ class Installer:
         self.layout.ensure()
         state = _read_json(self.layout.state)
         started = int(time.time())
+        selected = list(capabilities) if capabilities else ['t2v', 'i2v', 'flf2v']
+        if reference and 'r2v' not in selected:
+            selected.append('r2v')
         state.update({'startedAt': started, 'comfyuiVersion': catalog.COMFYUI_VERSION,
-                      'capabilities': list(capabilities) if capabilities else ['t2v', 'i2v', 'flf2v']})
+                      'capabilities': selected})
 
         def emit(step: str, **extra) -> None:
             state['step'] = step
@@ -291,7 +351,8 @@ class Installer:
                                'weights', artifact=name, downloaded=done, total=total,
                                percent=round(done * 100 / total) if total else 0))
         state.update({'installedAt': int(time.time()), 'step': 'installed',
-                      'downloaded': needed, 'percent': 100})
+                      'downloaded': needed, 'percent': 100,
+                      'enabledCapabilities': sorted(self._enabled_capabilities() | set(selected))})
         self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
         if progress:
             progress({'step': 'installed'})

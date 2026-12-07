@@ -20,6 +20,12 @@ class InstallRequest(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
 
 
+class UninstallRequest(BaseModel):
+    capabilities: list[str] = Field(default_factory=list)
+    models: bool = False
+    framework: bool = False
+
+
 class ConnectionRequest(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
     allowStopped: bool = False
@@ -103,6 +109,32 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
         job['thread'] = threading.Thread(target=run, name='local-h3-install', daemon=True)
         job['thread'].start()
         return {'started': True}
+
+    @router.post('/uninstall')
+    async def uninstall(body: UninstallRequest):
+        if _installing(job['thread']):
+            raise ProjectError('本地 H3 运行时正在安装。', 409, code='local_h3_installing')
+        if not body.capabilities and not body.models and not body.framework:
+            raise ProjectError('请选择要卸载的内容。', 422, code='local_h3_uninstall_empty')
+        try:
+            value = await run_in_threadpool(
+                manager.uninstall, body.capabilities or None,
+                models=body.models, framework=body.framework)
+        except ValueError as error:
+            raise ProjectError(str(error), 422, code='local_h3_capabilities') from None
+        except Exception as error:
+            _record_failure(manager, error)
+            raise
+        if not any(value.capabilities.values()):
+            for item in model_configs.list():
+                if item.get('protocol') == 'comfyui' and item.get('kind') == 'video':
+                    try:
+                        model_configs.delete(item['id'])
+                    except ProjectError:
+                        pass
+        result = value.as_dict()
+        result['install'] = {'running': False, 'error': None, 'progress': progress()}
+        return result
 
     @router.post('/start')
     async def start():

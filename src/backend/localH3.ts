@@ -1,4 +1,4 @@
-﻿/** Local MiniMax H3 runtime (managed ComfyUI + ModelScope weights). */
+/** Local MiniMax H3 runtime (managed ComfyUI + ModelScope weights). */
 import { json, request } from "./api.ts";
 
 export interface LocalH3InstallProgress {
@@ -127,4 +127,12 @@ export function connectLocalH3(capabilities: string[], allowStopped = false) {
     "/local-h3/connection",
     json("POST", { capabilities, allowStopped }),
   );
+}
+
+export function uninstallLocalH3(params: {
+  capabilities?: string[];
+  models?: boolean;
+  framework?: boolean;
+}) {
+  return request<LocalH3Status>("/local-h3/uninstall", json("POST", params));
 }
