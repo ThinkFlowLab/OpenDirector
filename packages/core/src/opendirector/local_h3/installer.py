@@ -262,7 +262,7 @@ class Installer:
             raise LocalH3Error('local_h3_platform')
         if not accept_license:
             raise LocalH3Error('local_h3_license')
-        needed = catalog.install_bytes(self.model_files(capabilities, reference))
+        needed = catalog.artifact_bytes(self.model_files(capabilities, reference)) + catalog.EXTRA_BYTES
         probe = self.layout.root.parent if self.layout.root.parent.exists() else Path.home()
         if shutil.disk_usage(probe).free < needed:
             raise LocalH3Error('local_h3_space', needed=f'{needed / 1024 ** 3:.0f}')

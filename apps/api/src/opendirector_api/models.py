@@ -84,6 +84,7 @@ class ModelConfigPublic(ModelConnection):
     providerId: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     videoAdapter: VideoAdapter = 'auto'
     videoCapabilities: VideoCapabilities | None = None
+    localCapabilities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     inputModalities: list[AgentInputModality] | None = None
     inputRules: dict = Field(default_factory=dict)
     id: UUID
