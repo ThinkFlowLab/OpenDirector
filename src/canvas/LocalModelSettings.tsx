@@ -24,8 +24,22 @@ const ABILITIES = [
   { id: "r2v", label: "models.localH3.abilityR2v", hint: "models.localH3.abilityDescR2v" },
 ] as const;
 
-const CHECK_KEYS: Record<string, MessageKey> = {
-  os: "models.localH3.checkOs",
+const FILTERS = [
+  { id: "all", label: "models.localH3.filterAll" },
+  { id: "text", label: "models.localH3.filterText" },
+  { id: "image", label: "models.localH3.filterImage" },
+  { id: "video", label: "models.localH3.filterVideo" },
+  { id: "audio", label: "models.localH3.filterAudio" },
+] as const;
+
+const KIND_LABELS: Record<string, MessageKey> = {
+  text: "models.localH3.kindText",
+  image: "models.localH3.kindImage",
+  video: "models.localH3.kindVideo",
+  audio: "models.localH3.kindAudio",
+};
+
+const CHECK_KEYS: Record<string, MessageKey> = {  os: "models.localH3.checkOs",
   gpu: "models.localH3.checkGpu",
   vram: "models.localH3.checkVram",
   ram: "models.localH3.checkRam",
@@ -44,6 +58,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
   const [hardware, setHardware] = useState<LocalH3Hardware | null>(null);
   const [dialog, setDialog] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const synced = useRef("");
@@ -90,7 +105,9 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
     return () => window.clearInterval(timer);
   }, [status?.install.running, refresh]);
 
-  const model = modelCatalog?.models[0];
+  const models = modelCatalog?.models ?? [];
+  const visibleModels = filter === "all" ? models : models.filter((item) => item.kind === filter);
+  const model = visibleModels[0];
   const installed = Boolean(status?.installed);
   const running = Boolean(status?.running);
   const size = status?.modelsBytes ?? model?.totalBytes ?? 0;
@@ -138,11 +155,17 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
         <p className="cw-settings-notice" role="alert">{banner}</p>
       )}
       <div className="cw-local-models-filters" role="tablist">
-        <button type="button" aria-pressed="true">{t("models.localH3.filterAll")}</button>
-        <button type="button">{t("models.localH3.filterVideo")}</button>
+        {FILTERS.map((item) => (
+          <button key={item.id} type="button" role="tab" aria-pressed={filter === item.id}
+                  onClick={() => setFilter(item.id)}>
+            {t(item.label as MessageKey)}
+          </button>
+        ))}
       </div>
-      {!model ? (
+      {!modelCatalog ? (
         <p role="status">{t("models.localH3.loading")}</p>
+      ) : !model ? (
+        <p className="cw-local-empty" role="status">{t("models.localH3.emptyFilter")}</p>
       ) : (
         <div className="cw-local-model-grid">
           <article className="cw-local-model-card">
@@ -153,7 +176,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
                   {t("models.localH3.liteName")}
                   <span className="cw-local-model-badge">{t("models.localH3.tierLite")}</span>
                 </h4>
-                <p>{t("models.localH3.kindVideo")}</p>
+                <p>{t(KIND_LABELS[model.kind] ?? "models.localH3.kindVideo")}</p>
               </div>
             </div>
             <p className="cw-local-model-source">Comfy-Org/minimax-H3</p>
