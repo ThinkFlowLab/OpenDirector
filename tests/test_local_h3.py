@@ -291,6 +291,23 @@ def test_supervisor_adopts_running_service_without_state(tmp_path, monkeypatch):
     assert other.running() is None
 
 
+def test_model_payload_accepts_local_capabilities(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+
+    body = {'kind': 'video', 'url': 'http://127.0.0.1:18999', 'modelId': 'minimax-h3-lite',
+            'connectionType': 'self_hosted', 'protocol': 'comfyui', 'authMode': 'none',
+            'localCapabilities': ['t2v', 'i2v', 'flf2v'], 'localRuntimeRunning': False}
+    with TestClient(create_app(), headers={'x-opendirector-request': '1'}) as client:
+        saved = client.post('/api/model-configs', json=body)
+        assert saved.status_code == 200, saved.text
+        check = client.post('/api/model-configs/availability/check',
+                            json={**body, 'configId': saved.json()['id']})
+        assert check.status_code == 200, check.text
+
+
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))

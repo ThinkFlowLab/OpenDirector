@@ -48,6 +48,8 @@ class ModelConfigInput(ModelConnection):
     inputModalities: list[AgentInputModality] | None = Field(default=None, min_length=1, max_length=4)
     videoAdapter: VideoAdapter | None = None
     videoCapabilities: VideoCapabilities | None = None
+    localCapabilities: list[str] | None = None
+    localRuntimeRunning: bool | None = None
 
 
 class ModelOptions(Model):
