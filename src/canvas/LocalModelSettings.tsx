@@ -213,7 +213,7 @@ function LocalModelDialog({
 }) {
   const installed = new Set(Object.entries(status?.capabilities ?? {}).filter(([, ok]) => ok).map(([id]) => id));
   const initial = useMemo(
-    () => new Set(model.capabilities.filter((item) => !installed.has(item.id) || item.id === "t2v")
+    () => new Set(model.capabilities.filter((item) => !installed.has(item.id))
       .map((item) => item.id as (typeof ABILITIES)[number]["id"])),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -243,7 +243,7 @@ function LocalModelDialog({
     });
   };
 
-  const selectedCaps = [...selected];
+  const selectedCaps = [...selected].filter((id) => !installed.has(id));
   const capabilityProgress = (capabilityId: string) => {
     const capability = model.capabilities.find((item) => item.id === capabilityId);
     if (!capability || !status) return 0;
@@ -286,7 +286,7 @@ function LocalModelDialog({
     setBusy(true);
     setError("");
     try {
-      await connectLocalH3(selectedCaps.filter((id) => installed.has(id)));
+      await connectLocalH3([...installed]);
       setConnected(true);
       onRefreshCatalog();
       await refresh();
@@ -297,7 +297,7 @@ function LocalModelDialog({
     }
   };
 
-  const ready = selectedCaps.length > 0 && selectedCaps.every((id) => installed.has(id));
+  const ready = installed.size > 0 && selectedCaps.length === 0;
   const checks = localHardware?.checks ?? [];
   const nextUninstalled = model.capabilities.filter((item) => !installed.has(item.id));
 
@@ -327,7 +327,7 @@ function LocalModelDialog({
               const isSelected = selected.has(ability.id);
               return (
                 <label key={ability.id} className={`cw-local-ability${isSelected ? " is-selected" : ""}`}>
-                  <input type="checkbox" checked={isSelected} onChange={() => toggle(ability.id)}
+                  <input type="checkbox" checked={isSelected && !isInstalled} onChange={() => toggle(ability.id)}
                          disabled={isInstalled || installing} />
                   <span>
                     <strong>{t(ability.label as MessageKey)}</strong>
