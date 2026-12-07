@@ -92,7 +92,7 @@ def _pick_folder() -> str | None:
         display = ctypes.create_unicode_buffer(1024)
         info = BrowseInfo()
         info.hwndOwner = user32.GetForegroundWindow()
-        info.pszDisplayName = display
+        info.pszDisplayName = ctypes.cast(display, wintypes.LPWSTR)
         info.ulFlags = 0x00000001 | 0x00000010 | 0x00000040  # fs dirs, edit box, new UI
         pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
         if not pidl:
@@ -210,6 +210,10 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
         try:
             path = await run_in_threadpool(_pick_folder)
         except OSError as error:
+            _record_failure(manager, error)
+            raise ProjectError(f'无法打开文件夹选择窗口：{error}', 500,
+                               code='local_h3_folder_picker') from None
+        except Exception as error:
             _record_failure(manager, error)
             raise ProjectError(f'无法打开文件夹选择窗口：{error}', 500,
                                code='local_h3_folder_picker') from None
