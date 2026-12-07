@@ -110,7 +110,8 @@ def test_conversation_reads_remain_available_during_canvas_publication(assistant
 
 
 
-def test_timeline_edit_finishes_in_its_original_conversation_after_switching_projects(assistant, monkeypatch, tmp_path):
+@pytest.mark.parametrize('lease_state', ['current', 'expired', 'swept'])
+def test_timeline_edit_finishes_in_its_original_conversation_after_switching_projects(assistant, monkeypatch, tmp_path, lease_state):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
     pid = project.rsplit('/', 1)[1]
@@ -174,10 +175,17 @@ def test_timeline_edit_finishes_in_its_original_conversation_after_switching_pro
         late = client.post(path + '/messages', json={'id': str(uuid4()), 'runtime': 'default',
             'conversationId': origin, 'text': 'No longer editing this project'})
         assert late.status_code == 409 and late.json()['code'] == 'session_expired'
+        if lease_state != 'current':
+            with store.transaction() as db:
+                statement = 'UPDATE sessions SET expires=0 WHERE id=?' if lease_state == 'expired' else 'DELETE FROM sessions WHERE id=?'
+                db.execute(statement, (store.agent_session_key(sessions[0]),))
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and agent_lease()[1] == initial[1]:
+        while time.monotonic() < deadline:
+            renewed = agent_lease()
+            if renewed and renewed[1] > initial[1]:
+                break
             time.sleep(0.02)
-        assert agent_lease()[1] > initial[1], 'the source project lease must renew while the browser is away'
+        assert renewed and renewed[1] > initial[1], 'the source project lease must recover while the browser is away'
     finally:
         resume.set()
     settled = client.get(path + f'/turns/{turn}/events')
@@ -1007,15 +1015,33 @@ def test_tool_records_keep_order_status_and_first_offset_across_many_events(assi
 
 def test_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(assistant, monkeypatch):
     client, path, _ = assistant
-    unsettled = {'kind': 'job.status', 'settled': False, 'statuses': {'running': 2}}
-    settled = {'kind': 'job.status', 'settled': True, 'statuses': {'succeeded': 2}}
+    all_expired = {
+        'kind': 'job.status', 'settled': False, 'satisfied': False,
+        'until': 'all', 'waitSeconds': 60, 'statuses': {'running': 2},
+    }
+    any_satisfied = {
+        'kind': 'job.status', 'settled': False, 'satisfied': True,
+        'until': 'any', 'waitSeconds': 60, 'statuses': {'succeeded': 1, 'running': 1},
+    }
+    zero_duration = {
+        'kind': 'job.status', 'settled': False, 'satisfied': True,
+        'until': 'all', 'waitSeconds': 0, 'statuses': {'running': 1},
+    }
+    settled = {
+        'kind': 'job.status', 'settled': True, 'satisfied': True,
+        'until': 'all', 'waitSeconds': 60, 'statuses': {'succeeded': 2},
+    }
     events = [
         {'type': 'tool', 'id': 'cli:1', 'name': 'opendirector job wait', 'status': 'running',
-         'arguments': {'type': 'job.status', 'waitSeconds': 60}},
+         'arguments': {'type': 'job.status', 'waitSeconds': 60, 'until': 'all'}},
         {'type': 'tool', 'id': 'cli:1', 'name': 'opendirector job wait', 'status': 'complete',
-         'arguments': {'type': 'job.status', 'waitSeconds': 60}, 'waitOutcome': unsettled},
+         'arguments': {'type': 'job.status', 'waitSeconds': 60, 'until': 'all'}, 'waitOutcome': all_expired},
         {'type': 'tool', 'id': 'cli:2', 'name': 'opendirector job wait', 'status': 'complete',
-         'arguments': {'type': 'job.status', 'waitSeconds': 60}, 'waitOutcome': settled},
+         'arguments': {'type': 'job.status', 'waitSeconds': 60, 'until': 'any'}, 'waitOutcome': any_satisfied},
+        {'type': 'tool', 'id': 'cli:3', 'name': 'opendirector query', 'status': 'complete',
+         'arguments': {'type': 'job.status', 'waitSeconds': 0}, 'waitOutcome': zero_duration},
+        {'type': 'tool', 'id': 'cli:4', 'name': 'opendirector job wait', 'status': 'complete',
+         'arguments': {'type': 'job.status', 'waitSeconds': 60, 'until': 'all'}, 'waitOutcome': settled},
         {'type': 'delta', 'text': 'Done.'},
     ]
 
@@ -1027,8 +1053,324 @@ def test_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(a
     cid = client.get(path).json()['conversationId']
     streamed = frames(send(client, path, cid, 'Check jobs'))
     tool_frames = [frame for frame in streamed if frame.get('type') == 'tool' and frame.get('waitOutcome')]
-    assert [frame['waitOutcome'] for frame in tool_frames] == [unsettled, settled]
+    expected = [all_expired, any_satisfied, zero_duration, settled]
+    assert [frame['waitOutcome'] for frame in tool_frames] == expected
 
     reloaded = client.get(path).json()['messages'][-1]
-    assert [tool['status'] for tool in reloaded['tools']] == ['complete', 'complete']
-    assert [tool.get('waitOutcome') for tool in reloaded['tools']] == [unsettled, settled]
+    assert [tool['status'] for tool in reloaded['tools']] == ['complete'] * 4
+    assert [tool.get('waitOutcome') for tool in reloaded['tools']] == expected
+
+
+def test_cli_transport_wait_outcome_persists_identically_for_numeric_string_and_number_across_reopen(tmp_path, monkeypatch):
+    import asyncio
+    import shutil
+    import tempfile
+    from pathlib import Path
+    from uuid import UUID
+    from opendirector.agent.cli_transport import start_server
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.creation.commands import parse_command
+    from opendirector.domain.creation.generation import ImageGenerationSpec, InputSnapshot, Job
+    from opendirector.domain.creation.models import ModelSnapshot
+    from opendirector.domain.creation.project import ProjectSnapshot
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    local = LocalProjects(tmp_path)
+    projects = CreationProjects(local)
+    session = str(uuid4())
+    pid = uuid4()
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}
+
+    model_id, spec_id = uuid4(), uuid4()
+    spec = ImageGenerationSpec(
+        id=spec_id, projectId=pid, kind='image', purpose='generation', modelConfigId=model_id, prompt='Wait check',
+    )
+    model = ModelSnapshot(
+        modelConfigId=model_id, kind='image', modelId='demo', url='https://model.test/v1', protocol='openai', connectionType='api',
+    )
+    snapshot = InputSnapshot(spec=spec, model=model)
+    running_job = Job(
+        id=uuid4(), projectId=pid, inputSnapshot=snapshot, inputFingerprint=snapshot.fingerprint(),
+        execution=dict(kind='image', size='2K'), status='running',
+    )
+
+    monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
+    monkeypatch.setattr(agent, 'skills', empty_skills)
+    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
+              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: dict(config))
+
+    async def stream(self, run):
+        business = AgentTools(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+        gateway = ToolGateway(business, run)
+        queue = asyncio.Queue()
+        sock_dir = Path(tempfile.mkdtemp(prefix='od-'))
+        endpoint = str(sock_dir / 'cli.sock')
+        pending = set()
+        server, bridge_env = await start_server(gateway, queue, endpoint, pending)
+        try:
+            requests = [
+                ('str-wait', {'type': 'job.status', 'objectIds': [str(running_job.id)], 'waitSeconds': '0.05', 'until': 'all'}),
+                ('num-wait', {'type': 'job.status', 'objectIds': [str(running_job.id)], 'waitSeconds': 0.05, 'until': 'all'}),
+                ('str-zero', {'type': 'job.status', 'objectIds': [str(running_job.id)], 'waitSeconds': '0'}),
+            ]
+            for req_id, arguments in requests:
+                if bridge_env:
+                    reader, writer = await asyncio.open_connection(
+                        bridge_env['OPENDIRECTOR_AGENT_HOST'], int(bridge_env['OPENDIRECTOR_AGENT_PORT']),
+                    )
+                else:
+                    reader, writer = await asyncio.open_unix_connection(endpoint)
+                payload = {
+                    'id': req_id, 'cliCommand': 'opendirector job wait',
+                    'projectId': str(run.project_id), 'name': 'query', 'arguments': arguments,
+                }
+                writer.write((json.dumps(payload) + '\n').encode())
+                await writer.drain()
+                response = json.loads(await reader.readline())
+                assert response['error'] is None, response
+                writer.close()
+                await writer.wait_closed()
+                yield await asyncio.wait_for(queue.get(), 5)
+                yield await asyncio.wait_for(queue.get(), 5)
+            yield {'type': 'delta', 'text': 'Checked.'}
+        finally:
+            await gateway.close()
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*pending, return_exceptions=True)
+            shutil.rmtree(sock_dir, ignore_errors=True)
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    root = f'/api/creation/projects/{pid}'
+    with TestClient(create_app(local), headers=headers) as client:
+        assert client.post(root + '/commands', json={
+            'type': 'project.create', 'projectId': str(pid), 'commandId': str(uuid4()), 'payload': {'name': 'Transport Wait'},
+        }).status_code == 200
+        assert client.post(root + '/open').status_code == 200
+
+        def add_running_job(before):
+            data = before.model_dump()
+            data['generationSpecs'] = [spec]
+            data['jobs'] = [running_job]
+            return ProjectSnapshot.model_validate(data)
+
+        seed = parse_command(dict(commandId=uuid4(), projectId=pid, type='generationSpec.create', expectedVersions=[], payload={'spec': spec}))
+        projects.commit(seed, add_running_job, session=session)
+
+        path = root + '/assistant'
+        cid = client.get(path).json()['conversationId']
+        streamed = frames(send(client, path, cid, 'Check running job'))
+        tool_frames = [frame for frame in streamed if frame.get('type') == 'tool' and frame.get('waitOutcome')]
+        assert len(tool_frames) == 3
+
+    with TestClient(create_app(LocalProjects(tmp_path)), headers=headers) as reopened:
+        saved = reopened.get(f'/api/creation/projects/{UUID(str(pid))}/assistant').json()['messages'][-1]
+        outcomes = [tool.get('waitOutcome') for tool in saved['tools']]
+        expected_expired = {
+            'kind': 'job.status', 'settled': False, 'satisfied': False,
+            'until': 'all', 'waitSeconds': 0.05, 'statuses': {'running': 1},
+        }
+        expected_zero = {
+            'kind': 'job.status', 'settled': False, 'satisfied': True,
+            'until': 'all', 'waitSeconds': 0.0, 'statuses': {'running': 1},
+        }
+        assert outcomes == [expected_expired, expected_expired, expected_zero]
+        assert outcomes[0] == outcomes[1]
+
+
+def test_blocked_lease_renewal_cannot_resurrect_session_after_turn_finishes(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    project = path.removesuffix('/assistant')
+    pid = project.rsplit('/', 1)[1]
+    origin = client.get(path).json()['conversationId']
+    assert client.post(project + '/open').status_code == 200
+
+    entered_renew = threading.Event()
+    release_renew = threading.Event()
+    finish_turn = threading.Event()
+    captured_guards = []
+    renew_results = []
+    sessions = []
+    orig_renew = CreationProjects.renew_agent_turn_lease
+
+    def blocked_renew(self, project_id, session, expected_path, *, still_active=None):
+        if still_active is not None and not captured_guards:
+            captured_guards.append(still_active)
+            entered_renew.set()
+            assert release_renew.wait(5)
+        result = orig_renew(self, project_id, session, expected_path, still_active=still_active)
+        renew_results.append((still_active is not None, result))
+        return result
+
+    async def stream(self, run):
+        sessions.append(run.session)
+        yield {'type': 'delta', 'text': 'Working'}
+        assert await asyncio.to_thread(finish_turn.wait, 5)
+        yield {'type': 'delta', 'text': ' done'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    monkeypatch.setattr(CreationProjects, 'renew_agent_turn_lease', blocked_renew)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', 0.15)
+    store = LocalProjects(tmp_path)
+
+    turn = str(uuid4())
+    disconnect_turn(client, path, turn, conversation_id=origin)
+    try:
+        assert entered_renew.wait(5)
+        with store.transaction() as db:
+            db.execute('DELETE FROM sessions WHERE id=?', (store.agent_session_key(sessions[0]),))
+        finish_turn.set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and captured_guards[0]():
+            time.sleep(0.01)
+        assert captured_guards[0]() is False
+    finally:
+        finish_turn.set()
+        release_renew.set()
+
+    settled = client.get(path + f'/turns/{turn}/events')
+    assert settled.status_code in (200, 404), settled.text
+    with store.transaction() as db:
+        rows = db.execute("SELECT id FROM sessions WHERE id LIKE 'agent:%'").fetchall()
+    assert rows == []
+    assert any(has_guard and result is False for has_guard, result in renew_results)
+    store.release(client.headers['X-OpenDirector-Session'])
+    rev = client.get(project).json()['project']['revision']
+    renamed = client.post(project + '/commands', json={
+        'commandId': str(uuid4()), 'projectId': pid, 'type': 'project.rename',
+        'expectedVersions': [{'objectType': 'project', 'id': pid, 'revision': rev}],
+        'payload': {'name': 'RenamedAfterFinish'},
+    })
+    assert renamed.status_code == 200 and renamed.json()['status'] == 'applied', renamed.text
+
+
+def test_stop_during_blocked_dispatch_renewal_cannot_resurrect_session(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    project = path.removesuffix('/assistant')
+    pid = project.rsplit('/', 1)[1]
+    origin = client.get(path).json()['conversationId']
+    assert client.post(project + '/open').status_code == 200
+
+    entered_dispatch_renew = threading.Event()
+    release_dispatch_renew = threading.Event()
+    finish_first = threading.Event()
+    captured_guards = []
+    renew_results = []
+    sessions = []
+    orig_renew = CreationProjects.renew_agent_turn_lease
+
+    def blocked_dispatch_renew(self, project_id, session, expected_path, *, still_active=None):
+        if still_active is not None:
+            captured_guards.append(still_active)
+            entered_dispatch_renew.set()
+            assert release_dispatch_renew.wait(5)
+        result = orig_renew(self, project_id, session, expected_path, still_active=still_active)
+        renew_results.append((still_active is not None, result))
+        return result
+
+    async def stream(self, run):
+        sessions.append(run.session)
+        yield {'type': 'delta', 'text': 'First reply'}
+        assert await asyncio.to_thread(finish_first.wait, 5)
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    monkeypatch.setattr(CreationProjects, 'renew_agent_turn_lease', blocked_dispatch_renew)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', 60)
+    store = LocalProjects(tmp_path)
+
+    turn = str(uuid4())
+    disconnect_turn(client, path, turn, conversation_id=origin)
+    try:
+        queued = client.post(path + '/messages', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': origin,
+            'text': 'Queued prompt', 'modelId': str(uuid4()),
+        })
+        assert queued.status_code == 202
+        with store.transaction() as db:
+            db.execute('DELETE FROM sessions WHERE id=?', (store.agent_session_key(sessions[0]),))
+        finish_first.set()
+        assert entered_dispatch_renew.wait(5)
+        stop_result = []
+        stop_thread = threading.Thread(target=lambda: stop_result.append(client.post(path + f'/turns/{turn}/stop')))
+        stop_thread.start()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and captured_guards[0]():
+            time.sleep(0.01)
+        assert captured_guards[0]() is False
+    finally:
+        finish_first.set()
+        release_dispatch_renew.set()
+
+    stop_thread.join(timeout=5)
+    assert stop_result and stop_result[0].status_code == 200, stop_result
+    settled = client.get(path + f'/turns/{turn}/events')
+    assert settled.status_code in (200, 404), settled.text
+    with store.transaction() as db:
+        assert db.execute("SELECT id FROM sessions WHERE id LIKE 'agent:%'").fetchall() == []
+    assert any(has_guard and result is False for has_guard, result in renew_results)
+    store.release(client.headers['X-OpenDirector-Session'])
+    rev = client.get(project).json()['project']['revision']
+    renamed = client.post(project + '/commands', json={
+        'commandId': str(uuid4()), 'projectId': pid, 'type': 'project.rename',
+        'expectedVersions': [{'objectType': 'project', 'id': pid, 'revision': rev}],
+        'payload': {'name': 'RenamedAfterStop'},
+    })
+    assert renamed.status_code == 200 and renamed.json()['status'] == 'applied', renamed.text
+
+
+def test_queued_followup_dispatches_after_swept_lease_without_write_tool(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    project = path.removesuffix('/assistant')
+    origin = client.get(path).json()['conversationId']
+    assert client.post(project + '/open').status_code == 200
+
+    first_turn = str(uuid4())
+    second_turn = str(uuid4())
+    finish_first = threading.Event()
+    sessions = []
+    store = LocalProjects(tmp_path)
+
+    async def stream(self, run):
+        sessions.append(run.session)
+        if str(run.turn_id) == first_turn:
+            yield {'type': 'delta', 'text': 'First reply'}
+            assert await asyncio.to_thread(finish_first.wait, 5)
+            return
+        assert str(run.turn_id) == second_turn
+        yield {'type': 'delta', 'text': 'Follow-up reply'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    monkeypatch.setattr(LocalProjects, 'LEASE_SECONDS', 60)
+
+    disconnect_turn(client, path, first_turn, conversation_id=origin)
+    try:
+        queued = client.post(path + '/messages', json={
+            'id': second_turn, 'runtime': 'default', 'conversationId': origin,
+            'text': 'Second prompt', 'modelId': str(uuid4()),
+        })
+        assert queued.status_code == 202 and queued.json()['turnId'] == first_turn
+        with store.transaction() as db:
+            db.execute('DELETE FROM sessions WHERE id=?', (store.agent_session_key(sessions[0]),))
+    finally:
+        finish_first.set()
+
+    settled = client.get(path + f'/turns/{first_turn}/events')
+    assert settled.status_code in (200, 404), settled.text
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        msgs = client.get(path).json()['messages']
+        if len(msgs) == 4 and msgs[-1]['status'] == 'complete':
+            break
+        time.sleep(0.02)
+    msgs = client.get(path).json()['messages']
+    assert [(m['role'], m['text'], m['status']) for m in msgs] == [
+        ('user', '断线测试', 'complete'),
+        ('assistant', 'First reply', 'complete'),
+        ('user', 'Second prompt', 'complete'),
+        ('assistant', 'Follow-up reply', 'complete'),
+    ]
+    with store.transaction() as db:
+        assert db.execute("SELECT id FROM sessions WHERE id LIKE 'agent:%'").fetchall() == []

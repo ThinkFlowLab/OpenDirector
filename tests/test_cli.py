@@ -453,7 +453,11 @@ def previous_delivery(snapshot, job):
         (item["binding"]["role"] == "generation" and item["binding"]["objectRef"]["id"] in adopted_specs
          and not item["binding"].get("materialOverride")) or
         (item["binding"]["role"] == "material" and item["binding"]["objectRef"]["assetId"] == asset_id)]
-    return {"registered": True, "asset": job["asset"], "adopted": bool(adopted_specs),
+    artifacts = [{"id": value["id"], "role": value["role"], "variant": value["variant"],
+                  "track": value["track"], "asset": value["asset"]}
+                 for value in snapshot["results"]
+                 if value["jobId"] == job["id"] and value["role"] != "primary"]
+    return {"registered": True, "asset": job["asset"], "artifacts": artifacts, "adopted": bool(adopted_specs),
             "canvasItems": [{key: item[key] for key in ("id", "revision", "visible", "position", "width", "height")}
                             for item in items], "guidance": DELIVERY_GUIDANCE}
 
@@ -802,6 +806,16 @@ def test_capabilities_names_commands_that_have_no_command_model(help_color):
     assert "--action" in detailed["video blockout-task"]["options"]
 
 
+def test_agent_cli_discovers_one_command_for_a_visible_timeline(help_color):
+    result = CliRunner().invoke(cli.app, ["capabilities", "--compact"])
+    assert result.exit_code == 0, result.output
+    commands = {entry["command"]: entry for entry in json.loads(result.output)["commands"]}
+    assert "timeline create" in commands, "Agent CLI needs a command that creates a timeline on the canvas"
+    assert commands["timeline create"]["type"] == "timeline.create"
+    assert set(commands["timeline create"]["required"]) == {"document", "itemId"}
+    assert "timeline create" in commands["editor create"]["summary"]
+
+
 @pytest.mark.parametrize("live", [False, True], ids=["http", "agent"])
 def test_revision_scoped_object_queries_use_head_snapshot_before_shared_records(tmp_path, monkeypatch, live):
     import asyncio
@@ -893,6 +907,103 @@ def test_revision_scoped_object_queries_use_head_snapshot_before_shared_records(
         canvas.query_snapshot(ObjectQuery(
             queryId=uuid4(), type="job.get", projectId=project_id, objectId=UUID(first_id), revision=3))
     assert not_a_job.value.issue.code == "missing_object"
+
+
+def test_cli_defers_command_schemas_and_http_client_until_used(help_color):
+    probe = """
+import json
+import os
+import sys
+from uuid import uuid4
+import httpx
+from pydantic import BaseModel
+from typer.testing import CliRunner
+
+schemas = []
+original_schema = BaseModel.model_json_schema
+
+def record_schema(cls, *args, **kwargs):
+    schemas.append(cls.__name__)
+    return original_schema.__func__(cls, *args, **kwargs)
+
+BaseModel.model_json_schema = classmethod(record_schema)
+
+http_clients = 0
+original_http = httpx.Client
+
+def record_http(*args, **kwargs):
+    global http_clients
+    http_clients += 1
+    return original_http(*args, **kwargs)
+
+httpx.Client = record_http
+
+from opendirector import cli
+
+after_import_schemas = list(schemas)
+loaded_modules = [
+    name for name in ("opendirector.agent.tools", "opendirector.application.creation_canvas")
+    if name in sys.modules
+]
+
+os.environ["OPENDIRECTOR_AGENT_SOCKET"] = "/tmp/unused-agent.sock"
+project_id = str(uuid4())
+spec_id = str(uuid4())
+
+def fake_call(self, name, arguments, *, identity=None):
+    if name == "read_project":
+        return {"project": {"project": {"id": project_id, "name": "Lazy", "revision": 1}}}
+    return {"status": "applied", "projectId": project_id, "changed": []}
+
+cli.Client.call = fake_call
+runner = CliRunner()
+
+summary = runner.invoke(cli.app, ["--project", project_id, "project", "show", "--summary"])
+assert summary.exit_code == 0, summary.output
+after_summary_schemas = list(schemas)
+live_http_clients = http_clients
+
+submitted = runner.invoke(cli.app, [
+    "--project", project_id, "generation", "submit",
+    "--spec-id", spec_id, "--expected-spec-revision", "1",
+    "--expected-version", f"generation_spec:{spec_id}:1",
+])
+assert submitted.exit_code == 0, submitted.output
+after_submit_schemas = list(schemas)
+
+print(json.dumps({
+    "afterImportSchemas": after_import_schemas,
+    "loadedModules": loaded_modules,
+    "afterSummarySchemas": after_summary_schemas,
+    "liveHttpClients": live_http_clients,
+    "afterSubmitSchemas": after_submit_schemas,
+}))
+"""
+    completed = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=20)
+    report = json.loads(completed.stdout)
+    assert report["afterImportSchemas"] == []
+    assert report["loadedModules"] == []
+    assert report["afterSummarySchemas"] == []
+    assert report["liveHttpClients"] == 0
+    assert report["afterSubmitSchemas"] == ["GenerationSubmit"]
+
+    runner = CliRunner()
+    editor_help = runner.invoke(cli.app, ["editor", "save", "--help"], terminal_width=120)
+    assert editor_help.exit_code == 0, editor_help.output
+    rendered = plain_help(editor_help.output)
+    assert "Example command document for --file:" in rendered
+    assert '"type": "editor.save"' in rendered
+    assert '"expectedVersions"' in rendered
+
+    branch_help = runner.invoke(cli.app, ["editor", "save", "--help-field", "payload.document@timeline"])
+    assert branch_help.exit_code == 0, branch_help.output
+    branch = json.loads(branch_help.output)
+    assert branch["path"] == "payload.document@timeline"
+    assert "data" in branch["fields"]
+
+    create_help = runner.invoke(cli.app, ["project", "create", "--help"], terminal_width=120)
+    assert create_help.exit_code == 0, create_help.output
+    assert "Example command document for --file:" not in plain_help(create_help.output)
 
 
 @pytest.mark.parametrize("live", [False, True], ids=["http", "agent"])
