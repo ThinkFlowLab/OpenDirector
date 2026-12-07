@@ -1,4 +1,4 @@
-﻿"""Process lifecycle for the managed ComfyUI server (loopback only)."""
+"""Process lifecycle for the managed ComfyUI server (loopback only)."""
 from __future__ import annotations
 
 import json
@@ -29,19 +29,34 @@ def _port_available(port: int) -> bool:
             return False
 
 
+def _decode_output(data) -> str:
+    if data is None:
+        return ''
+    if isinstance(data, str):
+        return data
+    for encoding in ('utf-8', 'mbcs', 'latin-1'):
+        try:
+            return data.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode('utf-8', 'replace')
+
+
 def _command_output(args: list[str], timeout: float = 15.0) -> str:
-    """Run a diagnostic command, tolerating environments without piped stdio."""
+    """Read diagnostic command output as bytes; console codepages vary."""
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-        if result.stdout is not None:
-            return result.stdout
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        with os.popen(subprocess.list2cmdline(args)) as stream:
-            return stream.read()
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
         return ''
+    try:
+        data, _ = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        return ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return _decode_output(data)
 
 
 def _pid_on_port(port: int) -> int:
@@ -333,21 +348,16 @@ class Supervisor:
     def _root_pids(self) -> list[int]:
         """Process ids whose command line points at this root's ComfyUI entry."""
         if os.name != 'nt':
-            try:
-                output = subprocess.run(['pgrep', '-f', f'{self.layout.root}.*main.py'],
-                                        capture_output=True, text=True, timeout=10)
-                return [int(value) for value in output.stdout.split() if value.isdigit()]
-            except (OSError, subprocess.SubprocessError, ValueError):
-                return []
+            output = _command_output(['pgrep', '-f', f'{self.layout.root}.*main.py'], timeout=10)
+            return [int(value) for value in output.split() if value.isdigit()]
         script = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
                   f"Where-Object {{ $_.CommandLine -like '*{self.layout.root}*main.py*' }} | "
                   "Select-Object -ExpandProperty ProcessId | ConvertTo-Json -Compress")
+        output = _command_output(['powershell', '-NoProfile', '-Command', script], timeout=20)
         try:
-            output = subprocess.run(['powershell', '-NoProfile', '-Command', script],
-                                    capture_output=True, text=True, timeout=20)
-            value = json.loads((output.stdout or '').strip() or '[]')
+            value = json.loads(output.strip() or '[]')
             return [int(value)] if isinstance(value, int) else [int(item) for item in value]
-        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        except (ValueError, TypeError):
             return []
 
     def _watch_exit(self, process: subprocess.Popen) -> None:
