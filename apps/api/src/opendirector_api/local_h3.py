@@ -79,19 +79,19 @@ def _pick_folder() -> str | None:
 
     shell32 = ctypes.WinDLL('shell32')
     ole32 = ctypes.WinDLL('ole32')
-    user32 = ctypes.WinDLL('user32')
     shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BrowseInfo)]
     shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
     shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
     shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
     ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
-    user32.GetForegroundWindow.restype = wintypes.HWND
 
     ole32.CoInitialize(None)
     try:
         display = ctypes.create_unicode_buffer(1024)
         info = BrowseInfo()
-        info.hwndOwner = user32.GetForegroundWindow()
+        # Never parent the dialog to the browser: a killed owner process can
+        # leave that window disabled after the modal dialog disappears.
+        info.hwndOwner = None
         info.pszDisplayName = ctypes.cast(display, wintypes.LPWSTR)
         info.ulFlags = 0x00000001 | 0x00000010 | 0x00000040  # fs dirs, edit box, new UI
         pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
