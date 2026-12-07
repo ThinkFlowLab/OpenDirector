@@ -308,6 +308,21 @@ def test_model_payload_accepts_local_capabilities(tmp_path, monkeypatch):
         assert check.status_code == 200, check.text
 
 
+def test_public_model_ignores_private_capability_fields():
+    import uuid
+
+    from opendirector.domain.creation.models import ModelConfigPublic
+    from opendirector.domain.input_rules import input_rules
+
+    config = {'id': str(uuid.uuid4()), 'kind': 'video', 'protocol': 'comfyui',
+              'modelId': 'minimax-h3-lite', 'url': 'http://127.0.0.1:18188', 'apiKey': '',
+              'connectionType': 'self_hosted', 'authMode': 'none', 'proxyMode': 'system',
+              'videoAdapter': 'auto', 'localCapabilities': ['t2v', 'i2v'],
+              'localRuntimeRunning': False}
+    public = ModelConfigPublic.from_service(config, input_rules(config))
+    assert public.modelId == 'minimax-h3-lite' and public.inputRules.profile == 'comfyui-h3'
+
+
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))

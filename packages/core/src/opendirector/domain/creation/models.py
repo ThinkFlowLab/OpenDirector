@@ -253,8 +253,12 @@ class ModelConfigPublic(ModelConnection):
 
     @classmethod
     def from_service(cls, config: dict, rules: InputRules) -> 'ModelConfigPublic':
+        # The stored record may carry private-only fields such as local
+        # capabilities; only the public contract shape may reach the snapshot.
+        fields = set(cls.model_fields)
         return cls.model_validate({key: value for key, value in config.items()
-                                   if key not in {'apiKey', 'storage'}} | {'inputRules': rules})
+                                   if key not in {'apiKey', 'storage'} and key in fields}
+                                  | {'inputRules': rules})
 
 
 class ModelConfigWrite(ModelConnection):
