@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import threading
@@ -39,6 +40,17 @@ def _pid_on_port(port: int) -> int:
             except ValueError:
                 return 0
     return 0
+
+
+def _terminate(pid: int) -> None:
+    try:
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
+                           capture_output=True, text=True)
+        else:
+            os.kill(pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _total_ram_bytes() -> int:
@@ -211,8 +223,7 @@ class Supervisor:
         pid = current.pid or _pid_on_port(current.port)
         if not pid:
             return False
-        subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
-                       capture_output=True, text=True)
+        _terminate(pid)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if not self.healthy(current.port, timeout=0.5):
@@ -221,6 +232,42 @@ class Supervisor:
         self.layout.runtime_state.unlink(missing_ok=True)
         self._process = None
         return True
+
+    def stop_all(self) -> int:
+        """Stop every runtime deployed from this root, including orphans."""
+        pending = (self._process is not None or self.layout.runtime_state.exists()
+                   or self.running() is not None)
+        if not pending:
+            return 0
+        stopped = 1 if self.stop() else 0
+        for pid in self._root_pids():
+            if pid == os.getpid():
+                continue
+            _terminate(pid)
+            stopped += 1
+        self.layout.runtime_state.unlink(missing_ok=True)
+        self._process = None
+        return stopped
+
+    def _root_pids(self) -> list[int]:
+        """Process ids whose command line points at this root's ComfyUI entry."""
+        if os.name != 'nt':
+            try:
+                output = subprocess.run(['pgrep', '-f', f'{self.layout.root}.*main.py'],
+                                        capture_output=True, text=True, timeout=10)
+                return [int(value) for value in output.stdout.split() if value.isdigit()]
+            except (OSError, subprocess.SubprocessError, ValueError):
+                return []
+        script = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+                  f"Where-Object {{ $_.CommandLine -like '*{self.layout.root}*main.py*' }} | "
+                  "Select-Object -ExpandProperty ProcessId | ConvertTo-Json -Compress")
+        try:
+            output = subprocess.run(['powershell', '-NoProfile', '-Command', script],
+                                    capture_output=True, text=True, timeout=20)
+            value = json.loads(output.stdout.strip() or '[]')
+            return [int(value)] if isinstance(value, int) else [int(item) for item in value]
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            return []
 
     def _watch_exit(self, process: subprocess.Popen) -> None:
         def watch() -> None:

@@ -106,8 +106,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 motion_web_render_manager.shutdown()
                 await creation_generation.close()
                 availability.probe.close()
-                if local_h3.supervisor.running():
-                    await asyncio.to_thread(local_h3.stop)
+                await asyncio.to_thread(local_h3.shutdown)
 
     app = FastAPI(title="OpenDirector Local API", version="0.1.7", lifespan=lifespan)
     app.include_router(creation_routes(creation_projects, creation_generation,

@@ -336,6 +336,24 @@ def test_reference_workflow_uses_dotted_autogrow_keys():
     assert 'ref_image_0' not in inputs
 
 
+def test_stop_all_clears_state_and_stops_orphans(tmp_path, monkeypatch):
+    from opendirector.local_h3 import supervisor as module
+    from opendirector.local_h3.installer import Installer
+
+    installer = Installer(tmp_path)
+    installer.layout.ensure()
+    installer.layout.runtime_state.write_text('{"pid": 999, "port": 18998, "startedAt": 0}',
+                                              encoding='utf-8')
+    supervisor = module.Supervisor(installer)
+    monkeypatch.setattr(supervisor, 'healthy', lambda port, timeout=2: False)
+    killed = []
+    monkeypatch.setattr(supervisor, '_root_pids', lambda: [4242])
+    monkeypatch.setattr(module, '_terminate', lambda pid: killed.append(pid))
+    assert supervisor.stop_all() == 1
+    assert killed == [4242]
+    assert not installer.layout.runtime_state.exists()
+
+
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))

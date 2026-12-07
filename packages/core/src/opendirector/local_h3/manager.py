@@ -55,6 +55,10 @@ class LocalH3Manager:
     def stop(self) -> bool:
         return self.supervisor.stop()
 
+    def shutdown(self) -> int:
+        """Stop every local deployment; called when OpenDirector exits."""
+        return self.supervisor.stop_all()
+
     def client(self) -> ComfyUIClient:
         running = self.supervisor.running()
         if running is None:
