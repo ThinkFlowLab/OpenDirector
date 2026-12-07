@@ -40,8 +40,8 @@ class GenerationRuntime(ABC):
         self.remote_limits: dict[str, asyncio.Lock] = {}
 
     @abstractmethod
-    def checkpoint(self, project_id, task, pinned):
-        """Persist execution facts through the project's commit boundary."""
+    def checkpoint(self, project_id, task, pinned) -> bool:
+        """Persist execution facts and return whether cancellation was requested."""
 
     @abstractmethod
     def _result_asset(self, task, directory):
@@ -132,28 +132,28 @@ class GenerationRuntime(ABC):
         async def save():
             async def write_checkpoint():
                 try:
-                    await asyncio.to_thread(self.checkpoint, task['projectId'], dict(task), pinned)
+                    return await asyncio.to_thread(self.checkpoint, task['projectId'], dict(task), pinned)
                 except ProjectError as error:
                     if error.code != 'revision_conflict':
                         raise
                     return error
-                return None
 
             # Cancelling to_thread does not stop the underlying write. Drain it
             # before saving the terminal state so an old running receipt cannot
             # overwrite a later cancellation.
             pending = asyncio.create_task(write_checkpoint())
             try:
-                conflict = await asyncio.shield(pending)
+                outcome = await asyncio.shield(pending)
             except asyncio.CancelledError:
-                conflict = await pending
+                outcome = await pending
                 # An accepted cancel advances the job revision. A stale
                 # checkpoint must not replace cancellation with failure.
-                if conflict is not None and task['id'] not in self.cancelled:
-                    raise conflict
+                if isinstance(outcome, ProjectError) and task['id'] not in self.cancelled:
+                    raise outcome
                 raise
-            if conflict is not None:
-                raise conflict
+            if isinstance(outcome, ProjectError):
+                raise outcome
+            return outcome
 
         async def submitted(external_id):
             nonlocal stage
@@ -193,7 +193,10 @@ class GenerationRuntime(ABC):
                     else:
                         stage = 'poll' if task.get('externalTaskId') else 'submit'
                         task['phase'] = stage
-                        await save()  # Mark submission before entering any provider call.
+                        cancel_requested = await save()
+                        if mode == 'submit' and cancel_requested:
+                            self.cancelled.add(task['id'])
+                            raise asyncio.CancelledError
                         produced = await self._produce(config, task, submitted, result_ready, cache)
                         suffix, data = produced[0].suffix, produced[0].data
                         extras = produced[1:]
