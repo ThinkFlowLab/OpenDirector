@@ -99,7 +99,8 @@ class VolcengineGeneration:
 
     def prepare_inputs(self, project_id, node, config, *, complete=True):
         prepared = generation_references(self.store, {**node, 'projectId': project_id}, config, complete=complete)
-        if node['kind'] == 'video' and prepared.get('videos'):
+        if (config.get('protocol') in {None, 'volcengine'}
+                and node['kind'] == 'video' and prepared.get('videos')):
             self._require_storage(config)
         return {'profile': prepared['rules']['profile'], 'references': prepared['manifest']}
 

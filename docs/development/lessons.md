@@ -26,6 +26,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Model capabilities and requests can diverge
 
+- **Storage prerequisite follow-up:** [PR #726's core check](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47777328294/job/146487943651) reproduced an Ark TOS requirement blocking a self-hosted FastH3 video reference. The preparation method was inherited by other adapters. Scope transport prerequisites to the active protocol and test both self-hosted admission without TOS and Ark rejection before admission without its storage. / **存储前置检查补充：** 公共素材准备方法可能被其他适配器继承；传输配置要求应限定实际协议，同时验证自托管视频无需 TOS、方舟缺少配置时不接受任务。
+
 - **Trigger:** Creating a generation node, configuring model capabilities, or constructing a provider request.
 - **Lesson:** Defaults, reference slots, and request parameters can fail at different layers. Commit `f623fedd` corrected node defaults that did not match the adapter; `f9e358cf` filled the last-frame slot for models that support it; `1bafbbd6` corrected an integer duration sent to Ark as a float.
 - **Check:** Trace representative input from the relevant UI or Agent entry point through backend validation to the provider request. Check that unsupported input does not create a job. Distinguish protocol mocks from real service evidence.

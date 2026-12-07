@@ -44,9 +44,39 @@ Artifacts:
 - [Sanitized same-run receipt and tested code blob identities](candidate-receipt.json)
 - [Playable returned fixture](fixture-output.mp4)
 
-The receipt's `codeBlobs` identify the tested runtime and frontend source. They
-must match the reviewed candidate. Signed query strings and fixture credentials
-are omitted from this receipt.
+The receipt's `codeBlobs` identify the runtime and frontend source when the
+recordings were made. Signed query strings and fixture credentials are omitted.
+The later CI follow-up restricts the storage prerequisite to the Ark protocol:
+the shared preparation method also serves self-hosted video models. The recorded
+Ark configuration takes the same branch; the upload and POST construction and UI
+are unchanged. Historical blob identities are retained rather than rewritten.
+
+## Expanded parameters and distinct real output
+
+An additional real gateway run on `57b54de5f9ce929e25aa5073416477516f076279`
+uses the same colored motion test video but requests a deep-blue background with
+white glowing ribbons. The output visibly differs from the colored source and
+retains related diagonal and dotted geometry. Resemblance does not establish exact
+motion fidelity, and the result retains dots rather than being ribbon-only.
+
+- [Parameter inspection and source/result playback](real-demo/parameters_reference_and_real_output.mp4)
+- [Expanded parameter screenshot](real-demo/parameters-visible.jpg)
+- [Reference original](real-demo/reference.mp4)
+- [Actual generated result](real-demo/generated.mp4)
+- [Sanitized real outgoing request and result receipt](real-demo/request-and-result-safe.json)
+
+The first seven seconds show the model, prompt, reference mode, automatic ratio,
+720P, five seconds and enabled audio. Source playback advances around 8–13 seconds
+and generated playback around 14–19 seconds. This recording inspects an existing
+successful result; it does not show submission, recovery or audible playback.
+Continuous CUA frames retain their original timestamps; only bottom blank space
+was cropped. No synthetic transitions or interpolated frames were added.
+
+Temporary forwarding HTTP transports recorded a real successful TOS PUT of the
+source bytes and one real successful POST with `video_url` / `reference_video`.
+They forwarded actual service responses rather than replacing them. Signed URLs
+and credentials are excluded from the receipt. The initial poll failed parsing;
+continuing to query the original task recovered the result without resubmission.
 
 ## Validation limits
 
@@ -77,7 +107,7 @@ setup, saving, submission and the completed result in generation history. Its
 Access Key and Secret Key values are explicitly synthetic fixture values.
 
 The latest Python selection, including the gateway alias regressions and Ark plan
-model contracts, passed 257 cases. Seed Audio's full test module had two unrelated
+model contracts and self-hosted admission, passed 268 cases. Seed Audio's full test module had two unrelated
 Windows failures involving `composite:0` artifact filenames. Both were reproduced
 on the pinned base with FFmpeg available. They remain failures and are not fixed
 or counted as passes here.
