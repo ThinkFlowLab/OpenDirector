@@ -28,12 +28,22 @@ const durationMs = (seconds?: number) => seconds === undefined ? {} : { duration
 
 export function createAntigravityTraceProjection() {
   const rows: (AntigravityRecord | Row | CommandRow)[] = [];
-  const steps = new Map<number, number>();
+  const toolSteps = new Map<number, number>();
+  const responseSteps = new Map<number, { index: number; row: Row }>();
 
-  function upsert(index: number, row: Row | CommandRow) {
-    const existing = steps.get(index);
-    if (existing === undefined) steps.set(index, rows.push(row) - 1);
+  function upsertTool(index: number, row: Row | CommandRow) {
+    const existing = toolSteps.get(index);
+    if (existing === undefined) toolSteps.set(index, rows.push(row) - 1);
     else rows[existing] = row;
+  }
+
+  function upsertResponse(index: number, row: Row) {
+    const existing = responseSteps.get(index);
+    if (!existing) responseSteps.set(index, { index: rows.push(row) - 1, row });
+    else {
+      rows[existing.index] = row;
+      existing.row = row;
+    }
   }
 
   function append(lines: string[]) {
@@ -49,17 +59,10 @@ export function createAntigravityTraceProjection() {
         const index = step.step_index;
         if (index === undefined) continue;
         if (step.step_type === "agent_response" || step.step_type === "error_message") {
-          const position = steps.get(index);
-          const candidate = position === undefined ? undefined : rows[position];
-          const existingNative = candidate && "native" in candidate ? candidate.native : undefined;
-          const previous = existingNative && "part" in existingNative
-            && (existingNative.type === "text" || existingNative.type === "error")
-            ? existingNative
-            : undefined;
-          const occupiedByOther = existingNative !== undefined && previous === undefined;
+          const previous = responseSteps.get(index)?.row.native;
           const text = (previous?.part.text ?? "") + (step.text_delta ?? "");
           if (step.state === "ERROR" || step.step_type === "error_message" || previous?.type === "error") {
-            const errorRow: Row = {
+            upsertResponse(index, {
               native: {
                 type: "error",
                 durationMs: previous?.durationMs,
@@ -71,15 +74,11 @@ export function createAntigravityTraceProjection() {
                   error: step.error?.message ?? step.message ?? previous?.part.error,
                 },
               },
-            };
-            if (occupiedByOther) rows.push(errorRow);
-            else upsert(index, errorRow);
+            });
             continue;
           }
           if (text.trim()) {
-            const textRow: Row = { native: { type: "text", role: "assistant", part: { text } } };
-            if (occupiedByOther) rows.push(textRow);
-            else upsert(index, textRow);
+            upsertResponse(index, { native: { type: "text", role: "assistant", part: { text } } });
           }
           continue;
         }
@@ -91,13 +90,13 @@ export function createAntigravityTraceProjection() {
           if (typeof command === "string") {
             const text = typeof output === "string" ? output.replace(/\r\n/g, "\n") : output === undefined ? "" : JSON.stringify(output);
             const code = status === "completed" ? /Command exited with code (-?\d+)\./.exec(text)?.[1] : undefined;
-            upsert(index, { native: { type: status === "in_progress" ? "item.started" : "item.completed", item: {
+            upsertTool(index, { native: { type: status === "in_progress" ? "item.started" : "item.completed", item: {
               type: "command_execution", command, aggregated_output: text,
               exit_code: code === undefined ? null : Number(code), status,
             } } });
             continue;
           }
-          upsert(index, { native: { type: "tool_use", ...durationMs(step.duration_seconds), part: {
+          upsertTool(index, { native: { type: "tool_use", ...durationMs(step.duration_seconds), part: {
             tool: info.name ?? step.tool_name ?? "",
             state: { status, ...(info.parameters === undefined ? {} : { input: info.parameters }),
               ...(output === undefined ? {} : { output }) },

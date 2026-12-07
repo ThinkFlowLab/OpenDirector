@@ -87,6 +87,23 @@ test("error_message sharing a command or tool step_index preserves both rows and
   assert.equal(rows[4].native.part.text, "Recovered summary.");
 });
 
+test("command and multi-delta assistant response sharing a step_index keep the command and merge partial text into the failed row", () => {
+  const rows = parse([
+    step(2, "tool", "DONE", { tool_name: "run_command", tool_info: { name: "run_command", parameters: command, output: exited } }),
+    step(2, "agent_response", "ACTIVE", { text_delta: "Draft part 1. " }),
+    step(2, "agent_response", "ACTIVE", { text_delta: "Draft part 2." }),
+    step(2, "agent_response", "ERROR", { duration_seconds: 5.5, error: { message: "stream dropped" } }),
+    step(3, "agent_response", "DONE", { text_delta: "Next step summary." }),
+  ]);
+  assert.deepEqual(kinds(rows), ["item.completed:-", "error:-", "text:assistant"]);
+  assert.equal(rows[0].native.item.command, "opendirector project show");
+  assert.equal(rows[1].native.durationMs, 5500);
+  assert.equal(rows[1].native.part.reason, "antigravity_agent_response");
+  assert.equal(rows[1].native.part.text, "Draft part 1. Draft part 2.");
+  assert.equal(rows[1].native.part.error, "stream dropped");
+  assert.equal(rows[2].native.part.text, "Next step summary.");
+});
+
 test("diagnostics stay as raw rows and malformed lines are skipped", () => {
   const rows = parse([{ native: { type: "diagnostic", stderr: "boom", exitCode: 1 } }]);
   assert.deepEqual(rows, [{ native: { type: "diagnostic", stderr: "boom", exitCode: 1 } }]);

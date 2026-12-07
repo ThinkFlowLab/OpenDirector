@@ -11,7 +11,9 @@ const step = (step_index, step_type, state, extra = {}) => JSON.stringify({
 });
 const trace = [
   step(1, "agent_response", "ERROR", { duration_seconds: 689.53, usage: { thinking_tokens: 2794 } }),
-  step(2, "agent_response", "ACTIVE", { text_delta: "Partial draft" }),
+  step(2, "tool", "DONE", { tool_info: { parameters: { CommandLine: "echo smoke" }, output: "ok\nCommand exited with code 0." } }),
+  step(2, "agent_response", "ACTIVE", { text_delta: "Partial " }),
+  step(2, "agent_response", "ACTIVE", { text_delta: "draft" }),
   step(2, "agent_response", "ERROR", { duration_seconds: 12.4, error: { message: "stream reset" } }),
   step(3, "error_message", "DONE", { text_delta: "upstream diagnostic" }),
 ].join("\n") + "\n";
@@ -39,8 +41,12 @@ try {
     const elapsed = locale === "zh-CN" ? "耗时：689.5 秒" : "Elapsed: 689.5s";
     const upstream = locale === "zh-CN" ? "上游错误" : "Upstream error";
     await page.getByText(`${failed} · ${elapsed}`, { exact: true }).waitFor();
+    await page.locator(".cw-trace-preview").filter({ hasText: "echo smoke" }).waitFor();
     await page.getByText(`${upstream} · upstream diagnostic`, { exact: true }).waitFor();
-    assert.match(await page.locator(".cw-trace-preview").allTextContents().then(rows => rows.join("\n")), /stream reset · Partial draft/);
+    const previews = await page.locator(".cw-trace-preview").allTextContents();
+    assert.equal(previews.filter((text) => text === "echo smoke").length, 1);
+    assert.match(previews.join("\n"), /stream reset · Partial draft/);
+    assert.equal(previews.filter((text) => text.includes("Partial")).length, 1);
     await page.getByText(`${failed} · ${elapsed}`, { exact: true }).click();
     assert.match(await page.locator("details[open] pre").innerText(), /2794/);
     assert.deepEqual(errors, []);

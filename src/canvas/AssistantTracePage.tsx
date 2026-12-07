@@ -149,7 +149,7 @@ const TraceEntries = memo(function TraceEntries({ traces, rawModel }: {
       const summary = [
         t(part.reason === "antigravity_agent_response" ? "trace.responseFailed" : "trace.upstreamError"),
         record?.native?.durationMs === undefined ? undefined : t("trace.elapsedSeconds", { seconds: Math.round(record.native.durationMs / 100) / 10 }),
-        part.error, part.text,
+        part.error?.trim(), part.text?.trim(),
       ].filter(Boolean).join(" · ");
       return <TraceRow key={key} kind="event" summary={summary} value={record} />;
     }
