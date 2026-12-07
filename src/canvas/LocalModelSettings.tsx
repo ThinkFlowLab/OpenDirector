@@ -376,9 +376,15 @@ function LocalModelDialog({
                 </label>
               );
             })}
+            <p className="cw-local-hint">{t("models.localH3.uninstallHint")}</p>
           </div>
-          <p className="cw-local-hint">{t("models.localH3.uninstallHint")}</p>
           <aside className="cw-local-hardware">
+            {installing && (
+              <div className="cw-local-progress">
+                <p>{t("models.localH3.progress", { percent })}</p>
+                <span className="cw-local-progress-bar"><i style={{ width: `${percent}%` }} /></span>
+              </div>
+            )}
             <h4>{t("models.localH3.recommendTable")}</h4>
             <table>
               <thead>
@@ -397,12 +403,6 @@ function LocalModelDialog({
                 ))}
               </tbody>
             </table>
-            {installing && (
-              <div className="cw-local-progress">
-                <p>{t("models.localH3.progress", { percent })}</p>
-                <span className="cw-local-progress-bar"><i style={{ width: `${percent}%` }} /></span>
-              </div>
-            )}
             <label className="cw-local-license">
               <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
               {t("models.localH3.license")}
