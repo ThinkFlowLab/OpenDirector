@@ -9,6 +9,7 @@ import {
   startLocalH3,
   stopLocalH3,
   uninstallLocalH3,
+  setLocalH3Root,
   type LocalH3Catalog,
   type LocalH3Hardware,
   type LocalH3Status,
@@ -288,6 +289,7 @@ function LocalModelDialog({
   const [selected, setSelected] = useState<Set<string>>(initial);
   const [accepted, setAccepted] = useState(false);
   const [localHardware, setLocalHardware] = useState(hardware);
+  const [rootPath, setRootPath] = useState(status?.root ?? "");
   const installing = Boolean(status?.install.running);
   const progress = status?.install.progress;
   const percent = progress?.percent ?? 0;
@@ -298,6 +300,10 @@ function LocalModelDialog({
     if (!ids.length) return;
     void localH3Hardware(ids).then(setLocalHardware).catch(() => undefined);
   }, [selected]);
+
+  useEffect(() => {
+    if (status?.root) setRootPath(status.root);
+  }, [status?.root]);
 
   const toggle = (id: string) => {
     setSelected((current) => {
@@ -342,6 +348,23 @@ function LocalModelDialog({
     try {
       await uninstallLocalH3({ capabilities: selectedInstalled });
       setSelected(new Set());
+      await refresh();
+      onRefreshCatalog();
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyRoot = async () => {
+    const next = rootPath.trim();
+    if (!next || next === status?.root) return;
+    setBusy(true);
+    setError("");
+    try {
+      const value = await setLocalH3Root(next, true);
+      setRootPath(value.root);
       await refresh();
       onRefreshCatalog();
     } catch (failure) {
@@ -402,6 +425,20 @@ function LocalModelDialog({
             <p className="cw-local-hint">{t("models.localH3.uninstallHint")}</p>
           </div>
           <aside className="cw-local-hardware">
+            <div className="cw-local-path">
+              <label htmlFor="cw-local-install-path">{t("models.localH3.installPath")}</label>
+              <div className="cw-local-path-row">
+                <input id="cw-local-install-path" value={rootPath} spellCheck={false}
+                       disabled={installing || busy}
+                       onChange={(event) => setRootPath(event.target.value)} />
+                <button className="cw-settings-button"
+                        disabled={installing || busy || !rootPath.trim() || rootPath.trim() === status?.root}
+                        onClick={() => void applyRoot()}>
+                  {busy ? t("models.localH3.movingPath") : t("models.localH3.applyPath")}
+                </button>
+              </div>
+              <p className="cw-local-hint">{t("models.localH3.installPathHint")}</p>
+            </div>
             {installing && (
               <div className="cw-local-progress">
                 <p>{t("models.localH3.progress", { percent })}</p>

@@ -821,6 +821,29 @@
 .cw-check-ok { color: #3ecf8e; text-align: center; }
 .cw-check-fail { color: #ff5f56; text-align: center; }
 .cw-local-progress { padding: 12px 14px; border: 1px solid rgba(123, 92, 255, 0.35); border-radius: 12px; background: rgba(123, 92, 255, 0.08); font-size: 12px; display: grid; gap: 6px; }
+.cw-local-path {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.cw-local-path label { font-size: 12px; opacity: 0.75; }
+.cw-local-path-row { display: flex; gap: 8px; }
+.cw-local-path-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: #111216;
+  color: #f2f2f2;
+  font: inherit;
+  font-size: 12px;
+}
+.cw-local-path-row input:disabled { opacity: 0.6; }
 .cw-local-progress-bar { display: block; height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .cw-local-license { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; font-size: 11px; opacity: 0.8; }
 .cw-local-dialog-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }

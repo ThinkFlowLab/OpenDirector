@@ -94,6 +94,13 @@ python -m opendirector.local_h3.cli install --accept-license --capabilities t2v,
 DynamicVRAM 流式加载会在 H3 采样阶段崩溃，估算路径可以完成同一任务；阈值可用
 `OPENDIRECTOR_LOCAL_H3_ARGS` 覆盖。
 
+## 安装位置
+
+安装弹窗里可以修改托管目录。更改时会先停止运行时，然后把整个目录（框架、虚拟环境、
+权重与输出）迁移到所选的绝对路径，并记录到
+`%LOCALAPPDATA%\OpenDirector\local-h3-root.json`，之后启动会继续使用该位置。
+目标目录必须为空，且路径必须是绝对路径。
+
 ## 卸载
 
 能力弹窗里勾选已安装的能力即可卸载。共享权重只有在没有其他已启用能力需要时才会

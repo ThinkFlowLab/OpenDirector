@@ -403,6 +403,41 @@ def test_local_h3_api_uninstall(tmp_path, monkeypatch):
         assert result.json()['capabilities']['i2v'] is False
 
 
+def test_relocate_moves_the_managed_root(tmp_path, monkeypatch):
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'localapp'))
+    monkeypatch.delenv('OPENDIRECTOR_LOCAL_H3_ROOT', raising=False)
+    old = tmp_path / 'old-h3'
+    old.mkdir()
+    (old / 'marker.txt').write_text('x', encoding='utf-8')
+    new = tmp_path / 'new-h3'
+    from opendirector.local_h3.manager import LocalH3Manager
+
+    manager = LocalH3Manager(root=old)
+    status = manager.relocate(str(new), move=True)
+    assert status['root'] == str(new.resolve())
+    assert not old.exists() and (new / 'marker.txt').is_file()
+    with pytest.raises(ValueError):
+        manager.relocate('relative/path', move=True)
+
+
+def test_local_h3_api_relocate(tmp_path, monkeypatch):
+    old = tmp_path / 'old-h3'
+    old.mkdir()
+    (old / 'marker.txt').write_text('x', encoding='utf-8')
+    new = tmp_path / 'new-h3'
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'localapp'))
+    monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(old))
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+
+    with TestClient(create_app(), headers={'x-opendirector-request': '1'}) as client:
+        result = client.put('/api/local-h3/root', json={'path': str(new), 'move': True})
+        assert result.status_code == 200, result.text
+        assert result.json()['root'] == str(new.resolve())
+        assert (new / 'marker.txt').is_file()
+
+
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))

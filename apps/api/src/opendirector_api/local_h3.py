@@ -26,6 +26,11 @@ class UninstallRequest(BaseModel):
     framework: bool = False
 
 
+class RootRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+    move: bool = True
+
+
 class ConnectionRequest(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
     allowStopped: bool = False
@@ -133,6 +138,23 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
                     except ProjectError:
                         pass
         result = value.as_dict()
+        result['install'] = {'running': False, 'error': None, 'progress': progress()}
+        return result
+
+    @router.put('/root')
+    async def set_root(body: RootRequest):
+        if _installing(job['thread']):
+            raise ProjectError('本地 H3 运行时正在安装。', 409, code='local_h3_installing')
+        try:
+            value = await run_in_threadpool(manager.relocate, body.path, move=body.move)
+        except ValueError as error:
+            raise ProjectError(str(error), 422, code='local_h3_path') from None
+        except LocalH3Error as error:
+            raise _translate(error) from None
+        except OSError as error:
+            _record_failure(manager, error)
+            raise ProjectError(f'无法使用该路径：{error}', 409, code='local_h3_path') from None
+        result = value if isinstance(value, dict) else value.as_dict()
         result['install'] = {'running': False, 'error': None, 'progress': progress()}
         return result
 

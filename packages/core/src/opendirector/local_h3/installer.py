@@ -80,13 +80,38 @@ def _read_json(path: Path) -> dict:
         return {}
 
 
+def _base_dir() -> Path:
+    local = os.environ.get('LOCALAPPDATA')
+    return (Path(local) if local else Path.home() / '.local' / 'share') / 'OpenDirector'
+
+
+def root_config_path() -> Path:
+    return _base_dir() / 'local-h3-root.json'
+
+
+def saved_root() -> Path | None:
+    try:
+        value = json.loads(root_config_path().read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    root = value.get('root') if isinstance(value, dict) else None
+    return Path(root).expanduser() if isinstance(root, str) and root else None
+
+
+def save_root(root: Path) -> None:
+    path = root_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'root': str(root)}), encoding='utf-8')
+
+
 def default_root() -> Path:
     explicit = os.environ.get('OPENDIRECTOR_LOCAL_H3_ROOT')
     if explicit:
         return Path(explicit).expanduser()
-    local = os.environ.get('LOCALAPPDATA')
-    base = Path(local) if local else Path.home() / '.local' / 'share'
-    return base / 'OpenDirector' / 'local-h3'
+    saved = saved_root()
+    if saved is not None:
+        return saved
+    return _base_dir() / 'local-h3'
 
 
 def requirements_without_torch(text: str) -> str:

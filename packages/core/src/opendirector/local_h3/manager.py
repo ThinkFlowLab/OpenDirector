@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 from opendirector.local_h3 import catalog, hardware
 from opendirector.local_h3.client import ComfyUIClient, video_outputs
 from opendirector.local_h3.errors import LocalH3Error
-from opendirector.local_h3.installer import Installer, InstallStatus
+from opendirector.local_h3.installer import Installer, InstallStatus, save_root
 from opendirector.local_h3.supervisor import Running, Supervisor
 from opendirector.local_h3.workflow import align_frames, build_h3_reference_workflow, build_h3_workflow
 
@@ -68,6 +69,32 @@ class LocalH3Manager:
             pass
         return self.installer.uninstall(capabilities=capabilities, models=models,
                                         framework=framework)
+
+    def relocate(self, path: str, *, move: bool = True) -> dict:
+        """Move the managed root (or switch to an empty one) and persist it."""
+        target = Path(path).expanduser()
+        if not target.is_absolute():
+            raise ValueError('安装路径必须是绝对路径。')
+        target = target.resolve()
+        current = self.root.resolve()
+        if target == current:
+            return self.status()
+        if current == target or current in target.parents:
+            raise ValueError('安装路径不能位于当前安装目录内部。')
+        try:
+            self.supervisor.stop_all()
+        except Exception:
+            pass
+        if move and current.exists() and any(current.iterdir()):
+            if target.exists() and any(target.iterdir()):
+                raise LocalH3Error('local_h3_path', detail='目标目录不为空，请选择空目录。')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(current), str(target))
+        target.mkdir(parents=True, exist_ok=True)
+        save_root(target)
+        self.installer = Installer(target)
+        self.supervisor = Supervisor(self.installer)
+        return self.status()
 
     def client(self) -> ComfyUIClient:
         running = self.supervisor.running()

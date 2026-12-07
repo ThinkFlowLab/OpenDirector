@@ -110,6 +110,14 @@ streaming crashed during H3 sampling on an 8 GB RTX 5060, while the estimate
 path completes the same job; the threshold can be overridden with
 `OPENDIRECTOR_LOCAL_H3_ARGS`.
 
+## Install location
+
+The install dialog exposes the managed root. Changing it stops the runtime and
+moves the whole root (framework, virtualenv, weights and outputs) to the chosen
+absolute path, then records it in
+`%LOCALAPPDATA%\OpenDirector\local-h3-root.json` so later starts reuse it.
+The target must be empty; use an absolute path.
+
 ## Uninstalling
 
 The capability dialog can also remove installed capabilities. Shared weights
