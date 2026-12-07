@@ -1,4 +1,4 @@
-"""Process lifecycle for the managed ComfyUI server (loopback only)."""
+﻿"""Process lifecycle for the managed ComfyUI server (loopback only)."""
 from __future__ import annotations
 
 import json
@@ -29,13 +29,25 @@ def _port_available(port: int) -> bool:
             return False
 
 
-def _pid_on_port(port: int) -> int:
+def _command_output(args: list[str], timeout: float = 15.0) -> str:
+    """Run a diagnostic command, tolerating environments without piped stdio."""
     try:
-        output = subprocess.run(['netstat', '-ano', '-p', 'tcp'], capture_output=True, text=True, timeout=15)
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        if result.stdout is not None:
+            return result.stdout
     except (OSError, subprocess.SubprocessError):
-        return 0
+        pass
+    try:
+        with os.popen(subprocess.list2cmdline(args)) as stream:
+            return stream.read()
+    except OSError:
+        return ''
+
+
+def _pid_on_port(port: int) -> int:
+    output = _command_output(['netstat', '-ano', '-p', 'tcp'])
     suffix = f':{port}'
-    for line in output.stdout.splitlines():
+    for line in output.splitlines():
         parts = line.split()
         if len(parts) >= 5 and parts[1].endswith(suffix) and parts[3].upper() == 'LISTENING':
             try:
@@ -333,7 +345,7 @@ class Supervisor:
         try:
             output = subprocess.run(['powershell', '-NoProfile', '-Command', script],
                                     capture_output=True, text=True, timeout=20)
-            value = json.loads(output.stdout.strip() or '[]')
+            value = json.loads((output.stdout or '').strip() or '[]')
             return [int(value)] if isinstance(value, int) else [int(item) for item in value]
         except (OSError, subprocess.SubprocessError, ValueError, TypeError):
             return []
