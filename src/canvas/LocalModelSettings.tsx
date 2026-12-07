@@ -6,6 +6,7 @@ import {
   localH3Catalog,
   localH3Hardware,
   localH3Status,
+  pickLocalH3Folder,
   startLocalH3,
   stopLocalH3,
   uninstallLocalH3,
@@ -290,6 +291,7 @@ function LocalModelDialog({
   const [accepted, setAccepted] = useState(false);
   const [localHardware, setLocalHardware] = useState(hardware);
   const [rootPath, setRootPath] = useState(status?.root ?? "");
+  const [picking, setPicking] = useState(false);
   const installing = Boolean(status?.install.running);
   const progress = status?.install.progress;
   const percent = progress?.percent ?? 0;
@@ -374,6 +376,19 @@ function LocalModelDialog({
     }
   };
 
+  const browseRoot = async () => {
+    setError("");
+    setPicking(true);
+    try {
+      const value = await pickLocalH3Folder();
+      if (value.path) setRootPath(value.path);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setPicking(false);
+    }
+  };
+
   const checks = localHardware?.checks ?? [];
   const nextUninstalled = model.capabilities.filter((item) => !installed.has(item.id));
 
@@ -429,10 +444,14 @@ function LocalModelDialog({
               <label htmlFor="cw-local-install-path">{t("models.localH3.installPath")}</label>
               <div className="cw-local-path-row">
                 <input id="cw-local-install-path" value={rootPath} spellCheck={false}
-                       disabled={installing || busy}
+                       disabled={installing || busy || picking}
                        onChange={(event) => setRootPath(event.target.value)} />
+                <button className="cw-settings-button" disabled={installing || busy || picking}
+                        onClick={() => void browseRoot()}>
+                  {t("models.localH3.browsePath")}
+                </button>
                 <button className="cw-settings-button"
-                        disabled={installing || busy || !rootPath.trim() || rootPath.trim() === status?.root}
+                        disabled={installing || busy || picking || !rootPath.trim() || rootPath.trim() === status?.root}
                         onClick={() => void applyRoot()}>
                   {busy ? t("models.localH3.movingPath") : t("models.localH3.applyPath")}
                 </button>

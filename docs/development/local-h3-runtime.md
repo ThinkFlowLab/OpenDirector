@@ -112,11 +112,12 @@ path completes the same job; the threshold can be overridden with
 
 ## Install location
 
-The install dialog exposes the managed root. Changing it stops the runtime and
+The install dialog exposes the managed root. The Browse button opens the native
+Windows folder picker on the API host; changing the path stops the runtime and
 moves the whole root (framework, virtualenv, weights and outputs) to the chosen
 absolute path, then records it in
 `%LOCALAPPDATA%\OpenDirector\local-h3-root.json` so later starts reuse it.
-The target must be empty; use an absolute path.
+The target must be empty.
 
 ## Uninstalling
 

@@ -68,6 +68,7 @@ export const models = {
   "models.localH3.installPath": "Install location",
   "models.localH3.installPathHint": "Changing it moves the framework and weights to the new folder; a running service is stopped first.",
   "models.localH3.applyPath": "Apply path",
+  "models.localH3.browsePath": "Browse…",
   "models.localH3.movingPath": "Moving…",
   "models.localH3.installSelected": "Download selected",
   "models.localH3.installRest": "Install remaining",

@@ -140,3 +140,7 @@ export function uninstallLocalH3(params: {
 export function setLocalH3Root(path: string, move = true) {
   return request<LocalH3Status>("/local-h3/root", json("PUT", { path, move }));
 }
+
+export function pickLocalH3Folder() {
+  return request<{ path: string | null }>("/local-h3/pick-folder", json("POST", {}));
+}

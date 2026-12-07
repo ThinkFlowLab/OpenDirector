@@ -68,6 +68,7 @@ export const models = {
   "models.localH3.installPath": "安装位置",
   "models.localH3.installPathHint": "更改后会把现有框架与模型整体迁移到新目录；运行中的服务会先停止。",
   "models.localH3.applyPath": "应用路径",
+  "models.localH3.browsePath": "浏览…",
   "models.localH3.movingPath": "正在迁移…",
   "models.localH3.installSelected": "下载所选能力",
   "models.localH3.installRest": "安装剩余能力",

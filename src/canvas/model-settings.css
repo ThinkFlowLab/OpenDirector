@@ -831,9 +831,9 @@
   background: rgba(255, 255, 255, 0.03);
 }
 .cw-local-path label { font-size: 12px; opacity: 0.75; }
-.cw-local-path-row { display: flex; gap: 8px; }
+.cw-local-path-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .cw-local-path-row input {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);

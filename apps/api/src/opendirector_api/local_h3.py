@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 import traceback
@@ -61,6 +62,50 @@ def _record_failure(manager, error: Exception) -> None:
             handle.write('\n')
     except OSError:
         pass
+
+
+def _pick_folder() -> str | None:
+    """Open the Windows folder picker on the machine running the API."""
+    if sys.platform != 'win32':
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class BrowseInfo(ctypes.Structure):
+        _fields_ = [('hwndOwner', wintypes.HWND), ('pidlRoot', ctypes.c_void_p),
+                    ('pszDisplayName', wintypes.LPWSTR), ('lpszTitle', wintypes.LPCWSTR),
+                    ('ulFlags', wintypes.UINT), ('lpfn', ctypes.c_void_p),
+                    ('lParam', wintypes.LPARAM), ('iImage', ctypes.c_int)]
+
+    shell32 = ctypes.WinDLL('shell32')
+    ole32 = ctypes.WinDLL('ole32')
+    user32 = ctypes.WinDLL('user32')
+    shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BrowseInfo)]
+    shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
+    shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wintypes.LPWSTR]
+    shell32.SHGetPathFromIDListW.restype = wintypes.BOOL
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    user32.GetForegroundWindow.restype = wintypes.HWND
+
+    ole32.CoInitialize(None)
+    try:
+        display = ctypes.create_unicode_buffer(1024)
+        info = BrowseInfo()
+        info.hwndOwner = user32.GetForegroundWindow()
+        info.pszDisplayName = display
+        info.ulFlags = 0x00000001 | 0x00000010 | 0x00000040  # fs dirs, edit box, new UI
+        pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
+        if not pidl:
+            return None
+        try:
+            path = ctypes.create_unicode_buffer(1024)
+            if not shell32.SHGetPathFromIDListW(pidl, path):
+                return None
+            return path.value or None
+        finally:
+            ole32.CoTaskMemFree(pidl)
+    finally:
+        ole32.CoUninitialize()
 
 
 def local_h3_routes(manager: LocalH3Manager, model_configs):
@@ -157,6 +202,18 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
         result = value if isinstance(value, dict) else value.as_dict()
         result['install'] = {'running': False, 'error': None, 'progress': progress()}
         return result
+
+    @router.post('/pick-folder')
+    async def pick_folder():
+        if sys.platform != 'win32':
+            raise ProjectError('当前平台不支持文件夹选择。', 501, code='local_h3_folder_picker')
+        try:
+            path = await run_in_threadpool(_pick_folder)
+        except OSError as error:
+            _record_failure(manager, error)
+            raise ProjectError(f'无法打开文件夹选择窗口：{error}', 500,
+                               code='local_h3_folder_picker') from None
+        return {'path': path}
 
     @router.post('/start')
     async def start():
