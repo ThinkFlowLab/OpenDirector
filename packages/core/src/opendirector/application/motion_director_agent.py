@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 import threading
 from typing import Any, AsyncIterator
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from opendirector.application.motion_generation import (
@@ -40,7 +39,11 @@ from opendirector.integrations.motion_image_gen import (
     find_image_model_config,
     generate_motion_image,
 )
-from opendirector.integrations.web_search import run_web_search
+from opendirector.integrations.web_search import (
+    is_openai_api_url,
+    run_web_fetch,
+    run_web_search,
+)
 from opendirector.application.motion_web_edit import (
     VALID_WEB_ENTER,
     VALID_WEB_EXIT,
@@ -68,7 +71,7 @@ MOTION_DIRECTOR_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "Search the web on demand for verified real-world facts, species/scientific details, experiment conditions, dates, or statistics when crafting factual or explainer videos. Call ONLY when factual verification is needed; skip for purely creative, fictional, or visual-styling edits.",
+            "description": "Search the live web on demand for verified real-world facts, open-source projects, technical documentation, scientific details, dates, or statistics. Returns ranked titles, URLs, and snippets. When the user already provides a URL or `github.com/<owner>/<repo>` path, or when a search result URL needs deeper reading, call `web_fetch` instead of guessing.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -76,6 +79,21 @@ MOTION_DIRECTOR_TOOLS: list[dict[str, Any]] = [
                     "maxResults": {"type": "integer", "description": "Optional number of results to return (1..8, default 5)."},
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_fetch",
+            "description": "Fetch and read a specific public HTTP(S) web page or `github.com/<owner>/<repo>` repository/file URL as clean Markdown (including GitHub repository metadata and README). Call directly whenever the user provides a URL or repository address, or to inspect a specific page returned by `web_search`.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "Public HTTP(S) URL or `github.com/<owner>/<repo>` path to fetch."},
+                    "maxChars": {"type": "integer", "minimum": 500, "maximum": 24000, "description": "Optional maximum characters of cleaned Markdown content to return (default 8000)."},
+                },
+                "required": ["url"],
             },
         },
     },
@@ -544,35 +562,7 @@ def _bind_registered_asset_slots(web: dict[str, Any], slot_by_url: dict[str, str
 
 
 
-def _is_openai_api_url(raw: Any) -> bool:
-    text = str(raw or "").strip()
-    if not text:
-        return False
-    parts = urlsplit(text)
-    return parts.scheme.lower() in {"http", "https"} and (parts.hostname or "").lower() == "api.openai.com"
-
-
-def _find_openai_search_config(motion_generation: MotionGeneration, active_config: dict[str, Any]) -> dict[str, Any] | None:
-    if _is_openai_api_url(active_config.get("url")) and str(active_config.get("apiKey") or "").strip():
-        return active_config
-    try:
-        cfg_store = getattr(motion_generation, "model_configs", None) or getattr(motion_generation, "configs", None)
-        if cfg_store is None:
-            return None
-        if hasattr(cfg_store, "catalog_snapshot"):
-            entries = [private for _public, private in cfg_store.catalog_snapshot()]
-        else:
-            entries = list(cfg_store.list()) if hasattr(cfg_store, "list") else []
-        for item in entries:
-            if (
-                item.get("kind") == "agent"
-                and _is_openai_api_url(item.get("url"))
-                and str(item.get("apiKey") or "").strip()
-            ):
-                return item
-    except Exception:
-        return None
-    return None
+_is_openai_api_url = is_openai_api_url
 
 
 def _hash_web_rev(web: dict[str, Any], duration: float) -> str:
@@ -1359,7 +1349,34 @@ async def stream_motion_director_chat(
                 )
                 return res, summ
 
-            _PARALLEL_IO_TOOLS = frozenset({"web_search", "generate_image", "read_motion_skill", "prepare_reference_asset"})
+            async def _run_web_search_tool(p_args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+                q = str(p_args.get("query") or "").strip()
+                max_res = p_args.get("maxResults")
+                res = await run_web_search(
+                    q,
+                    language=_infer_text_language(q, fallback=user_lang),
+                    max_results=int(max_res) if isinstance(max_res, int) and not isinstance(max_res, bool) else 5,
+                    active_config=config,
+                )
+                prov = str(res.get("provider") or "web")
+                n_hits = len(res.get("results") or [])
+                summ = f"{n_hits} sources · {prov}" if res.get("ok") else "search failed"
+                return res, summ
+
+            async def _run_web_fetch_tool(p_args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+                target_url = str(p_args.get("url") or "").strip()
+                max_ch = p_args.get("maxChars")
+                res = await run_web_fetch(
+                    target_url,
+                    max_chars=int(max_ch) if isinstance(max_ch, int) and not isinstance(max_ch, bool) else 8000,
+                    active_config=config,
+                )
+                prov = str(res.get("provider") or "web")
+                n_chars = len(str(res.get("content") or ""))
+                summ = f"{n_chars} chars · {prov}" if res.get("ok") else "fetch failed"
+                return res, summ
+
+            _PARALLEL_IO_TOOLS = frozenset({"web_search", "web_fetch", "generate_image", "read_motion_skill", "prepare_reference_asset"})
             parallel_results: dict[str, tuple[dict[str, Any], str]] = {}
             valid_parallel = [
                 item for item in prepared_calls
@@ -1380,18 +1397,10 @@ async def stream_motion_director_chat(
                     fn_n = item["fn_name"]
                     p_args = item["parsed_args"]
                     if fn_n == "web_search":
-                        q = str(p_args.get("query") or "").strip()
-                        max_res = p_args.get("maxResults")
-                        oai_cfg = _find_openai_search_config(motion_generation, config)
-                        res = await run_web_search(
-                            q,
-                            language=_infer_text_language(q, fallback=user_lang),
-                            max_results=int(max_res) if isinstance(max_res, int) and not isinstance(max_res, bool) else 5,
-                            openai_config=oai_cfg,
-                        )
-                        prov = str(res.get("provider") or "web")
-                        n_hits = len(res.get("results") or [])
-                        summ = f"{n_hits} sources · {prov}" if res.get("ok") else str(res.get("error") or "search failed")[:80]
+                        res, summ = await _run_web_search_tool(p_args)
+                        return item["call_id"], res, summ
+                    if fn_n == "web_fetch":
+                        res, summ = await _run_web_fetch_tool(p_args)
                         return item["call_id"], res, summ
                     if fn_n == "generate_image":
                         res, summ = await _run_generate_image_tool(p_args)
@@ -1493,19 +1502,11 @@ async def stream_motion_director_chat(
                         yield {"type": "tool_progress", "id": call_id, "name": fn_name, "arguments": ui_args}
 
                     if fn_name == "web_search":
-                        q = str(parsed_args.get("query") or "").strip()
-                        max_res = parsed_args.get("maxResults")
-                        oai_search_cfg = _find_openai_search_config(motion_generation, config)
-                        result_dict = await run_web_search(
-                            q,
-                            language=_infer_text_language(q, fallback=user_lang),
-                            max_results=int(max_res) if isinstance(max_res, int) and not isinstance(max_res, bool) else 5,
-                            openai_config=oai_search_cfg,
-                        )
+                        result_dict, summary = await _run_web_search_tool(parsed_args)
                         mutated = False
-                        prov = str(result_dict.get("provider") or "web")
-                        n_hits = len(result_dict.get("results") or [])
-                        summary = f"{n_hits} sources · {prov}" if result_dict.get("ok") else str(result_dict.get("error") or "search failed")[:80]
+                    elif fn_name == "web_fetch":
+                        result_dict, summary = await _run_web_fetch_tool(parsed_args)
+                        mutated = False
                     elif fn_name == "generate_image":
                         result_dict, summary = await _run_generate_image_tool(parsed_args)
                         mutated = False
@@ -1696,7 +1697,7 @@ async def stream_motion_director_chat(
                         else (
                             36000
                             if fn_name == "read_motion_skill"
-                            else (28000 if fn_name == "inspect_frames" else 16000)
+                            else (32000 if fn_name == "web_fetch" else (28000 if fn_name == "inspect_frames" else 16000))
                         )
                     )
                 )

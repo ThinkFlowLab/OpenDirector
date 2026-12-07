@@ -175,7 +175,26 @@ try {
               ...persistedDoc.data,
               chatHistory: [
                 { id: "hist-1", role: "user", text: "保留原对话测试", status: "complete" },
-                { id: "hist-2", role: "assistant", text: "已生成开场动效", status: "complete" },
+                {
+                  id: "hist-2",
+                  role: "assistant",
+                  text: "已生成开场动效",
+                  status: "complete",
+                  tools: [
+                    {
+                      id: "ws-1",
+                      name: "web_search",
+                      status: "complete",
+                      summary: "3 sources · deepseek_search",
+                    },
+                    {
+                      id: "wf-1",
+                      name: "web_fetch",
+                      status: "complete",
+                      summary: "5789 chars · github",
+                    },
+                  ],
+                },
               ],
             },
           },
@@ -192,6 +211,23 @@ try {
   await reopenForNewChatBtn.click();
   await overlay.waitFor();
   await overlay.getByText("保留原对话测试", { exact: true }).waitFor();
+  await overlay.locator('[data-motion-tool-group="true"] > summary').click();
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_search"] .cw-md-tool-label').innerText()).trim(),
+    "联网搜索查证",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_search"] .cw-md-tool-summary').innerText()).trim(),
+    "3 条来源 · deepseek_search",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_fetch"] .cw-md-tool-label').innerText()).trim(),
+    "读取网页内容",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_fetch"] .cw-md-tool-summary').innerText()).trim(),
+    "5789 字符 · github",
+  );
 
   const commandsUrlPattern = `**/api/creation/projects/${projectId}/commands`;
   const failCommands = (route) =>
@@ -215,6 +251,23 @@ try {
   await reopenAfterFailBtn.click();
   await overlay.waitFor();
   await overlay.getByText("保留原对话测试", { exact: true }).waitFor();
+  await overlay.locator('[data-motion-tool-group="true"] > summary').click();
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_search"] .cw-md-tool-label').innerText()).trim(),
+    "联网搜索查证",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_search"] .cw-md-tool-summary').innerText()).trim(),
+    "3 条来源 · deepseek_search",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_fetch"] .cw-md-tool-label').innerText()).trim(),
+    "读取网页内容",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_fetch"] .cw-md-tool-summary').innerText()).trim(),
+    "5789 字符 · github",
+  );
 
   const clearSavePromise = page.waitForResponse((response) => {
     if (response.request().method() !== "POST") return false;
@@ -399,6 +452,29 @@ try {
                 },
               ],
               web: mediaWebDoc,
+              chatHistory: [
+                { id: "en-1", role: "user", text: "Verify repo brief", status: "complete" },
+                {
+                  id: "en-2",
+                  role: "assistant",
+                  text: "Fetched README and built composition.",
+                  status: "complete",
+                  tools: [
+                    {
+                      id: "ws-en",
+                      name: "web_search",
+                      status: "complete",
+                      summary: "3 sources · deepseek_search",
+                    },
+                    {
+                      id: "wf-en",
+                      name: "web_fetch",
+                      status: "complete",
+                      summary: "5789 chars · github",
+                    },
+                  ],
+                },
+              ],
             },
           },
         },
@@ -527,6 +603,23 @@ try {
   assert.equal(
     await page.evaluate(() => Boolean(window.__motionVideoBase64Called)),
     false,
+  );
+  await overlay.locator('[data-motion-tool-group="true"] > summary').click();
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_search"] .cw-md-tool-label').innerText()).trim(),
+    "Web search",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_search"] .cw-md-tool-summary').innerText()).trim(),
+    "3 sources · deepseek_search",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_fetch"] .cw-md-tool-label').innerText()).trim(),
+    "Fetch web page",
+  );
+  assert.equal(
+    (await overlay.locator('[data-motion-tool-item="web_fetch"] .cw-md-tool-summary').innerText()).trim(),
+    "5789 chars · github",
   );
 
   assert.deepEqual(errors, []);
