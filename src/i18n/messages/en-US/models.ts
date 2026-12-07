@@ -20,7 +20,7 @@ export const models = {
   "models.localH3.tabLocal": "Local models",
   "models.localH3.heading": "Local models",
   "models.localH3.filterAll": "All",
-  "models.localH3.filterVideo": "Video",
+  "models.localH3.filterVideo": "Video models",
   "models.localH3.filterText": "Text models",
   "models.localH3.filterImage": "Image models",
   "models.localH3.filterAudio": "Audio models",

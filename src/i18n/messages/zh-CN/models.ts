@@ -20,7 +20,7 @@ export const models = {
   "models.localH3.tabLocal": "本地模型",
   "models.localH3.heading": "本地模型",
   "models.localH3.filterAll": "全部",
-  "models.localH3.filterVideo": "视频",
+  "models.localH3.filterVideo": "视频模型",
   "models.localH3.filterText": "文本模型",
   "models.localH3.filterImage": "图片模型",
   "models.localH3.filterAudio": "音频模型",
