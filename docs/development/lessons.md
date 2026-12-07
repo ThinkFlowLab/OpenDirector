@@ -238,3 +238,15 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Adding main-chat CLI recipes to the Motion Director root skill for issue #678.
 - **Evidence:** The built-in Director includes the root skill in every system prompt. The added recipes expanded that prompt to 9,943 characters and failed its existing 7,500-character budget tests.
 - **Check:** Keep transport-specific recipes in an explicitly requested reference file and point the corresponding harness to it. Verify both skill discovery and the built-in prompt budget; a successful CLI skill read alone does not validate the other consumer. [Regression](../../tests/test_motion_wave2_wave3.py)
+
+## Redirected launcher output can use a legacy encoding
+
+- **Trigger:** Starting the installed Windows console entry point with stdout redirected.
+- **Evidence:** The [Windows wheel rehearsal](https://github.com/FayeSpica/OpenDirector/actions/runs/47838923243/job/146697101502) reached a healthy API, then exited when the launcher's ready message failed to encode on the redirected stream.
+- **Check:** Keep the launch URL printable on legacy streams and verify that the installed launcher still serves requests after it reports readiness.
+
+## Capability fixtures need a shared observation clock
+
+- **Trigger / 触发：** A recovery test expects a newly paused or unsupported capability to be rejected, but the simulated declaration becomes unknown during a host-clock adjustment. / 恢复测试应拒绝新暂停或不支持的能力，但宿主时钟调整使模拟声明变成未知。
+- **Evidence / 证据：** [PR #685](https://github.com/ThinkFlowLab/OpenDirector/pull/685) recorded backward clock changes during complete-suite validation. A controlled 15.28-second backward observation offset makes all eight generation/tool recovery cases fail at the negative-evidence assertion; sharing a fixed declaration/probe clock preserves the original assertions. The controlled offset demonstrates the mechanism, not every historical failure's cause. / 完整验证期间记录到时钟回退；受控回退使八个恢复用例在负向能力断言处失败，共享固定声明和探测时钟后保留原断言。受控试验说明机制，不证明所有历史失败的原因。
+- **Check / 检查：** For tests of recovery rather than expiry, give the mock declaration and probe the same explicit wall clock. Keep transport timeouts and monotonic cache expiry active; retain separate freshness and invalid-timestamp coverage in `test_model_availability.py`. / 恢复行为测试使用同一显式模拟墙钟，保留网络超时和单调时钟缓存过期；新鲜度和非法时间戳继续由独立用例验证。

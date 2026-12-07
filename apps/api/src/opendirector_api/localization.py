@@ -57,7 +57,6 @@ ENGLISH_BY_CODE = {
     'opendev_magi_reference_count': 'MAGI-2 accepts up to 10 images (local images and links combined), 5 video links, and 5 audio links.',
     'opendev_magi_local_reference': 'Configure a NextLabs upload token in the model service for local images. Use public links for video and audio references.',
     'opendev_magi_reference_model': 'This video model does not support media links.',
-    "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
     'prompt_optimization_empty': 'Enter a prompt to optimize.',
     'prompt_optimization_refs': 'Prompt references changed. Try again.',
     'prompt_optimization_node': 'Select an image or video node.',
