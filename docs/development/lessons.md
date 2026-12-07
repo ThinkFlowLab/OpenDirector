@@ -6,6 +6,12 @@ When implementing or reviewing a change, trace the affected behavior from its en
 
 When work exposes a consequential risk or a recurring problem, add a lesson or update an existing one with the trigger, failure, suggested check, and a verifiable issue, PR, or commit. Add evidence when a problem recurs. Move requirements proven durable in practice into the validation guide, and revise or remove outdated lessons. Do not count distinct defects as repetitions of the same problem, or add a lesson for every routine fix.
 
+## Incremental style edits must use the property owner
+
+- **Trigger:** A saved CSS change succeeds but repeated inspection or export does not show its intended effect.
+- **Evidence:** In [RFC #678](https://github.com/ThinkFlowLab/OpenDirector/issues/678) real-model validation, the Agent repeatedly reduced CSS opacity on a clip wrapper and exported again. The runtime sets that wrapper's opacity on every seek. The [Chrome regression](../../tests/test_motion_inspect_v2.py) verifies that wrapper CSS values 0.1 and 0.8 both render at opacity 1, while a shared clip patch produces 0.4 and an inner element retains its own CSS opacity.
+- **Check:** Document runtime-owned properties with their supported editing operation. Use scoped inspection to confirm the rendered change before export; a committed source edit alone does not prove a visual change. / 对运行时控制的属性说明正确编辑入口，通过局部检帧确认实际效果；源码保存成功不代表视觉修改已经生效。
+
 ## Parameter IDs can encode the environment rather than the scenario
 
 - **Trigger:** Comparing collected test IDs or per-test timing evidence across platforms or dependency versions.
@@ -95,6 +101,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - Browser checks that inspect a canvas image or video after reopening a project or placing a result should bring the target node into view first.
 - The subject-library and video-review checks in Nightly run 45572808123 reached their persisted-state assertions before the lazy previews were ready. After fitting the canvas, wait for the target image to load or the video to load metadata, then verify the dimensions or duration. [Nightly run 45572808123](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/45572808123/job/139063347523)
 - [Nightly run 46322961844](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/46322961844/job/141535114491) reached a subject image fingerprint check after the element mounted but before its source was ready. Wait for a nonempty source and decode before reading bytes. The same run's history dialog test intercepted a save on a clean canvas. Make a real edit before testing the pending or failed save states, since the save queue skips unchanged content.
+
+## Keyboard picker tests need an established event subscription
+
+- **Trigger:** A test starts `waitForEvent("filechooser")` alongside an immediate keyboard activation.
+- **Evidence:** [Nightly run 47300922130](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47300922130/job/144931968554) timed out after the upload button's focus assertion passed. A local Chromium probe with Playwright 1.58.2 reproduced the missing event by delaying interception enablement by 150 ms; keeping the subscription active before navigation preserved the event and the bilingual upload's original bytes. The unmodified narrow interaction passed 25 local repetitions, so the probe demonstrates a possible failure mechanism, not the exact CI schedule.
+- **Check:** Keep chooser observation active for the page lifetime, retain the keyboard focus assertion and verify exactly one chooser plus persisted bytes. Preserve complete script logs and bounded input events, screenshots and traces on failure. A rerun or a longer timeout alone does not explain a missing chooser.
 
 ## Browser clock pauses must precede short-lived observations
 
@@ -213,3 +225,9 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Launching the packaged desktop app from macOS Finder/Dock or a desktop launcher and probing an external CLI harness whose entry point uses `#!/usr/bin/env <interpreter>`.
 - **Lesson:** Finder launches OpenDirector with `launchd`'s minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`). Even when fallback discovery finds `~/.pi/agent/bin/pi`, the npm entry script invokes `/usr/bin/env node` while `node` lives in `/opt/homebrew/bin`, causing `pi --version` to exit 127. Terminal-launched smoke tests inherited the CI shell's full `PATH` and missed the failure, and discarding probe `stderr` hid the exit-127 root cause.
 - **Check:** Resolve the user's login shell `PATH` once when starting the desktop Host (keeping bundled `runtime/bin` first and falling back cleanly on timeout/failure), log non-zero probe `stderr`, and run POSIX packaged desktop smoke under a stripped `/usr/bin:/bin:/usr/sbin:/sbin` `PATH` with a split-directory `#!/usr/bin/env` harness fixture.
+
+## Shared skills can be eager prompts in another entry point
+
+- **Trigger:** Adding main-chat CLI recipes to the Motion Director root skill for issue #678.
+- **Evidence:** The built-in Director includes the root skill in every system prompt. The added recipes expanded that prompt to 9,943 characters and failed its existing 7,500-character budget tests.
+- **Check:** Keep transport-specific recipes in an explicitly requested reference file and point the corresponding harness to it. Verify both skill discovery and the built-in prompt budget; a successful CLI skill read alone does not validate the other consumer. [Regression](../../tests/test_motion_wave2_wave3.py)
