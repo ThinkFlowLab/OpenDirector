@@ -1060,6 +1060,9 @@ def test_motion_sanitizers_and_linters_stay_linear_on_adversarial_inputs() -> No
     assert _sanitize_html_fragment('<img src=x onerror="alert(1)>') == "<img src=x>"
     assert _extract_css_z_index_for_clip('/* c */ [data-clip-id="hero"] { z-index: 42; }', {}, "hero") == 42
     assert _detect_full_stage_inset_selectors("[data-clip-id] { inset: 0; }")[0] is True
+    assert _detect_full_stage_inset_selectors("div[data-clip-id] { inset: 0; }")[0] is True
+    assert _detect_full_stage_inset_selectors(".card[data-clip-id] { inset: 0; }")[0] is False
+    assert _detect_full_stage_inset_selectors("-" * 10000 + " { inset: 0; }")[0] is False
     assert _detect_css_unitless_time_mismatches(":root { --d: 0.5s; } .x { transform: translateX(calc(var(--clip-t) - var(--d))); }")
     assert not _detect_css_unitless_time_mismatches(":root { --d: 0.5s; } .x { transition-delay: calc(var(--clip-t) * var(--d)); }")
     assert not _detect_css_unitless_time_mismatches(":root { --d: 0.5s; } .x { transform: translateX(calc(var(--clip-t) * var(--d, 0.2s))); }")

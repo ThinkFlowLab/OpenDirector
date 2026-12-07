@@ -1350,8 +1350,11 @@ def _detect_full_stage_inset_selectors(css: str) -> tuple[bool, list[str]]:
             tail = re.sub(r"::?[a-zA-Z0-9_-]+(?:\([^()]*\))?", "", tail).strip()
             if not tail:
                 continue
-            if re.fullmatch(r"(?:\*|[a-zA-Z0-9_-]+)?\[data-clip-id\]", tail, re.I):
-                has_global = True
+            tail_low = tail.translate(_ASCII_LOWER_TRANS)
+            if tail_low.endswith("[data-clip-id]"):
+                prefix = tail_low[:-14]
+                if not prefix or prefix == "*" or all(_is_ascii_lower_alpha(c) or ("0" <= c <= "9") or c in ("_", "-") for c in prefix):
+                    has_global = True
             inset_tails.append(tail)
     return has_global, inset_tails
 
