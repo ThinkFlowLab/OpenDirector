@@ -43,6 +43,7 @@ from opendirector.domain.timeline_errors import timeline_error, timeline_error_m
 from opendirector.domain.url_import import url_import_error, url_import_message
 from opendirector.infrastructure.rename import rename_path
 from opendirector.ports.files import CHUNK_BYTES, copy_verified_asset
+from opendirector.vllm_cli import app as vllm_omni_app
 
 # Set once this process has told the transport how it started, so later requests
 # from the same process are not charged that start-up again.
@@ -51,6 +52,7 @@ _STARTUP_REPORTED = False
 app = typer.Typer(no_args_is_help=True, help="Start OpenDirector and create or edit projects.",
     epilog="Run opendirector COMMAND --help for subcommands and usage. "
            "Place --project, --url and other global options before the command.")
+app.add_typer(vllm_omni_app, name='vllm-omni')
 GROUP_HELP = {
     "project": "List, inspect, create, rename, trash or restore projects.",
     "model": "Inspect available model configurations and input capabilities.",

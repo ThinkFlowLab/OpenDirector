@@ -52,6 +52,11 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Windows CLI follow-up:** In PR #323 validation, the Agent saved Unicode successfully, but PowerShell 5.1 shell readback failed when Python used the Windows code page. A saved-object comparison bypasses CLI stdout. Test write and readback in the actual Agent shell with Python UTF-8 mode disabled in the parent environment, and cover BOM-prefixed JSON files produced by PowerShell 5.1. / **Windows CLI 补充：** PR #323 验收中，Agent 正确保存了 Unicode，但 Python 使用 Windows 代码页时，PowerShell 5.1 中的读回失败。应在父进程关闭 Python UTF-8 模式，用真实 Agent Shell 验证写入和读回，并覆盖 PowerShell 5.1 生成的带 BOM JSON 文件。
 
+## CLI help can contain ANSI sequences inside option names
+
+- **Evidence:** [PR #259's Release checks](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/47127721468/attempts/2) failed in both pytest and the installed-wheel smoke. Rich inserted an ANSI style transition between the two hyphens of long options under GitHub Actions, even though the help commands exited successfully.
+- **Check:** Strip only ANSI control sequences before asserting exact help entries. Report the command, missing entries, installed CLI dependency versions, and cleaned output on failure. Exercise both the test runner and the installed entry point with CI color enabled.
+
 ## Asynchronous readiness must preserve newer focus
 
 - **Trigger:** Opening chat by default or retaining it while changing projects, when its data finishes loading after the user has focused another control.
@@ -125,6 +130,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Installation ownership follow-up:** A deterministic PR #193 probe also replayed the pre-install descriptor plus an external identical deny. Retaining both successful installation receipts across the retry let cleanup remove the external rule. ACE counts cannot establish provenance: an equal-count replacement is also possible. If the installation's guard cannot finish successfully after a native acknowledgment, stop initialization and report unconfirmed ownership without retrying or removing that handle's uncertain ACEs. A setter wrapper error with a successfully checked and released guard remains an ordinary rollback case. Cover pre-write retry, both replay shapes, additive writers, partial preparation, setter errors and release failures; distinguish portable control flow from actual Windows scheduling.
 
 ## A process exit and ownership of its descendants are separate facts
+
+- **Linux deployment follow-up:** PR #259 reproduced a vLLM-style service leader exiting while a worker in its session stayed alive. Exercise stop, status and the next start against the same record. Keep the record and block replacement until live session members have exited.
 
 - **Trigger:** Adapting browser fixture cleanup or sampled process memory to Windows.
 - **Lesson:** [PR #193](https://github.com/ThinkFlowLab/OpenDirector/pull/193) observed a Microsoft Store Python launcher's grandchild surviving private-job termination; the same native test passed with unpackaged Python.org. Separate tests also observed `exit` before inherited stdio closed. A root PID or a stream event alone did not prove tree cleanup.

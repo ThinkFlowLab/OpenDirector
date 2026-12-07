@@ -61,6 +61,36 @@ print('PASS installed video trim with FFmpeg libx264 and ffprobe')
         "assert 'three.js authors' in (motion_assets / 'LICENSE').read_text(encoding='utf-8'); "
         "subprocess.run([executable('default'), '--version'], check=True)"],
         cwd=temporary, env=env, check=True)
+    versions = subprocess.check_output([str(python), '-c',
+        "from importlib.metadata import version; "
+        "print(', '.join(f'{name}={version(name)}' for name in ('opendirector', 'typer', 'rich', 'click')))"],
+        cwd=temporary, env=env, text=True).strip()
+    ansi_escape = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+    for command, expected in [(['vllm-omni'], 'verify'), (['vllm-omni', 'deploy'], '--download-backend'),
+                              (['vllm-omni', 'verify'], '--audio-file')]:
+        argv = [str(cli), *command, '--help']
+        result = subprocess.run(argv, cwd=temporary, env=env, capture_output=True, text=True)
+        stdout, stderr = (ansi_escape.sub('', stream) for stream in (result.stdout, result.stderr))
+        diagnostics = (f'{argv!r} (exit {result.returncode}; {versions})\n'
+                       f'stdout:\n{stdout}\nstderr:\n{stderr}')
+        assert result.returncode == 0, diagnostics
+        assert expected in stdout, f'Missing help entry: {expected}\n{diagnostics}'
+    model_root = Path(temporary) / 'model-data'
+    for profile in ('zimage-bf16', 'qwen3-tts-06b', 'qwen3-asr-06b'):
+        result = subprocess.run([str(cli), 'vllm-omni', 'deploy', '--root', str(model_root),
+                                 '--profile', profile, 'status'], cwd=temporary, env=env,
+                                capture_output=True, text=True, check=True)
+        assert json.loads(result.stdout)['status'] == 'stopped'
+    assert not model_root.exists()
+    subprocess.run([str(python), '-c',
+        "import json, subprocess, sys; from pathlib import Path; "
+        "from opendirector.vllm_omni.deploy import load_profile; "
+        "from opendirector._fasth3 import download_models; "
+        "p=load_profile('qwen3-tts-06b'); "
+        "f=Path(sys.argv[1])/'manifest.json'; "
+        "f.write_text(json.dumps([dict(repo=p['modelId'],sha=p['revision'],files=p['files'])])); "
+        "subprocess.run([sys.executable,download_models.__file__,'--manifest',str(f),'--all-files','--plan'],check=True)", temporary],
+        cwd=temporary, env=env, check=True, capture_output=True)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
@@ -95,7 +125,7 @@ print('PASS installed video trim with FFmpeg libx264 and ffprobe')
             subprocess.run([*command, 'project', 'create', '--name', 'Installed smoke'], cwd=temporary, env=env, check=True, capture_output=True)
             result = subprocess.run([*command, 'project', 'show'], cwd=temporary, env=env, check=True, capture_output=True, text=True)
             assert json.loads(result.stdout)['project']['name'] == 'Installed smoke'
-            print('PASS installed CLI, OpenCode, skills, health, web assets and persisted project (no Node on PATH)')
+            print('PASS installed CLI, deployment profiles and downloader, OpenCode, skills, health, web assets and persisted project (no Node on PATH)')
         except BaseException:
             log.seek(0)
             print(log.read())

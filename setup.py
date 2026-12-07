@@ -15,10 +15,16 @@ class PlatformWheel(bdist_wheel):
 
 
 setup(
-    packages=find_packages('packages/core/src') + find_packages('apps/api/src'),
+    packages=find_packages('packages/core/src') + find_packages('apps/api/src') +
+             ['opendirector.vllm_omni'],
+    py_modules=['opendirector._fasth3.download_models'],
     package_dir={'opendirector': 'packages/core/src/opendirector',
-                 'opendirector_api': 'apps/api/src/opendirector_api'},
-    package_data={'opendirector': ['_bundled/**/*', 'application/motion_runtime/*'], 'opendirector_api': ['example-canvases.json']},
+                 'opendirector_api': 'apps/api/src/opendirector_api',
+                 'opendirector.vllm_omni': 'tools/vllm_omni',
+                 'opendirector._fasth3': 'tools/fasth3'},
+    package_data={'opendirector': ['_bundled/**/*', 'application/motion_runtime/*'],
+                  'opendirector_api': ['example-canvases.json'],
+                  'opendirector.vllm_omni': ['profiles/*.json']},
     include_package_data=True,
     distclass=BundledDistribution,
     cmdclass={'bdist_wheel': PlatformWheel},
