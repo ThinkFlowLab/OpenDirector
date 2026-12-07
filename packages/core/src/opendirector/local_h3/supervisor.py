@@ -108,6 +108,10 @@ class Supervisor:
             value = json.loads(self.layout.runtime_state.read_text(encoding='utf-8-sig'))
             running = Running(int(value['pid']), int(value['port']), int(value.get('startedAt') or 0))
             if self.healthy(running.port):
+                owner = _pid_on_port(running.port)
+                if owner and owner != running.pid:
+                    running = Running(owner, running.port, running.started_at)
+                    self._remember(running)
                 return running
         except (OSError, ValueError, KeyError):
             pass
