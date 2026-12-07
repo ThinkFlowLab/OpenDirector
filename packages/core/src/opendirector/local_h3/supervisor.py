@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import signal
 import socket
@@ -15,6 +16,8 @@ import httpx
 
 from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.installer import Installer, Layout
+
+logger = logging.getLogger(__name__)
 
 
 def _port_available(port: int) -> bool:
@@ -117,22 +120,26 @@ class Supervisor:
 
     def running(self) -> Running | None:
         try:
-            value = json.loads(self.layout.runtime_state.read_text(encoding='utf-8-sig'))
-            running = Running(int(value['pid']), int(value['port']), int(value.get('startedAt') or 0))
-            if self.healthy(running.port):
-                owner = _pid_on_port(running.port)
-                if owner and owner != running.pid:
-                    running = Running(owner, running.port, running.started_at)
-                    self._remember(running)
-                return running
-        except (OSError, ValueError, KeyError):
-            pass
-        if not self.healthy(self.port) or not self._ours(self.port):
+            try:
+                value = json.loads(self.layout.runtime_state.read_text(encoding='utf-8-sig'))
+                running = Running(int(value['pid']), int(value['port']), int(value.get('startedAt') or 0))
+                if self.healthy(running.port):
+                    owner = _pid_on_port(running.port)
+                    if owner and owner != running.pid:
+                        running = Running(owner, running.port, running.started_at)
+                        self._remember(running)
+                    return running
+            except (OSError, ValueError, KeyError):
+                pass
+            if not self.healthy(self.port) or not self._ours(self.port):
+                return None
+            # Adopt a service this app started earlier whose runtime.json was lost.
+            pid = _pid_on_port(self.port)
+            self._remember(Running(pid, self.port, 0))
+            return Running(pid, self.port, 0)
+        except Exception:
+            logger.exception('failed to inspect the local H3 runtime')
             return None
-        # Adopt a service this app started earlier whose runtime.json was lost.
-        pid = _pid_on_port(self.port)
-        self._remember(Running(pid, self.port, 0))
-        return Running(pid, self.port, 0)
 
     def _remember(self, running: Running) -> None:
         try:

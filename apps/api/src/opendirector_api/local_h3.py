@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import threading
+import time
+import traceback
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
@@ -37,6 +39,19 @@ def _selected(value: str | None) -> list[str] | None:
     return [item for item in value.split(',') if item] if value else None
 
 
+def _record_failure(manager, error: Exception) -> None:
+    """Persist unexpected local-runtime failures beside the runtime logs."""
+    try:
+        path = manager.installer.layout.logs / 'api-errors.log'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as handle:
+            handle.write(f'{time.strftime("%Y-%m-%dT%H:%M:%S")} {error!r}\n')
+            handle.write(traceback.format_exc())
+            handle.write('\n')
+    except OSError:
+        pass
+
+
 def local_h3_routes(manager: LocalH3Manager, model_configs):
     router = APIRouter(prefix='/api/local-h3')
     job: dict = {'thread': None, 'error': None}
@@ -64,6 +79,9 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
             value = await run_in_threadpool(manager.status, _selected(capabilities))
         except (LocalH3Error, ValueError) as error:
             raise _translate(error) from None
+        except Exception as error:
+            _record_failure(manager, error)
+            raise
         value['install'] = {'running': _installing(job['thread']), 'error': job['error'], 'progress': progress()}
         return value
 
@@ -92,11 +110,18 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
             running = await run_in_threadpool(manager.start)
         except LocalH3Error as error:
             raise _translate(error) from None
+        except Exception as error:
+            _record_failure(manager, error)
+            raise
         return {'pid': running.pid, 'port': running.port}
 
     @router.post('/stop')
     async def stop():
-        return {'stopped': await run_in_threadpool(manager.stop)}
+        try:
+            return {'stopped': await run_in_threadpool(manager.stop)}
+        except Exception as error:
+            _record_failure(manager, error)
+            raise
 
     @router.post('/connection')
     async def connection(body: ConnectionRequest | None = None):
@@ -108,6 +133,9 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
             raise _translate(error) from None
         except LookupError:
             raise ProjectError('本地 H3 运行时尚未启动。', 409, code='local_h3_not_running') from None
+        except Exception as error:
+            _record_failure(manager, error)
+            raise
         if not value['localCapabilities']:
             raise ProjectError('尚未安装可用的本地 H3 能力。', 409, code='local_h3_not_installed')
         try:
