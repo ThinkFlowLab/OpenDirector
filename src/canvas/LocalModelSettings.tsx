@@ -108,6 +108,20 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
     }
   };
 
+  const start = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await startLocalH3();
+      await refresh();
+      await catalog.refresh();
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="cw-local-models" aria-label={t("models.localH3.heading")}>
       <header className="cw-local-models-header">
@@ -171,7 +185,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
                 <button
                   className="cw-settings-button cw-settings-button-primary"
                   disabled={busy}
-                  onClick={() => setDialog(true)}
+                  onClick={() => void start()}
                 >
                   {t("models.localH3.startEnvironment")}
                 </button>
@@ -202,7 +216,6 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
           setError={setError}
           onClose={() => setDialog(false)}
           refresh={refresh}
-          onRefreshCatalog={() => void catalog.refresh()}
         />
       )}
     </section>
@@ -210,7 +223,7 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
 }
 
 function LocalModelDialog({
-  t, model, status, hardware, busy, setBusy, setError, onClose, refresh, onRefreshCatalog,
+  t, model, status, hardware, busy, setBusy, setError, onClose, refresh,
 }: {
   t: ReturnType<typeof useT>;
   model: LocalH3Catalog["models"][number];
@@ -221,7 +234,6 @@ function LocalModelDialog({
   setError: (value: string) => void;
   onClose: () => void;
   refresh: () => Promise<void>;
-  onRefreshCatalog: () => void;
 }) {
   const installed = new Set(Object.entries(status?.capabilities ?? {}).filter(([, ok]) => ok).map(([id]) => id));
   const initial = useMemo(
@@ -233,8 +245,6 @@ function LocalModelDialog({
   const [selected, setSelected] = useState<Set<string>>(initial);
   const [accepted, setAccepted] = useState(false);
   const [localHardware, setLocalHardware] = useState(hardware);
-  const [connected, setConnected] = useState(false);
-  const running = Boolean(status?.running);
   const installing = Boolean(status?.install.running);
   const progress = status?.install.progress;
   const percent = progress?.percent ?? 0;
@@ -281,36 +291,6 @@ function LocalModelDialog({
     }
   };
 
-  const start = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      await startLocalH3();
-      await refresh();
-      onRefreshCatalog();
-    } catch (failure) {
-      setError(errorMessage(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const connect = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      await connectLocalH3([...installed]);
-      setConnected(true);
-      onRefreshCatalog();
-      await refresh();
-    } catch (failure) {
-      setError(errorMessage(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const ready = installed.size > 0 && selectedCaps.length === 0;
   const checks = localHardware?.checks ?? [];
   const nextUninstalled = model.capabilities.filter((item) => !installed.has(item.id));
 
@@ -394,27 +374,13 @@ function LocalModelDialog({
               {t("models.localH3.license")}
             </label>
             <div className="cw-local-dialog-actions">
-              {!ready && (
-                <button className="cw-settings-button cw-settings-button-primary"
-                        disabled={busy || installing || !accepted || !selectedCaps.length}
-                        onClick={() => void install()}>
-                  {installing ? t("models.localH3.installing")
-                    : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
-                      : t("models.localH3.installSelected")}
-                </button>
-              )}
-              {ready && !running && (
-                <button className="cw-settings-button cw-settings-button-primary" disabled={busy}
-                        onClick={() => void start()}>
-                  {busy ? t("models.localH3.starting") : t("models.localH3.startEnvironment")}
-                </button>
-              )}
-              {ready && running && (
-                <button className="cw-settings-button cw-settings-button-primary"
-                        disabled={busy || connected} onClick={() => void connect()}>
-                  {connected ? t("models.localH3.connected") : t("models.localH3.useModel")}
-                </button>
-              )}
+              <button className="cw-settings-button cw-settings-button-primary"
+                      disabled={busy || installing || !accepted || !selectedCaps.length}
+                      onClick={() => void install()}>
+                {installing ? t("models.localH3.installing")
+                  : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
+                    : t("models.localH3.installSelected")}
+              </button>
               {installing && (
                 <button className="cw-settings-button" onClick={onClose}>
                   {t("models.localH3.backgroundInstall")}

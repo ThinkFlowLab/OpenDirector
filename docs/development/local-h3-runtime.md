@@ -72,17 +72,14 @@ deploy, stop, details and remove. Deploying opens a capability dialog:
 
 The dialog shows a recommended-configuration table (OS, GPU, VRAM, RAM, disk,
 driver), checked against the detected machine with ✓/✕, and per-capability
-progress bars driven by `/api/local-h3/status`. When the selected capabilities
-are installed it offers **Start environment** and then **Add to model list**,
-which creates a `comfyui` video connection. That connection appears in the
-video node model picker as group **Local model**, entry **MiniMax H3 Lite**.
-
-The connection is also created automatically once a capability set is
-installed, even while the service is stopped. In that state the picker entry is
-disabled and explains that the local service is not running; starting the
-runtime from the local model card enables it again. Models that only expose
-first/last frames treat a single reference image as the first frame, so an
-image-to-video request does not require universal-reference mode.
+progress bars driven by `/api/local-h3/status`. The dialog only installs
+capabilities; starting and stopping the service happens on the model card
+(**Start environment** / **Stop model**). The connection is created
+automatically once a capability set is installed, even while the service is
+stopped. In that state the picker entry is disabled and explains that the local
+service is not running; starting the runtime from the local model card enables
+it again. Models that only expose first/last frames treat a single reference
+image as the first frame.
 
 CLI equivalents:
 
