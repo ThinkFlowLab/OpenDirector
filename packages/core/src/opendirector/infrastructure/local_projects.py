@@ -177,11 +177,28 @@ class LocalProjects:
     def agent_session_key(self, session: str) -> str:
         return self._AGENT_SESSION_PREFIX + identifier(session)
 
-    def start_agent_session(self, db, project_id, path: Path, session: str):
-        """Called in the transaction that validates the browser lease and accepts the turn."""
-        now = time.time()
+    def active_agent_session(self, db, project_id, *, now=None):
+        now = time.time() if now is None else now
         db.execute("DELETE FROM sessions WHERE expires<=? AND id LIKE ?",
                    (now, self._AGENT_SESSION_PREFIX + "%"))
+        return db.execute(
+            "SELECT id FROM sessions WHERE project_id=? AND id LIKE ? AND expires>?",
+            (str(project_id), self._AGENT_SESSION_PREFIX + "%", now),
+        ).fetchone()
+
+    def start_agent_session(self, db, project_id, path: Path, session: str, *, predecessor: str | None = None):
+        """Called in the transaction that validates the browser lease and accepts the turn.
+
+        A queued successor may replace `predecessor` in the same transaction so
+        the project is never left without a live agent session, and a second
+        process cannot take the slot in between.
+        """
+        now = time.time()
+        existing = self.active_agent_session(db, project_id, now=now)
+        if existing is not None:
+            if predecessor is None or existing["id"] != self.agent_session_key(predecessor):
+                raise ProjectError("当前工程已有回复正在执行。", 409, code="agent_turn_active")
+            db.execute("DELETE FROM sessions WHERE id=?", (existing["id"],))
         db.execute("INSERT INTO sessions(id,project_id,expires,path) VALUES (?,?,?,?)",
                    (self.agent_session_key(session), str(project_id), now + self.LEASE_SECONDS, str(path)))
 
@@ -190,6 +207,11 @@ class LocalProjects:
             now = time.time()
             return bool(db.execute("UPDATE sessions SET expires=? WHERE id=? AND expires>?",
                                    (now + self.LEASE_SECONDS, self.agent_session_key(session), now)).rowcount)
+
+    def require_live_agent_session(self, db, project_id, session: str) -> None:
+        existing = self.active_agent_session(db, project_id)
+        if existing is None or existing["id"] != self.agent_session_key(session):
+            raise ProjectError("本轮已失去项目执行权，结果未写入。", 409, code="agent_turn_superseded")
 
     def release_agent_session(self, session: str):
         self.release(self.agent_session_key(session))
