@@ -188,7 +188,7 @@ def test_memory_policy_for_small_machines(monkeypatch):
     assert supervisor.low_memory_args() == [] and supervisor.low_vram_args() == []
 
 
-def test_runtime_state_accepts_bom(tmp_path):
+def test_runtime_state_accepts_bom(tmp_path, monkeypatch):
     from opendirector.local_h3.installer import Installer
     from opendirector.local_h3.supervisor import Supervisor
 
@@ -196,7 +196,9 @@ def test_runtime_state_accepts_bom(tmp_path):
     installer.layout.ensure()
     installer.layout.runtime_state.write_text('{"pid": 1, "port": 18188, "startedAt": 0}',
                                               encoding='utf-8-sig')
-    assert Supervisor(installer).running().port == 18188
+    supervisor = Supervisor(installer)
+    monkeypatch.setattr(supervisor, 'healthy', lambda port, timeout=2: True)
+    assert supervisor.running().port == 18188
 
 
 def test_capability_artifact_sets():
@@ -266,6 +268,27 @@ def test_model_list_reports_stopped_local_runtime(tmp_path, monkeypatch):
         rows = client.get('/api/model-configs').json()
         local = next(item for item in rows if item['protocol'] == 'comfyui')
         assert local['localRuntimeRunning'] is False
+
+
+def test_supervisor_adopts_running_service_without_state(tmp_path, monkeypatch):
+    from opendirector.local_h3 import supervisor as module
+    from opendirector.local_h3.installer import Installer
+
+    installer = Installer(tmp_path)
+    installer.layout.ensure()
+    supervisor = module.Supervisor(installer, port=18188)
+    monkeypatch.setattr(supervisor, 'healthy', lambda port, timeout=2: True)
+    monkeypatch.setattr(supervisor, '_ours', lambda port: True)
+    monkeypatch.setattr(module, '_pid_on_port', lambda port: 4242)
+    running = supervisor.running()
+    assert running is not None and running.pid == 4242 and running.port == 18188
+    assert '18188' in installer.layout.runtime_state.read_text(encoding='utf-8')
+
+    other = module.Supervisor(installer, port=18188)
+    monkeypatch.setattr(other, 'healthy', lambda port, timeout=2: True)
+    monkeypatch.setattr(other, '_ours', lambda port: False)
+    installer.layout.runtime_state.unlink()
+    assert other.running() is None
 
 
 def test_local_h3_api_status_and_license(tmp_path, monkeypatch):

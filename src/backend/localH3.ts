@@ -1,4 +1,4 @@
-/** Local MiniMax H3 runtime (managed ComfyUI + ModelScope weights). */
+﻿/** Local MiniMax H3 runtime (managed ComfyUI + ModelScope weights). */
 import { json, request } from "./api.ts";
 
 export interface LocalH3InstallProgress {
@@ -77,6 +77,7 @@ export interface LocalH3Status {
   artifacts: LocalH3Artifact[];
   running: boolean;
   port: number | null;
+  configuredPort: number;
   pid: number | null;
   tier: string;
   license: string;

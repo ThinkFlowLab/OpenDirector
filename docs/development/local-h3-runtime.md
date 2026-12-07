@@ -110,6 +110,20 @@ streaming crashed during H3 sampling on an 8 GB RTX 5060, while the estimate
 path completes the same job; the threshold can be overridden with
 `OPENDIRECTOR_LOCAL_H3_ARGS`.
 
+## Port conflicts
+
+The runtime prefers `18188`. On start it first adopts a healthy ComfyUI whose
+argv points at this local-h3 root, even when `runtime.json` was lost (for
+example after a crash or an app restart). If the port belongs to another
+program it picks the next free port (18189–18218) and the saved model
+connection is rewritten to that URL. Set `OPENDIRECTOR_LOCAL_H3_PORT` to force
+a different base port. To inspect an occupant manually:
+
+```powershell
+Get-NetTCPConnection -LocalPort 18188 -State Listen
+taskkill /PID <pid> /T /F
+```
+
 ## Validation
 
 ```powershell

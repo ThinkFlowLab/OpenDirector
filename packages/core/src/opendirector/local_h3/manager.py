@@ -34,6 +34,7 @@ class LocalH3Manager:
         value.update({'tier': 'lite', 'license': 'GPL-3.0 (ComfyUI) + MiniMax H3 Community License',
                       'totalBytes': catalog.install_bytes(catalog.CAPABILITY_IDS),
                       'modelsBytes': catalog.artifact_bytes(catalog.artifacts_for(catalog.CAPABILITY_IDS)),
+                      'configuredPort': self.supervisor.port,
                       'artifacts': self.installer.artifact_state()})
         return value
 

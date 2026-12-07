@@ -25,6 +25,22 @@ def _port_available(port: int) -> bool:
             return False
 
 
+def _pid_on_port(port: int) -> int:
+    try:
+        output = subprocess.run(['netstat', '-ano', '-p', 'tcp'], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    suffix = f':{port}'
+    for line in output.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1].endswith(suffix) and parts[3].upper() == 'LISTENING':
+            try:
+                return int(parts[4])
+            except ValueError:
+                return 0
+    return 0
+
+
 def _total_ram_bytes() -> int:
     if os.name != 'nt':
         return 0
@@ -90,9 +106,35 @@ class Supervisor:
     def running(self) -> Running | None:
         try:
             value = json.loads(self.layout.runtime_state.read_text(encoding='utf-8-sig'))
-            return Running(int(value['pid']), int(value['port']), int(value.get('startedAt') or 0))
+            running = Running(int(value['pid']), int(value['port']), int(value.get('startedAt') or 0))
+            if self.healthy(running.port):
+                return running
         except (OSError, ValueError, KeyError):
+            pass
+        if not self.healthy(self.port) or not self._ours(self.port):
             return None
+        # Adopt a service this app started earlier whose runtime.json was lost.
+        pid = _pid_on_port(self.port)
+        self._remember(Running(pid, self.port, 0))
+        return Running(pid, self.port, 0)
+
+    def _remember(self, running: Running) -> None:
+        try:
+            self.layout.runtime_state.write_text(json.dumps(
+                {'pid': running.pid, 'port': running.port, 'startedAt': running.started_at}),
+                encoding='utf-8')
+        except OSError:
+            pass
+
+    def _ours(self, port: int) -> bool:
+        """Only adopt a listener whose ComfyUI argv points at this local-h3 root."""
+        try:
+            value = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=2).json()
+            argv = ' '.join(value.get('system', {}).get('argv') or []).lower()
+            root = str(self.layout.root).lower()
+            return root in argv and 'comfyui' in argv
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return False
 
     def healthy(self, port: int, timeout: float = 2.0) -> bool:
         try:
@@ -110,7 +152,18 @@ class Supervisor:
         self.layout.ensure()
         port = self.port
         if not _port_available(port):
-            raise LocalH3Error('local_h3_start', detail=f'port {port} is already in use')
+            if self.healthy(port) and self._ours(port):
+                pid = _pid_on_port(port)
+                adopted = Running(pid, port, 0)
+                self._remember(adopted)
+                return adopted
+            for candidate in range(port + 1, port + 31):
+                if _port_available(candidate):
+                    port = candidate
+                    self.port = candidate
+                    break
+            else:
+                raise LocalH3Error('local_h3_start', detail=f'no free port near {self.port}')
         args = [
             str(self.layout.python), '-s', str(self.layout.source / 'main.py'),
             '--listen', '127.0.0.1', '--port', str(port), '--disable-auto-launch',
@@ -151,7 +204,10 @@ class Supervisor:
         current = self.running()
         if current is None:
             return False
-        subprocess.run(['taskkill', '/PID', str(current.pid), '/T', '/F'],
+        pid = current.pid or _pid_on_port(current.port)
+        if not pid:
+            return False
+        subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
                        capture_output=True, text=True)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:

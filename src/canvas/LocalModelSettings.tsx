@@ -74,12 +74,13 @@ export function LocalModelSettings({ catalog }: { catalog: BackendModels }) {
   const installedKey = Object.entries(status?.capabilities ?? {}).filter(([, ok]) => ok)
     .map(([id]) => id).sort().join(",");
   useEffect(() => {
-    if (!status?.installed || !installedKey || synced.current === installedKey) return;
-    synced.current = installedKey;
+    const syncKey = `${installedKey}:${status?.configuredPort ?? ""}`;
+    if (!status?.installed || !installedKey || synced.current === syncKey) return;
+    synced.current = syncKey;
     void connectLocalH3(installedKey.split(","), true)
       .then(() => catalog.refresh())
       .catch(() => { synced.current = ""; });
-  }, [status?.installed, installedKey, catalog]);
+  }, [status?.installed, installedKey, status?.configuredPort, catalog]);
 
   useEffect(() => {
     if (!status?.install.running) return;

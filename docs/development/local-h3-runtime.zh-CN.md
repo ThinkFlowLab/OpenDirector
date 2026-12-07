@@ -94,6 +94,18 @@ python -m opendirector.local_h3.cli install --accept-license --capabilities t2v,
 DynamicVRAM 流式加载会在 H3 采样阶段崩溃，估算路径可以完成同一任务；阈值可用
 `OPENDIRECTOR_LOCAL_H3_ARGS` 覆盖。
 
+## 端口冲突
+
+默认端口是 `18188`。启动时如果该端口上已经有一个 argv 指向本机 local-h3 根目录的
+ComfyUI，会直接接管它（即使 `runtime.json` 因崩溃或应用重启丢失）。如果端口被其他
+程序占用，则自动改用下一个可用端口（18189–18218），并把已保存的模型连接地址改成
+新端口。可用 `OPENDIRECTOR_LOCAL_H3_PORT` 指定其他起始端口。手动排查占用：
+
+```powershell
+Get-NetTCPConnection -LocalPort 18188 -State Listen
+taskkill /PID <pid> /T /F
+```
+
 ## 验证
 
 ```powershell
