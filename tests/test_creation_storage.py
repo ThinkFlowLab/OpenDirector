@@ -157,6 +157,21 @@ def test_idempotency_precedes_version_and_session_checks(projects):
     assert projects.snapshot(created.projectId).project.name == 'Third'
 
 
+def test_receipt_keeps_caller_intent_across_restart_and_checks_the_entire_command(projects):
+    created = create(projects)
+    command = parse_command({**rename(created).model_dump(), 'clientIntentFingerprint': 'a' * 64})
+    receipt = projects.execute(command)
+    projects.execute(rename(created, name='Third', revision=2))
+    store = restarted(projects)
+    assert store.receipt(created.projectId, command.commandId).clientIntentFingerprint == 'a' * 64
+    assert store.execute(command) == receipt
+    for change in ({'clientIntentFingerprint': 'b' * 64}, {'payload': {'name': 'Changed'}}):
+        with pytest.raises(ProjectError) as conflict:
+            store.execute(parse_command({**command.model_dump(), **change}))
+        assert conflict.value.code == 'command_conflict'
+    assert store.snapshot(created.projectId).project.name == 'Third'
+
+
 def test_version_rejections_and_noops_are_durable_without_change_events(projects):
     created = create(projects)
     stale = rename(created, revision=9)

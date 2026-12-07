@@ -472,12 +472,14 @@ export interface CommandBaseInput extends ContractInput {
   readonly type: string;
   readonly expectedVersions?: ReadonlyArray<ObjectVersionInput>;
   readonly expectedPreview?: string | null;
+  readonly clientIntentFingerprint?: string | null;
 }
 
 export interface CommandReceiptInput extends ContractInput {
   readonly commandId: string;
   readonly projectId: string;
   readonly inputFingerprint: string;
+  readonly clientIntentFingerprint?: string | null;
   readonly status: "applied" | "accepted" | "noop" | "rejected";
   readonly changed?: ReadonlyArray<ObjectVersionInput>;
   readonly jobIds?: ReadonlyArray<string>;
@@ -2577,12 +2579,14 @@ export interface CommandBase extends Contract {
   readonly type: string;
   readonly expectedVersions: ReadonlyArray<ObjectVersion>;
   readonly expectedPreview: string | null;
+  readonly clientIntentFingerprint?: string | null;
 }
 
 export interface CommandReceipt extends Contract {
   readonly commandId: string;
   readonly projectId: string;
   readonly inputFingerprint: string;
+  readonly clientIntentFingerprint?: string | null;
   readonly status: "applied" | "accepted" | "noop" | "rejected";
   readonly changed: ReadonlyArray<ObjectVersion>;
   readonly jobIds: ReadonlyArray<string>;

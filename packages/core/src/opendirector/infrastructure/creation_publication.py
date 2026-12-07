@@ -163,7 +163,8 @@ class CommitPublication:
         event = ProjectEvent(projectId=command.projectId, cursor=snapshot.eventCursor, commandId=command.commandId,
                              source=source, changed=changed, jobIds=job_ids) if changed else None
         receipt = CommandReceipt(commandId=command.commandId, projectId=command.projectId,
-            inputFingerprint=command_fingerprint(command), status='rejected' if issue else 'accepted' if job_ids else 'applied' if changed else 'noop',
+            inputFingerprint=command_fingerprint(command), clientIntentFingerprint=command.clientIntentFingerprint,
+            status='rejected' if issue else 'accepted' if job_ids else 'applied' if changed else 'noop',
             changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [], eventCursor=snapshot.eventCursor,
             canvasPlacements=placements)
         return CommitRecord(command=command, previousHead=head, snapshot=snapshot, receipt=receipt, event=event)
