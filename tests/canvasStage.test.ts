@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createLocalStage,
+  createEmptyStage,
   defaultStageCamera,
   parseLocalStageValue,
   sameLocalStage,
@@ -436,4 +437,12 @@ test("the production canvas boundary persists the full edited stage and its chan
   assert.ok(legacy.ok);
   if (legacy.ok)
     assert.equal(legacy.value.nodes[0]!.data.localStage!.version, 2);
+});
+
+test("blank entry round-trips without changing existing stage samples", () => {
+  const blank = createEmptyStage();
+  assert.equal(blank.objects.length, 0);
+  assert.equal(blank.grid, true);
+  assert.deepEqual(parseLocalStageValue(JSON.parse(JSON.stringify(blank))), blank);
+  assert.equal(createLocalStage().objects.length, 1);
 });

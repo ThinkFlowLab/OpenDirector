@@ -1065,7 +1065,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 setTextEditingId(node.id);
                 return;
               }
-              if (node.type === "motion" && !lockedIds.has(node.id)) {
+              if (["motion", "external"].includes(node.type ?? "") && !lockedIds.has(node.id)) {
                 void openEditor(node);
                 return;
               }

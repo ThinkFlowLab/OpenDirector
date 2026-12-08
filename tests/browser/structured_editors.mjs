@@ -91,12 +91,7 @@ try {
     await page.locator(".cw-workspace").focus();
     await page.keyboard.press("Shift+1");
     await page.waitForTimeout(400);
-    await page
-      .locator(`.react-flow__node[data-id="${id}"] .cw-node-title`)
-      .click({ button: "right" });
-    await page
-      .getByRole("menuitem", { name: "Open editor", exact: true })
-      .click();
+    await page.locator(`.react-flow__node[data-id="${id}"] .cw-card-open`).click();
     await page.getByRole("button", { name: "Apply edits", exact: true }).waitFor();
   }
   await page.goto(url);
@@ -288,7 +283,9 @@ try {
       client.install(injected);
     }, { id: f.id, stageId: f.stage });
     await page.waitForFunction(() => window.__stageProjection.held() === 1);
+    await page.getByRole("tab", { name: "Dynamic preview", exact: true }).click();
     await page.getByLabel("Stage duration", { exact: true }).fill("0.5");
+    await page.locator(".cw-stage-file-menu summary").click();
     await page
       .getByRole("button", { name: "Render preview MP4", exact: true })
       .click();

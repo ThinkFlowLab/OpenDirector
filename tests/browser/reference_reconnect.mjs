@@ -1,3 +1,4 @@
+import { collapseCanvasAssistant } from "./canvas_creation.mjs";
 /** Run against tests/browser/creation_server.py; no real model calls. */
 import assert from "node:assert/strict";
 import { launchBrowser } from "./engine.mjs";
@@ -103,6 +104,8 @@ try {
     await page.unroute(bootstrap);
     await page.goto(`${base}/ai-tool/ai-canvas/${fixture.id}${mode}`);
     await page.getByText("Saved on this device", { exact: true }).waitFor();
+    if (await page.getByRole("button", { name: "Collapse AI chat", exact: true }).isVisible())
+      await collapseCanvasAssistant(page);
     const source = page.locator(
       `.react-flow__node[data-id="${fixture.source}"]`,
     );
@@ -216,6 +219,8 @@ try {
     await until(savedEdges, (edges) => edges.length === 0, "reference removal");
     await page.reload();
     await page.getByText("Saved on this device", { exact: true }).waitFor();
+    if (await page.getByRole("button", { name: "Collapse AI chat", exact: true }).isVisible())
+      await collapseCanvasAssistant(page);
     await waitEdge(0);
     await connect();
     await waitEdge(1);

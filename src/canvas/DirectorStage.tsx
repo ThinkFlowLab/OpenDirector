@@ -1,11 +1,15 @@
 import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { buildStageObject as buildObject } from "./stageObjects.ts";
+import { CanvasIcon } from "./CanvasIcon.tsx";
+import { StageAssetThumbnail } from "./StageAssetThumbnail.tsx";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { CanvasNode } from "./model";
 import { ControlSlider } from "./ControlSlider";
 import {
-  createLocalStage,
+  createEmptyStage,
   parseLocalStageValue,
   sampleStage,
   editStageObjectAt,
@@ -64,12 +68,11 @@ interface StageRuntime {
   controls: OrbitControls;
   root: THREE.Group;
   grid: THREE.GridHelper;
+  axes: THREE.AxesHelper;
+  transform: TransformControls;
+  previewRenderer: THREE.WebGLRenderer;
+  previewCamera: THREE.PerspectiveCamera;
 }
-const vector = (value: THREE.Vector3): Vector3Value => ({
-  x: value.x,
-  y: value.y,
-  z: value.z,
-});
 const axes = ["x", "y", "z"] as const;
 const titles: Record<StageObject["kind"], MessageKey> = {
   person: "editors.stage.ui.objectPerson",
@@ -80,74 +83,6 @@ function applyTransform(object: THREE.Object3D, value: StageTransform) {
   object.position.set(value.position.x, value.position.y, value.position.z);
   object.rotation.set(value.rotation.x, value.rotation.y, value.rotation.z);
   object.scale.set(value.scale.x, value.scale.y, value.scale.z);
-}
-function buildObject(value: StageObject): THREE.Group {
-  const group = new THREE.Group();
-  group.userData.objectId = value.id;
-  const material = new THREE.MeshStandardMaterial({
-    color: value.color,
-    roughness: 0.58,
-    metalness: 0.08,
-  });
-  const add = (
-    geometry: THREE.BufferGeometry,
-    x: number,
-    y: number,
-    z: number,
-  ) => {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  };
-  if (value.kind === "box") add(new THREE.BoxGeometry(1, 1, 1), 0, 0.5, 0);
-  else if (value.kind === "sphere")
-    add(new THREE.SphereGeometry(0.6, 32, 24), 0, 0.6, 0);
-  else {
-    const bone = (
-      parent: THREE.Object3D,
-      name: string,
-      x: number,
-      y: number,
-      z = 0,
-    ) => {
-      const joint = new THREE.Bone();
-      joint.name = name;
-      joint.position.set(x, y, z);
-      parent.add(joint);
-      return joint;
-    };
-    const mesh = (
-      parent: THREE.Object3D,
-      geometry: THREE.BufferGeometry,
-      y: number,
-    ) => {
-      const part = new THREE.Mesh(geometry, material);
-      part.position.y = y;
-      part.castShadow = true;
-      part.receiveShadow = true;
-      parent.add(part);
-    };
-    const hips = bone(group, "hips", 0, 0.9);
-    mesh(hips, new THREE.CylinderGeometry(0.23, 0.19, 0.55, 16), 0.28);
-    mesh(hips, new THREE.SphereGeometry(0.22, 24, 16), 0.8);
-    for (const [side, sign] of [
-      ["left", -1],
-      ["right", 1],
-    ] as const) {
-      const hip = bone(hips, `${side}Hip`, sign * 0.13, 0);
-      mesh(hip, new THREE.CapsuleGeometry(0.085, 0.25, 6, 12), -0.21);
-      const knee = bone(hip, `${side}Knee`, 0, -0.42);
-      mesh(knee, new THREE.CapsuleGeometry(0.075, 0.28, 6, 12), -0.22);
-      const shoulder = bone(hips, `${side}Shoulder`, sign * 0.3, 0.5);
-      mesh(shoulder, new THREE.CapsuleGeometry(0.065, 0.2, 6, 12), -0.16);
-      const elbow = bone(shoulder, `${side}Elbow`, 0, -0.32);
-      mesh(elbow, new THREE.CapsuleGeometry(0.055, 0.2, 6, 12), -0.15);
-    }
-  }
-  applyTransform(group, value);
-  return group;
 }
 function poseJoints(group: THREE.Object3D, value: StageSampleObject) {
   if (value.kind !== "person") return;
@@ -194,8 +129,12 @@ function setCamera(runtime: StageRuntime, value: StageCamera) {
   runtime.controls.target.set(value.target.x, value.target.y, value.target.z);
   runtime.controls.update();
 }
-function displayPose(runtime: StageRuntime, pose: StageSample) {
-  setCamera(runtime, pose.camera);
+function displayPose(
+  runtime: StageRuntime,
+  pose: StageSample,
+  updateCamera = true,
+) {
+  if (updateCamera) setCamera(runtime, pose.camera);
   for (const child of runtime.root.children) {
     const data = pose.objects.find(
       (item) => item.id === child.userData.objectId,
@@ -272,7 +211,7 @@ export function DirectorStage({
     createStageHistory(
       node.data.localStage
         ? parseLocalStageValue(node.data.localStage, t)
-        : createLocalStage(t),
+        : createEmptyStage(t),
     ),
   );
   const commit = useEditorCommit(onClose);
@@ -285,6 +224,20 @@ export function DirectorStage({
     [playing, setPlaying] = useState(false),
     [time, setTime] = useState(0),
     [ready, setReady] = useState(false);
+  const [workspaceMode, setWorkspaceMode] = useState<"static" | "dynamic">(
+    "static",
+  );
+  const [assetKind, setAssetKind] = useState<StageObject["kind"]>("person");
+  const [assetSearch, setAssetSearch] = useState("");
+  const [objectSearch, setObjectSearch] = useState("");
+  const [transformMode, setTransformMode] = useState<
+    "translate" | "rotate" | "scale"
+  >("translate");
+  const previewMount = useRef<HTMLDivElement>(null);
+  const selectionLabel = useRef<HTMLDivElement>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const cancelTransform = useRef(() => {});
   const [inserted, setInserted] = useState(false);
   const [renderProgress, setRenderProgress] = useState<number | null>(null);
   const renderPublisher = useRef<
@@ -450,6 +403,23 @@ export function DirectorStage({
         )
       )
         return;
+      if (event.isComposing) return;
+      if (event.key === "Escape" && runtime.current?.transform.dragging) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cancelTransform.current();
+        return;
+      }
+      if (
+        ["1", "2", "3"].includes(event.key) &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        setTransformMode(
+          (["translate", "rotate", "scale"] as const)[Number(event.key) - 1]!,
+        );
+        event.preventDefault();
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         event.stopPropagation();
@@ -473,8 +443,7 @@ export function DirectorStage({
     } catch (reason) {
       setError(
         t("editors.stage.ui.webglInit", {
-          reason:
-            reason instanceof Error ? reason.message : String(reason),
+          reason: reason instanceof Error ? reason.message : String(reason),
         }),
       );
       return;
@@ -493,60 +462,129 @@ export function DirectorStage({
     controls.maxDistance = 200;
     root.name = "stage-objects";
     scene.add(root);
-    const grid = new THREE.GridHelper(30, 30, 0x535b76, 0x2b344b);
+    const grid = new THREE.GridHelper(200, 200, 0x666666, 0x373737);
     scene.add(grid);
+    const majorGrid = new THREE.GridHelper(200, 20, 0x777777, 0x4a4a4a);
+    majorGrid.position.y = 0.003;
+    grid.add(majorGrid);
+    scene.fog = new THREE.Fog("#171717", 22, 75);
+    const axes = new THREE.AxesHelper(1.2);
+    axes.name = "editor-axes";
+    scene.add(axes);
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshStandardMaterial({ color: 0x202737, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: 0x242424, roughness: 1 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.01;
     ground.receiveShadow = true;
     scene.add(ground);
-    scene.add(new THREE.HemisphereLight(0xe2e7ff, 0x3c3354, 2.6));
-    const light = new THREE.DirectionalLight(0xffffff, 3.5);
-    light.position.set(5, 10, 6);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x565c53, 2.0));
+    const light = new THREE.DirectionalLight(0xffffff, 2.5);
+    light.position.set(-3, 9, 4);
     light.castShadow = true;
     light.shadow.mapSize.set(2048, 2048);
     scene.add(light);
-    const fill = new THREE.DirectionalLight(0x8d88ff, 1.8);
+    const fill = new THREE.DirectionalLight(0xe1e7dc, 0.6);
     fill.position.set(-6, 5, -5);
     scene.add(fill);
-    const current = { renderer, scene, camera, controls, root, grid };
+    const transform = new TransformControls(camera, renderer.domElement);
+    transform.setSize(0.85);
+    const transformHelper = transform.getHelper();
+    transformHelper.name = "editor-gizmo";
+    scene.add(transformHelper);
+    transform.addEventListener("dragging-changed", (event) => {
+      controls.enabled = !event.value;
+    });
+    let transformGestureActive = false;
+    transform.addEventListener("mouseDown", () => {
+      transformGestureActive = true;
+      setPlaying(false);
+      playingRef.current = false;
+    });
+    const cancelGesture = () => {
+      if (!transformGestureActive) return;
+      transformGestureActive = false;
+      transform.reset();
+      transform.dragging = false;
+      transform.axis = null;
+      controls.enabled = true;
+    };
+    cancelTransform.current = cancelGesture;
+    renderer.domElement.addEventListener("pointercancel", cancelGesture);
+    window.addEventListener("blur", cancelGesture);
+    transform.addEventListener("mouseUp", () => {
+      if (!transformGestureActive) return;
+      transformGestureActive = false;
+      const target = transform.object;
+      if (!target) return;
+      const vector = (v: THREE.Vector3) => ({ x: v.x, y: v.y, z: v.z });
+      gestureEdit.current((current) => {
+        try {
+          return editStageObjectAt(
+            current,
+            target.userData.objectId,
+            timeRef.current,
+            {
+              position: vector(target.position),
+              rotation: {
+                x: target.rotation.x,
+                y: target.rotation.y,
+                z: target.rotation.z,
+              },
+              scale: vector(target.scale),
+            },
+          );
+        } catch (reason) {
+          const saved = sampleStage(current, timeRef.current).objects.find(
+            (item) => item.id === target.userData.objectId,
+          );
+          if (saved) applyTransform(target, saved);
+          throw reason;
+        }
+      });
+    });
+    const previewRenderer = new THREE.WebGLRenderer({
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
+    previewRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    previewRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    previewRenderer.shadowMap.enabled = true;
+    previewRenderer.setSize(320, 180, false);
+    previewMount.current?.append(previewRenderer.domElement);
+    const previewCamera = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 1000);
+    const current = {
+      renderer,
+      scene,
+      camera,
+      controls,
+      root,
+      grid,
+      axes,
+      transform,
+      previewRenderer,
+      previewCamera,
+    };
     runtime.current = current;
     setCamera(current, sampleStage(stageRef.current, timeRef.current).camera);
     const resize = () => {
       const width = container.clientWidth;
       if (!width) return;
-      const size = stageOutputSize(stageRef.current.aspectRatio);
-      renderer.setSize(width, (width * size.height) / size.width, false);
-      camera.aspect = size.width / size.height;
+      const height = container.clientHeight;
+      if (!height) return;
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
       camera.updateProjectionMatrix();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
-    let gestureCameraId: string | null = null;
     const orbitStart = () => {
       setPlaying(false);
       playingRef.current = false;
-      gestureCameraId = sampleStage(stageRef.current, timeRef.current).cameraId;
-    };
-    const orbitEnd = () => {
-      if (!gestureCameraId) return;
-      const id = gestureCameraId;
-      gestureCameraId = null;
-      const pose = {
-        position: vector(camera.position),
-        target: vector(controls.target),
-        fov: camera.fov,
-      };
-      gestureEdit.current((current) =>
-        editStageCameraAt(current, id, timeRef.current, pose),
-      );
     };
     controls.addEventListener("start", orbitStart);
-    controls.addEventListener("end", orbitEnd);
     const raycaster = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
     let start: { x: number; y: number; pointerId: number } | null = null;
@@ -593,8 +631,39 @@ export function DirectorStage({
     };
     renderer.domElement.addEventListener("webglcontextlost", contextLost);
     let frame = 0;
+    const labelPoint = new THREE.Vector3();
     const render = () => {
+      if (selectionLabel.current) {
+        const target = root.children.find(
+          (child) => child.userData.objectId === selectedRef.current,
+        );
+        if (target) {
+          labelPoint
+            .copy(target.position)
+            .add(new THREE.Vector3(0, 2 * target.scale.y, 0))
+            .project(camera);
+          selectionLabel.current.style.left = `${((labelPoint.x + 1) * container.clientWidth) / 2}px`;
+          selectionLabel.current.style.top = `${((1 - labelPoint.y) * container.clientHeight) / 2}px`;
+          selectionLabel.current.style.visibility =
+            labelPoint.z < 1 ? "visible" : "hidden";
+        }
+      }
       renderer.render(scene, camera);
+      const output = sampleStage(stageRef.current, timeRef.current).camera;
+      previewCamera.position.set(
+        output.position.x,
+        output.position.y,
+        output.position.z,
+      );
+      previewCamera.fov = output.fov;
+      previewCamera.lookAt(output.target.x, output.target.y, output.target.z);
+      previewCamera.updateProjectionMatrix();
+      const axesVisible = axes.visible;
+      axes.visible = false;
+      transformHelper.visible = false;
+      previewRenderer.render(scene, previewCamera);
+      axes.visible = axesVisible;
+      transformHelper.visible = transform.object !== undefined;
       frame = requestAnimationFrame(render);
     };
     render();
@@ -606,7 +675,13 @@ export function DirectorStage({
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.removeEventListener("start", orbitStart);
-      controls.removeEventListener("end", orbitEnd);
+      renderer.domElement.removeEventListener("pointercancel", cancelGesture);
+      window.removeEventListener("blur", cancelGesture);
+      transform.detach();
+      scene.remove(transformHelper);
+      transform.dispose();
+      previewRenderer.dispose();
+      previewRenderer.domElement.remove();
       controls.dispose();
       renderer.domElement.removeEventListener("pointercancel", pointerCancel);
       window.removeEventListener("blur", pointerCancel);
@@ -629,6 +704,11 @@ export function DirectorStage({
       disposeObject(child);
     }
     stage.objects.forEach((item) => current.root.add(buildObject(item)));
+    const target = current.root.children.find(
+      (child) => child.userData.objectId === selected,
+    );
+    if (target) current.transform.attach(target);
+    else current.transform.detach();
   }, [stage.objects, ready]);
   useEffect(() => {
     const current = runtime.current;
@@ -639,32 +719,43 @@ export function DirectorStage({
   useEffect(() => {
     const current = runtime.current;
     if (!current) return;
+    const target = current.root.children.find(
+      (child) => child.userData.objectId === selected,
+    );
+    if (target) current.transform.attach(target);
+    else current.transform.detach();
     current.root.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         const material = child.material as THREE.MeshStandardMaterial;
         let owner: THREE.Object3D | null = child;
         while (owner && !owner.userData.objectId) owner = owner.parent;
         material.emissive.set(
-          owner?.userData.objectId === selected ? "#1e1536" : "#000000",
+          owner?.userData.objectId === selected ? "#182012" : "#000000",
         );
       }
     });
   }, [selected, stage.objects, ready]);
   useEffect(() => {
+    runtime.current?.transform.setMode(transformMode);
+  }, [transformMode, ready]);
+  useEffect(() => {
     if (!runtime.current) return;
     runtime.current.controls.enabled = renderProgress === null;
   }, [renderProgress, ready]);
+  const displayedCamera = useRef("");
   useEffect(() => {
     if (!runtime.current) return;
     const size = stageOutputSize(stage.aspectRatio);
-    runtime.current.camera.aspect = size.width / size.height;
-    const width = mount.current?.clientWidth ?? size.width;
-    runtime.current.renderer.setSize(
-      width,
-      (width * size.height) / size.width,
+    runtime.current.previewCamera.aspect = size.width / size.height;
+    runtime.current.previewRenderer.setSize(
+      320,
+      (320 * size.height) / size.width,
       false,
     );
-    displayPose(runtime.current, sampleStage(stage, time));
+    const pose = sampleStage(stage, time);
+    const cameraKey = JSON.stringify([pose.cameraId, pose.camera]);
+    displayPose(runtime.current, pose, displayedCamera.current !== cameraKey);
+    displayedCamera.current = cameraKey;
   }, [stage, time, ready]);
   useEffect(() => {
     if (!playing) return;
@@ -699,7 +790,7 @@ export function DirectorStage({
           name: `${t(titles[kind])} ${current.objects.length + 1}`,
           color:
             kind === "person"
-              ? "#a09af9"
+              ? "#8f9f88"
               : kind === "box"
                 ? "#80c9c0"
                 : "#e6aa6b",
@@ -726,9 +817,35 @@ export function DirectorStage({
   const screenshot = () => {
     const current = runtime.current;
     if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
-    displayPose(current, sampleStage(stageRef.current, timeRef.current));
-    current.renderer.render(current.scene, current.camera);
-    return current.renderer.domElement.toDataURL("image/png");
+    const helper = current.transform.getHelper();
+    const helperVisible = helper.visible;
+    const axesVisible = current.axes.visible;
+    const output = sampleStage(stageRef.current, timeRef.current).camera;
+    const camera = current.previewCamera;
+    camera.position.set(
+      output.position.x,
+      output.position.y,
+      output.position.z,
+    );
+    camera.fov = output.fov;
+    camera.lookAt(output.target.x, output.target.y, output.target.z);
+    camera.updateProjectionMatrix();
+    const size = current.previewRenderer.getSize(new THREE.Vector2());
+    const pixelRatio = current.previewRenderer.getPixelRatio();
+    const outputSize = stageOutputSize(stageRef.current.aspectRatio);
+    try {
+      current.axes.visible = false;
+      helper.visible = false;
+      current.previewRenderer.setPixelRatio(1);
+      current.previewRenderer.setSize(outputSize.width, outputSize.height, false);
+      current.previewRenderer.render(current.scene, camera);
+      return current.previewRenderer.domElement.toDataURL("image/png");
+    } finally {
+      current.axes.visible = axesVisible;
+      helper.visible = helperVisible;
+      current.previewRenderer.setPixelRatio(pixelRatio);
+      current.previewRenderer.setSize(size.x, size.y, false);
+    }
   };
   const download = (content: string, name: string, mime: string) => {
     downloadFile(
@@ -782,8 +899,15 @@ export function DirectorStage({
     setRendered(null);
     setInserted(false);
     setRenderProgress(0);
-    const scene = runtime.current.scene.clone(true);
+    const scene = runtime.current.scene.clone(false);
+    for (const child of runtime.current.scene.children) {
+      if (!["editor-gizmo", "editor-axes"].includes(child.name)) scene.add(child.clone(true));
+    }
     const root = scene.getObjectByName("stage-objects")!;
+    const editorAxes = scene.getObjectByName("editor-axes");
+    if (editorAxes) editorAxes.visible = false;
+    const editorGizmo = scene.getObjectByName("editor-gizmo");
+    if (editorGizmo) editorGizmo.visible = false;
     const materials = new Map<THREE.Material, THREE.Material>();
     scene.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
@@ -910,9 +1034,9 @@ export function DirectorStage({
   };
   return (
     <EditorModal
-      title={t("editors.stage.ui.title", { title: node.data.title })}
-      subtitle={t("editors.stage.ui.subtitle")}
-      className="cw-stage-dialog"
+      title={t("editors.stage.ui.studioTitle")}
+      subtitle={node.data.title}
+      className={`cw-stage-dialog cw-stage-${workspaceMode}`}
       onClose={commit.close}
       onApply={() =>
         commit.apply(() =>
@@ -938,36 +1062,61 @@ export function DirectorStage({
           >
             {t("editors.stage.ui.redo")}
           </button>
-          <button
-            disabled={renderProgress !== null}
-            onClick={() => importInput.current?.click()}
-          >
-            {t("editors.stage.ui.importJson")}
-          </button>
-          <button
-            onClick={() =>
-              download(
-                JSON.stringify(stageRef.current, null, 2),
-                `${node.data.title || "director-stage"}.stage.json`,
-                "application/json",
-              )
-            }
-          >
-            {t("editors.stage.ui.exportJson")}
-          </button>
-          <button disabled={!ready} onClick={snapshot}>
-            {t("editors.stage.ui.screenshot")}
-          </button>
-          <button
-            disabled={!ready || renderProgress !== null}
-            onClick={() => void renderVideo()}
-          >
-            {t("editors.stage.ui.renderMp4")}
-          </button>
+          <details className="cw-stage-file-menu">
+            <summary>{t("editors.stage.ui.files")}</summary>
+            <div>
+              <button
+                disabled={renderProgress !== null}
+                onClick={() => importInput.current?.click()}
+              >
+                {t("editors.stage.ui.importJson")}
+              </button>
+              <button
+                onClick={() =>
+                  download(
+                    JSON.stringify(stageRef.current, null, 2),
+                    `${node.data.title || "director-stage"}.stage.json`,
+                    "application/json",
+                  )
+                }
+              >
+                {t("editors.stage.ui.exportJson")}
+              </button>
+              <button disabled={!ready} onClick={snapshot}>
+                {t("editors.stage.ui.screenshot")}
+              </button>
+              <button
+                disabled={!ready || renderProgress !== null}
+                onClick={() => void renderVideo()}
+              >
+                {t("editors.stage.ui.renderMp4")}
+              </button>
+            </div>
+          </details>
         </>
       }
     >
-      <div>
+      <div className="cw-stage-workspace">
+        <div
+          className="cw-stage-mode-switch"
+          role="tablist"
+          aria-label={t("editors.stage.ui.workspace")}
+        >
+          {(["static", "dynamic"] as const).map((mode) => (
+            <button
+              key={mode}
+              role="tab"
+              aria-selected={workspaceMode === mode}
+              onClick={() => setWorkspaceMode(mode)}
+            >
+              {t(
+                mode === "static"
+                  ? "editors.stage.ui.static"
+                  : "editors.stage.ui.dynamic",
+              )}
+            </button>
+          ))}
+        </div>
         {renderProgress !== null && (
           <div className="cw-render-status" role="status">
             <progress value={renderProgress} max={1} />
@@ -1016,583 +1165,830 @@ export function DirectorStage({
         <fieldset className="cw-editor-work" disabled={renderProgress !== null}>
           <div className="cw-stage-layout">
             <aside className="cw-stage-objects">
-              <h3>{t("editors.stage.ui.sceneObjects")}</h3>
-              <div className="cw-stage-add">
-                {(["person", "box", "sphere"] as const).map((kind) => (
-                  <button key={kind} onClick={() => addObject(kind)}>
-                    + {titles[kind]}
-                  </button>
-                ))}
-              </div>
-              <div className="cw-stage-object-list">
-                {stage.objects.map((item) => (
-                  <button
-                    key={item.id}
-                    aria-pressed={selected === item.id}
-                    onClick={() => setSelected(item.id)}
-                  >
-                    <span style={{ background: item.color }} />
-                    {item.name}
-                  </button>
-                ))}
-              </div>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.background")}
-                <input
-                  type="color"
-                  value={stage.background}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      background: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-              <label className="cw-domain-checkbox">
-                <input
-                  type="checkbox"
-                  checked={stage.grid}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      grid: event.target.checked,
-                    }))
-                  }
-                />
-                {t("editors.stage.ui.grid")}
-              </label>
-              <p className="cw-domain-note">
-                {t("editors.stage.ui.orbitHint")}
-                <br />
-                {t("editors.stage.ui.selectHint")}
-              </p>
-            </aside>
-            <section className="cw-stage-center">
+              <h3 className="cw-stage-panel-heading">
+                <CanvasIcon name="rail-stage" />
+                {t("editors.stage.ui.assets")}
+              </h3>
               <div
-                className="cw-stage-viewport"
-                style={{
-                  aspectRatio: `${outputSize.width} / ${outputSize.height}`,
-                  width: `min(100%, calc(min(55vh, 480px) * ${outputSize.width / outputSize.height}))`,
-                }}
-                ref={mount}
-                role="img"
-                aria-label={t("editors.stage.ui.stageAria")}
-              />
-              <div className="cw-stage-transport">
+                className="cw-stage-asset-tabs"
+                role="tablist"
+                aria-label={t("editors.stage.ui.assets")}
+              >
+                {(["person", "box", "sphere"] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    role="tab"
+                    aria-selected={assetKind === kind}
+                    aria-label={t(titles[kind])}
+                    onClick={() => setAssetKind(kind)}
+                  >
+                    <CanvasIcon
+                      name={
+                        kind === "person"
+                          ? "subject"
+                          : kind === "box"
+                            ? "rail-stage"
+                            : "panorama"
+                      }
+                    />
+                  </button>
+                ))}
                 <button
-                  disabled={!ready}
-                  onClick={() => {
-                    if (time >= stage.duration) setTime(0);
-                    setPlaying((current) => !current);
-                  }}
+                  aria-label={t("editors.stage.ui.camera")}
+                  onClick={() => setSelected(null)}
                 >
-                  {playing
-                    ? t("editors.stage.ui.pause")
-                    : t("editors.stage.ui.playAction")}
+                  <CanvasIcon name="camera" />
                 </button>
-                <output>
-                  {t("editors.stage.ui.time", {
-                    time: time.toFixed(2),
-                    duration: stage.duration.toFixed(2),
-                  })}
-                </output>
-                <label>
-                  {t("editors.stage.ui.totalDuration")}
+              </div>
+              <label className="cw-stage-search">
+                <CanvasIcon name="search" />
+                <input
+                  aria-label={t("editors.stage.ui.searchAssets")}
+                  placeholder={t("editors.stage.ui.searchAssets")}
+                  value={assetSearch}
+                  onChange={(event) => setAssetSearch(event.target.value)}
+                />
+              </label>
+              <div className="cw-stage-catalog-label">
+                {t("editors.stage.ui.presets")}
+              </div>
+              <div className="cw-stage-asset-grid">
+                {(!assetSearch ||
+                  t(titles[assetKind])
+                    .toLowerCase()
+                    .includes(assetSearch.toLowerCase())) && (
+                  <button
+                    className="cw-stage-asset-card"
+                    onClick={() => addObject(assetKind)}
+                    aria-label={`+ ${t(titles[assetKind])}`}
+                  >
+                    <StageAssetThumbnail kind={assetKind} />
+                    <strong>
+                      {t(
+                        assetKind === "person"
+                          ? "editors.stage.ui.standardPerson"
+                          : titles[assetKind],
+                      )}
+                    </strong>
+                    <span>{t("editors.stage.ui.presets")}</span>
+                  </button>
+                )}
+              </div>
+              <button
+                className="cw-stage-add-subject"
+                onClick={() => addObject(assetKind)}
+              >
+                <CanvasIcon name="plus" />
+                {t("editors.stage.ui.addSubject")}
+              </button>
+              <details className="cw-stage-environment">
+                <summary>{t("editors.stage.ui.environment")}</summary>
+                <label className="cw-domain-field">
+                  {t("editors.stage.ui.background")}
                   <input
-                    aria-label={t("editors.stage.ui.stageDurationAria")}
-                    type="number"
-                    min={0.1}
-                    step={0.5}
-                    value={stage.duration}
+                    type="color"
+                    value={stage.background}
                     onChange={(event) =>
                       edit((current) => ({
                         ...current,
-                        duration: Number(event.target.value),
+                        background: event.target.value,
                       }))
                     }
                   />
                 </label>
-                <button onClick={captureKeyframe} disabled={!ready}>
-                  {t("editors.stage.ui.recordKeyframe")}
-                </button>
-              </div>
-              <ControlSlider
-                aria-label={t("editors.stage.ui.playheadAria")}
-                min={0}
-                max={stage.duration}
-                step={0.01}
-                value={Math.min(time, stage.duration)}
-                onChange={(event) => {
-                  setPlaying(false);
-                  setTime(Number(event.target.value));
-                }}
-              />
-              <div className="cw-stage-keyframes">
-                {frameTimes.map((frame) => (
-                  <div key={frame}>
-                    <button
-                      onClick={() => {
-                        setPlaying(false);
-                        setTime(frame);
-                      }}
-                    >
-                      {frame.toFixed(2)}s
-                    </button>
-                    <button
-                      aria-label={t("editors.stage.ui.deleteKeyframe", {
-                        frame,
-                      })}
-                      onClick={() =>
-                        edit((current) => removeStageFrame(current, frame))
-                      }
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-                {!frameTimes.length && (
-                  <p>
-                    {t("editors.stage.ui.keyframeHint")}
-                  </p>
-                )}
-              </div>
-              <section className="cw-stage-storyboard">
-                <h3>{t("editors.stage.ui.storyboard")}</h3>
-                <button onClick={addShot}>
-                  {t("editors.stage.ui.addShot")}
-                </button>
+                <label className="cw-domain-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={stage.grid}
+                    onChange={(event) =>
+                      edit((current) => ({
+                        ...current,
+                        grid: event.target.checked,
+                      }))
+                    }
+                  />
+                  {t("editors.stage.ui.grid")}
+                </label>
                 <p className="cw-domain-note">
-                  {t("editors.stage.ui.shotHint")}
+                  {t("editors.stage.ui.orbitHint")}
+                  <br />
+                  {t("editors.stage.ui.selectHint")}
                 </p>
-                {stage.shots.map((shot, index) => (
-                  <div className="cw-stage-shot" key={shot.id}>
-                    <label>
-                      {t("editors.stage.ui.shot", { number: index + 1 })}
-                      <select
-                        aria-label={t("editors.stage.ui.shotCameraAria", {
-                          number: index + 1,
-                        })}
-                        value={shot.cameraId}
-                        onChange={(event) =>
-                          updateShot(shot.id, { cameraId: event.target.value })
-                        }
-                      >
-                        {stage.cameras.map((camera) => (
-                          <option key={camera.id} value={camera.id}>
-                            {camera.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      {t("editors.stage.ui.startSeconds")}
-                      <input
-                        aria-label={t("editors.stage.ui.shotStartAria", {
-                          number: index + 1,
-                        })}
-                        type="number"
-                        min={0}
-                        step={0.1}
-                        value={shot.start}
-                        onChange={(event) =>
-                          updateShot(shot.id, {
-                            start: Number(event.target.value),
-                          })
-                        }
-                      />
-                    </label>
-                    <label>
-                      {t("editors.stage.ui.durationSeconds")}
-                      <input
-                        aria-label={t("editors.stage.ui.shotDurationAria", {
-                          number: index + 1,
-                        })}
-                        type="number"
-                        min={0.1}
-                        step={0.1}
-                        value={shot.duration}
-                        onChange={(event) =>
-                          updateShot(shot.id, {
-                            duration: Number(event.target.value),
-                          })
-                        }
-                      />
-                    </label>
+              </details>
+            </aside>
+            <section className="cw-stage-center">
+              <div
+                className="cw-stage-viewport"
+                ref={mount}
+                role="img"
+                aria-label={t("editors.stage.ui.stageAria")}
+              />
+              <div
+                className="cw-stage-transform-tools"
+                role="toolbar"
+                aria-label={t("editors.stage.ui.transform")}
+              >
+                {(["translate", "rotate", "scale"] as const).map(
+                  (mode, index) => (
                     <button
-                      onClick={() => {
-                        setPlaying(false);
-                        setTime(shot.start);
-                        edit((current) => ({
-                          ...current,
-                          cameraSource: "storyboard",
-                        }));
-                      }}
+                      key={mode}
+                      aria-label={t(`editors.stage.ui.${mode}`)}
+                      aria-pressed={transformMode === mode}
+                      onClick={() => setTransformMode(mode)}
                     >
-                      {t("editors.stage.ui.locate")}
+                      <CanvasIcon
+                        name={
+                          mode === "translate"
+                            ? "cursor"
+                            : mode === "rotate"
+                              ? "rotate"
+                              : "expand"
+                        }
+                      />
+                      <kbd>{index + 1}</kbd>
                     </button>
-                    <button
-                      onClick={() =>
+                  ),
+                )}
+                <span />
+                <button
+                  aria-label={t("editors.stage.ui.grid")}
+                  aria-pressed={stage.grid}
+                  onClick={() =>
+                    edit((current) => ({ ...current, grid: !current.grid }))
+                  }
+                >
+                  <CanvasIcon name="grid" />
+                </button>
+              </div>
+              <div className="cw-stage-camera-preview">
+                <div className="cw-stage-preview-heading">
+                  <CanvasIcon name="camera" />
+                  <select
+                    aria-label={t("editors.stage.ui.editCamera")}
+                    value={stage.activeCameraId}
+                    onChange={(event) =>
+                      edit((current) => ({
+                        ...current,
+                        activeCameraId: event.target.value,
+                        cameraSource: "camera",
+                      }))
+                    }
+                  >
+                    {stage.cameras.map((camera) => (
+                      <option key={camera.id} value={camera.id}>
+                        {camera.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    aria-label={t("editors.stage.ui.showOutputCamera")}
+                    onClick={() => {
+                      if (runtime.current)
+                        setCamera(
+                          runtime.current,
+                          sampleStage(stageRef.current, timeRef.current).camera,
+                        );
+                    }}
+                  >
+                    <CanvasIcon name="expand" />
+                  </button>
+                </div>
+                <div
+                  ref={previewMount}
+                  className="cw-stage-preview-image"
+                  style={{ aspectRatio: stage.aspectRatio.replace(":", "/") }}
+                />
+              </div>
+              {object && (
+                <div ref={selectionLabel} className="cw-stage-selection-label">
+                  {object.name}
+                </div>
+              )}
+              <div className="cw-stage-view-label">
+                <CanvasIcon name="camera" />
+                {t("editors.stage.ui.editorView")}
+                <CanvasIcon name="chevronDown" />
+              </div>
+              <div className="cw-stage-orbit-help">
+                {t("editors.stage.ui.orbitHint")}
+              </div>
+              <div className="cw-stage-timeline">
+                <div className="cw-stage-transport">
+                  <button
+                    disabled={!ready}
+                    onClick={() => {
+                      if (runtime.current)
+                        setCamera(
+                          runtime.current,
+                          sampleStage(stageRef.current, timeRef.current).camera,
+                        );
+                    }}
+                  >
+                    {t("editors.stage.ui.showOutputCamera")}
+                  </button>
+                  <button
+                    disabled={!ready || node.locked}
+                    onClick={() => {
+                      const current = runtime.current;
+                      if (current)
+                        editCamera({
+                          position: {
+                            x: current.camera.position.x,
+                            y: current.camera.position.y,
+                            z: current.camera.position.z,
+                          },
+                          target: {
+                            x: current.controls.target.x,
+                            y: current.controls.target.y,
+                            z: current.controls.target.z,
+                          },
+                          fov: current.camera.fov,
+                        });
+                    }}
+                  >
+                    {t("editors.stage.ui.useViewAsCamera")}
+                  </button>
+                  <button
+                    disabled={!ready}
+                    onClick={() => {
+                      if (time >= stage.duration) setTime(0);
+                      setPlaying((current) => !current);
+                    }}
+                  >
+                    {playing
+                      ? t("editors.stage.ui.pause")
+                      : t("editors.stage.ui.playAction")}
+                  </button>
+                  <output>
+                    {t("editors.stage.ui.time", {
+                      time: time.toFixed(2),
+                      duration: stage.duration.toFixed(2),
+                    })}
+                  </output>
+                  <label>
+                    {t("editors.stage.ui.totalDuration")}
+                    <input
+                      aria-label={t("editors.stage.ui.stageDurationAria")}
+                      type="number"
+                      min={0.1}
+                      step={0.5}
+                      value={stage.duration}
+                      onChange={(event) =>
                         edit((current) => ({
                           ...current,
-                          shots: current.shots.filter(
-                            (item) => item.id !== shot.id,
-                          ),
+                          duration: Number(event.target.value),
                         }))
                       }
-                    >
-                      {t("editors.stage.ui.deleteShot", {
-                        number: index + 1,
-                      })}
-                    </button>
-                  </div>
-                ))}
-              </section>
+                    />
+                  </label>
+                  <button onClick={captureKeyframe} disabled={!ready}>
+                    {t("editors.stage.ui.recordKeyframe")}
+                  </button>
+                </div>
+                <ControlSlider
+                  aria-label={t("editors.stage.ui.playheadAria")}
+                  min={0}
+                  max={stage.duration}
+                  step={0.01}
+                  value={Math.min(time, stage.duration)}
+                  onChange={(event) => {
+                    setPlaying(false);
+                    setTime(Number(event.target.value));
+                  }}
+                />
+                <div className="cw-stage-keyframes">
+                  {frameTimes.map((frame) => (
+                    <div key={frame}>
+                      <button
+                        onClick={() => {
+                          setPlaying(false);
+                          setTime(frame);
+                        }}
+                      >
+                        {frame.toFixed(2)}s
+                      </button>
+                      <button
+                        aria-label={t("editors.stage.ui.deleteKeyframe", {
+                          frame,
+                        })}
+                        onClick={() =>
+                          edit((current) => removeStageFrame(current, frame))
+                        }
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {!frameTimes.length && (
+                    <p>{t("editors.stage.ui.keyframeHint")}</p>
+                  )}
+                </div>
+                <section className="cw-stage-storyboard">
+                  <h3>{t("editors.stage.ui.storyboard")}</h3>
+                  <button onClick={addShot}>
+                    {t("editors.stage.ui.addShot")}
+                  </button>
+                  <p className="cw-domain-note">
+                    {t("editors.stage.ui.shotHint")}
+                  </p>
+                  {stage.shots.map((shot, index) => (
+                    <div className="cw-stage-shot" key={shot.id}>
+                      <label>
+                        {t("editors.stage.ui.shot", { number: index + 1 })}
+                        <select
+                          aria-label={t("editors.stage.ui.shotCameraAria", {
+                            number: index + 1,
+                          })}
+                          value={shot.cameraId}
+                          onChange={(event) =>
+                            updateShot(shot.id, {
+                              cameraId: event.target.value,
+                            })
+                          }
+                        >
+                          {stage.cameras.map((camera) => (
+                            <option key={camera.id} value={camera.id}>
+                              {camera.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        {t("editors.stage.ui.startSeconds")}
+                        <input
+                          aria-label={t("editors.stage.ui.shotStartAria", {
+                            number: index + 1,
+                          })}
+                          type="number"
+                          min={0}
+                          step={0.1}
+                          value={shot.start}
+                          onChange={(event) =>
+                            updateShot(shot.id, {
+                              start: Number(event.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        {t("editors.stage.ui.durationSeconds")}
+                        <input
+                          aria-label={t("editors.stage.ui.shotDurationAria", {
+                            number: index + 1,
+                          })}
+                          type="number"
+                          min={0.1}
+                          step={0.1}
+                          value={shot.duration}
+                          onChange={(event) =>
+                            updateShot(shot.id, {
+                              duration: Number(event.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <button
+                        onClick={() => {
+                          setPlaying(false);
+                          setTime(shot.start);
+                          edit((current) => ({
+                            ...current,
+                            cameraSource: "storyboard",
+                          }));
+                        }}
+                      >
+                        {t("editors.stage.ui.locate")}
+                      </button>
+                      <button
+                        onClick={() =>
+                          edit((current) => ({
+                            ...current,
+                            shots: current.shots.filter(
+                              (item) => item.id !== shot.id,
+                            ),
+                          }))
+                        }
+                      >
+                        {t("editors.stage.ui.deleteShot", {
+                          number: index + 1,
+                        })}
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              </div>
             </section>
             <aside className="cw-stage-inspector">
-              <h3>
-                {object
-                  ? t("editors.stage.ui.transform")
-                  : t("editors.stage.ui.camera")}
-              </h3>
-              {object && (
-                <>
-                  <label className="cw-domain-field">
-                    {t("editors.stage.ui.name")}
-                    <input
-                      value={object.name}
-                      onChange={(event) =>
-                        editObject({ name: event.target.value })
-                      }
-                    />
-                  </label>
-                  <label className="cw-domain-field">
-                    {t("editors.stage.ui.material")}
-                    <input
-                      type="color"
-                      value={object.color}
-                      onChange={(event) =>
-                        editObject({ color: event.target.value })
-                      }
-                    />
-                  </label>
-                  {object.kind === "person" && (
-                    <section className="cw-stage-clips">
-                      <h3>{t("editors.stage.ui.motionClips")}</h3>
-                      <button onClick={addMotionClip}>
-                        {t("editors.stage.ui.addMotion")}
+              <section className="cw-stage-object-tree">
+                <h3 className="cw-stage-panel-heading">
+                  <CanvasIcon name="layers" />
+                  {t("editors.stage.ui.objects")}
+                </h3>
+                <label className="cw-stage-search">
+                  <CanvasIcon name="search" />
+                  <input
+                    aria-label={t("editors.stage.ui.searchObjects")}
+                    placeholder={t("editors.stage.ui.searchObjects")}
+                    value={objectSearch}
+                    onChange={(event) => setObjectSearch(event.target.value)}
+                  />
+                </label>
+                <div className="cw-stage-tree-heading">
+                  <CanvasIcon name="camera" />
+                  {t("editors.stage.ui.camera")}
+                  <span>{stage.cameras.length}</span>
+                </div>
+                <button
+                  className="cw-stage-tree-camera"
+                  onClick={() => setSelected(null)}
+                >
+                  <CanvasIcon name="camera" />
+                  {
+                    stage.cameras.find(
+                      (camera) => camera.id === stage.activeCameraId,
+                    )?.name
+                  }
+                  <CanvasIcon name="preview" />
+                </button>
+                <div className="cw-stage-tree-heading">
+                  <CanvasIcon name="subject" />
+                  {t("editors.stage.ui.sceneObjects")}
+                  <span>{stage.objects.length}</span>
+                </div>
+                <div className="cw-stage-object-list">
+                  {stage.objects
+                    .filter((item) =>
+                      item.name
+                        .toLowerCase()
+                        .includes(objectSearch.toLowerCase()),
+                    )
+                    .map((item) => (
+                      <button
+                        key={item.id}
+                        aria-pressed={selected === item.id}
+                        onClick={() => setSelected(item.id)}
+                      >
+                        <CanvasIcon
+                          name={
+                            item.kind === "person" ? "subject" : "rail-stage"
+                          }
+                        />
+                        {item.name}
+                        <CanvasIcon name="preview" />
                       </button>
-                      <p className="cw-domain-note">
-                        {t("editors.stage.ui.motionHint")}
-                      </p>
-                      {object.motionClips.map((clip, index) => (
-                        <div className="cw-stage-clip" key={clip.id}>
-                          <label>
-                            {t("editors.stage.ui.motion", {
-                              number: index + 1,
-                            })}
-                            <select
-                              aria-label={t("editors.stage.ui.motionAria", {
+                    ))}
+                </div>
+              </section>
+              <div className="cw-stage-properties">
+                <h3 className="cw-stage-panel-heading">
+                  <CanvasIcon name="settings" />
+                  {t("editors.stage.ui.properties")}
+                </h3>
+                <h3>
+                  {object
+                    ? t("editors.stage.ui.transform")
+                    : t("editors.stage.ui.camera")}
+                </h3>
+                {object && (
+                  <>
+                    <label className="cw-domain-field">
+                      {t("editors.stage.ui.name")}
+                      <input
+                        value={object.name}
+                        onChange={(event) =>
+                          editObject({ name: event.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="cw-domain-field">
+                      {t("editors.stage.ui.material")}
+                      <input
+                        type="color"
+                        value={object.color}
+                        onChange={(event) =>
+                          editObject({ color: event.target.value })
+                        }
+                      />
+                    </label>
+                    {object.kind === "person" && (
+                      <section className="cw-stage-clips">
+                        <h3>{t("editors.stage.ui.motionClips")}</h3>
+                        <button onClick={addMotionClip}>
+                          {t("editors.stage.ui.addMotion")}
+                        </button>
+                        <p className="cw-domain-note">
+                          {t("editors.stage.ui.motionHint")}
+                        </p>
+                        {object.motionClips.map((clip, index) => (
+                          <div className="cw-stage-clip" key={clip.id}>
+                            <label>
+                              {t("editors.stage.ui.motion", {
                                 number: index + 1,
                               })}
-                              value={clip.motion.preset}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    preset: event.target
-                                      .value as keyof typeof STAGE_MOTIONS,
-                                  },
+                              <select
+                                aria-label={t("editors.stage.ui.motionAria", {
+                                  number: index + 1,
+                                })}
+                                value={clip.motion.preset}
+                                onChange={(event) =>
+                                  updateClip(clip.id, {
+                                    motion: {
+                                      ...clip.motion,
+                                      preset: event.target
+                                        .value as keyof typeof STAGE_MOTIONS,
+                                    },
+                                  })
+                                }
+                              >
+                                {Object.entries(STAGE_MOTIONS).map(
+                                  ([id, label]) => (
+                                    <option key={id} value={id}>
+                                      {t(label)}
+                                    </option>
+                                  ),
+                                )}
+                              </select>
+                            </label>
+                            <label>
+                              {t("editors.stage.ui.startSeconds")}
+                              <input
+                                aria-label={t(
+                                  "editors.stage.ui.motionStartAria",
+                                  { number: index + 1 },
+                                )}
+                                type="number"
+                                min={0}
+                                step={0.1}
+                                value={clip.start}
+                                onChange={(event) =>
+                                  updateClip(clip.id, {
+                                    start: Number(event.target.value),
+                                  })
+                                }
+                              />
+                            </label>
+                            <label>
+                              {t("editors.stage.ui.durationSeconds")}
+                              <input
+                                aria-label={t(
+                                  "editors.stage.ui.motionDurationAria",
+                                  { number: index + 1 },
+                                )}
+                                type="number"
+                                min={0.1}
+                                step={0.1}
+                                value={clip.duration}
+                                onChange={(event) =>
+                                  updateClip(clip.id, {
+                                    duration: Number(event.target.value),
+                                  })
+                                }
+                              />
+                            </label>
+                            <label>
+                              {t("editors.stage.ui.speed")}
+                              <input
+                                aria-label={t(
+                                  "editors.stage.ui.motionSpeedAria",
+                                  { number: index + 1 },
+                                )}
+                                type="number"
+                                min={0.1}
+                                step={0.1}
+                                value={clip.motion.speed}
+                                onChange={(event) =>
+                                  updateClip(clip.id, {
+                                    motion: {
+                                      ...clip.motion,
+                                      speed: Number(event.target.value),
+                                    },
+                                  })
+                                }
+                              />
+                            </label>
+                            <label>
+                              {t("editors.stage.ui.amplitude")}
+                              <input
+                                aria-label={t(
+                                  "editors.stage.ui.motionAmplitudeAria",
+                                  { number: index + 1 },
+                                )}
+                                type="range"
+                                min={0}
+                                max={1}
+                                step={0.05}
+                                value={clip.motion.amount}
+                                onChange={(event) =>
+                                  updateClip(clip.id, {
+                                    motion: {
+                                      ...clip.motion,
+                                      amount: Number(event.target.value),
+                                    },
+                                  })
+                                }
+                              />
+                            </label>
+                            <button
+                              onClick={() => {
+                                setPlaying(false);
+                                setTime(clip.start);
+                              }}
+                            >
+                              {t("editors.stage.ui.locate")}
+                            </button>
+                            <button
+                              onClick={() =>
+                                editObject({
+                                  motionClips: object.motionClips.filter(
+                                    (item) => item.id !== clip.id,
+                                  ),
                                 })
                               }
                             >
-                              {Object.entries(STAGE_MOTIONS).map(
-                                ([id, label]) => (
-                                  <option key={id} value={id}>
-                                    {t(label)}
-                                  </option>
-                                ),
-                              )}
-                            </select>
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.startSeconds")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionStartAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0}
-                              step={0.1}
-                              value={clip.start}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  start: Number(event.target.value),
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.durationSeconds")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionDurationAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0.1}
-                              step={0.1}
-                              value={clip.duration}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  duration: Number(event.target.value),
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.speed")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionSpeedAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0.1}
-                              step={0.1}
-                              value={clip.motion.speed}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    speed: Number(event.target.value),
-                                  },
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.amplitude")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionAmplitudeAria",
-                                { number: index + 1 },
-                              )}
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.05}
-                              value={clip.motion.amount}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    amount: Number(event.target.value),
-                                  },
-                                })
-                              }
-                            />
-                          </label>
-                          <button
-                            onClick={() => {
-                              setPlaying(false);
-                              setTime(clip.start);
-                            }}
-                          >
-                             {t("editors.stage.ui.locate")}
-                          </button>
-                          <button
-                            onClick={() =>
-                              editObject({
-                                motionClips: object.motionClips.filter(
-                                  (item) => item.id !== clip.id,
-                                ),
-                              })
-                            }
-                          >
-                            {t("editors.stage.ui.deleteMotion", {
-                        number: index + 1,
-                      })}
-                          </button>
-                        </div>
-                      ))}
-                    </section>
-                  )}
-                  <VectorFields
-                    label={t("editors.stage.ui.position")}
-                    value={object.position}
-                    onChange={(position) => editObject({ position })}
-                  />
-                  <VectorFields
-                    label={t("editors.stage.ui.rotation")}
-                    value={object.rotation}
-                    rotation
-                    onChange={(rotation) => editObject({ rotation })}
-                  />
-                  <VectorFields
-                    label={t("editors.stage.ui.scale")}
-                    value={object.scale}
-                    min={0.01}
-                    onChange={(scale) => editObject({ scale })}
-                  />
-                  <button onClick={removeObject}>
-                    {t("editors.stage.ui.deleteObject")}
-                  </button>
-                </>
-              )}
-              <h3>
-                {t("editors.stage.ui.cameraLabel")}{" "}
-                {
-                  stage.cameras.find((camera) => camera.id === sampled.cameraId)
-                    ?.name
-                }
-              </h3>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.editCamera")}
-                <select
-                  aria-label={t("editors.stage.ui.editCamera")}
-                  value={sampled.cameraId}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      activeCameraId: event.target.value,
-                      cameraSource: "camera",
-                    }))
-                  }
-                >
-                  {stage.cameras.map((camera) => (
-                    <option value={camera.id} key={camera.id}>
-                      {camera.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.cameraNameAria")}
-                <input
-                  aria-label={t("editors.stage.ui.cameraNameAria")}
-                  value={
+                              {t("editors.stage.ui.deleteMotion", {
+                                number: index + 1,
+                              })}
+                            </button>
+                          </div>
+                        ))}
+                      </section>
+                    )}
+                    <VectorFields
+                      label={t("editors.stage.ui.position")}
+                      value={object.position}
+                      onChange={(position) => editObject({ position })}
+                    />
+                    <VectorFields
+                      label={t("editors.stage.ui.rotation")}
+                      value={object.rotation}
+                      rotation
+                      onChange={(rotation) => editObject({ rotation })}
+                    />
+                    <VectorFields
+                      label={t("editors.stage.ui.scale")}
+                      value={object.scale}
+                      min={0.01}
+                      onChange={(scale) => editObject({ scale })}
+                    />
+                    <button onClick={removeObject}>
+                      {t("editors.stage.ui.deleteObject")}
+                    </button>
+                  </>
+                )}
+                <h3>
+                  {t("editors.stage.ui.cameraLabel")}{" "}
+                  {
                     stage.cameras.find(
                       (camera) => camera.id === sampled.cameraId,
-                    )?.name ?? ""
+                    )?.name
                   }
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      cameras: current.cameras.map((camera) =>
-                        camera.id === sampled.cameraId
-                          ? { ...camera, name: event.target.value }
-                          : camera,
-                      ),
-                    }))
-                  }
+                </h3>
+                <label className="cw-domain-field">
+                  {t("editors.stage.ui.editCamera")}
+                  <select
+                    aria-label={t("editors.stage.ui.editCamera")}
+                    value={sampled.cameraId}
+                    onChange={(event) =>
+                      edit((current) => ({
+                        ...current,
+                        activeCameraId: event.target.value,
+                        cameraSource: "camera",
+                      }))
+                    }
+                  >
+                    {stage.cameras.map((camera) => (
+                      <option value={camera.id} key={camera.id}>
+                        {camera.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="cw-domain-field">
+                  {t("editors.stage.ui.cameraNameAria")}
+                  <input
+                    aria-label={t("editors.stage.ui.cameraNameAria")}
+                    value={
+                      stage.cameras.find(
+                        (camera) => camera.id === sampled.cameraId,
+                      )?.name ?? ""
+                    }
+                    onChange={(event) =>
+                      edit((current) => ({
+                        ...current,
+                        cameras: current.cameras.map((camera) =>
+                          camera.id === sampled.cameraId
+                            ? { ...camera, name: event.target.value }
+                            : camera,
+                        ),
+                      }))
+                    }
+                  />
+                </label>
+                <div className="cw-stage-camera-actions">
+                  <button onClick={addCamera}>
+                    {t("editors.stage.ui.copyCamera")}
+                  </button>
+                  <button
+                    disabled={
+                      stage.cameras.length === 1 ||
+                      stage.cameraSource === "storyboard"
+                    }
+                    onClick={removeCamera}
+                  >
+                    {t("editors.stage.ui.deleteCamera")}
+                  </button>
+                </div>
+                <label className="cw-domain-field">
+                  {t("editors.stage.ui.outputAspect")}
+                  <select
+                    aria-label={t("editors.stage.ui.outputAspectAria")}
+                    value={stage.aspectRatio}
+                    onChange={(event) =>
+                      edit((current) => ({
+                        ...current,
+                        aspectRatio: event.target
+                          .value as LocalStageDocument["aspectRatio"],
+                      }))
+                    }
+                  >
+                    {STAGE_RATIOS.map((ratio) => (
+                      <option key={ratio} value={ratio}>
+                        {ratio}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="cw-domain-field">
+                  {t("editors.stage.ui.source")}
+                  <select
+                    aria-label={t("editors.stage.ui.sourceAria")}
+                    value={stage.cameraSource}
+                    onChange={(event) =>
+                      edit((current) => ({
+                        ...current,
+                        cameraSource: event.target
+                          .value as LocalStageDocument["cameraSource"],
+                      }))
+                    }
+                  >
+                    <option value="camera">
+                      {t("editors.stage.ui.currentCamera")}
+                    </option>
+                    <option value="storyboard">
+                      {t("editors.stage.ui.storyboardCut")}
+                    </option>
+                  </select>
+                </label>
+                <VectorFields
+                  label={t("editors.stage.ui.cameraShort")}
+                  value={cameraValue.position}
+                  onChange={(position) => editCamera({ position })}
                 />
-              </label>
-              <div className="cw-stage-camera-actions">
-                <button onClick={addCamera}>
-                  {t("editors.stage.ui.copyCamera")}
-                </button>
+                <VectorFields
+                  label={t("editors.stage.ui.target")}
+                  value={cameraValue.target}
+                  onChange={(target) => editCamera({ target })}
+                />
+                <label className="cw-domain-field">
+                  {t("editors.stage.ui.focal")}
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={Number(focalLength(cameraValue.fov).toFixed(1))}
+                    onChange={(event) => {
+                      const focal = Number(event.target.value);
+                      if (focal > 0) editCamera({ fov: fovFromFocal(focal) });
+                    }}
+                  />
+                </label>
+                <label className="cw-domain-field">
+                  {t("editors.stage.ui.verticalFov", {
+                    value: cameraValue.fov.toFixed(1),
+                  })}
+                  <input
+                    type="range"
+                    min={10}
+                    max={120}
+                    step={0.1}
+                    value={cameraValue.fov}
+                    onChange={(event) =>
+                      editCamera({ fov: Number(event.target.value) })
+                    }
+                  />
+                </label>
                 <button
-                  disabled={
-                    stage.cameras.length === 1 ||
-                    stage.cameraSource === "storyboard"
-                  }
-                  onClick={removeCamera}
+                  onClick={() => {
+                    setSelected(null);
+                    editCamera(defaultStageCamera());
+                  }}
                 >
-                  {t("editors.stage.ui.deleteCamera")}
+                  {t("editors.stage.ui.resetCamera")}
                 </button>
               </div>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.outputAspect")}
-                <select
-                  aria-label={t("editors.stage.ui.outputAspectAria")}
-                  value={stage.aspectRatio}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      aspectRatio: event.target
-                        .value as LocalStageDocument["aspectRatio"],
-                    }))
-                  }
-                >
-                  {STAGE_RATIOS.map((ratio) => (
-                    <option key={ratio} value={ratio}>
-                      {ratio}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.source")}
-                <select
-                  aria-label={t("editors.stage.ui.sourceAria")}
-                  value={stage.cameraSource}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      cameraSource: event.target
-                        .value as LocalStageDocument["cameraSource"],
-                    }))
-                  }
-                >
-                  <option value="camera">
-                    {t("editors.stage.ui.currentCamera")}
-                  </option>
-                  <option value="storyboard">
-                    {t("editors.stage.ui.storyboardCut")}
-                  </option>
-                </select>
-              </label>
-              <VectorFields
-                label={t("editors.stage.ui.cameraShort")}
-                value={cameraValue.position}
-                onChange={(position) => editCamera({ position })}
-              />
-              <VectorFields
-                label={t("editors.stage.ui.target")}
-                value={cameraValue.target}
-                onChange={(target) => editCamera({ target })}
-              />
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.focal")}
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={Number(focalLength(cameraValue.fov).toFixed(1))}
-                  onChange={(event) => {
-                    const focal = Number(event.target.value);
-                    if (focal > 0) editCamera({ fov: fovFromFocal(focal) });
-                  }}
-                />
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.verticalFov", {
-                   value: cameraValue.fov.toFixed(1),
-                 })}
-                <input
-                  type="range"
-                  min={10}
-                  max={120}
-                  step={0.1}
-                  value={cameraValue.fov}
-                  onChange={(event) =>
-                    editCamera({ fov: Number(event.target.value) })
-                  }
-                />
-              </label>
-              <button
-                onClick={() => {
-                  setSelected(null);
-                  editCamera(defaultStageCamera());
-                }}
-              >
-                {t("editors.stage.ui.resetCamera")}
-              </button>
             </aside>
           </div>
-          <p className="cw-domain-note">
+          <p className="cw-domain-note cw-stage-footer-hint">
             {t("editors.stage.ui.footerHint")}
           </p>
           <input
