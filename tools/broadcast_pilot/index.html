@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDirector Broadcast</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#161916;color:#f1eee5}
+*{box-sizing:border-box}body{max-width:880px;margin:auto;padding:clamp(16px,4vw,48px)}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding-bottom:14px;border-bottom:1px solid #53584c}h1{font:500 clamp(24px,4vw,36px) Georgia,serif;margin:0}
+main{padding-top:18px}canvas{width:100%;height:min(55vh,480px);background:#0c100f;object-fit:contain}
+h2{font:500 24px Georgia,serif;margin:7px 0}p,small{color:#c0c5b6}footer{margin-top:18px}
+button,a{color:inherit;font:inherit}button{border:1px solid #707564;border-radius:5px;background:#262c24;padding:8px 12px;cursor:pointer}
+button:disabled{opacity:.45}button.primary{background:#d4e5bb;color:#172114}a{color:#d4e5bb}
+[hidden]{display:none!important}#status{font-weight:600}
+</style></head><body>
+<header><h1 id="title">OpenDirector</h1><span id="status" role="status"></span></header>
+<main><canvas width="864" height="480" id="screen"></canvas>
+<p id="position"></p><h2 id="segment"></h2><small id="host"></small>
+<footer><nav id="controls" hidden><button id="next" class="primary" disabled></button><button id="end" disabled></button>
+<a href="/viewer" target="_blank" rel="noopener" id="viewer"></a></nav>
+<button id="sound"></button></footer></main><script src="/client.js" defer></script></body></html>
