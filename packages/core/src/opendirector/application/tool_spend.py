@@ -9,7 +9,7 @@ from opendirector.application.tool_image_edits import PRESETS
 from opendirector.application.tool_image_segments import SMART_LAYERS
 from opendirector.domain.creation.base import digest
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.spend import SpendCall, SpendQuote, SpendRequest, ToolSpendInput, price_line, video_units
+from opendirector.domain.creation.spend import SpendCall, SpendObservation, SpendQuote, SpendRequest, ToolSpendInput, observed_call, price_line, video_units
 from opendirector.domain.projects import ProjectError
 
 
@@ -51,6 +51,8 @@ def tool_quote(task, records):
     for capability, count in counts.items():
         for index in range(count):
             units = {}
+            if tool == 'video-blockout' and capability == 'video.body_capture':
+                units['request'] = None
             if capability in {'video.matting', 'video.motion_capture'} and source.get('durationMs') is not None:
                 units['input_second'] = Decimal(source['durationMs']) / 1000
             if capability == 'video.edit' and pieces:
@@ -100,6 +102,11 @@ def admit(projects, value, task, records, session, review=None):
 def begin_call(projects, project_id, task_id, capability, ordinal, model=None):
     snapshot = projects.snapshot(project_id)
     calls = [call for call in snapshot.spendCalls if str(call.ownerId) == task_id and call.line.operation == capability]
+    request = next((r for r in snapshot.spendRequests if r.id == uuid5(UUID(task_id), 'tool-spend')), None)
+    if (request is not None and request.status == 'accepted' and
+            (request.toolTask or {}).get('tool') == 'video-blockout' and capability == 'video.body_capture' and
+            calls and calls[0].line.quantity is None):
+        return _begin_dynamic(projects, project_id, task_id, capability, ordinal, calls)
     if not calls and not any(r.id == uuid5(UUID(task_id), 'tool-spend') for r in snapshot.spendRequests):
         return None
     if ordinal >= len(calls) and model is not None:
@@ -121,6 +128,24 @@ def begin_call(projects, project_id, task_id, capability, ordinal, model=None):
     if call.state != 'reserved':
         raise ProjectError('该工具的模型调用已经提交，请查看工程费用记录。', 409, code='spend_call_submitted')
     creation_spend.observe(projects, project_id, call.id, 'submitted')
+    return call.id
+
+
+def _begin_dynamic(projects, project_id, task_id, capability, ordinal, calls):
+    if ordinal >= len(calls) or calls[ordinal].state != 'reserved':
+        raise ProjectError('该工具的模型调用已经提交，请查看工程费用记录。', 409, code='spend_call_submitted')
+    call = calls[ordinal]
+    observation = SpendObservation(callId=call.id, state='submitted')
+    pending = SpendCall(id=uuid5(UUID(task_id), f'dynamic:{capability}:{ordinal + 1}'), projectId=project_id,
+        ownerId=UUID(task_id), line=call.line, createdAt=datetime.now(timezone.utc))
+    command = parse_command(dict(type='spend.observe', projectId=project_id, commandId=uuid5(call.id, 'submitted'),
+        expectedVersions=[dict(objectType='spend_call', id=call.id, revision=call.revision)], payload=observation))
+    def apply(before):
+        values = tuple(observed_call(c, observation) if c.id == call.id else c for c in before.spendCalls)
+        return before.model_copy(update={'spendCalls': (*values, pending)})
+    receipt = projects.commit(command, apply, source='background')
+    if receipt.status == 'rejected':
+        raise ProjectError(receipt.issues[0].message, 409, code=receipt.issues[0].code)
     return call.id
 
 

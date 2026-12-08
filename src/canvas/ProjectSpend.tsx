@@ -141,6 +141,7 @@ export function ToolEstimate({ projectId, itemId, tool, priceRevision }: {
     const timer = setTimeout(() => {
       void request<QuoteView>(`/creation/projects/${projectId}/tool-tasks/quote`, {
         ...json("POST", { id: crypto.randomUUID(), tool, parameters, sourceAssetIds: sources.map(s => s.assetId),
+          canvas: { nodeId: itemId, sourceNodeIds: editor.data.sourceItems },
           boxes: selection?.boxes ?? [], maskAssetId: selection?.mask?.assetId,
           modelConfigIds: typeof parameters.imageModelConfigId === "string" && parameters.imageModelConfigId ? {"image.edit": parameters.imageModelConfigId} : {},
           draft: { itemId, itemRevision: item.revision, editorId: editor.id, editorRevision: editor.revision } }),
@@ -242,7 +243,8 @@ function ReviewCard({ projectId, entry, status, onSettings, onChange, onBusyChan
     {!!batch.quote.skipped?.length && <p>{t("spend.skippedSteps", {count: batch.quote.skipped.length})}</p>}
     {reason === "over_cap" && <p className="cw-spend-reason">{t("spend.shortfall", {available: money(status.available!, currency, locale), missing: money(entry.shortfall!, currency, locale)})}
       {cap == null && <> {t("spend.capOutOfRange")}</>}</p>}
-    {reason === "unpriced" && <p>{t("spend.needPrice")}</p>}
+    {reason === "unpriced" && <p>{t(quote.lines.some(line => line.price && line.amount == null)
+      ? "spend.needBoundedTotal" : "spend.needPrice")}</p>}
     {reason === "prior_unknown" && <p>{t("spend.priorUnknown")}</p>}
     {reason === "stale" && <p>{t("spend.stale")}</p>}
     {reason === "stale_inputs" && <p>{t("spend.staleInputs")}</p>}

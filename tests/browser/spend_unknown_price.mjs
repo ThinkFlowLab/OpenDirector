@@ -29,8 +29,13 @@ assert.equal((await call("/api/creation-test-health")).httpGenerationFixture, tr
 const picture = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=1024x1024",
   "-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"]);
 assert.equal(picture.status, 0);
+const clip = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=96x64:rate=24", "-t", "1",
+  "-pix_fmt", "yuv420p", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "pipe:1"]);
+assert.equal(clip.status, 0);
 const posts = [];
+const requests = [];
 const service = createServer(async (req, res) => {
+  requests.push({method: req.method, path: req.url});
   if (req.url !== "/v1/images/generations") { res.writeHead(404).end(); return; }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -42,9 +47,25 @@ await once(service, "listening");
 if (evidence) await mkdir(evidence, { recursive: true });
 const browser = await launchBrowser();
 let model;
+const blockoutModels = [];
+const previousPrices = [];
 try {
   model = await call("/api/model-configs", { kind: "image", modelId: "review-unpriced", url: `http://127.0.0.1:${service.address().port}/v1`,
     authMode: "none", connectionType: "self_hosted", protocol: "openai", capabilityAutoCheck: false });
+  for (const connection of (await call("/api/model-configs")).filter(c => c.modelId === "facebook/sam3")) {
+    previousPrices.push({id: connection.id, price: connection.price ?? null});
+    await call(`/api/model-configs/${connection.id}/price`, {currency: "USD", unit: "request", rate: "0"}, "PUT");
+  }
+  for (const [kind, modelId, protocol, rate] of [
+    ["vision", "facebook/sam3", "vllm_omni", "0"],
+    ["video", "depth-anything/DA3-LARGE-1.1", "vllm_omni_depth", "0"],
+    ["video", "jetjodh/sam-3d-body-dinov3", "vllm_omni_bodies", "0.40"],
+  ]) {
+    const connection = await call("/api/model-configs", {kind, modelId, protocol, authMode: "none",
+      url: `http://127.0.0.1:${service.address().port}/v1`, connectionType: "self_hosted", capabilityAutoCheck: false});
+    blockoutModels.push(connection);
+    await call(`/api/model-configs/${connection.id}/price`, {currency: "USD", unit: "request", rate}, "PUT");
+  }
   for (const locale of ["zh-CN", "en-US"]) {
     const en = locale === "en-US";
     await call(`/api/model-configs/${model.id}/price`, null, "PUT");
@@ -64,6 +85,10 @@ try {
       await call(path + "/commands", { type: "project.create", commandId: crypto.randomUUID(), projectId: pid, payload: { name: `${name} ${pid.slice(0, 8)}` } });
       await page.goto(`${web}/ai-tool/ai-canvas/${pid}`);
       await page.locator('.cw-workspace[aria-busy="false"]').waitFor();
+      await page.waitForFunction(async pid => {
+        const {creationClient} = await import("/src/backend/creationClient.ts");
+        return creationClient(pid).snapshot?.project.id === pid;
+      }, pid);
       const itemId = await page.evaluate(async ({ pid, modelId, cap }) => {
         const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
         const client = creationClient(pid), specId = crypto.randomUUID(), itemId = crypto.randomUUID();
@@ -146,13 +171,53 @@ try {
     if (evidence) await writeFile(`${evidence}/receipt-${locale}.json`, JSON.stringify({
       unknown: await call(unknown.path), free: await call(free.path), requests: posts.slice(before),
     }, null, 2));
+    const pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
+    await call(path + "/commands", {type: "project.create", commandId: crypto.randomUUID(), projectId: pid,
+      payload: {name: `${en ? "Variable call count" : "调用次数未知"} ${pid.slice(0, 8)}`}});
+    await page.goto(`${web}/ai-tool/ai-canvas/${pid}`);
+    await page.locator('.cw-workspace[aria-busy="false"]').waitFor();
+    await page.waitForFunction(async pid => {
+      const {creationClient} = await import("/src/backend/creationClient.ts");
+      return creationClient(pid).snapshot?.project.id === pid;
+    }, pid);
+    await page.evaluate(async pid => {
+      const {creationClient, objectVersion} = await import("/src/backend/creationClient.ts");
+      const client = creationClient(pid);
+      await client.command("spend.policy", {cap: "1", currency: "USD"}, [objectVersion("project", client.snapshot.project)]);
+    }, pid);
+    await page.getByLabel(en ? "Choose local asset files" : "选择本地素材文件", {exact: true})
+      .setInputFiles({name: "source.mp4", mimeType: "video/mp4", buffer: clip.stdout});
+    const loaded = await until(() => call(path), s => s.assets.some(a => a.kind === "video") && s.canvasItems.some(i => i.kind === "video"));
+    const source = loaded.canvasItems.find(i => i.kind === "video");
+    await page.locator(`.react-flow__node[data-id="${source.id}"]`).click();
+    await page.getByRole("button", {name: en ? "Video blockout" : "视频脱模", exact: true}).click();
+    await page.locator(".cw-spend-estimate").filter({hasText: en ? "Unknown price" : "价格未知"}).waitFor();
+    const beforeBlockout = requests.filter(r => r.method === "POST").length;
+    await page.locator("button.cw-va-primary").click();
+    await dialog.getByText(en
+      ? "The number of calls or billable units is unknown, so the project cap cannot be guaranteed. Cancel this action or choose a confirmed no-charge service."
+      : "调用次数或计费用量尚未确定，无法保证工程上限。请取消本次操作，或选用已明确免费的服务。", {exact: true}).waitFor();
+    await save("variable-call-cap");
+    const pendingBlockout = (await call(path)).spendRequests.at(-1);
+    assert.equal(pendingBlockout.quote.lines.find(l => l.operation === "video.body_capture").amount, null);
+    assert.ok(pendingBlockout.quote.lines.filter(l => l.operation !== "video.body_capture").every(l => l.amount === "0"));
+    assert.equal((await call(path + "/tool-tasks")).tasks.length, 0);
+    assert.equal(requests.filter(r => r.method === "POST").length, beforeBlockout);
+    await dialog.locator(".cw-spend-cancel").click();
+    await until(() => call(path), s => s.spendRequests.at(-1).status === "cancelled");
+    assert.equal((await call(path)).assets.length, loaded.assets.length);
+    assert.deepEqual(errors, []);
     const recording = page.video();
     await page.close();
     if (evidence) await recording.saveAs(`${evidence}/unknown-and-free-${locale}.webm`);
-    console.log(locale, "unknown price: cancellation sends no request; approval sends one; explicit zero sends one; histories survive price changes and reload");
+    if (evidence) await writeFile(`${evidence}/variable-call-${locale}.json`, JSON.stringify({request: pendingBlockout,
+      cancelled: (await call(path)).spendRequests.at(-1), generationRequests: requests.filter(r => r.method === "POST").length - beforeBlockout}, null, 2));
+    console.log(locale, "unknown-price approval, cancellation, explicit zero and history passed; unknown call count blocks submission under a project cap");
   }
 } finally {
   await browser.close();
   service.close();
   if (model) await call(`/api/model-configs/${model.id}`, undefined, "DELETE");
+  for (const connection of blockoutModels) await call(`/api/model-configs/${connection.id}`, undefined, "DELETE");
+  for (const connection of previousPrices) await call(`/api/model-configs/${connection.id}/price`, connection.price, "PUT");
 }

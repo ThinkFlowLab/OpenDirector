@@ -209,6 +209,7 @@ function VideoActionSession({
   const probe = useRef<AbortController | null>(null);
   const probed = useRef(false);
   const active = useRef(true);
+  const initialDraftSaved = useRef(false);
   const previewRange = useRef(false);
   const timelineDrag = useRef<{
     kind: "start" | "end" | "move" | "playhead";
@@ -321,6 +322,15 @@ function VideoActionSession({
         : undefined,
     );
   };
+  useEffect(() => {
+    // Publish the prepared defaults once media is ready, so the quote also
+    // exists before the user changes a parameter or submits the tool.
+    if (ready && !local && !initialDraftSaved.current) {
+      initialDraftSaved.current = true;
+      onDraftChange(task());
+    }
+  }, [ready]);
+
   const changeParameter = (key: string, value: ToolValue) => {
     parametersRef.current = { ...parametersRef.current, [key]: value };
     setParameters(parametersRef.current);

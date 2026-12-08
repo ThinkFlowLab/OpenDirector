@@ -96,7 +96,8 @@ class ToolTaskLifecycle:
             if call['state'] in {'succeeded', 'failed', 'cancelled'}:
                 return task
             if changes.get('state') == 'succeeded' and call.get('spendCallId'):
-                creation_spend.observe(self.projects, project_id, call['spendCallId'], 'completed')
+                creation_spend.observe(self.projects, project_id, call['spendCallId'], 'completed',
+                                       unit='request', usage=Decimal(1), evidence='execution')
             call.update(changes)
             updates = {'modelCalls': calls}
             if task.get('cancelRequested'):
