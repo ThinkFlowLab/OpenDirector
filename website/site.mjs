@@ -90,6 +90,20 @@ const timeline = document.querySelector(".canvas-timeline");
 const outputStill = document.querySelector(".canvas-output img");
 const outputClip = document.querySelector(".canvas-output video");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+if (!reducedMotion.matches && "IntersectionObserver" in window) {
+  document.documentElement.classList.add("reveal");
+  const revealObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      entry.target.classList.add("is-visible");
+      revealObserver.unobserve(entry.target);
+    }
+  }, { rootMargin: "0px 0px -10% 0px" });
+  for (const item of document.querySelectorAll("[data-reveal]")) revealObserver.observe(item);
+  reducedMotion.addEventListener("change", () => document.documentElement.classList.remove("reveal"));
+}
+
 let stageVisible = false;
 let demoPhase = "idle";
 let demoTimer;
