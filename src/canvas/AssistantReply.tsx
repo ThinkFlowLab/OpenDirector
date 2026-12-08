@@ -10,6 +10,7 @@ import { activityProgress, replySections, toolCounts, toolDisplayStatus, toolLab
 import type { ToolDisplayStatus } from "./assistantActivity.ts";
 import { assistantToolText } from "./assistantToolText.ts";
 import { assistantCitationFormatter } from "./assistantCitations.ts";
+import { assistantFailureText } from "./assistantFailure";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { chatTurnTiming } from "./turnTiming.ts";
 import { hidePartialSuggestionMarker, parseSuggestedReplies } from "./suggestedReplies.ts";
@@ -188,7 +189,9 @@ export const AssistantReply = memo(function AssistantReply({
       {!message.text &&
         !message.tools?.length &&
         message.status !== "streaming" && (
-          <p className="cw-chat-progress">{t("assistant.reply.empty")}</p>
+          <p className={message.error ? "cw-chat-progress is-failed" : "cw-chat-progress"}>
+            {assistantFailureText(message, t) || t("assistant.reply.empty")}
+          </p>
         )}
       {!!message.text && message.status !== "streaming" && (
         <div className="cw-chat-message-actions">

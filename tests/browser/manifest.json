@@ -1,6 +1,12 @@
 {
   "scripts": [
     {
+      "file": "antigravity_trace.mjs",
+      "previewSafe": true,
+      "lanes": ["extended", "production"],
+      "note": "Bilingual Trace error visibility with synthetic Antigravity events, including empty and partial responses. No model calls."
+    },
+    {
       "file": "canvas_creation.mjs",
       "helper": true
     },
@@ -104,6 +110,16 @@
         "production"
       ],
       "note": "Needs --assistant-fixture services; holds the fixture gate."
+    },
+    {
+      "file": "assistant_revision.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
+      "note": "Needs --assistant-fixture services; stops a reply, edits and resends it, and checks the request identity and the active path."
     },
     {
       "file": "trace_timing_overview.mjs",
@@ -697,6 +713,14 @@
         "gate"
       ],
       "note": "Discovers a new text model from a loopback GET /models service, saves it, and selects it in the assistant."
+    },
+    {
+      "file": "model_select_all.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "Discovers a loopback GET /models catalog, keeps one checkbox per model with per-row capability details, keeps an edited selection across refresh, and saves one service with every model enabled."
     },
     {
       "file": "zhipu_catalog_fixture.mjs",

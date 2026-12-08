@@ -48,6 +48,9 @@ ENGLISH_BY_CODE = {
     'keyframe_needs_reference': 'Keyframes also need at least one ordinary reference image or video.',
     'keyframe_time': 'Each keyframe needs its own time, earlier than the end of the video and at least 1/24 second from the others.',
     'keyframe_image': 'A keyframe must be a PNG, JPEG or WebP image within the size limit.',
+    'agent_cli_login': 'The Agent CLI is not signed in, or its credential was rejected. Sign in with that CLI, or choose another runtime in the Agent panel.',
+    'agent_cli_exit': 'The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn\'s trace keeps its output.',
+    'agent_cli_output_invalid': 'The Agent CLI produced no usable output. Check its sign-in and configuration; this turn\'s trace keeps its output.',
     'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
@@ -62,7 +65,6 @@ ENGLISH_BY_CODE = {
     'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
     'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
-    "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
     'prompt_optimization_empty': 'Enter a prompt to optimize.',
     'prompt_optimization_refs': 'Prompt references changed. Try again.',
     'prompt_optimization_node': 'Select an image or video node.',
@@ -205,6 +207,9 @@ ENGLISH_BY_CODE = {
     "motion_inspect_failed": "Frame inspection failed. Please try again.",
     "motion_inspect_cancelled": "Frame inspection was cancelled.",
     "motion_inspect_timeout": "Frame inspection timed out. Please try again.",
+    "motion_skill_not_found": "The requested Motion Director skill or reference file was not found.",
+    "motion_skill_invalid": "The Motion Director skill file request is invalid.",
+    "motion_edit_failed": "The Motion edit did not pass validation. Check the clip, stylesheet, or script input.",
     "motion_chat_failed": "Motion Director chat failed. Please try again.",
     "motion_api_unavailable": "Motion commands require a running API. Start the API and check OPENDIRECTOR_API_URL.",
     "motion_provider_input": "The model service rejected the input or parameters. Check your request and model capabilities.",
@@ -279,6 +284,32 @@ def wants_english(request: Request) -> bool:
     return wants_english_language(request.headers.get("accept-language"))
 
 
+MODEL_LIST_HINTS = {
+    401: "the key is invalid, expired, or not allowed for this address",
+    403: "this key may not access the address, or the endpoint is closed for the account",
+    404: "the address has no /models endpoint; check the Base URL, which usually ends with /v1",
+    405: "the address does not accept GET /models; check the Base URL",
+    429: "the service is rate limiting or out of quota",
+}
+
+
+def model_list_message(chinese: str) -> str | None:
+    upstream_status = re.search(r'HTTP ([0-9]{3})', chinese)
+    if not upstream_status:
+        return None
+    status = int(upstream_status[1])
+    queried = re.search(r'GET (\S+?)[）)]', chinese)
+    where = f", GET {queried[1]}" if queried else ""
+    if status >= 500:
+        hint = "the service is temporarily unavailable"
+    else:
+        hint = MODEL_LIST_HINTS.get(status, "the service returned an unexpected status")
+    return (
+        f"Could not load the model list (HTTP {status}{where}): {hint}. "
+        "Nothing was changed."
+    )
+
+
 def localized_error_for_language(
     language: str | None,
     *,
@@ -296,9 +327,9 @@ def localized_error_for_language(
     if code == 'tool_model_missing':
         return missing_tool_model_message(required_capability, english=True)
     if code == 'model_list_http_error':
-        upstream_status = re.search(r'HTTP ([0-9]{3})', chinese)
-        if upstream_status:
-            return f'Could not load the model list (HTTP {upstream_status[1]}).'
+        translated = model_list_message(chinese)
+        if translated:
+            return translated
     if code.startswith(('capability_', 'image_input_', 'tool_source_')):
         translated = english_capability_message(chinese)
         if translated:
@@ -329,6 +360,9 @@ def localized_error_for_language(
     if generic and status in {413, 502, 504}:
         return ENGLISH_BY_STATUS[status]
     specific = None if code == "operation_rejected" else ENGLISH_BY_CODE.get(code)
+    if code.startswith('agent_cli_'):
+        detail = chinese.split('CLI 输出：', 1)[-1].strip() if 'CLI 输出：' in chinese else ''
+        return specific + (' CLI output: ' + detail if detail else '')
     if code == 'voice_provider_error':
         from opendirector.domain.voices import VOICE_MESSAGES
         detail = chinese.removeprefix(VOICE_MESSAGES[code]).strip()

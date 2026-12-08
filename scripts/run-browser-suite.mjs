@@ -11,8 +11,9 @@
  *   node scripts/run-browser-suite.mjs
  */
 import { spawnSync } from "node:child_process";
+import { parseArgs } from "node:util";
 
-const workflows = [
+const firstShard = [
   { name: "large video import", script: "tests/browser/large_video_import.mjs" },
   { name: "timeline node output", script: "tests/browser/timeline_node_output.mjs" },
   {
@@ -34,6 +35,7 @@ const workflows = [
   { name: "minimax h3", script: "tests/browser/minimax_h3.mjs" },
   { name: "provider settings", script: "tests/browser/provider_settings.mjs" },
   { name: "new model discovery", script: "tests/browser/new_model_discovery.mjs" },
+  { name: "model select all", script: "tests/browser/model_select_all.mjs" },
   { name: "Zhipu model settings feedback", script: "tests/browser/zhipu_provider.mjs" },
   { name: "capability discovery", script: "tests/browser/capability_discovery.mjs" },
   { name: "canvas composer placement", script: "tests/browser/canvas_composer_placement.mjs" },
@@ -52,6 +54,9 @@ const workflows = [
   { name: "session lease", script: "tests/browser/session_lease.mjs" },
   { name: "mp4 export", script: "tests/browser/mp4_export.mjs" },
   { name: "editor save", script: "tests/browser/editor_save.mjs" },
+];
+
+const secondShard = [
   { name: "canvas crop", script: "tests/browser/canvas_crop.mjs" },
   { name: "canvas text Markdown", script: "tests/browser/canvas_text_markdown.mjs" },
   {
@@ -91,6 +96,23 @@ const workflows = [
   { name: "model editor hosts", script: "tests/browser/model_editor_hosts.mjs" },
   { name: "motion studio", script: "tests/browser/motion_studio.mjs" },
 ];
+
+const shards = new Map([
+  ["isolated-a", firstShard],
+  ["isolated-b", secondShard],
+]);
+const { values: { shard, list } } = parseArgs({
+  options: { shard: { type: "string" }, list: { type: "boolean" } },
+});
+const workflows = shard === undefined ? [...firstShard, ...secondShard] : shards.get(shard);
+if (!workflows?.length) {
+  console.error(`Unknown or empty browser shard: ${shard}`);
+  process.exit(1);
+}
+if (list) {
+  console.log(JSON.stringify(workflows));
+  process.exit(0);
+}
 
 const failures = [];
 const started = Date.now();
