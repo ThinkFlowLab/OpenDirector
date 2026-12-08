@@ -113,6 +113,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Freezing browser time to inspect a short-lived response in both languages.
 - **Evidence:** [Nightly run 44645615189](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/44645615189/job/135987292433) failed at `capability_discovery.mjs:517`: `pauseAt(new Date())` targeted a time already behind the running browser clock.
 - **Check:** Pause at a future time with command-transport headroom, realign the paused wall clock with the HTTP fixture, and only then request the observation. Advancing to the pause target after receiving it can expire it. Keep explicit expiry assertions and exercise the production preview; a passing rerun alone does not explain the original failure.
+- **Reload and tooltip follow-up:** [Nightly run 48041344661](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/48041344661/job/147391169815) missed the composer pause tooltip. A controlled six-second delay before hovering reproduced its timeout against a five-second observation. Freeze before requesting the observation, advance initialization timers until the reloaded node exists, then advance the tooltip timer and explicitly expire the observation. A locally passing ordinary run does not establish the original hosted event order.
 
 ## Native permission plans are not committed permissions
 
