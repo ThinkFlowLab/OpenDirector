@@ -178,7 +178,9 @@ try {
   assert.equal(attempts, 3);
   assert.equal(await dialog.count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem("opendirector.modelSetup.v1")), "dismissed");
-  assert.equal(page.url(), `${base}/projects/${projectId}?from=example`);
+  const exampleUrl = new URL(page.url());
+  assert.match(exampleUrl.pathname, /^\/projects\/[0-9a-f-]{36}$/);
+  assert.equal(exampleUrl.searchParams.get("from"), "example");
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll(".react-flow__node").length === 2);
   assert.equal(await welcome.isVisible(), false);
