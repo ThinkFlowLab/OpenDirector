@@ -214,8 +214,11 @@ def test_capability_artifact_sets():
 
 
 def test_hardware_checks_pass_on_this_machine(monkeypatch, tmp_path):
+    import types
+
     from opendirector.local_h3 import hardware
 
+    monkeypatch.setattr(hardware, 'sys', types.SimpleNamespace(platform='win32'))
     monkeypatch.setattr(hardware, 'gpu', lambda: hardware.Gpu('NVIDIA GeForce RTX 5060', 8151, '616.56'))
     monkeypatch.setattr(hardware, 'total_ram_bytes', lambda: 32 * 1024 ** 3)
     monkeypatch.setattr(hardware, 'disk_free_bytes', lambda root: 100 * 1024 ** 3)
