@@ -185,6 +185,7 @@ def test_auth_node_gates_api_paths(tmp_path, monkeypatch):
     import sys
     import types
 
+    pytest.importorskip('aiohttp')
     from aiohttp import web
     from opendirector.local_h3.supervisor import _AUTH_NODE
 
