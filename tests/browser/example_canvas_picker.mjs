@@ -178,7 +178,7 @@ try {
   assert.equal(attempts, 3);
   assert.equal(await dialog.count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem("opendirector.modelSetup.v1")), "dismissed");
-  assert.equal(page.url(), `${base}/?from=example`);
+  assert.equal(page.url(), `${base}/projects/${projectId}?from=example`);
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll(".react-flow__node").length === 2);
   assert.equal(await welcome.isVisible(), false);
