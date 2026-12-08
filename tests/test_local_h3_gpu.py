@@ -35,5 +35,5 @@ def test_adapter_generates_real_video():
 
     artifacts, submitted = asyncio.run(generate())
     assert artifacts[0].suffix == 'mp4'
-    assert artifacts[0].data[4:8] == b'ftyp'  # ISO base media file box
+    assert artifacts[0].data[4:8] == b'ftyp'
     assert submitted and submitted[0]

@@ -89,11 +89,9 @@ def _pick_folder() -> str | None:
     try:
         display = ctypes.create_unicode_buffer(1024)
         info = BrowseInfo()
-        # Never parent the dialog to the browser: a killed owner process can
-        # leave that window disabled after the modal dialog disappears.
         info.hwndOwner = None
         info.pszDisplayName = ctypes.cast(display, wintypes.LPWSTR)
-        info.ulFlags = 0x00000001 | 0x00000010 | 0x00000040  # fs dirs, edit box, new UI
+        info.ulFlags = 0x00000001 | 0x00000010 | 0x00000040
         pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
         if not pidl:
             return None
@@ -153,7 +151,7 @@ def local_h3_routes(manager: LocalH3Manager, model_configs):
             job['error'] = None
             try:
                 manager.installer.install(accept_license=True, capabilities=body.capabilities or None)
-            except Exception as error:  # surfaced through status for the UI
+            except Exception as error:
                 job['error'] = str(error)
 
         job['thread'] = threading.Thread(target=run, name='local-h3-install', daemon=True)

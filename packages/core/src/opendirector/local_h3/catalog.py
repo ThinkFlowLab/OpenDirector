@@ -57,7 +57,6 @@ class Capability:
     artifacts: tuple[Artifact, ...]
 
 
-# t2v / i2v / flf2v share the fl2va diffusion model; r2v needs the ref2va model.
 CAPABILITIES = (
     Capability('t2v', (FRAME_MODEL, FRAME_LORA)),
     Capability('i2v', (FRAME_MODEL, FRAME_LORA)),
@@ -66,7 +65,6 @@ CAPABILITIES = (
 )
 CAPABILITY_IDS = tuple(capability.id for capability in CAPABILITIES)
 
-# Default install: everything except reference-to-video.
 LITE_ARTIFACTS = (*COMMON_ARTIFACTS, FRAME_MODEL, FRAME_LORA)
 REFERENCE_ARTIFACT = REFERENCE_MODEL
 

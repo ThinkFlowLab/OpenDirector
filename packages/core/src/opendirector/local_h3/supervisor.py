@@ -156,7 +156,7 @@ def _guard_child(process: subprocess.Popen):
         if not job:
             return None
         info = ExtendedLimits()
-        info.BasicLimitInformation.LimitFlags = 0x2000  # KILL_ON_JOB_CLOSE
+        info.BasicLimitInformation.LimitFlags = 0x2000
         if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
             kernel32.CloseHandle(job)
             return None
@@ -248,7 +248,6 @@ class Supervisor:
                 pass
             if not self.healthy(self.port) or not self._ours(self.port):
                 return None
-            # Adopt a service this app started earlier whose runtime.json was lost.
             pid = _pid_on_port(self.port)
             self._remember(Running(pid, self.port, 0))
             return Running(pid, self.port, 0)

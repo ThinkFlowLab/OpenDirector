@@ -14,7 +14,7 @@ from opendirector.local_h3.client import ComfyUIClient, video_outputs
 from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.workflow import align_frames, build_h3_workflow
 
-PAYLOAD = bytes(range(256)) * 4096  # 1 MiB
+PAYLOAD = bytes(range(256)) * 4096
 
 
 class _RangeHandler(BaseHTTPRequestHandler):
@@ -38,7 +38,7 @@ class _RangeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *args):  # silence test output
+    def log_message(self, *args):
         pass
 
 
@@ -178,6 +178,40 @@ def test_adapter_cancel_targets_its_job_only():
     assert asyncio.run(adapter.cancel({}, 'job-1')) == 'accepted'
     assert asyncio.run(adapter.cancel({}, None)) == 'not-ready'
     assert fake.ids == ['job-1']
+
+
+def test_auth_node_gates_api_paths(tmp_path, monkeypatch):
+    import asyncio
+    import sys
+    import types
+
+    from aiohttp import web
+    from opendirector.local_h3.supervisor import _AUTH_NODE
+
+    app = web.Application()
+    fake = types.ModuleType('server')
+    fake.PromptServer = types.SimpleNamespace(instance=types.SimpleNamespace(app=app))
+    monkeypatch.setitem(sys.modules, 'server', fake)
+    monkeypatch.setenv('OPENDIRECTOR_H3_TOKEN', 'secret')
+    exec(compile(_AUTH_NODE, 'opendirector_auth.py', 'exec'), {'__name__': 'opendirector_auth'})
+
+    async def ok(request):
+        return web.json_response({'ok': True})
+
+    app.router.add_get('/prompt', ok)
+
+    async def run():
+        from aiohttp.test_utils import TestClient, TestServer
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            denied = (await client.get('/prompt')).status
+            allowed = (await client.get('/prompt', headers={'X-OpenDirector-Token': 'secret'})).status
+            return denied, allowed
+        finally:
+            await client.close()
+
+    assert asyncio.run(run()) == (401, 200)
 
 
 def test_supervisor_writes_loopback_auth_node(tmp_path):

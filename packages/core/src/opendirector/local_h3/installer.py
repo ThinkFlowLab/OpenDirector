@@ -128,7 +128,6 @@ class Installer:
         self.python = python or sys.executable
         self._client = client
 
-    # -- environment -----------------------------------------------------
     def _run(self, args, cwd: Path | None = None) -> subprocess.CompletedProcess:
         process = subprocess.run([str(item) for item in args], cwd=str(cwd) if cwd else None,
                                  capture_output=True, text=True,
@@ -198,7 +197,6 @@ class Installer:
             self._run([layout.python, '-m', 'pip', 'install', '--no-cache-dir', '-r', filtered])
             (layout.venv / 'requirements-installed.txt').write_text(requirements.read_text(encoding='utf-8'), encoding='utf-8')
 
-    # -- weights ---------------------------------------------------------
     def _client_or_new(self) -> tuple[httpx.Client, bool]:
         if self._client is not None:
             return self._client, False
@@ -254,7 +252,6 @@ class Installer:
             if owned:
                 client.close()
 
-    # -- orchestration ---------------------------------------------------
     def status(self, *, capabilities=None, reference: bool = False,
                running: bool = False, port: int | None = None, pid: int | None = None) -> InstallStatus:
         source_version = self._version() if (self.layout.source / 'main.py').is_file() else None
@@ -289,8 +286,6 @@ class Installer:
         state = _read_json(self.layout.state)
         stored = state.get('enabledCapabilities')
         if stored is None:
-            # Legacy installs recorded only the last downloaded set; derive the
-            # active capabilities from the files that are actually present.
             return {capability for capability in catalog.CAPABILITY_IDS
                     if self.capability_ready(capability, ())}
         return {capability for capability in stored if capability in catalog.CAPABILITY_IDS}

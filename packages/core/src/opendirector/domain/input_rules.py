@@ -116,9 +116,6 @@ def _adapter_rules(config):
                      aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
         return rules
     if kind == 'video' and config.get('protocol') == 'comfyui':
-        # The managed local runtime runs MiniMax H3 through ComfyUI. Installed
-        # capabilities decide whether first/last frames or reference mode is
-        # offered; r2v needs the ref2va diffusion model and its 4-step LoRA.
         local = config.get('localCapabilities') or ['t2v', 'i2v', 'flf2v']
         modes = ['first_frame']
         if 'r2v' in local:

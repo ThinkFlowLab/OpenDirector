@@ -38,8 +38,6 @@ def build_h3_reference_workflow(*, prompt: str, width: int, height: int, frames:
     h3_inputs = {'clip': ['3', 0], 'vae': ['4', 0], 'audio_vae': ['5', 0], 'prompt': prompt,
                  'width': width, 'height': height, 'length': frames, 'ref_image_size': 'match'}
     for index, image in enumerate(reference_images[:9]):
-        # Autogrow inputs are addressed as "<input id>.<template name>" in the
-        # API prompt; names are 0-based (ref_image_0 .. ref_image_8).
         node_id = str(30 + index)
         nodes[node_id] = {'class_type': 'LoadImage', 'inputs': {'image': image}}
         h3_inputs[f'ref_images.ref_image_{index}'] = [node_id, 0]
