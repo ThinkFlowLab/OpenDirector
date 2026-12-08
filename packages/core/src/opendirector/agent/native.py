@@ -481,7 +481,7 @@ class NativeRuntime:
                 run_dir.mkdir(exist_ok=True)
                 native_calls = {}
                 pi_state = {}
-                antigravity_state = {}
+                antigravity_state = {'redact': lambda text: redacted(text, config, token)}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
                     while (event := await queue.get()) is not None:
                         trace.write(json.dumps(event, ensure_ascii=False) + '\n')
@@ -492,7 +492,11 @@ class NativeRuntime:
                                     else antigravity.events(event['native'], antigravity_state) if runtime == 'antigravity'
                                     else text_events(runtime, event['native'])):
                                 yield item
+                            if runtime == 'antigravity' and (failure := antigravity_state.pop('failure', None)):
+                                raise failure
                         else:
+                            if runtime == 'antigravity':
+                                antigravity.note_bridge(event, antigravity_state)
                             yield event
                     await pump
                     if runtime == 'pi':

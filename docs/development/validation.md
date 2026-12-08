@@ -339,7 +339,7 @@ History preview regression ([#393](https://github.com/ThinkFlowLab/OpenDirector/
 
 A saved label can still describe the preceding edit. Wait for the current operation's persisted binding, version or field value before reading its result. `node tests/browser/canvas_selection_history.mjs` checks selection, copy, deletion and undo for all four media kinds, the actual `AB` text asset, autosave coalescing and reuse of the same command when retrying `storage_busy`.
 
-AI 多会话检查使用同一隔离 API，但启动 `creation_server.py` 时额外传入 `--assistant-fixture`，再运行 `node tests/browser/assistant_sessions.mjs`。该检查通过真实 UI、接口与项目文件验证新建、历史搜索、切换、草稿和附件恢复、刷新、失败重试及输入撤销隔离；仅模型回复使用可暂停的替身，不调用真实模型。同一环境下运行 `node tests/browser/assistant_run_navigation.mjs`，验证回复进行中切换项目只断开当前视图：Agent 继续运行，返回后重新接入并收到完整回复，全程不调用停止接口；切走再返回后显式停止仍然有效。
+AI 多会话检查使用同一隔离 API，但启动 `creation_server.py` 时额外传入 `--assistant-fixture`，再运行 `node tests/browser/assistant_sessions.mjs`。该检查通过真实 UI、接口与项目文件验证新建、历史搜索、切换、草稿和附件恢复、刷新、失败重试及输入撤销隔离；会话管理部分验证重命名（自定义标题持久保存、刷新后仍在、清空标题回落到派生标题、取消不发请求）、删除（当前会话删除后按服务端返回切换、promote 失败时保持 composer 禁用并可通过重试恢复、回复生成中直接从列表重命名并删除且该轮记为已停止）与重新打开后的会话状态；仅模型回复使用可暂停的替身，不调用真实模型。同一环境下运行 `node tests/browser/assistant_run_navigation.mjs`，验证回复进行中切换项目只断开当前视图：Agent 继续运行，返回后重新接入并收到完整回复，全程不调用停止接口；切走再返回后显式停止仍然有效。Release checks 的 `browser (assistant)` 阶段会以同一隔离服务运行 `assistant_sessions.mjs`，作为该会话管理流程的持续证据。
 
 聊天与辅助面板共存检查运行 `node tests/browser/assistant_auxiliary_panels.mjs`，同样需要 `--assistant-fixture`。它通过真实界面切换中英文，在宽窄窗口和助手调整宽度后检查资产列表、生成历史的可操作性与聊天展开状态，并验证草稿、对话和执行中的回复／生成任务保持。可设置 `CREATION_SCREENSHOTS` 保存代表性截图。此检查会控制隔离服务的模型替身 gate，应与其他使用同一 gate 的浏览器用例顺序运行。
 

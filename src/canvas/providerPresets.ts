@@ -10,6 +10,7 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax（国际站）": "MiniMax (Global)",
   "MiniMax 官方视频": "MiniMax official video",
   "智谱 BigModel": "Zhipu BigModel",
+  "阿里云百炼": "Alibaba Cloud Model Studio",
   "阿里云百炼（北京）": "Alibaba Cloud Model Studio (Beijing)",
   "月之暗面 Kimi 开放平台": "Moonshot Kimi Open Platform",
   "月之暗面 Kimi Code 订阅": "Moonshot Kimi Code subscription",
@@ -175,6 +176,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     modelsByKind: {
       video: ["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max"],
     },
+  },
+  {
+    id: "bailian-video",
+    name: "阿里云百炼",
+    logoOrganization: "Wan-AI",
+    kinds: ["video"],
+    url: "",
+    protocol: "happywan_video",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["happywan", "happywan-prime"] },
   },
   {
     id: "kling-video",
