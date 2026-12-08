@@ -86,13 +86,8 @@ _EXIT = re.compile(r'^Command exited with code (-?\d+)\.?$', re.MULTILINE)
 
 
 def note_bridge(event: dict, state: dict) -> None:
-    """Count CLI bridge calls, so an `opendirector` step can tell whether the bridge already showed it."""
     key = event.get('id')
-    if event.get('type') != 'tool' or not isinstance(key, str) or not key.startswith('cli:'):
-        return
-    seen = state.setdefault('bridge_ids', set())
-    if key not in seen:
-        seen.add(key)
+    if event.get('type') == 'tool' and event.get('status') == 'running' and str(key).startswith('cli:'):
         state['bridge'] = state.get('bridge', 0) + 1
 
 
@@ -118,6 +113,7 @@ def _tool(step: dict, state: dict) -> list[dict]:
     index = step.get('step_index')
     if not isinstance(name, str) or not status or name in HIDDEN_TOOLS:
         return []
+    clean = state.get('redact') or str
     parameters = info.get('parameters') if isinstance(info.get('parameters'), dict) else {}
     command = parameters.get('CommandLine') if name == 'run_command' else None
     opened = state.setdefault('opened', {})
@@ -127,15 +123,16 @@ def _tool(step: dict, state: dict) -> list[dict]:
             return []
         if state.get('bridge', 0) > opened.pop(index, state.get('bridge', 0)):
             return []
-    output = info.get('output') if isinstance(info.get('output'), str) else ''
+    output = clean(info.get('output')) if isinstance(info.get('output'), str) else ''
     event = {'type': 'tool', 'id': f'antigravity:{step.get("conversation_id") or state.get("session", "")}:{index}',
              'name': name, 'status': status,
-             'arguments': {key: parameters[key] for key in ARGUMENTS.get(name, ()) if key in parameters}}
+             'arguments': {key: clean(value) if isinstance(value := parameters[key], str) else value
+                           for key in ARGUMENTS.get(name, ()) if key in parameters}}
     if status != 'running':
         event['result'] = output[:RESULT_LIMIT]
         event['resultTruncated'] = len(output) > RESULT_LIMIT
     error = info.get('error')
-    message = str(error.get('message') or error.get('type') or '') if isinstance(error, dict) else str(error or '')
+    message = clean(str(error.get('message') or error.get('type') or '') if isinstance(error, dict) else str(error or ''))
     code = _exit_code(output) if name == 'run_command' and status == 'complete' else None
     if code:
         event['status'] = 'failed'
@@ -150,7 +147,6 @@ def _tool(step: dict, state: dict) -> list[dict]:
 
 
 def _denied_rows(result: dict, state: dict) -> list[dict]:
-    """One row per denied action that no failed native step has shown already."""
     actions = [item for item in result.get('denied_actions') or [] if isinstance(item, dict)]
     session = result.get('conversation_id') or ''
     return [{'type': 'tool', 'id': f'antigravity:{session}:denied:{position}',
@@ -161,11 +157,6 @@ def _denied_rows(result: dict, state: dict) -> list[dict]:
 
 
 def events(raw: dict, state: dict) -> list[dict]:
-    """Map one stream-json record to chat events.
-
-    An empty final reply still fails the turn, but the failure is left in
-    `state['failure']` so the caller can deliver the rows first.
-    """
     kind = raw.get('event')
     if kind == 'init':
         state['session'] = raw.get('conversation_id') or ''

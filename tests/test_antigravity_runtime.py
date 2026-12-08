@@ -142,7 +142,6 @@ def collect(context):
 
 
 def collect_partial(context):
-    """Events delivered before the turn failed, and the failure."""
     events = []
 
     async def consume():
@@ -157,7 +156,6 @@ def collect_partial(context):
 
 
 def tools(events):
-    """The last state of each tool row, in first-seen order."""
     rows = {}
     for event in events:
         if event['type'] == 'tool':
@@ -426,6 +424,9 @@ def test_opendirector_step_seen_by_the_bridge_is_not_shown_twice():
     assert state['bridge'] == 2
     assert native(3, 'ACTIVE') == []
     assert [row['status'] for row in native(3, 'DONE', output='Command exited with code 2.')] == ['failed']
+    assert native(4, 'ACTIVE') == []
+    antigravity.note_bridge({'type': 'tool', 'id': 'cli:2', 'status': 'running'}, state)
+    assert native(4, 'DONE', output='Command exited with code 0.') == []
 
 
 def test_denied_steps_are_listed_before_the_empty_reply_fails(cli, tmp_path, monkeypatch):
@@ -457,9 +458,13 @@ def test_empty_reply_keeps_the_steps_it_already_took(cli, tmp_path, monkeypatch)
 
 
 def test_native_rows_never_carry_the_bridge_token():
-    from opendirector.agent.native import antigravity_tool
+    from opendirector.agent.native import redacted
 
-    row = antigravity_tool({'type': 'tool', 'id': 'a', 'name': 'run_command', 'status': 'failed',
-                            'arguments': {'CommandLine': 'echo tok-123'}, 'result': 'tok-123',
-                            'error': 'bad tok-123'}, {'apiKey': 'key-9'}, 'tok-123')
-    assert 'tok-123' not in json.dumps(row)
+    token = 'tok-' + 'x' * 40
+    state = {'redact': lambda text: redacted(text, {'apiKey': 'key-9'}, token)}
+    output = 'a' * (antigravity.RESULT_LIMIT - 10) + token + ' key-9'
+    [row] = antigravity.events({'event': 'step_update', 'step_update': {
+        'conversation_id': 'c', 'step_index': 1, 'state': 'ERROR', 'step_type': 'tool',
+        'tool_info': {'name': 'run_command', 'parameters': {'CommandLine': f'echo {token}'},
+                      'output': output, 'error': {'message': f'bad {token} key-9'}}}}, state)
+    assert 'tok-' not in json.dumps(row) and 'key-9' not in json.dumps(row)
