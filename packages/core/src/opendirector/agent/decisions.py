@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid5
 
@@ -260,6 +261,7 @@ class DecisionStore:
 
     def record_question(self, project_id: UUID, turn_id: UUID, call_id: str, payload: AskUserInput) -> dict:
         request_id = str(uuid5(turn_id, f'ask_user:{call_id}'))
+        request_fingerprint = 'sha256:' + sha256(payload.model_dump_json().encode('utf-8')).hexdigest()
         with self._open_store(project_id, include_snapshot=True) as (_, directory, snapshot, data):
             task = self._find_task(data, turn_id) or self._lazy_auto_task(directory, data, project_id, turn_id)
             if task is None:
@@ -268,6 +270,8 @@ class DecisionStore:
 
             existing = data['decisions'].get(request_id)
             if existing is not None:
+                if existing.get('requestFingerprint') != request_fingerprint:
+                    raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
                 return {'decision': existing, 'task': task}
 
             if task.get('activeDecisionId'):
@@ -293,6 +297,7 @@ class DecisionStore:
             assistant_message_id = str(uuid5(turn_id, 'assistant'))
             decision = {
                 'requestId': request_id,
+                'requestFingerprint': request_fingerprint,
                 'taskId': task['taskId'],
                 'conversationId': task['conversationId'],
                 'turnId': str(turn_id),
@@ -365,8 +370,8 @@ class DecisionStore:
             if task is None:
                 raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
             self._require_current_conversation(directory, task, project_id)
-            if payload.planOnly is not None:
-                task['planOnly'] = payload.planOnly
+            if payload.planOnly:
+                task['planOnly'] = True
             previous_revision = task['planRevision']
             stage = task['stage']
             plan = task.get('plan') or {}

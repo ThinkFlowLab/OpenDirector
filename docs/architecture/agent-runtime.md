@@ -73,6 +73,16 @@ Default 的模型网关在 `agent-runs/<turn-id>.model.jsonl` 记录实际转发
 
 English summary: a native CLI line is not guaranteed to be an event. Events are recognized by each runtime's own type set and required fields; other lines are kept as diagnostics in the turn's trace, truncated to 2000 characters with the turn token and provider key redacted, and the turn continues; only a turn whose output holds no readable event fails. A failed turn stores both an explanatory text and a stable `errorCode` (`agent_cli_login` for a rejected CLI credential, `agent_cli_exit` for a process that exited, carrying its own first output line, and `agent_cli_output_invalid` for unreadable output only), so reopening the project still explains the failure. The UI renders that code in the language currently shown, and the raw output stays in the trace.
 
+## 问答与计划状态存储 / Question and plan state storage
+
+`DecisionStore` 在工程的 `agent-runs/decisions.json` 中原子保存任务、题组、答复回执和计划草稿。任务与题组关联原会话。题组的调用标识和输入指纹用于验证重放。重复提交同一份答案会返回原回执，提交不同答案会被拒绝。待回答问题记录计划版本和引用素材版本，用于在依赖变化后拒绝旧答案。
+
+Ask 或仅规划任务在正常规划流程中保存计划后进入 `waiting_confirmation`，普通 Auto 任务保持 `running`。保存计划时保留任务已有的仅规划要求，新版本清除对旧版本的确认。存储层负责草稿、答案及其状态。执行层负责校验计划确认、派发操作和管理执行回执。
+
+`DecisionStore` atomically saves tasks, question groups, answer receipts, and plan drafts in the project's `agent-runs/decisions.json`. Tasks and question groups belong to their original conversation. The question group's call ID and input fingerprint validate replay. Submitting the same answer returns its original receipt, while a different answer is rejected. Pending questions record the plan and referenced asset revisions so answers against stale dependencies can be rejected.
+
+In the normal planning flow, saving a plan moves Ask or plan-only tasks to `waiting_confirmation`. Plain Auto tasks stay `running`. Saving preserves an existing plan-only requirement, and a new revision clears approval of the previous one. The store owns drafts, answers, and their state. The execution layer validates plan confirmation, dispatches operations, and manages execution receipts.
+
 ## Agent 来源追溯
 
 Agent 的 `generation.submit` 接受任务时，把本轮标识和工具调用标识写入 Job 自身：

@@ -299,6 +299,22 @@ def test_project_task_question_identity_isolation(project, task):
     assert store.get_task(pid, tid)['activeDecisionId'] == decision['requestId']
 
 
+def test_question_request_replay_checks_original_input_after_reopen(project, task, tmp_path):
+    _, pid, _ = project
+    store, tid = task
+    request = AskUserInput(questions=[SAMPLE_QUESTION], plan='Original draft')
+    recorded = store.record_question(pid, tid, 'question', request)
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    assert reopened.record_question(pid, tid, 'question', request) == recorded
+
+    changed = AskUserInput(questions=[SAMPLE_QUESTION], plan='Different draft')
+    with pytest.raises(ProjectError) as caught:
+        reopened.record_question(pid, tid, 'question', changed)
+    assert caught.value.status == 409
+    assert caught.value.code == 'command_conflict'
+    assert reopened.get_task(pid, tid)['plan'] == recorded['task']['plan']
+
+
 def test_task_for_turn_returns_none_for_missing_project_or_store(project):
     projects, pid, _ = project
     store = DecisionStore(projects)
@@ -497,8 +513,10 @@ def test_switched_conversation_rejects_mutations_and_filters_public_state(projec
     ('auto', 'default', False, None, 'running'),
     ('auto', 'antigravity', False, None, 'running'),
     ('auto', 'jiuwenswarm', False, None, 'running'),
+    ('auto', 'default', False, False, 'running'),
     ('ask', 'default', False, None, 'waiting_confirmation'),
     ('auto', 'default', True, None, 'waiting_confirmation'),
+    ('auto', 'default', True, False, 'waiting_confirmation'),
     ('auto', 'default', False, True, 'waiting_confirmation'),
     ('auto', 'antigravity', False, True, 'waiting_confirmation'),
 ])
@@ -528,6 +546,7 @@ def test_save_plan_requires_confirmation_only_for_explicit_planning(
         persisted = DecisionStore(projects).get_task(pid, tid)
         assert persisted == saved['task']
         assert persisted['mode'] == mode and persisted['runtime'] == runtime
+        assert persisted['planOnly'] is (plan_only or save_plan_only is True)
         assert persisted['stage'] == expected_stage
         assert persisted['taskId'] == str(tid)
         assert persisted['planRevision'] == persisted['plan']['revision'] == revision
