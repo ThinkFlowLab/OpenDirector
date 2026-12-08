@@ -401,7 +401,8 @@ def test_unknown_submission_is_preserved_across_recovery_and_replay(project):
     asyncio.run(run())
 
 
-def test_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstanding_one(project, monkeypatch):
+@pytest.mark.parametrize('price', [None, '0'])
+def test_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstanding_one(project, monkeypatch, price):
     from opendirector.domain.capabilities import VideoRequest
     requests = []
     submitted = 0
@@ -425,7 +426,17 @@ def test_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstandin
     async def run():
         service = factory()
         try:
+            if price is not None:
+                model = service.configs.list()[0]
+                service.configs.set_price(model['id'], dict(unit='request', rate=price, currency='USD'))
             await service.submit(pid, value, session)
+            if price is None:
+                await asyncio.gather(*service.jobs.values())
+                task = service.get(pid, value['id'])
+                assert task['status'] == 'failed'
+                assert len(task['modelCalls']) == submitted == 1
+                assert '超出已确认报价' in task['error']
+                return
             await until(lambda: len(service.get(pid, value['id'])['modelCalls']) == 2 and
                         service.get(pid, value['id'])['modelCalls'][1].get('externalTaskId') is not None)
             task = await service.cancel(pid, value['id'], session)
@@ -465,6 +476,8 @@ def test_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submissi
             await adapter.edit_video(config, request, remote_job=lambda job: service._model_call(task, 'video.edit', job))
         monkeypatch.setitem(TOOLS, 'dynamic-poster', replace(TOOLS['dynamic-poster'], recipe=recipe))
         try:
+            model = service.configs.list()[0]
+            service.configs.set_price(model['id'], dict(unit='request', rate='0', currency='USD'))
             await service.submit(pid, value, session)
             await asyncio.gather(*service.jobs.values(), return_exceptions=True)
             task = service.get(pid, value['id'])

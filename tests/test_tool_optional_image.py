@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from opendirector.application.creation_tool_assets import CreationToolAssets
+from opendirector.application import tool_spend
 from opendirector.application.model_availability import ModelAvailability
 from opendirector.application.tool_tasks import ToolTasks
 from opendirector.domain.projects import ProjectError
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.cpu
 
 
 @pytest.mark.parametrize('state', ['paused', 'unsupported', 'added', 'changed', 'legacy'])
-def test_layer_background_completion_never_selects_a_later_model_for_new_work(project, state):
+def test_layer_background_completion_never_selects_a_later_model_for_new_work(project, state, monkeypatch):
     store, pid, session = project
     configs = configure(store, SAM3)
     model = None
@@ -38,6 +39,8 @@ def test_layer_background_completion_never_selects_a_later_model_for_new_work(pr
         transport=httpx.MockTransport(segmentation_server(segments, {'person': [(0.9, (10, 8, 30, 32))]}, edits=edits)))
     value = {'id': str(uuid4()), 'tool': 'layer-decompose', 'sourceAssetIds': [source],
              'parameters': {'mode': 'description', 'prompt': 'person'}}
+    if state == 'legacy':
+        monkeypatch.setattr(tool_spend, 'admit', lambda *args, **kwargs: None)
     async def run():
         try:
             if state in {'paused', 'unsupported'}:
@@ -48,6 +51,8 @@ def test_layer_background_completion_never_selects_a_later_model_for_new_work(pr
                 assert not tools.list(pid) and not segments and not edits
             await tools.limit.acquire()
             accepted = await tools.submit(pid, value, session)
+            if state == 'legacy':
+                assert not store.snapshot(pid).spendRequests and not store.snapshot(pid).spendCalls
             expected = 'model' if state == 'changed' else 'transparent'
             assert accepted['backgroundCompletion'] == expected
             frozen = deepcopy(accepted['modelSnapshots'])
