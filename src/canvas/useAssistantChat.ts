@@ -10,6 +10,8 @@ import {
   conversation,
   conversations,
   activateConversation,
+  deleteConversation,
+  renameConversation,
   type ConversationSummary,
   chatRuntimeInventory,
   chatRuntimeStatus,
@@ -117,6 +119,8 @@ export function useAssistantChat(
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
   const [changing, setChanging] = useState(false);
+  const [threadBusy, setThreadBusy] = useState<string | null>(null);
+  const [cleanupPending, setCleanupPending] = useState(0);
   const [editing, setEditing] = useState<ChatEditing | null>(null);
   const switching = useRef(false);
   const [error, setError] = useState("");
@@ -410,11 +414,6 @@ export function useAssistantChat(
       const assets = await read(abort.signal);
       abort.signal.throwIfAborted();
       if (!alive.current || !canWrite.current) return false;
-      if (
-        new Set([...current.current.assets, ...assets].map((asset) => asset.id))
-          .size > 64
-      )
-        throw new Error(t("assistant.error.tooManyReferences"));
       if (commit) {
         setAdding(false);
         return await commit(assets);
@@ -759,6 +758,20 @@ export function useAssistantChat(
     }
     return accepted;
   };
+  const openConversation = async (id: string, create = false): Promise<boolean> => {
+    const saved = restoreConversation(
+      projectId,
+      await activateConversation(projectId, id, create),
+    );
+    if (!alive.current) return false;
+    knownAssets.current.clear();
+    current.current = saved;
+    rememberChat(projectId, saved);
+    setValue(saved);
+    setThinkingNow(false);
+    void refreshConversations();
+    return true;
+  };
   const changeConversation = async (
     id?: string,
     create = false,
@@ -772,18 +785,12 @@ export function useAssistantChat(
     setChanging(true);
     setLoadedMode(null);
     setError("");
+    let opened = false;
     try {
       rememberChat(projectId, current.current);
       await flushChatDraft(projectId);
-      const saved = restoreConversation(projectId, await activateConversation(projectId, id, create));
-      if (!alive.current) return false;
-      knownAssets.current.clear();
-      current.current = saved;
-      rememberChat(projectId, saved);
-      setValue(saved);
-      setThinkingNow(false);
-      void refreshConversations();
-      return true;
+      opened = await openConversation(id, create);
+      return opened;
     } catch (reason) {
       if (alive.current) setError(errorMessage(reason));
       return false;
@@ -793,6 +800,70 @@ export function useAssistantChat(
         setChanging(false);
         setLoadedMode(mode);
       }
+    }
+  };
+  const renameThread = async (id: string, title: string): Promise<boolean> => {
+    if (!canWrite.current || !loaded || threadBusy !== null || switching.current)
+      return false;
+    setThreadBusy(id);
+    setThreadsError("");
+    try {
+      const saved = await renameConversation(projectId, id, title.trim());
+      if (!alive.current || saved.id !== id) return false;
+      setThreads((list) =>
+        list.map((item) => (item.id === id ? saved : item)),
+      );
+      return true;
+    } catch (reason) {
+      if (alive.current) setThreadsError(errorMessage(reason));
+      return false;
+    } finally {
+      if (alive.current) setThreadBusy(null);
+    }
+  };
+  const deleteThread = async (id: string): Promise<boolean> => {
+    if (!canWrite.current || !loaded || threadBusy !== null || switching.current)
+      return false;
+    const removingActive = current.current.conversationId === id;
+    setThreadBusy(id);
+    setThreadsError("");
+    try {
+      const next = await deleteConversation(projectId, id);
+      if (!alive.current) return false;
+      setThreads(next.items);
+      setCleanupPending(next.cleanupPending?.length ?? 0);
+      if (!removingActive) return true;
+      controller.current?.abort();
+      controller.current = null;
+      turnId.current = null;
+      setSending(false);
+      setStarted(false);
+      setStopping(false);
+      switching.current = true;
+      setChanging(true);
+      setLoadedMode(null);
+      let opened = false;
+      try {
+        opened = await openConversation(next.activeId);
+        return opened;
+      } catch (reason) {
+        if (alive.current)
+          setError(
+            t("assistant.error.conversation", { detail: errorMessage(reason) }),
+          );
+        return false;
+      } finally {
+        switching.current = false;
+        if (alive.current) {
+          setChanging(false);
+          if (opened) setLoadedMode(mode);
+        }
+      }
+    } catch (reason) {
+      if (alive.current) setThreadsError(errorMessage(reason));
+      return false;
+    } finally {
+      if (alive.current) setThreadBusy(null);
     }
   };
   const stop = async () => {
@@ -844,6 +915,10 @@ export function useAssistantChat(
     refreshConversations,
     changing,
     changeConversation,
+    threadBusy,
+    cleanupPending,
+    renameThread,
+    deleteThread,
     error,
     setError,
     agent,
