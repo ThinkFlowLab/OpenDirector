@@ -158,7 +158,7 @@ class ToolTasks(ToolTaskLifecycle):
                 boxes=value.get('boxes') or [], parameters={'prompt': value.get('prompt', '')},
                 modelSnapshots={key: {k: v for k, v in model.items() if k not in {'apiKey', 'capabilityAutoCheck', 'availability'}}
                                 for key, model in models.items()})
-            with self.store.transaction():
+            with self._project_transaction(project_id):
                 admission = tool_spend.admit(self.projects, value, task, records, session, review)
                 if admission.status == 'pending':
                     return tool_spend.pending_receipt(task, admission), None
@@ -277,7 +277,7 @@ class ToolTasks(ToolTaskLifecycle):
     def placement(self, project_id, task_id, state, session, *, policy="if_current"):
         # Serialize acknowledgement with task writes/project moves. This never
         # adopts a GenerationSpec result or changes a terminal execution state.
-        with self.store.transaction():
+        with self._project_transaction(project_id):
             self._directory(project_id, session)
             task = self.get(project_id, task_id)
             if task['status'] in {'failed', 'cancelled', 'interrupted'} and state == 'unplaced':
@@ -296,7 +296,7 @@ class ToolTasks(ToolTaskLifecycle):
     def _settle_terminal(self, project_id, task_id, session=None):
         # An accepted tool's canvas target remains visible as the place where
         # the attempt failed. Only settle result placement in the ledger.
-        with self.store.transaction():
+        with self._project_transaction(project_id):
             directory = self._directory(project_id, session)
             task = gateway().read_json(gateway().child(self._folder(directory), task_id + '.json'))
             if task['status'] in {'failed', 'cancelled', 'interrupted'}:
@@ -350,7 +350,7 @@ class ToolTasks(ToolTaskLifecycle):
         selected = {capability: config for capability, config in initial.items()
                     if tool_request(config, capability) is not None}
         prepared = {} if quote_only else dict(zip(selected, self.availability.prepare_many(selected.values()), strict=True))
-        with self.store.transaction():
+        with self._project_transaction(project_id):
             return self._prepare_locked(project_id, value, session, prepared=prepared, review=review, quote_only=quote_only)
 
     def _prepare_locked(self, project_id, value, session, *, inspect=False, prepared=None, review=None, quote_only=False):
@@ -538,7 +538,7 @@ class ToolTasks(ToolTaskLifecycle):
 
     async def _update(self, directory, task, **changes):
         def save():
-            with self.store.transaction():
+            with self._project_transaction(task['projectId']):
                 current = self.get(task['projectId'], task['id'])
                 if current['status'] in {'succeeded', 'failed', 'cancelled', 'interrupted'} and changes.get('status') in ACTIVE:
                     return current

@@ -1,7 +1,9 @@
 import asyncio
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from threading import Event
 from uuid import UUID, uuid4
 
 import httpx
@@ -14,6 +16,7 @@ from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_spend import review_status
 from opendirector.application.creation_tool_assets import CreationToolAssets
 from opendirector.application.tool_spend import tool_quote
+from opendirector.application import tool_spend
 from opendirector.application.tool_tasks import ToolTasks
 from opendirector.domain.creation.commands import GroupQuoteQuery, SpendStatusQuery, parse_command
 from opendirector.domain.projects import ProjectError
@@ -25,6 +28,60 @@ from test_creation_parameters import done, png
 from test_tool_tasks import CHAT, SAM3, ZIMAGE, configure, images_server, segmentation_server, upload
 
 pytestmark = pytest.mark.cpu
+
+
+@pytest.fixture
+def tool_publication_order(project, monkeypatch):
+    store, pid, _ = project
+    commit = store.commit
+    def checked(command, *args, **kwargs):
+        assert not store.local.lock.is_locked or store._publication_lock(pid).is_locked
+        return commit(command, *args, **kwargs)
+    monkeypatch.setattr(store, 'commit', checked)
+
+
+def test_tool_admission_and_canvas_save_complete_concurrently(project, monkeypatch):
+    store, pid, session = project
+    configs = configure(store, ZIMAGE)
+    model = configs.list()[0]
+    configs.set_price(model['id'], dict(unit='request', rate='0.40', currency='USD'))
+    source = upload(store, str(pid), session, 'source.png', png((1024, 1024)))
+    service = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store)
+    reached, writer_attempted, writer_acquired = Event(), Event(), Event()
+    admit = tool_spend.admit
+    def coordinated(*args, **kwargs):
+        reached.set()
+        assert writer_attempted.wait(5)
+        if not store._publication_lock(pid).is_locked:
+            assert writer_acquired.wait(5)
+        return admit(*args, **kwargs)
+    monkeypatch.setattr(tool_spend, 'admit', coordinated)
+    value = dict(id=str(uuid4()), tool='image-presets', sourceAssetIds=[source], parameters={'preset': 'storyboard'})
+    item_id = uuid4()
+    def submit():
+        store._publication_lock(pid).timeout = 1
+        store.local.lock.timeout = 3
+        return service._prepare(str(pid), value, session)
+    def save():
+        assert reached.wait(5)
+        store.local.lock.timeout = 3
+        writer_attempted.set()
+        with store._publication_lock(pid):
+            writer_acquired.set()
+            return send(store, pid, 'canvas.show', session=session,
+                        item=dict(id=item_id, projectId=pid, kind='group', title='Concurrent save'))
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            task, saved = pool.submit(submit), pool.submit(save)
+            assert task.result(timeout=8)[0]['status'] == 'queued'
+            assert saved.result(timeout=8).status == 'applied'
+        snapshot = store.snapshot(pid)
+        assert any(item.id == item_id for item in snapshot.canvasItems)
+        assert len(snapshot.spendCalls) == 4
+        assert all(call.state == 'reserved' for call in snapshot.spendCalls)
+        assert len(service.list(str(pid))) == 1
+    finally:
+        asyncio.run(service.close())
 
 
 @pytest.mark.anyio
@@ -186,7 +243,7 @@ def test_a_translation_request_does_not_receive_the_tool_source_video():
 
 
 @pytest.mark.anyio
-async def test_selection_review_reuses_masks_and_accounts_physical_calls(project):
+async def test_selection_review_reuses_masks_and_accounts_physical_calls(project, tool_publication_order):
     store, pid, session = project
     configs = configure(store, SAM3, CHAT)
     for model in configs.list():
@@ -228,7 +285,7 @@ async def test_selection_review_reuses_masks_and_accounts_physical_calls(project
 
 
 @pytest.mark.anyio
-async def test_four_edit_calls_survive_a_crash_between_admission_and_task_publication(project, monkeypatch):
+async def test_four_edit_calls_survive_a_crash_between_admission_and_task_publication(project, monkeypatch, tool_publication_order):
     store, pid, session = project
     configs = configure(store, ZIMAGE)
     configs.set_price(configs.list()[0]['id'], dict(unit='request', rate='.40', currency='USD'))

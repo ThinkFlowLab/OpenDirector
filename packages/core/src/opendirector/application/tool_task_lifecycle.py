@@ -1,5 +1,6 @@
 """Control and recovery of tool executions, separate from read-only queries."""
 import asyncio
+from contextlib import contextmanager
 from copy import deepcopy
 from decimal import Decimal
 import logging
@@ -40,6 +41,11 @@ def cancellation_state(task):
 
 
 class ToolTaskLifecycle:
+    @contextmanager
+    def _project_transaction(self, project_id):
+        with self.projects._publication_lock(project_id), self.store.transaction():
+            yield
+
     def _init_lifecycle(self):
         self.worker_id = str(uuid4())
         self.worker_lock = None
@@ -83,7 +89,7 @@ class ToolTaskLifecycle:
             return current
 
     def _change_call(self, project_id, task_id, call_id, changes):
-        with self.store.transaction():
+        with self._project_transaction(project_id):
             task = self.get(project_id, task_id)
             calls = task.get('modelCalls', [])
             call = next(value for value in calls if value['id'] == call_id)
@@ -98,7 +104,7 @@ class ToolTaskLifecycle:
             return self._change(project_id, task_id, updates)
 
     def _claim_cancel(self, project_id, task_id, call_id):
-        with self.store.transaction():
+        with self._project_transaction(project_id):
             task = self.get(project_id, task_id)
             call = next(value for value in task['modelCalls'] if value['id'] == call_id)
             claimed = bool(task.get('cancelRequested') and call.get('cancellation') == 'not_requested'
@@ -111,7 +117,7 @@ class ToolTaskLifecycle:
     async def _model_call(self, task, capability, invoke):
         project_id, task_id = task['projectId'], task['id']
         def begin():
-            with self.store.transaction():
+            with self._project_transaction(project_id):
                 current = self.get(project_id, task_id)
                 if self.closing or current.get('cancelRequested'):
                     return None
@@ -305,7 +311,7 @@ class ToolTaskLifecycle:
         for project in self.projects.list_projects()['projects']:
             pid = str(project['id'])
             try:
-                with self.store.transaction():
+                with self._project_transaction(pid):
                     folder = gateway().child(self._directory(pid), 'tool-tasks')
                     if not folder.exists():
                         continue
@@ -364,7 +370,7 @@ class ToolTaskLifecycle:
         ready = []
         for project in self.projects.list_projects()['projects']:
             pid = str(project['id'])
-            with self.store.transaction():
+            with self._project_transaction(pid):
                 directory = self._directory(pid)
                 snapshot = self.projects.snapshot(pid)
                 for request in snapshot.spendRequests:
