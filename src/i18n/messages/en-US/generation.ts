@@ -1,5 +1,6 @@
 /** Composer, generation state, model choice and generation rules. */
 export const generation = {
+  "generation.magiLinks.imageLimit": "Use at most 10 image references, counting local images and links together.",
   "generation.duration.fractionalHint":
     "H3 accepts fractional seconds and aligns output frames upward to 17k+5 at 24 fps.",
   "generation.duration.aligned": "Output: {frames} frames · {seconds} s",
@@ -7,6 +8,7 @@ export const generation = {
     "BigModel requires a signed waiver to remove watermarks. Complete it in Personal Center → Security Management → Watermark Removal Management; otherwise outputs may still contain watermarks.",
   "generation.model.unconfigured":
     "No generation model is configured yet. Add one in Settings → Model services.",
+  "generation.model.localStopped": "The local service is not running. Start it in Settings → Model services → Local models.",
   "generation.model.unavailable": "The selected model is unavailable",
   "generation.model.unavailableTag": " (unavailable)",
   "generation.model.select": "Generation model",
@@ -69,6 +71,17 @@ export const generation = {
   "generation.preset.copied": "Copied",
   "generation.preset.close": "Close",
   "generation.referenceMode": "Reference mode",
+  "generation.magiLinks.label": "Reference media links",
+  "generation.magiLinks.kind": "Media type",
+  "generation.magiLinks.url": "Public HTTPS media URL",
+  "generation.magiLinks.image": "Image",
+  "generation.magiLinks.video": "Video",
+  "generation.magiLinks.audio": "Audio",
+  "generation.magiLinks.add": "Add link",
+  "generation.magiLinks.remove": "Remove reference link {index}",
+  "generation.magiLinks.invalid": "Enter a public HTTPS URL readable without signing in.",
+  "generation.magiLinks.limit": "This media type accepts up to {count} links.",
+  "generation.magiLinks.localReference": "Configure a NextLabs upload token in the model service for local images. Use public links for video and audio references.",
   "generation.referenceMode.melody": "Follow reference melody",
   "generation.referenceMode.full": "Follow melody and chords",
   "generation.audioType": "Audio type",
@@ -420,4 +433,10 @@ export const generation = {
   "generation.role.subject": "Subject reference",
   "generation.role.tool": "Tool parameter context",
   "generation.role.unsupported": "Unsupported reference",
+  "generation.mode.edit": "Edit video",
+  "generation.mode.extend": "Extend video",
+  "generation.duration.autoVideo": "Automatic duration",
+  "generation.videoOutputFormat": "Video format",
+  "generation.returnLastFrame": "Save final frame",
+  "generation.extendOutput": "Describe the direction in the prompt. One direction returns the new clip. Both directions return a complete video that includes the source clip.",
 } as const;

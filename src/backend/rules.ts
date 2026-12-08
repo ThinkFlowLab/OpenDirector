@@ -24,7 +24,7 @@ import type { ModelAvailability } from "../contracts/generated.ts";
 
 /** Model configurations and input rules published by the local API. */
 export type ModelKind = "agent" | "image" | "video" | "audio" | "vision";
-export type BackendVideoMode = "first_frame" | "reference" | "continuation" | "control";
+export type BackendVideoMode = "first_frame" | "reference" | "continuation" | "control" | "edit" | "extend";
 export type VideoAdapter = "auto" | "fasth3" | "fasth3_dual" | "minimax_h3" | "standard";
 export interface VideoCapabilities {
   outputs: {
@@ -85,7 +85,9 @@ export interface ModelConfig {
     | "openai"
     | "volcengine"
     | "higgsfield_open"
+    | "opendev_magi"
     | "minimax_video_v2"
+    | "happywan_video"
     | "kling_video"
     | "bigmodel_video"
     | "vllm_omni"
@@ -94,10 +96,13 @@ export interface ModelConfig {
     | "vllm_omni_depth"
     | "vllm_omni_score"
     | "vllm_omni_bodies"
+    | "comfyui"
     | null;
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
   inputRules: InputRules;
+  localCapabilities?: ("t2v" | "i2v" | "flf2v" | "r2v")[] | null;
+  localRuntimeRunning?: boolean | null;
   inputModalities?: ("text" | "image" | "video" | "audio")[] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
@@ -241,7 +246,13 @@ export function serviceVoice(
       : undefined;
 }
 
+const LOCAL_MODEL_NAMES: Record<string, "models.localH3.liteModelName"> = {
+  "minimax-h3-lite": "models.localH3.liteModelName",
+};
+
 export function modelLabel(config: Pick<ModelConfig, "modelId">) {
+  const local = LOCAL_MODEL_NAMES[config.modelId];
+  if (local) return tNow(local);
   return config.modelId.split("/").at(-1) || config.modelId;
 }
 
@@ -271,6 +282,9 @@ export function backendReferenceIssue(
     ["video", "audio"].includes(kind)
   )
     return tNow("errors.rules.firstLastReference");
+  if (settings.mode === "video" && (settings.videoMode === "edit" || settings.videoMode === "extend") &&
+      kind !== "video" && kind !== "text")
+    return tNow("errors.rules.happywanSource");
   if (kind === "subject") {
     if (!nodeDownstreamKinds(node).includes(settings.mode))
       return tNow("errors.rules.videoSubject");
@@ -455,7 +469,8 @@ export function backendVideoMode(
   return effectiveVideoMode({
     mode: settings.videoMode,
     allowedModes: config?.inputRules.videoModes ?? [],
-    hasNonTextMedia: references.some((item) => item.node.data.kind !== "text"),
+    hasNonTextMedia: (config?.protocol === "opendev_magi" && Boolean(settings.referenceMediaUrls?.length)) ||
+      references.some((item) => item.node.data.kind !== "text"),
     configured: config != null,
   });
 }
@@ -596,15 +611,30 @@ export function serviceVideoSettings(
   modelChanged = false,
 ): GenerationSettings {
   const next = { ...settings };
+  if (config.protocol === "opendev_magi") next.videoMode = "reference";
+  else if (modelChanged) next.referenceMediaUrls = undefined;
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
     next.durationSeconds = caps!.defaultDuration;
   if (
-    (next.videoMode === "continuation" || next.videoMode === "control") &&
+    (next.videoMode === "continuation" || next.videoMode === "control" || next.videoMode === "edit" || next.videoMode === "extend") &&
     !config.inputRules.videoModes.includes(next.videoMode)
   )
     next.videoMode = "reference";
+  if (
+    next.videoMode === "reference" &&
+    !config.inputRules.videoModes.includes("reference") &&
+    config.inputRules.videoModes.includes("first_frame")
+  )
+    next.videoMode = "first-last";
+  if (config.protocol !== "happywan_video") {
+    next.videoAutoDuration = undefined;
+    next.returnLastFrame = undefined;
+    next.videoOutputFormat = undefined;
+  } else if (next.videoMode === "edit" || next.videoMode === "extend") {
+    next.aspectRatio = "auto";
+  }
   const resolutions = backendResolutions(next, config, incoming);
   if (modelChanged || !resolutions.includes(next.resolution)) {
     const preferred =
@@ -665,7 +695,13 @@ export function backendBlocker(
   )
     return tNow("generation.issue.audioTaskTarget");
   const references = backendReferences(settings, [...incoming, ...pinned], config);
+  if (config.protocol === "opendev_magi" && [...incoming, ...pinned].some(
+    (node) => ["video", "audio"].includes(node.data.kind) || node.data.kind === "image" && !config.inputRules.maxImages,
+  )) return tNow("generation.magiLinks.localReference");
   const imageCount = references.filter((ref) => ref.node.data.kind === "image").length;
+  if (config.protocol === "opendev_magi" && new Set(references.filter((ref) => ref.node.data.kind === "image")
+    .map((ref) => ref.node.data.assetId ?? ref.node.id)).size + (settings.referenceMediaUrls ?? []).filter((link) => link.kind === "image").length > 10)
+    return tNow("generation.magiLinks.imageLimit");
   const profile = settings.mode === "audio" ? (isMusicModel(config) ? "lyrics_to_music" : "text_to_speech")
     : settings.mode === "image" ? (imageCount > 1 ? "images_to_image" : imageCount === 1 ? "image_to_image" : "text_to_image")
     : references.some((ref) => ref.role === "continuation") ? "video_continuation"
@@ -678,6 +714,7 @@ export function backendBlocker(
     !hasImplicitTextPrompt(settings, [...incoming, ...pinned], config) &&
     !promptOptionalWithMedia({
       profile: config.inputRules.profile,
+      mode: settings.videoMode,
       hasMedia: references.some((ref) => ["image", "video", "audio"].includes(ref.node.data.kind)),
     })
   )
@@ -776,7 +813,7 @@ export function backendBlocker(
   if (settings.mode === "video") {
     const durations = backendDurations(config);
     if (
-      settings.videoMode !== "control" &&
+      settings.videoMode !== "control" && !settings.videoAutoDuration &&
       durations.length &&
       !durationMatches(settings.durationSeconds, durations, rules.fractionalDuration)
     )
@@ -811,6 +848,9 @@ export function backendBlocker(
       references.filter((item) => item.role === "continuation").length !== 1
     )
       return tNow("errors.rules.continuationSource");
+    if ((settings.videoMode === "edit" || settings.videoMode === "extend") &&
+        references.filter((item) => item.node.data.kind === "video").length !== 1)
+      return tNow("errors.rules.happywanSource");
     if (settings.videoMode === "control") {
       const control = references.filter((item) => item.role === "control");
       if (control.length !== 1) return tNow("errors.rules.controlSource");

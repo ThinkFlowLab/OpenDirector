@@ -5080,6 +5080,13 @@
               "higgsfield_frames",
               "higgsfield_references",
               "higgsfield_prompt",
+              "opendev_magi_model",
+              "opendev_magi_key",
+              "opendev_magi_prompt",
+              "opendev_magi_url",
+              "opendev_magi_reference_count",
+              "opendev_magi_local_reference",
+              "opendev_magi_reference_model",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -9220,7 +9227,9 @@
                 "first_frame",
                 "reference",
                 "continuation",
-                "control"
+                "control",
+                "edit",
+                "extend"
               ],
               "type": "string"
             },
@@ -9604,6 +9613,21 @@
             "default": null,
             "description": "Provider task ID for polling or recovery.",
             "title": "Externaltaskid"
+          },
+          "providerRequestId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider request ID reported when the generation was accepted.",
+            "title": "Providerrequestid"
           },
           "asset": {
             "anyOf": [
@@ -10995,7 +11019,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -11003,7 +11029,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11182,7 +11209,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -11190,7 +11219,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11289,6 +11319,22 @@
             "default": null,
             "description": "Service automatic-check override; omission preserves the existing preference.",
             "title": "Capabilityautocheck"
+          },
+          "nextLabsToken": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 8192,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.",
+            "title": "Nextlabstoken"
           }
         },
         "required": [
@@ -11346,7 +11392,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -11354,7 +11402,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11478,7 +11527,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -11486,7 +11537,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -16001,7 +16053,8 @@
               "primary",
               "dubbed_video",
               "audio_track",
-              "subtitle"
+              "subtitle",
+              "last_frame"
             ],
             "title": "Role",
             "type": "string"
@@ -20205,10 +20258,41 @@
               "first_frame",
               "reference",
               "continuation",
-              "control"
+              "control",
+              "edit",
+              "extend"
             ],
             "title": "Videomode",
             "type": "string"
+          },
+          "autoDuration": {
+            "default": false,
+            "description": "Let the video model select the duration.",
+            "title": "Autoduration",
+            "type": "boolean"
+          },
+          "outputFormat": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mp4",
+                  "mov"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Requested video container.",
+            "title": "Outputformat"
+          },
+          "returnLastFrame": {
+            "default": false,
+            "description": "Save the returned final frame as a separate image.",
+            "title": "Returnlastframe",
+            "type": "boolean"
           },
           "durationSeconds": {
             "anyOf": [
@@ -20245,9 +20329,48 @@
             "pattern": "^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$",
             "title": "Resolution",
             "type": "string"
+          },
+          "referenceMediaUrls": {
+            "default": [],
+            "description": "OpenDev MAGI-2 remote references, in the order supplied.",
+            "items": {
+              "$ref": "#/$defs/VideoReferenceUrl"
+            },
+            "maxItems": 20,
+            "title": "Referencemediaurls",
+            "type": "array"
           }
         },
         "title": "VideoParameters",
+        "type": "object"
+      },
+      "VideoReferenceUrl": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Media type of the remote reference.",
+            "enum": [
+              "image",
+              "video",
+              "audio"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "description": "Public HTTPS media URL readable without signing in.",
+            "maxLength": 4096,
+            "minLength": 9,
+            "pattern": "^https://",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "VideoReferenceUrl",
         "type": "object"
       },
       "VideoTrim": {
@@ -26504,6 +26627,13 @@
               "higgsfield_frames",
               "higgsfield_references",
               "higgsfield_prompt",
+              "opendev_magi_model",
+              "opendev_magi_key",
+              "opendev_magi_prompt",
+              "opendev_magi_url",
+              "opendev_magi_reference_count",
+              "opendev_magi_local_reference",
+              "opendev_magi_reference_model",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -30793,7 +30923,9 @@
                 "first_frame",
                 "reference",
                 "continuation",
-                "control"
+                "control",
+                "edit",
+                "extend"
               ],
               "type": "string"
             },
@@ -31182,6 +31314,21 @@
             "default": null,
             "description": "Provider task ID for polling or recovery.",
             "title": "Externaltaskid"
+          },
+          "providerRequestId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider request ID reported when the generation was accepted.",
+            "title": "Providerrequestid"
           },
           "asset": {
             "anyOf": [
@@ -32637,7 +32784,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -32645,7 +32794,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -32814,7 +32964,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -32822,7 +32974,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -32921,6 +33074,22 @@
             "default": null,
             "description": "Service automatic-check override; omission preserves the existing preference.",
             "title": "Capabilityautocheck"
+          },
+          "nextLabsToken": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 8192,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.",
+            "title": "Nextlabstoken"
           }
         },
         "required": [
@@ -32934,7 +33103,8 @@
           "inputModalities",
           "videoAdapter",
           "videoCapabilities",
-          "apiKey"
+          "apiKey",
+          "nextLabsToken"
         ],
         "title": "ModelConfigWrite",
         "type": "object"
@@ -32983,7 +33153,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -32991,7 +33163,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -33119,7 +33292,9 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
+              "happywan_video",
               "kling_video",
               "minimax_video_v2",
               "vllm_omni",
@@ -33127,7 +33302,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -37777,7 +37953,8 @@
               "primary",
               "dubbed_video",
               "audio_track",
-              "subtitle"
+              "subtitle",
+              "last_frame"
             ],
             "title": "Role",
             "type": "string"
@@ -42152,10 +42329,41 @@
               "first_frame",
               "reference",
               "continuation",
-              "control"
+              "control",
+              "edit",
+              "extend"
             ],
             "title": "Videomode",
             "type": "string"
+          },
+          "autoDuration": {
+            "default": false,
+            "description": "Let the video model select the duration.",
+            "title": "Autoduration",
+            "type": "boolean"
+          },
+          "outputFormat": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mp4",
+                  "mov"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Requested video container.",
+            "title": "Outputformat"
+          },
+          "returnLastFrame": {
+            "default": false,
+            "description": "Save the returned final frame as a separate image.",
+            "title": "Returnlastframe",
+            "type": "boolean"
           },
           "durationSeconds": {
             "anyOf": [
@@ -42192,6 +42400,16 @@
             "pattern": "^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$",
             "title": "Resolution",
             "type": "string"
+          },
+          "referenceMediaUrls": {
+            "default": [],
+            "description": "OpenDev MAGI-2 remote references, in the order supplied.",
+            "items": {
+              "$ref": "#/$defs/VideoReferenceUrl"
+            },
+            "maxItems": 20,
+            "title": "Referencemediaurls",
+            "type": "array"
           }
         },
         "required": [
@@ -42202,6 +42420,35 @@
           "resolution"
         ],
         "title": "VideoParameters",
+        "type": "object"
+      },
+      "VideoReferenceUrl": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Media type of the remote reference.",
+            "enum": [
+              "image",
+              "video",
+              "audio"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "description": "Public HTTPS media URL readable without signing in.",
+            "maxLength": 4096,
+            "minLength": 9,
+            "pattern": "^https://",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "VideoReferenceUrl",
         "type": "object"
       },
       "VideoTrim": {

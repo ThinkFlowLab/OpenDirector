@@ -183,6 +183,21 @@ def test_command_conflict_and_missing_receipt_localize_in_both_languages() -> No
     assert localized_error(request("zh-CN"), chinese="没有该命令的已提交回执。", status=404, code="missing_receipt") == "没有该命令的已提交回执。"
 
 
+def test_a_delete_in_flight_is_reported_in_the_interface_language() -> None:
+    chinese = '这条对话正在删除，请稍后重试。'
+    assert localized_error(request('zh-CN'), chinese=chinese, status=409) == chinese
+    assert (
+        localized_error(request('en-US'), chinese=chinese, status=409)
+        == 'This conversation is being deleted. Try again in a moment.'
+    )
+    generating = '对话正在生成，请稍后重试。'
+    assert localized_error(request('zh-CN'), chinese=generating, status=409) == generating
+    assert (
+        localized_error(request('en-US'), chinese=generating, status=409)
+        == 'This conversation is still generating. Try again after it stops.'
+    )
+
+
 def test_streaming_and_background_jobs_use_the_same_language_rule() -> None:
     assert (
         localized_error_for_language(
