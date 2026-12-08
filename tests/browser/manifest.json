@@ -1,5 +1,7 @@
 {
   "scripts": [
+    { "file": "spend_unknown_price.mjs", "httpGenerationFixture": true, "lanes": ["extendedHttpFixture"],
+      "note": "Bilingual unknown-price approval, cancellation, explicit free pricing and persistent call history through loopback HTTP." },
     { "file": "project_spend.mjs", "httpGenerationFixture": true, "lanes": ["extendedHttpFixture"],
       "note": "Bilingual batch pricing and confirmation with a loopback image provider." },
     {

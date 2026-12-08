@@ -342,7 +342,7 @@ try {
       await welcome.getByRole("button", {name: "Get started", exact: true}).click();
       await welcome.getByRole("button", {name: "Set up a language model", exact: true}).click();
       await welcome.getByRole("button", {name: "review-translation Use this saved language model", exact: true}).click();
-      await welcome.getByRole("button", {name: "Canvas", exact: true}).click();
+      await welcome.getByRole("button", {name: "Create on canvas", exact: true}).click();
       await welcome.getByRole("checkbox", {name: "Generate an image", exact: true}).check();
       const imagePicker = welcome.getByRole("combobox", {name: "Choose a text-to-image model", exact: true});
       if (await imagePicker.count()) await imagePicker.selectOption(model.id);

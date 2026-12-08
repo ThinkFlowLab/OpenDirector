@@ -9,7 +9,7 @@ import pytest
 
 from generation_helpers import cancel, command, policy, review
 from opendirector.application.creation_generation import CreationGeneration
-from opendirector.application.creation_spend import review_status
+from opendirector.application.creation_spend import observe, review_status
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
@@ -36,6 +36,29 @@ def test_speech_quote_uses_prepared_inputs_without_querying_voice_service(projec
     quote = runner.quote(pid, request.payload.specId, origin=request.payload.originItemId)
     assert quote.total('USD') == Decimal('0.05')
     assert not store.snapshot(pid).jobs
+
+
+def test_late_submission_observation_preserves_concurrent_provider_charge(project, monkeypatch):
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    model = configs.save('image', 'http://fixture.invalid/v1', 'image', '', protocol='openai', auth_mode='none')
+    configs.set_price(model['id'], dict(rate='0.40', unit='request', currency='USD'))
+    runner = CreationGeneration(store, configs)
+    assert runner.prepare(command(project, model), session=session).status == 'accepted'
+    call_id = store.snapshot(pid).spendCalls[0].id
+    commit, raced = store.commit, False
+    def concurrent(command, *args, **kwargs):
+        nonlocal raced
+        if command.type == 'spend.observe' and not raced:
+            raced = True
+            observe(store, pid, call_id, 'completed', unit='request', usage='1', evidence='provider', reported='0.35')
+        return commit(command, *args, **kwargs)
+    monkeypatch.setattr(store, 'commit', concurrent)
+    observe(store, pid, call_id, 'submitted')
+    saved = store.snapshot(pid).spendCalls[0]
+    assert raced and saved.state == 'completed'
+    assert saved.reported == Decimal('0.35')
+    assert saved.calculated == Decimal('0.40')
 
 
 @pytest.mark.anyio

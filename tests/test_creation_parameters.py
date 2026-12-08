@@ -439,8 +439,12 @@ async def test_music_quote_preserves_known_subtotals_and_omits_unused_score(proj
         solo = runner.quote(pid, spec_id, origin=item.id)
         assert [line.operation for line in solo.lines] == ['music'] and float(solo.total('USD')) == 1.20
         item, _ = follow_recording(project, item, spec_id, pcm_recording(20), 'reference.wav')
+        unknown_score = runner.quote(pid, spec_id, origin=item.id)
+        assert unknown_score.lines[0].source == 'unknown' and unknown_score.lines[0].amount is None
+        assert unknown_score.total('USD') is None and float(unknown_score.subtotals()['USD']) == .44
+        runner.configs.set_price(score['id'], dict(currency='USD', rate='0', unit='request'))
         free_score = runner.quote(pid, spec_id, origin=item.id)
-        assert free_score.lines[0].source == 'local' and free_score.lines[0].amount == 0 and float(free_score.total('USD')) == .44
+        assert free_score.lines[0].source == 'connection' and free_score.lines[0].amount == 0 and float(free_score.total('USD')) == .44
         runner.configs.set_price(score['id'], dict(currency='USD', rate='.01', unit='input_second'))
         runner.configs.set_price(str(music), dict(currency='CNY', rate='.02', unit='requested_second'))
         mixed = runner.quote(pid, spec_id, origin=item.id)
