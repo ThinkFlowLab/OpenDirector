@@ -669,3 +669,27 @@ def test_happywan_legacy_placeholder_service_can_be_listed_and_repaired(api):
     assert updated.status_code == 200
     assert updated.json()[0]['id'] == original_id
     assert updated.json()[0]['url'] == saved['url']
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_magi_migration_preserves_private_upload_token_and_source(tmp_path, existing):
+    source = ModelConfigs(tmp_path / 'source')
+    model = source.save('video', 'https://api.openai-next.com', 'magi-2',
+                        'fixture-model-key', protocol='opendev_magi',
+                        next_labs_token='nlab_fixture_upload')
+    original = source.path.read_bytes()
+    destination = tmp_path / 'destination'
+    target = ModelConfigs(destination)
+    if existing:
+        target.save('agent', 'https://models.example/v1', 'demo', 'fixture-agent-key')
+    target.adopt_legacy(source.path)
+    target.adopt_legacy(source.path)
+    reopened = ModelConfigs(destination)
+    private = reopened.resolve(model['id'], 'video')
+    assert private['nextLabsToken'] == 'nlab_fixture_upload'
+    assert private['apiKey'] == 'fixture-model-key'
+    public = reopened.list()
+    assert len(public) == 1 + int(existing)
+    assert 'nlab_fixture_upload' not in json.dumps(public)
+    assert 'fixture-model-key' not in json.dumps(public)
+    assert source.path.read_bytes() == original
