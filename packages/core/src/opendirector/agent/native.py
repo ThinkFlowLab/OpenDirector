@@ -181,6 +181,14 @@ def limited(text: str, config, token: str = '', limit: int = 200) -> str:
     return redacted(text, config, token)[:limit]
 
 
+def antigravity_tool(event: dict, config, token: str = '') -> dict:
+    """Keep the bridge token and API key out of native step rows."""
+    def clean(value):
+        return redacted(value, config, token) if isinstance(value, str) else value
+    return {**{key: clean(value) for key, value in event.items()},
+            'arguments': {key: clean(value) for key, value in event.get('arguments', {}).items()}}
+
+
 def cli_detail(detail: str | None, config, token: str = '') -> str:
     return f' CLI 输出：{limited(detail, config, token)}' if detail else ''
 
@@ -491,8 +499,14 @@ class NativeRuntime:
                                     else pi.events(event['native'], pi_state) if runtime == 'pi'
                                     else antigravity.events(event['native'], antigravity_state) if runtime == 'antigravity'
                                     else text_events(runtime, event['native'])):
+                                if runtime == 'antigravity' and item['type'] == 'tool':
+                                    item = antigravity_tool(item, config, token)
                                 yield item
+                            if runtime == 'antigravity' and (failure := antigravity_state.pop('failure', None)):
+                                raise failure
                         else:
+                            if runtime == 'antigravity':
+                                antigravity.note_bridge(event, antigravity_state)
                             yield event
                     await pump
                     if runtime == 'pi':

@@ -160,6 +160,7 @@ export const assistant = {
   "assistant.reply.copied": "已复制",
   "assistant.reply.copyFailed": "复制失败，请选择正文复制",
   "assistant.reply.toolError": "工具执行失败，请展开查看详情。",
+  "assistant.reply.toolDenied": "已拒绝：超出 OpenDirector 的放行范围。",
   "assistant.reply.toolClosed": "本轮工具入口已关闭。",
   "assistant.reply.toolIdConflict":
     "工具调用标识被用于不同输入；请使用新的操作标识，或查询原操作回执。",

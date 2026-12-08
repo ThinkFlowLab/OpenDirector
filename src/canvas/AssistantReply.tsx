@@ -187,7 +187,7 @@ export const AssistantReply = memo(function AssistantReply({
       )}
       {timing && <small className="cw-assistant-message-status cw-assistant-turn-timing">{timing}</small>}
       {!message.text &&
-        !message.tools?.length &&
+        (!message.tools?.length || !!message.error) &&
         message.status !== "streaming" && (
           <p className={message.error ? "cw-chat-progress is-failed" : "cw-chat-progress"}>
             {assistantFailureText(message, t) || t("assistant.reply.empty")}

@@ -161,6 +161,7 @@ export const assistant = {
   "assistant.reply.copied": "Copied",
   "assistant.reply.copyFailed": "Copy failed; select the text to copy it",
   "assistant.reply.toolError": "The tool failed. Expand the details.",
+  "assistant.reply.toolDenied": "Denied: outside what OpenDirector allows.",
   "assistant.reply.toolClosed": "The tool entry point is closed for this turn.",
   "assistant.reply.toolIdConflict":
     "The tool call ID was reused with different input. Use a new operation ID for changed input, or inspect the original receipt.",
