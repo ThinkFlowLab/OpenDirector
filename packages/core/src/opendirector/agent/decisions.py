@@ -376,8 +376,11 @@ class DecisionStore:
             plan_obj = self._apply_plan_update_locked(
                 task, payload.summary, steps, str(turn_id), force_revision=force_revision,
             )
-            if stage != 'waiting_input' and plan_obj.get('updatedAtTurnId') == str(turn_id) and (
-                stage != 'executing' or task['planRevision'] != previous_revision
+            if (
+                (task.get('mode') == 'ask' or bool(task.get('planOnly')))
+                and stage != 'waiting_input'
+                and plan_obj.get('updatedAtTurnId') == str(turn_id)
+                and (stage != 'executing' or task['planRevision'] != previous_revision)
             ):
                 task['stage'] = 'waiting_confirmation'
             self._write_raw(directory, data)
