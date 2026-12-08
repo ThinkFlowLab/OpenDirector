@@ -95,6 +95,15 @@ To use **Depth motion capture** on a video, add a video model with the **vLLM-Om
 
 In **General** settings, you can switch themes and adjust the watermark removal option. Watermark settings affect only content generated afterward, and the actual effect depends on support from the model service.
 
+### HappyWan video in Alibaba Cloud Model Studio
+
+Choose **Alibaba Cloud Model Studio** under video model connections. Enter your workspace
+ID, select its region, and provide a key from that region. Select `happywan` or `happywan-prime`,
+then choose it in a video node or ask the Agent to use it. Use **First/last frame**
+for either frame or both, **Reference** for mixed media, and **Edit video** or
+**Extend video** with a single source video. **Save final frame** adds a JPEG
+to the same generation's version history. [HappyWan API reference](https://docs.bailian.console.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)
+
 ## Make your first short film
 
 Start by generating and exporting a single shot, then expand to more clips.

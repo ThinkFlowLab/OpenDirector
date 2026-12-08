@@ -1,5 +1,6 @@
 /** Composer, generation state, model choice and generation rules. */
 export const generation = {
+  "generation.magiLinks.imageLimit": "图片参考（本地图片与链接合计）最多 10 张。",
   "generation.duration.fractionalHint":
     "H3 支持小数秒，输出帧数向上对齐至 17k+5，帧率为 24 fps。",
   "generation.duration.aligned": "实际输出：{frames} 帧 · {seconds} 秒",
@@ -7,6 +8,7 @@ export const generation = {
     "BigModel 去水印需先签署免责声明，请前往个人中心 → 安全管理 → 去水印管理完成签署，否则生成结果仍可能带有水印。",
   "generation.model.unconfigured":
     "尚未配置可用的生成模型，请到“设置 → 模型接入”添加。",
+  "generation.model.localStopped": "本地服务暂未启动，请先在“设置 → 模型接入 → 本地模型”启动服务。",
   "generation.model.unavailable": "所选模型配置不可用",
   "generation.model.unavailableTag": "（配置不可用）",
   "generation.model.select": "生成模型",
@@ -65,6 +67,17 @@ export const generation = {
   "generation.preset.copied": "已复制",
   "generation.preset.close": "关闭",
   "generation.referenceMode": "参照方式",
+  "generation.magiLinks.label": "参考素材链接",
+  "generation.magiLinks.kind": "素材类型",
+  "generation.magiLinks.url": "公网 HTTPS 素材链接",
+  "generation.magiLinks.image": "图片",
+  "generation.magiLinks.video": "视频",
+  "generation.magiLinks.audio": "音频",
+  "generation.magiLinks.add": "添加链接",
+  "generation.magiLinks.remove": "移除第 {index} 个参考链接",
+  "generation.magiLinks.invalid": "请输入无需登录即可读取的公网 HTTPS 链接。",
+  "generation.magiLinks.limit": "此类素材最多可添加 {count} 个链接。",
+  "generation.magiLinks.localReference": "本地图片需在模型服务中配置 NextLabs 上传令牌；视频和音频参考请使用公网链接。",
   "generation.referenceMode.melody": "跟随参照旋律",
   "generation.referenceMode.full": "跟随旋律与和弦",
   "generation.audioType": "音频创作类型",
@@ -366,4 +379,10 @@ export const generation = {
   "generation.role.subject": "主体参考",
   "generation.role.tool": "工具参数上下文",
   "generation.role.unsupported": "不支持的参考",
+  "generation.mode.edit": "编辑视频",
+  "generation.mode.extend": "延长视频",
+  "generation.duration.autoVideo": "智能时长",
+  "generation.videoOutputFormat": "视频格式",
+  "generation.returnLastFrame": "保存尾帧",
+  "generation.extendOutput": "在提示词说明延长方向。单向生成新增片段，双向生成包含源片的完整视频。",
 } as const;

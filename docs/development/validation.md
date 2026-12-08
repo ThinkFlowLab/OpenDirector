@@ -171,6 +171,23 @@ Local checks verify workflow syntax, trigger/permission boundaries and rejection
 
 ## Python 分层与迁移 / Python layers and transition
 
+<a id="python-shard-registration"></a>
+
+### Python 分片登记 / Python shard registration
+
+新增、重命名或删除 `tests/test_*.py` 时，检查 [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json) 解析后的分片归属。未显式列出的模块自动归入默认 `core` 分片；需要 `agent-cli` 或 `media` 的模块应按依赖和职责显式登记。更新已登记模块的重命名或删除，并保持文件路径按字母排序。在已安装测试依赖的环境中，从仓库根目录运行以下检查；`core` 应替换为实际受影响的分片。
+
+When adding, renaming or deleting `tests/test_*.py`, check the resolved assignments from [`scripts/ci/python_shards.json`](../../scripts/ci/python_shards.json). Unlisted modules are discovered into the default `core` shard. Explicitly list modules requiring `agent-cli` or `media` according to dependencies and responsibility; update listed paths when renaming or deleting them and keep paths alphabetically ordered. Run these checks from the repository root with test dependencies installed; replace `core` with the affected shard.
+
+```sh
+python -m pytest tests/test_ci_layers.py::test_repo_python_shards_manifest_covers_every_test_module_once -q --tb=short
+python scripts/ci/check_test_layers.py --list-shard core
+```
+
+第一条检查解析后的清单是否恰好包含每个模块一次；第二条显示 CI 分片实际选择的文件，需确认目标模块出现在预期分片。继续执行受影响的测试；清单检查通过不代表测试通过，本地测试通过也不代表已登记进 CI。如果完整清单检查失败，对照目标基线区分本次遗漏与已有缺口，修复本次遗漏并为其他缺口附上跟踪记录，保留失败结论。
+
+The first command checks that the resolved inventory contains every module exactly once; the second shows the files selected for a CI shard, which must include the intended modules. Also execute the affected tests: inventory success does not prove test success, and local test success does not prove CI registration. If the inventory fails, compare with the target base, fix omissions introduced by the change, link tracking records for other gaps, and retain the failed result.
+
 ### 耗时证据 / Timing evidence
 
 Python CI 为全量套件和独立 bundled OpenCode 回归分别保存 JUnit XML、`--durations=50` 日志，以及 `--ci-profile` 生成的 JSON/Markdown；从运行的 `python-test-evidence-<attempt>` artifact 下载，保存 14 天。JSON 记录 SHA、系统、Python/pytest 版本、筛选条件、逐用例 setup/call/teardown 耗时、结果、显式层级与未标记默认归属，不记录 stdout、失败正文或局部变量。
@@ -286,6 +303,10 @@ Replace `all` with comma-separated runtime IDs to select a subset. Bundled reads
 
 ## 隔离浏览器验证
 
+Release 浏览器门禁把原来串行的核心脚本分成 `isolated-a` 和 `isolated-b`，按历史耗时切分。两组各自启动后端和 Vite，并保持组内原有顺序；语音和助手组保持独立。任何一组失败都会使 Release 门禁失败。不指定 `--shard` 的 `npm run test:browser` 仍按原有顺序跑完核心脚本。
+
+The Release browser gate splits its formerly serial core scripts into `isolated-a` and `isolated-b` based on historical timings. Each starts its own backend and Vite server, and retains the original order within the shard. Voice and assistant keep their separate jobs. Any shard failure fails the Release gate. Without `--shard`, `npm run test:browser` still runs all core scripts in the original order.
+
 [`tests/browser/creation_server.py`](../../tests/browser/creation_server.py) 提供临时项目和模型替身，支持 [`scripts/verify_creation_browser.mjs`](../../scripts/verify_creation_browser.mjs) 等浏览器检查。测试必须使用隔离服务，不指向用户工程或真实付费模型。
 
 分别启动 API 和 Vite：
@@ -335,7 +356,7 @@ History preview regression ([#393](https://github.com/ThinkFlowLab/OpenDirector/
 
 A saved label can still describe the preceding edit. Wait for the current operation's persisted binding, version or field value before reading its result. `node tests/browser/canvas_selection_history.mjs` checks selection, copy, deletion and undo for all four media kinds, the actual `AB` text asset, autosave coalescing and reuse of the same command when retrying `storage_busy`.
 
-AI 多会话检查使用同一隔离 API，但启动 `creation_server.py` 时额外传入 `--assistant-fixture`，再运行 `node tests/browser/assistant_sessions.mjs`。该检查通过真实 UI、接口与项目文件验证新建、历史搜索、切换、草稿和附件恢复、刷新、失败重试及输入撤销隔离；仅模型回复使用可暂停的替身，不调用真实模型。同一环境下运行 `node tests/browser/assistant_run_navigation.mjs`，验证回复进行中切换项目只断开当前视图：Agent 继续运行，返回后重新接入并收到完整回复，全程不调用停止接口；切走再返回后显式停止仍然有效。
+AI 多会话检查使用同一隔离 API，但启动 `creation_server.py` 时额外传入 `--assistant-fixture`，再运行 `node tests/browser/assistant_sessions.mjs`。该检查通过真实 UI、接口与项目文件验证新建、历史搜索、切换、草稿和附件恢复、刷新、失败重试及输入撤销隔离；会话管理部分验证重命名（自定义标题持久保存、刷新后仍在、清空标题回落到派生标题、取消不发请求）、删除（当前会话删除后按服务端返回切换、promote 失败时保持 composer 禁用并可通过重试恢复、回复生成中直接从列表重命名并删除且该轮记为已停止）与重新打开后的会话状态；仅模型回复使用可暂停的替身，不调用真实模型。同一环境下运行 `node tests/browser/assistant_run_navigation.mjs`，验证回复进行中切换项目只断开当前视图：Agent 继续运行，返回后重新接入并收到完整回复，全程不调用停止接口；切走再返回后显式停止仍然有效。Release checks 的 `browser (assistant)` 阶段会以同一隔离服务运行 `assistant_sessions.mjs`，作为该会话管理流程的持续证据。
 
 聊天与辅助面板共存检查运行 `node tests/browser/assistant_auxiliary_panels.mjs`，同样需要 `--assistant-fixture`。它通过真实界面切换中英文，在宽窄窗口和助手调整宽度后检查资产列表、生成历史的可操作性与聊天展开状态，并验证草稿、对话和执行中的回复／生成任务保持。可设置 `CREATION_SCREENSHOTS` 保存代表性截图。此检查会控制隔离服务的模型替身 gate，应与其他使用同一 gate 的浏览器用例顺序运行。
 
@@ -734,3 +755,11 @@ Timing JSON includes per-case hardware and aggregate hardware counts.
 Ark duration normalization is shared by capability admission and the submitted JSON through `normalize_ark_parameters`. Verify actual serialized POST values against admission for integral floats, integers, fractional values, booleans, strings and omitted duration in `tests/test_ark_availability.py`; do not round fractional durations or mutate saved intent.
 
 Ark 能力检查和发送 JSON 共用 `normalize_ark_parameters` 归一化时长。在 `tests/test_ark_availability.py` 中比对实际 POST 序列化参数与检查参数，覆盖整数浮点数、整数、小数、布尔值、字符串及省略时长；不对小数时长取整，不修改原始生成意图。
+
+### OpenDev MAGI-2 local image uploads
+
+Run `python -m pytest tests/test_opendev_magi.py tests/test_nextlabs_upload.py tests/test_model_configs.py -q`. These checks use actual image bytes, persisted commands and mocked provider HTTP, not paid generation. They cover token secrecy, local and linked image limits, upload destination/header validation, completion validation, one submission, adoption and reopening.
+
+For both interface languages, run `python tests/browser/nextlabs_server.py --port 8507`, Vite with `OPENDIRECTOR_API_URL=http://127.0.0.1:8507 npm run dev -- --port 5507`, and `node tests/browser/nextlabs_upload.mjs`. The isolated fixture checks service configuration, file-picker import, followed image references, generation, retained input snapshots and reopening. Screenshots and receipts go to `output/playwright/nextlabs`. No real upload credential or paid model call is used.
+
+上述 Python 测试使用真实图片字节、持久化命令和模拟服务 HTTP，验证令牌保密、混合图片数量限制、上传地址及请求头检查、上传确认、单次提交、结果采用和重开。浏览器夹具在隔离工程中验证中英文服务配置、文件选择器导入、跟随图片参考、生成和重开后的输入快照，截图与回执保存在 `output/playwright/nextlabs`。这些检查不使用真实上传凭据，也不调用付费生成服务。

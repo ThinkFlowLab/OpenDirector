@@ -46,10 +46,14 @@ const SETTINGS_KEYS = [
   "count",
   "audioEnabled",
   "videoMode",
+  "videoAutoDuration",
+  "videoOutputFormat",
+  "returnLastFrame",
   "firstFrameNodeId",
   "lastFrameNodeId",
   "frameSlotsInitialized",
   "pinnedFrames",
+  "referenceMediaUrls",
   "audioCreationType",
   "audioMode",
   "audioTask",
@@ -119,7 +123,12 @@ export function isGenerationSettings(
       value.videoMode === "reference" ||
       value.videoMode === "first-last" ||
       value.videoMode === "continuation" ||
-      value.videoMode === "control") &&
+      value.videoMode === "control" ||
+      value.videoMode === "edit" ||
+      value.videoMode === "extend") &&
+    (value.videoAutoDuration === undefined || typeof value.videoAutoDuration === "boolean") &&
+    (value.videoOutputFormat === undefined || value.videoOutputFormat === "mp4" || value.videoOutputFormat === "mov") &&
+    (value.returnLastFrame === undefined || typeof value.returnLastFrame === "boolean") &&
     (value.firstFrameNodeId === undefined ||
       nonempty(value.firstFrameNodeId)) &&
     (value.lastFrameNodeId === undefined || nonempty(value.lastFrameNodeId)) &&
@@ -134,6 +143,12 @@ export function isGenerationSettings(
             finite(frame.seconds) &&
             Number(frame.seconds) >= 0,
         ))) &&
+    (value.referenceMediaUrls === undefined ||
+      (Array.isArray(value.referenceMediaUrls) && value.referenceMediaUrls.length <= 20 &&
+        value.referenceMediaUrls.every((link) => record(link) &&
+          ["image", "video", "audio"].includes(String(link.kind)) &&
+          typeof link.url === "string" && link.url.length <= 4096 &&
+          link.url.startsWith("https://")))) &&
     (value.audioCreationType === undefined ||
       value.audioCreationType === "audio" ||
       value.audioCreationType === "music") &&
@@ -200,6 +215,7 @@ export function copyGenerationSettings(
       value[key],
     ]),
   ) as unknown as GenerationSettings;
+  if (next.referenceMediaUrls) next.referenceMediaUrls = next.referenceMediaUrls.map((link) => ({ ...link }));
   if (next.voiceSelection) next.voiceSelection = { ...next.voiceSelection };
   // Documents written before the locale split stored the rendered "自动" label.
   if (next.aspectRatio === "自动") next.aspectRatio = "auto";
@@ -1031,7 +1047,12 @@ export const sameGenerationSettings = (
   a: GenerationSettings | undefined,
   b: GenerationSettings | undefined,
 ) =>
-  sameOptional(a, b, (a, b) => SETTINGS_KEYS.every((key) => a[key] === b[key]));
+  sameOptional(a, b, (a, b) => SETTINGS_KEYS.every((key) =>
+    key === "referenceMediaUrls"
+      ? a[key] === b[key] || Boolean(a[key] && b[key] && a[key].length === b[key].length &&
+          a[key].every((link, index) => link.kind === b[key]?.[index].kind && link.url === b[key]?.[index].url))
+      : a[key] === b[key],
+  ));
 const sameClip = (a: TimelineClip, b: TimelineClip) =>
   a === b ||
   (a.id === b.id &&

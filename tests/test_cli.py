@@ -26,6 +26,11 @@ from opendirector_api.main import create_app
 pytestmark = pytest.mark.cpu
 
 
+@pytest.fixture(autouse=True)
+def explicitly_configured_api(monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_API_URL', 'http://127.0.0.1:18000')
+
+
 def test_cli_preserves_the_font_error_code_and_english_diagnostic(tmp_path, monkeypatch):
     api = TestClient(create_app(LocalProjects(tmp_path)))
     original_client = httpx.Client
@@ -424,22 +429,31 @@ def test_model_selector_requires_a_unique_exact_name():
     assert identity in str(error.value) and other["id"] in str(error.value)
 
 
-def test_accepted_cli_receipt_provides_wait_commands(monkeypatch):
-    project = str(uuid4())
+@pytest.mark.parametrize("transport", ["agent", "http"])
+def test_accepted_cli_receipt_provides_wait_commands(monkeypatch, transport):
+    project = uuid4()
     jobs = [str(uuid4()), str(uuid4())]
-    monkeypatch.setenv("OPENDIRECTOR_AGENT_SOCKET", "/test-only.sock")
-    client = cli.Client(None, "http://localhost:18765", None, None)
-    receipt = {"status": "accepted", "projectId": project, "jobIds": jobs, "changed": []}
-    monkeypatch.setattr(client, "call", lambda *args, **kwargs: receipt)
-    try:
-        result = client.execute("generation.submit", {})
-        commands = result["next"]["commands"]
-        assert len(commands) == 1
-        assert shlex.split(commands[0]) == ["opendirector", "--url", "http://localhost:18765",
-            "--project", project, "job", "wait", *jobs, "--timeout", "60"]
-        assert "next" not in receipt
-    finally:
-        client.http.close()
+    receipt = {"status": "accepted", "projectId": str(project), "jobIds": jobs, "changed": []}
+    monkeypatch.delenv("OPENDIRECTOR_AGENT_HOST", raising=False)
+    if transport == "agent":
+        monkeypatch.setenv("OPENDIRECTOR_AGENT_SOCKET", "/test-only.sock")
+        client = cli.Client(project, None, None, None)
+        monkeypatch.setattr(client, "call", lambda *args, **kwargs: receipt)
+        endpoint = []
+    else:
+        monkeypatch.delenv("OPENDIRECTOR_AGENT_SOCKET", raising=False)
+        url = "http://localhost:18765"
+        client = cli.Client(project, url, None, None)
+        monkeypatch.setattr(client, "request", lambda *args, **kwargs: receipt)
+        endpoint = ["--url", url]
+
+    spec = str(uuid4())
+    result = client.execute("generation.submit", {"specId": spec, "expectedSpecRevision": 1},
+        versions=[{"objectType": "generation_spec", "id": spec, "revision": 1}])
+    command, = result["next"]["commands"]
+    assert shlex.split(command) == ["opendirector", *endpoint, "--project", str(project),
+        "job", "wait", *jobs, "--timeout", "60"]
+    assert "next" not in receipt
 
 
 def previous_delivery(snapshot, job):
@@ -907,6 +921,103 @@ def test_revision_scoped_object_queries_use_head_snapshot_before_shared_records(
         canvas.query_snapshot(ObjectQuery(
             queryId=uuid4(), type="job.get", projectId=project_id, objectId=UUID(first_id), revision=3))
     assert not_a_job.value.issue.code == "missing_object"
+
+
+def test_cli_defers_command_schemas_and_http_client_until_used(help_color):
+    probe = """
+import json
+import os
+import sys
+from uuid import uuid4
+import httpx
+from pydantic import BaseModel
+from typer.testing import CliRunner
+
+schemas = []
+original_schema = BaseModel.model_json_schema
+
+def record_schema(cls, *args, **kwargs):
+    schemas.append(cls.__name__)
+    return original_schema.__func__(cls, *args, **kwargs)
+
+BaseModel.model_json_schema = classmethod(record_schema)
+
+http_clients = 0
+original_http = httpx.Client
+
+def record_http(*args, **kwargs):
+    global http_clients
+    http_clients += 1
+    return original_http(*args, **kwargs)
+
+httpx.Client = record_http
+
+from opendirector import cli
+
+after_import_schemas = list(schemas)
+loaded_modules = [
+    name for name in ("opendirector.agent.tools", "opendirector.application.creation_canvas")
+    if name in sys.modules
+]
+
+os.environ["OPENDIRECTOR_AGENT_SOCKET"] = "/tmp/unused-agent.sock"
+project_id = str(uuid4())
+spec_id = str(uuid4())
+
+def fake_call(self, name, arguments, *, identity=None):
+    if name == "read_project":
+        return {"project": {"project": {"id": project_id, "name": "Lazy", "revision": 1}}}
+    return {"status": "applied", "projectId": project_id, "changed": []}
+
+cli.Client.call = fake_call
+runner = CliRunner()
+
+summary = runner.invoke(cli.app, ["--project", project_id, "project", "show", "--summary"])
+assert summary.exit_code == 0, summary.output
+after_summary_schemas = list(schemas)
+live_http_clients = http_clients
+
+submitted = runner.invoke(cli.app, [
+    "--project", project_id, "generation", "submit",
+    "--spec-id", spec_id, "--expected-spec-revision", "1",
+    "--expected-version", f"generation_spec:{spec_id}:1",
+])
+assert submitted.exit_code == 0, submitted.output
+after_submit_schemas = list(schemas)
+
+print(json.dumps({
+    "afterImportSchemas": after_import_schemas,
+    "loadedModules": loaded_modules,
+    "afterSummarySchemas": after_summary_schemas,
+    "liveHttpClients": live_http_clients,
+    "afterSubmitSchemas": after_submit_schemas,
+}))
+"""
+    completed = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=20)
+    report = json.loads(completed.stdout)
+    assert report["afterImportSchemas"] == []
+    assert report["loadedModules"] == []
+    assert report["afterSummarySchemas"] == []
+    assert report["liveHttpClients"] == 0
+    assert report["afterSubmitSchemas"] == ["GenerationSubmit"]
+
+    runner = CliRunner()
+    editor_help = runner.invoke(cli.app, ["editor", "save", "--help"], terminal_width=120)
+    assert editor_help.exit_code == 0, editor_help.output
+    rendered = plain_help(editor_help.output)
+    assert "Example command document for --file:" in rendered
+    assert '"type": "editor.save"' in rendered
+    assert '"expectedVersions"' in rendered
+
+    branch_help = runner.invoke(cli.app, ["editor", "save", "--help-field", "payload.document@timeline"])
+    assert branch_help.exit_code == 0, branch_help.output
+    branch = json.loads(branch_help.output)
+    assert branch["path"] == "payload.document@timeline"
+    assert "data" in branch["fields"]
+
+    create_help = runner.invoke(cli.app, ["project", "create", "--help"], terminal_width=120)
+    assert create_help.exit_code == 0, create_help.output
+    assert "Example command document for --file:" not in plain_help(create_help.output)
 
 
 @pytest.mark.parametrize("live", [False, True], ids=["http", "agent"])

@@ -95,6 +95,14 @@ vLLM-Omni 视频连接支持直接输入小数秒，例如 `6.583333`。CLI 可�
 
 使用 Pika Flex Turbo 等少步数 H3 适配器（每个请求都需要 LoRA 和对应的步数），或想用一个 vLLM-Omni 服务提供多个这样的变体时，参见随 OpenDirector 一起启动的[视频转发层](video-gateway.zh-CN.md)。
 
+### 阿里云百炼 HappyWan 视频
+
+在视频模型接入中选择提供商 **阿里云百炼**，填写百炼工作空间 ID，选择地域并填写同地域 API Key，
+并选择 `happywan` 或 `happywan-prime`。在视频节点选用模型，或通过对话让 Agent
+使用它。「首尾帧」可只指定一帧或同时指定两帧。「参考」可混用图、音频和视频。
+「编辑视频」与「延长视频」各需要一段源视频。打开「保存尾帧」后，JPEG 尾帧
+会随该次任务保存在版本历史里。[HappyWan API 参考](https://docs.bailian.console.aliyun.com/zh/model-studio/happywan-video-generation-api-reference)
+
 ## 制作第一支短片
 
 建议先完成一个镜头的生成与导出，再扩展到多段素材。
