@@ -231,6 +231,11 @@ try {
       `${repository}/blob/main/plugins/deepseek-harness/README${locale.lang === "zh-CN" ? ".zh-CN" : ""}.md`,
     );
     assert.match(await staticPage.locator(".install .method").nth(1).locator("code").innerText(), /python -m pip install opendirector/);
+    const guideImage = staticPage.locator(".install .guide-preview img");
+    assert.equal(await guideImage.evaluate(image => image.naturalWidth), 1600);
+    assert.equal(await staticPage.locator(".install .guide-preview").isVisible(), false);
+    await staticPage.locator(".install .guide-link").hover();
+    assert.equal(await staticPage.locator(".install .guide-preview").isVisible(), true);
     assert.equal(await staticPage.locator(".studio-points li").count(), 4);
     assert.equal(await staticPage.locator(".join h3").innerText(), locale.contact);
     assert.equal(await staticPage.locator(".footer-links h3").nth(2).innerText(), locale.contact);
@@ -384,13 +389,49 @@ try {
       await page.close();
     }
 
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.goto(locale.url);
+    await page.evaluate(() => { document.documentElement.style.scrollBehavior = "auto"; });
     const install = page.locator("#install .install-methods");
     assert.equal(await install.evaluate(element => getComputedStyle(element).opacity), "0");
     await install.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => getComputedStyle(document.querySelector("#install .install-methods")).opacity === "1");
+    const guide = page.locator(".install .guide-link");
+    const preview = page.locator(".install .guide-preview");
+    const settled = () => page.waitForFunction(() => getComputedStyle(document.querySelector(".install .guide-preview")).transform === "none");
+    const place = (top) => page.evaluate((y) => {
+      const link = document.querySelector(".install .guide-link");
+      window.scrollBy(0, link.getBoundingClientRect().top - y);
+    }, top);
+    await place(640);
+    await guide.hover();
+    await settled();
+    assert.equal(await preview.evaluate(element => element.classList.contains("is-below")), false);
+    const above = await preview.boundingBox();
+    const link = await guide.boundingBox();
+    assert.ok(above.y >= 56, `the preview sits under the header: ${above.y}`);
+    assert.ok(above.x >= 0 && above.x + above.width <= 1280, `the preview stays in the viewport: ${above.x}+${above.width}`);
+    assert.ok(above.y + above.height <= link.y);
+    assert.ok(above.width >= 700, `the preview is large enough to read: ${above.width}`);
+    await page.mouse.move(above.x + above.width / 2, above.y + above.height / 2);
+    assert.equal(await preview.isVisible(), true);
+    await page.mouse.move(2, 2);
+    await place(100);
+    await guide.hover();
+    await settled();
+    assert.equal(await preview.evaluate(element => element.classList.contains("is-below")), true);
+    const below = await preview.boundingBox();
+    const movedLink = await guide.boundingBox();
+    assert.ok(below.y >= movedLink.y + movedLink.height);
+    assert.ok(below.y + below.height <= 900);
     await page.close();
+
+    const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    const touchPage = await touch.newPage();
+    await touchPage.goto(locale.url);
+    const inline = await touchPage.locator(".install .guide-preview").boundingBox();
+    assert.ok(inline && inline.x >= 0 && inline.x + inline.width <= 390, `the touch preview stays in the viewport: ${JSON.stringify(inline)}`);
+    await touch.close();
   }
 
   const template = await readFile(new URL("index.html", import.meta.url), "utf8");

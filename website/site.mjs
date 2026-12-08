@@ -104,6 +104,17 @@ if (!reducedMotion.matches && "IntersectionObserver" in window) {
   reducedMotion.addEventListener("change", () => document.documentElement.classList.remove("reveal"));
 }
 
+const guideLink = document.querySelector(".guide-link");
+const guideImage = guideLink?.querySelector(".guide-preview");
+function placeGuideImage() {
+  const { top, bottom } = guideLink.getBoundingClientRect();
+  const above = top - 66;
+  const below = window.innerHeight - bottom - 10;
+  guideImage.classList.toggle("is-below", above < guideImage.offsetHeight && below > above);
+}
+guideLink?.addEventListener("pointerenter", placeGuideImage);
+guideLink?.addEventListener("focus", placeGuideImage);
+
 let stageVisible = false;
 let demoPhase = "idle";
 let demoTimer;

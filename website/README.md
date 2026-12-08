@@ -16,7 +16,7 @@ Open the [site entry](http://127.0.0.1:8780/OpenDirector/), or go directly to th
 
 The local preview uses production URLs for canonical and `hreflang` links. The site entry is the `x-default` alternate. The [sitemap](http://127.0.0.1:8780/OpenDirector/sitemap.xml) lists only the two language pages.
 
-The build copies the example film, the project canvas, the key visual poster, the WeChat group QR code and the Star illustration from `docs/guides/assets/`. The build downloads the Motion Studio video from the GitHub attachment linked in the repository README and verifies its SHA-256 before adding it to the site. `website/motion/poster.jpg` supplies the video poster.
+The build copies the example film, the project canvas, the key visual poster, the DeepSeek Harness plugin install screenshot, the WeChat group QR code and the Star illustration from `docs/guides/assets/`. The build downloads the Motion Studio video from the GitHub attachment linked in the repository README and verifies its SHA-256 before adding it to the site. `website/motion/poster.jpg` supplies the video poster.
 
 ## Set up GitHub Pages
 
@@ -45,7 +45,7 @@ OpenDirector includes the version in each installer filename. GitHub's `releases
 
 本地预览中的 canonical 和 `hreflang` 链接使用生产网址。网站入口对应 `x-default`。[站点地图](http://127.0.0.1:8780/OpenDirector/sitemap.xml)只列出两个语言页的生产网址。
 
-构建脚本会从 `docs/guides/assets/` 复制示例成片、工程画布、主视觉海报、微信群二维码和 Star 示意图。构建脚本从仓库 README 链接的 GitHub 附件下载 Motion Studio 演示视频，验证 SHA-256 后将视频加入站点。`website/motion/poster.jpg` 是播放器的封面。
+构建脚本会从 `docs/guides/assets/` 复制示例成片、工程画布、主视觉海报、DeepSeek Harness 插件安装截图、微信群二维码和 Star 示意图。构建脚本从仓库 README 链接的 GitHub 附件下载 Motion Studio 演示视频，验证 SHA-256 后将视频加入站点。`website/motion/poster.jpg` 是播放器的封面。
 
 ### 首次配置 GitHub Pages
 
