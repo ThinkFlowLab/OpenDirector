@@ -1,0 +1,347 @@
+{
+  "test": "tests/test_spend_dynamic_tools.py::test_dynamic_body_calls_keep_unknown_coverage_until_the_tool_finishes[0.40-change]",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/videos/segmentations",
+      "fields": {
+        "model": "facebook/sam3",
+        "prompt": "person",
+        "prompts": "[]"
+      },
+      "files": [
+        {
+          "field": "video",
+          "bytes": 3697,
+          "sha256": "a39a1795baf3df8c6fe19e44e92498d93afc9711cae4a6a861a4a68e96cffbc7"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/videos/depth",
+      "fields": {
+        "model": "depth-anything/DA3-LARGE-1.1",
+        "max_res": "504",
+        "return_depth": "true",
+        "colormap": "grayscale"
+      },
+      "files": [
+        {
+          "field": "video",
+          "bytes": 3697,
+          "sha256": "a39a1795baf3df8c6fe19e44e92498d93afc9711cae4a6a861a4a68e96cffbc7"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/videos/bodies",
+      "fields": {
+        "model": "jetjodh/sam-3d-body-dinov3",
+        "use_masks": "true",
+        "return_vertices": "true"
+      },
+      "files": [
+        {
+          "field": "video",
+          "bytes": 3697,
+          "sha256": "a39a1795baf3df8c6fe19e44e92498d93afc9711cae4a6a861a4a68e96cffbc7"
+        },
+        {
+          "field": "frames",
+          "bytes": 3499,
+          "sha256": "a964abd9d585c204b0da3e61fd9a8a7df1630ef185d5a69b306b3ccf6c6c4e8d"
+        },
+        {
+          "field": "intrinsics",
+          "bytes": 775,
+          "sha256": "eccced97af731162f3dd9456b56c945e1ae3507458ac33f674deb6f1a51e342e"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/videos/bodies",
+      "fields": {
+        "model": "jetjodh/sam-3d-body-dinov3",
+        "use_masks": "true",
+        "return_vertices": "true"
+      },
+      "files": [
+        {
+          "field": "video",
+          "bytes": 3697,
+          "sha256": "a39a1795baf3df8c6fe19e44e92498d93afc9711cae4a6a861a4a68e96cffbc7"
+        },
+        {
+          "field": "frames",
+          "bytes": 6998,
+          "sha256": "faab63fb5cf0d11113505595ea65359fca63b6f5a83afd65bbf82fe03d74fa4c"
+        },
+        {
+          "field": "intrinsics",
+          "bytes": 1550,
+          "sha256": "ab1ef63cde0a3c560853200287f447318a42605416d6412f5edda9e79f2abdcb"
+        }
+      ]
+    }
+  ],
+  "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+  "outputs": [
+    {
+      "id": "015d40ac-f812-516c-aac3-14fe2288de61",
+      "file": "output-0.mp4",
+      "bytes": 2768,
+      "sha256": "ccc84a763b414dea796e3bcf69183213ce6267459d021bf52bda43a0fe4b9b87",
+      "metadata": {
+        "mimeType": "video/mp4",
+        "size": 2768,
+        "width": 96,
+        "height": 64,
+        "durationSeconds": 1.0,
+        "frameRate": 24.0,
+        "hasAudio": false,
+        "sampleRate": null,
+        "channels": null,
+        "videoCodec": "h264",
+        "audioCodecs": []
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 96,
+            "height": 64
+          }
+        ],
+        "format": {
+          "duration": "1.000000"
+        }
+      }
+    },
+    {
+      "id": "4cc8c2c0-7376-5739-ada0-e441c21d5df3",
+      "file": "output-1.json",
+      "bytes": 65845,
+      "sha256": "7d013c1ea1966e0f6355001fc0df39762e08bf9a340f189f0fa6675e0d320ae9",
+      "metadata": {
+        "mimeType": "application/octet-stream",
+        "size": 65844,
+        "width": null,
+        "height": null,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      },
+      "savedSha256": "eedfb47e2c4c231da5f7dd55ed8887706429f2e9401bfde72979892d024f8989",
+      "savedBytes": 65844,
+      "formatAdjustment": "Repository-required terminal newline"
+    }
+  ],
+  "calls": [
+    {
+      "id": "9ae9f962-e1ca-5c37-8235-cc0a6d16856d",
+      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "revision": 3,
+      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "line": {
+        "operation": "video.matting",
+        "modelConfigId": "5fdd745e-0de4-4609-8bc7-398397a55870",
+        "modelId": "facebook/sam3",
+        "source": "connection",
+        "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
+        "price": {
+          "unit": "request",
+          "rate": "0",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0"
+      },
+      "createdAt": "2026-12-08T17:01:38.546955Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0",
+      "reported": null
+    },
+    {
+      "id": "2552a2e4-d054-5940-8281-dd96570d10a7",
+      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "revision": 3,
+      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "line": {
+        "operation": "video.camera",
+        "modelConfigId": "60a68b4d-7832-4863-a126-a39ced49bdf9",
+        "modelId": "depth-anything/DA3-LARGE-1.1",
+        "source": "connection",
+        "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
+        "price": {
+          "unit": "request",
+          "rate": "0",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0"
+      },
+      "createdAt": "2026-12-08T17:01:38.546955Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0",
+      "reported": null
+    },
+    {
+      "id": "3e0e4de0-1037-596a-9e0a-d3135b37abae",
+      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "revision": 3,
+      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "line": {
+        "operation": "video.body_capture",
+        "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+        "modelId": "jetjodh/sam-3d-body-dinov3",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": null,
+        "amount": null
+      },
+      "createdAt": "2026-12-08T17:01:38.546955Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.40",
+      "reported": null
+    },
+    {
+      "id": "f991213a-2483-565b-b0b1-ed3a8e7b894c",
+      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "revision": 3,
+      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "line": {
+        "operation": "video.body_capture",
+        "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+        "modelId": "jetjodh/sam-3d-body-dinov3",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": null,
+        "amount": null
+      },
+      "createdAt": "2026-12-08T17:01:39.395273Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.40",
+      "reported": null
+    },
+    {
+      "id": "d116d31b-ce01-5cd4-ab92-03b13a10f7a6",
+      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "revision": 2,
+      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "line": {
+        "operation": "video.body_capture",
+        "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+        "modelId": "jetjodh/sam-3d-body-dinov3",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": null,
+        "amount": null
+      },
+      "createdAt": "2026-12-08T17:01:39.625354Z",
+      "state": "released",
+      "usage": null,
+      "usageSource": null,
+      "calculated": null,
+      "reported": null
+    }
+  ],
+  "jobs": [],
+  "tools": [
+    {
+      "id": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "tool": "video-blockout",
+      "parameters": {},
+      "sourceAssetIds": [
+        "ac6207b0-592b-5ee6-a9d4-11e0d6306de5"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "acc49dd3-3855-51d4-8dc0-491073e3e552",
+      "status": "accepted",
+      "quote": {
+        "count": 1,
+        "inputFingerprint": "f523acbc1a239621d12860a677a52f1655c77c3ec680ee0205bf43ce3641dd41",
+        "lines": [
+          {
+            "operation": "video.matting",
+            "modelConfigId": "5fdd745e-0de4-4609-8bc7-398397a55870",
+            "modelId": "facebook/sam3",
+            "providerUrl": "http://gpu:8230/v1",
+            "source": "connection",
+            "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
+            "price": {
+              "unit": "request",
+              "rate": "0",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0"
+          },
+          {
+            "operation": "video.camera",
+            "modelConfigId": "60a68b4d-7832-4863-a126-a39ced49bdf9",
+            "modelId": "depth-anything/DA3-LARGE-1.1",
+            "providerUrl": "http://gpu:8260/v1",
+            "source": "connection",
+            "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
+            "price": {
+              "unit": "request",
+              "rate": "0",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0"
+          },
+          {
+            "operation": "video.body_capture",
+            "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+            "modelId": "jetjodh/sam-3d-body-dinov3",
+            "providerUrl": "http://gpu:8270/v1",
+            "source": "connection",
+            "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+            "price": {
+              "unit": "request",
+              "rate": "0.40",
+              "currency": "USD"
+            },
+            "quantity": null,
+            "amount": null
+          }
+        ]
+      }
+    }
+  ]
+}

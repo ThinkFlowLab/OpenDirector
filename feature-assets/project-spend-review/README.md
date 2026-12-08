@@ -1,6 +1,6 @@
 # Unknown and confirmed-free prices
 
-These recordings exercise the application code at `678fd4b1`. The reproduction scripts and evidence accompany the follow-up commit. They use the real API, browser, image adapter and project storage, with a loopback HTTP image fixture. They do not establish a real provider's billing behavior.
+These recordings exercise the application code at `0dcadd92`. The reproduction scripts and evidence accompany the follow-up commit. They use the real API, browser, image adapter and project storage, with a loopback HTTP image fixture. They do not establish a real provider's billing behavior.
 
 Previously, an unpriced self-hosted connection was assigned zero cost. Now it remains unknown. A confirmed-free service uses an explicit connection unit price of zero.
 
@@ -10,8 +10,11 @@ Previously, an unpriced self-hosted connection was assigned zero cost. Now it re
 | Unknown-price decision | [Screenshot](unknown-confirmation-en-US.png) | [截图](unknown-confirmation-zh-CN.png) |
 | Explicit zero, completed call | [Screenshot](free-history-en-US.png) | [截图](free-history-zh-CN.png) |
 | Original unknown history after changing the price and reopening | [Screenshot](unknown-history-reopened-en-US.png) | [截图](unknown-history-reopened-zh-CN.png) |
+| Unknown call count under a project cap | [Screenshot](variable-call-cap-en-US.png), [receipt](variable-call-en-US.json) | [截图](variable-call-cap-zh-CN.png), [记录](variable-call-zh-CN.json) |
 
 The flow starts with an unpriced self-hosted image model and a USD 1 confirmation threshold. Cancelling creates no job and sends no generation request. Accepting the unknown cost sends one request and saves one image; its cost remains unknown. Setting the connection price to zero then permits a new generation in a project with a USD 1 cap. That call records a calculated zero. Reopening both projects preserves their original histories, including the unknown cost of the earlier call.
+
+The final recorded flow uploads a video and opens Video Blockout without editing its parameters. The tool estimate appears before submission. Tracking and camera reconstruction have explicit zero prices; body reconstruction has a USD 0.40 request price and an unknown call count. A USD 1 project cap prevents execution, explains the unknown total and permits cancellation. No tool task or model request is created; the source video remains available.
 
 The prompt is `Blue`. [The saved output](generated-blue.png) is a decodable 1024 × 1024 PNG. [The receipt](receipt.json) records the decisions, job and call identities, frozen prices, image fingerprint and actual HTTP request fields. Each locale sends exactly two requests: one explicitly approved unknown-price request and one explicit-zero request.
 
@@ -26,6 +29,7 @@ The following outputs and receipts exercise the current generation and tool serv
 | Path | Saved output | Request and cost result |
 | --- | --- | --- |
 | Dynamic poster | [MP4](video/output-0.mp4), [receipt](video/receipt.json) | The request contains 124 frames at 24 fps. At USD 0.02 per output second, the quote is bounded by 124/24 seconds; the returned one-second clip settles at USD 0.02. A second request is cancelled remotely; its already-submitted charge remains unknown. |
+| Video blockout | [MP4](blockout/output-0.mp4), [scene data](blockout/output-1.json), [receipt](blockout/receipt.json) | Accepting the unknown total permits the actual two body-reconstruction calls. Each records the frozen USD 0.40 rate even after the connection price changes. The unused next-call reservation is released. |
 | Speech recovery | [MP3](speech/output-0.mp3), [receipt](speech/receipt.json) | One speech submission, followed by download recovery after removing the model connection. The fixture reports seven characters, recorded at USD 0.07. Recovery does not submit speech again. |
 | Reference music | [MP3](music/output-0.mp3), [receipt](music/receipt.json) | A 20-second reference is transcribed, then passed as a score to the music request with a 22-second limit. Approval precedes both requests. The two saved costs are USD 0.20 and USD 0.44. |
 | Four-image editing | [PNG 1](edit/output-0.png), [PNG 2](edit/output-1.png), [PNG 3](edit/output-2.png), [PNG 4](edit/output-3.png), [receipt](edit/receipt.json) | An interruption after budget admission and before task publication is recovered. Four physical edit calls produce four saved outputs and four USD 0.40 records. |
@@ -37,3 +41,5 @@ Each receipt includes the pytest node ID, outgoing HTTP fields, output fingerpri
 录屏使用未填写价格的自托管图片模型，展示取消、接受未知费用、明确设置零单价后生成，以及修改价格后重新打开旧工程的过程。取消时没有新增任务或请求；接受未知费用与明确零单价分别发送一次请求。旧工程保留原来的未知费用，新工程记录零费用。图片来自本地测试服务，页面、请求适配、文件保存和费用记录使用实际应用流程。
 
 上表还提供视频、语音、参考音乐和四图编辑的实际保存文件与请求、费用记录。音视频内容为测试图案或音调，用于核查文件、请求参数、确认和恢复过程。动态海报按实际返回的一秒视频记录费用；语音恢复只重新下载；参考音乐分别记录转谱和作曲；编辑工具恢复后保留四次调用对应的四幅图片。
+
+录屏末尾展示视频脱模：打开工具后直接显示预估；人体重建单价为 0.40 美元，但调用次数未知，工程上限阻止执行并说明原因。取消后来源视频保留，没有新增任务或模型请求。独立业务流程接受未知费用后完成两次人体重建，分别记录 0.40 美元，执行中修改单价不影响这次任务；未使用的下一次调用预留在结束后释放。
