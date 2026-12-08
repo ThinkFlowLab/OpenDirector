@@ -390,6 +390,7 @@ export function ModelPriceEditor({ model, refresh }: { model: ModelConfig; refre
   }}>
     <strong>{model.modelId}</strong>
     <label>{t("spend.price")} <input type="number" min="0" step="any" placeholder={t("spend.automatic")} value={rate} onChange={e => setRate(e.target.value)} /></label>
+    <small>{t("spend.priceHelp")}</small>
     <label>{t("spend.currency")} <select value={currency} onChange={e => setCurrency(e.target.value as ConnectionPrice["currency"])}><option>USD</option><option>CNY</option></select></label>
     <label>{t("spend.unit")} <select value={unit} onChange={e => setUnit(e.target.value as ConnectionPrice["unit"])}>
       {(["request", "input_character", "input_second", "requested_second", "output_second"] as const).map(key =>

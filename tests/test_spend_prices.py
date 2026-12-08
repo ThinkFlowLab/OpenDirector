@@ -21,7 +21,34 @@ def test_connection_price_takes_precedence_and_an_alias_is_unpriced():
     assert quote.total('USD') == Decimal('1.20')
     assert quote.total('CNY') is None
     assert price_line(dict(custom, connectionType='self_hosted'), 'image', {}).amount == Decimal('0.40')
-    assert price_line(dict(mirror, connectionType='self_hosted'), 'image', {}).amount == 0
+    assert price_line(dict(mirror, connectionType='self_hosted'), 'image', {}).amount is None
+
+
+@pytest.mark.parametrize('connection_type', ['api', 'self_hosted'])
+def test_unverified_connection_has_no_price_and_explicit_zero_is_free(connection_type):
+    config = dict(id=uuid4(), connectionType=connection_type, url='http://localhost:8000/v1',
+                  protocol='openai', modelId='glm-image')
+    unknown = price_line(config, 'image', {})
+    assert unknown.source == 'unknown'
+    assert unknown.price is None and unknown.amount is None
+    explicit = price_line(dict(config, price=dict(unit='request', rate='0', currency='USD')), 'image', {})
+    assert explicit.source == 'connection'
+    assert explicit.price.rate == explicit.amount == 0
+    assert explicit.sourceVersion is not None
+
+
+@pytest.mark.parametrize('connection_type', ['api', 'self_hosted'])
+def test_unknown_and_confirmed_free_follow_existing_budget_rules(connection_type):
+    config = dict(id=uuid4(), connectionType=connection_type, url='http://localhost:8000/v1',
+                  protocol='openai', modelId='image')
+    unknown = SpendQuote(count=1, inputFingerprint='0' * 64, lines=[price_line(config, 'image', {})])
+    free = SpendQuote(count=1, inputFingerprint='0' * 64,
+        lines=[price_line(dict(config, price=dict(unit='request', rate='0', currency='USD')), 'image', {})])
+    for policy, expected in [(SpendPolicy(), 'ready'), (SpendPolicy(threshold='1'), 'unknown_confirmation'),
+                             (SpendPolicy(cap='1'), 'unpriced')]:
+        summary = dict(policy=policy, unknown=0, available=Decimal(1))
+        assert spend_decision(summary, unknown) == expected
+        assert spend_decision(summary, free) == 'ready'
 
 
 def test_fractional_recording_cost_preserves_a_valid_subcent_rate():

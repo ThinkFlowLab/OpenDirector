@@ -61,6 +61,7 @@ export const generation = {
   "spend.reported": "服务报告金额",
   "spend.price": "单价",
   "spend.automatic": "自动",
+  "spend.priceHelp": "留空时使用适用的官方价格，否则价格未知。确认服务不收费时，请填写 0。",
   "spend.mediaToolPrice": "媒体工具调用单价",
   "spend.unit": "计费单位",
   "spend.previewStopped": "选区预览已停止，可在工程费用中查看调用记录。",

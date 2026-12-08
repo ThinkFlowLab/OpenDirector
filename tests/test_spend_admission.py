@@ -85,10 +85,12 @@ async def test_restart_retains_queued_budget_until_execution_or_cancellation(pro
 
 
 @pytest.mark.anyio
-async def test_threshold_equality_unknown_cancellation_and_price_changes(project):
+@pytest.mark.parametrize('connection_type', ['api', 'self_hosted'])
+async def test_threshold_equality_unknown_cancellation_and_price_changes(project, connection_type):
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
-    model = configs.save('image', 'https://example.invalid/v1', 'fixture', 'key', protocol='openai')
+    model = configs.save('image', 'https://example.invalid/v1', 'fixture', 'key', protocol='openai',
+                         connection_type=connection_type)
     runner = CreationGeneration(store, configs)
     # This test observes durable admission only. Never dispatch to a model.
     async def no_dispatch(*args, **kwargs):
@@ -115,6 +117,51 @@ async def test_threshold_equality_unknown_cancellation_and_price_changes(project
         assert stale.issues[0].code == 'spend_quote_changed'
         await runner.execute(policy(store, pid, threshold='0.40'), session=session)
         assert (await runner.execute(draft.model_copy(update={'commandId': uuid4()}), session=session)).status == 'accepted'
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('connection_type', ['api', 'self_hosted'])
+@pytest.mark.parametrize('free', [False, True])
+async def test_unknown_approval_and_explicit_free_save_the_original_price(project, connection_type, free):
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    model = configs.save('image', 'http://fixture.invalid/v1', 'fixture', 'key', connection_type=connection_type,
+                         protocol='openai')
+    if free:
+        configs.set_price(model['id'], dict(rate='0', unit='request', currency='USD'))
+    runner = CreationGeneration(store, configs)
+    calls = []
+    async def provider(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={'data': [dict(b64_json=base64.b64encode(png((1024,1024))).decode())]})
+    runner.provider = GenerationProviders(runner.store, transport=httpx.MockTransport(provider))
+    try:
+        await runner.execute(policy(store, pid, **({'cap': '0'} if free else {'threshold': '1'})), session=session)
+        draft = command(project, model, parameters=dict(size='1024x1024'))
+        accepted = await runner.execute(draft, session=session)
+        if not free:
+            assert accepted.status == 'awaiting_confirmation'
+            assert not calls and not store.snapshot(pid).jobs and not store.snapshot(pid).spendCalls
+            pending = store.snapshot(pid).spendRequests[-1]
+            approval = review(pid, pending, acceptUnknown=True)
+            accepted = await runner.execute(approval, session=session)
+            assert (await runner.execute(approval, session=session)).jobIds == accepted.jobIds
+        assert accepted.status == 'accepted'
+        await done(runner)
+        before = store.snapshot(pid)
+        assert len(calls) == len(before.jobs) == len(before.spendCalls) == 1
+        assert calls == ['/v1/images/generations']
+        call = before.spendCalls[0]
+        assert call.state == 'completed'
+        assert call.line.source == ('connection' if free else 'unknown')
+        assert call.line.amount == call.calculated == (Decimal(0) if free else None)
+        configs.set_price(model['id'], dict(rate='0.75', unit='request', currency='USD'))
+        reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+        assert reopened.spendCalls == before.spendCalls
+        assert (await runner.execute(draft, session=session)).commandId == draft.commandId
+        assert len(calls) == 1
     finally:
         await runner.close()
 

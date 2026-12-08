@@ -61,6 +61,7 @@ export const generation = {
   "spend.reported": "Provider charge",
   "spend.price": "Unit price",
   "spend.automatic": "Automatic",
+  "spend.priceHelp": "Leave blank to use an applicable official price; otherwise the price is unknown. Enter 0 only for a confirmed no-charge service.",
   "spend.mediaToolPrice": "Media tool call price",
   "spend.unit": "Billing unit",
   "spend.previewStopped": "The selection preview stopped. Check its call history in Project spend.",

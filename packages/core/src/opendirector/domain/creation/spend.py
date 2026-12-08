@@ -241,9 +241,6 @@ def price_line(config, operation, quantities, *, bounded=()):
     if config.get('price') is not None:
         price = ConnectionPrice.model_validate(config['price'])
         source, version = 'connection', digest(price)
-    elif config['connectionType'] == 'self_hosted':
-        price = ConnectionPrice(unit='request', currency='USD', rate=0)
-        source = 'local'
     elif (config['url'].rstrip('/') == OFFICIAL_URL and
           (row := OFFICIAL_PRICES.get((config['protocol'], config['modelId'], operation)))):
         price = ConnectionPrice(unit=row[0], rate=row[1], currency='CNY')
