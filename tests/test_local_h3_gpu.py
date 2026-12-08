@@ -37,6 +37,3 @@ def test_adapter_generates_real_video():
     assert artifacts[0].suffix == 'mp4'
     assert artifacts[0].data[4:8] == b'ftyp'  # ISO base media file box
     assert submitted and submitted[0]
-
-
-

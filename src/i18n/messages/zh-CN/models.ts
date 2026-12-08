@@ -249,4 +249,3 @@ export const models = {
   "models.protocolOption.music": "vLLM-Omni 音乐生成（MiniMax Music 3、YuE2）",
   "models.protocolOption.score": "vLLM-Omni 扒谱接口（SheetSage2）",
 } as const;
-
