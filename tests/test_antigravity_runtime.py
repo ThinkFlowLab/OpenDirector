@@ -468,3 +468,63 @@ def test_native_rows_never_carry_the_bridge_token():
         'tool_info': {'name': 'run_command', 'parameters': {'CommandLine': f'echo {token}'},
                       'output': output, 'error': {'message': f'bad {token} key-9'}}}}, state)
     assert 'tok-' not in json.dumps(row) and 'key-9' not in json.dumps(row)
+
+
+RECORDED = Path(__file__).parent / 'fixtures' / 'antigravity'
+
+
+def replay(name):
+    state, rows = {}, {}
+    for line in (RECORDED / f'{name}.jsonl').read_text(encoding='utf-8').splitlines():
+        record = json.loads(line)
+        if 'native' in record:
+            produced = antigravity.events(record['native'], state)
+        else:
+            antigravity.note_bridge(record, state)
+            produced = [record]
+        rows.update((event['id'], event) for event in produced if event['type'] == 'tool')
+    return list(rows.values()), state.get('failure')
+
+
+def test_recorded_success_shows_each_call_once():
+    rows, failure = replay('success')
+    assert failure is None
+    assert [(row['name'], row['status']) for row in rows] == [
+        ('run_command', 'complete'), ('run_command', 'complete'),
+        ('opendirector project show', 'complete'), ('opendirector model list', 'complete'),
+        ('read_file', 'complete'), ('write_file', 'complete'), ('write_file', 'complete'),
+        *[('opendirector canvas text create', 'complete')] * 8]
+    assert [row['arguments'] for row in rows[:2]] == [
+        {'CommandLine': 'ls -la'}, {'CommandLine': 'opendirector capabilities'}]
+    assert all(set(row['arguments']) <= {'Path', 'StartLine', 'EndLine'}
+               for row in rows if row['name'] in ('read_file', 'write_file'))
+
+
+def test_recorded_nonzero_exit_is_failed():
+    [row], failure = replay('exit')
+    assert failure is None
+    assert row['status'] == 'failed'
+    assert row['error'].startswith('Command exited with code 1: ls: /no/such/dir')
+
+
+def test_recorded_denial_after_a_bridge_call_is_listed_once():
+    rows, failure = replay('steps-then-denied')
+    assert [(row['name'], row['status'], row.get('code')) for row in rows] == [
+        ('opendirector project show', 'complete', None),
+        ('run_command', 'failed', 'antigravity_denied_action')]
+    assert rows[1]['arguments'] == {'CommandLine': 'curl -sI https://example.com'}
+    assert failure.code == 'antigravity_denied'
+
+
+def test_recorded_denied_empty_turn_keeps_the_denied_row():
+    rows, failure = replay('denied-empty')
+    assert [(row['name'], row.get('code')) for row in rows] == [('run_command', 'antigravity_denied_action')]
+    assert failure.code == 'antigravity_denied'
+
+
+def test_denied_action_names_are_redacted():
+    state = {'redact': lambda text: text.replace('tok-1', '[redacted]')}
+    rows = antigravity.events({'event': 'result', 'result': {
+        'status': 'SUCCESS', 'response': 'done', 'conversation_id': 'c',
+        'denied_actions': [{'action': 'command', 'display_name': 'curl tok-1'}]}}, state)
+    assert 'tok-1' not in json.dumps(rows)

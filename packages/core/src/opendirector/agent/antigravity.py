@@ -149,9 +149,10 @@ def _tool(step: dict, state: dict) -> list[dict]:
 def _denied_rows(result: dict, state: dict) -> list[dict]:
     actions = [item for item in result.get('denied_actions') or [] if isinstance(item, dict)]
     session = result.get('conversation_id') or ''
+    clean = state.get('redact') or str
     return [{'type': 'tool', 'id': f'antigravity:{session}:denied:{position}',
              'name': item.get('action') or 'tool', 'status': 'failed',
-             'arguments': {'displayName': item['display_name']} if item.get('display_name') else {},
+             'arguments': {'displayName': clean(str(item['display_name']))} if item.get('display_name') else {},
              'error': DENIED_TEXT, 'code': DENIED}
             for position, item in enumerate(actions) if position >= state.get('denied_shown', 0)]
 
