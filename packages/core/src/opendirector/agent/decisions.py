@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid5
 
+from filelock import Timeout
+
 from opendirector.agent.decision_models import (
     AnswerItemInput,
     AskUserInput,
@@ -74,26 +76,19 @@ class DecisionStore:
         durable_json(file, data)
 
     @contextmanager
-    def _open_store(self, project_id: UUID, *, session: str | None = None, open_project: bool = False):
+    def _open_store(
+        self, project_id: UUID, *, session: str | None = None,
+        open_project: bool = False, include_snapshot: bool = False,
+    ):
         with self.projects.local.transaction() as db:
             self.projects._recover()
-            directory, _, records = self.projects._load(db, project_id)
+            directory, manifest = self.projects._find(db, project_id)
             if session is not None:
                 self.projects._lease(db, project_id, directory, session, browser_only=open_project)
                 if open_project:
                     self.projects.local.acquire_edit_lease(db, {'id': str(project_id), 'path': str(directory)}, session)
-            yield db, directory, records, self._read_raw(directory)
-
-    @contextmanager
-    def _open_existing_store(self, project_id: UUID):
-        with self.projects.local.transaction() as db:
-            directory, _ = self.projects._find(db, project_id)
-            if not self._file(directory).is_file():
-                yield db, directory, None
-                return
-            self.projects._recover()
-            directory, _, _ = self.projects._load(db, project_id)
-            yield db, directory, self._read_raw(directory)
+            snapshot = self.projects._current(db, project_id, directory, manifest).snapshot if include_snapshot else None
+            yield db, directory, snapshot, self._read_raw(directory)
 
     @staticmethod
     def _lazy_auto_task(directory: Path, data: dict, project_id: UUID, turn_id: UUID) -> dict | None:
@@ -242,19 +237,30 @@ class DecisionStore:
             return task
 
     def get_task(self, project_id: UUID, task_id: UUID | str) -> dict | None:
-        with self._open_store(project_id) as (_, _, _, data):
+        with self.projects.local.transaction():
+            self.projects._recover()
+            directory, _ = self.projects._find(None, project_id)
+            if not self._file(directory).is_file():
+                return None
+            data = self._read_raw(directory)
             return data['tasks'].get(str(task_id))
 
     def task_for_turn(self, project_id: UUID, turn_id: UUID | str) -> dict | None:
         try:
-            with self._open_existing_store(project_id) as (_, _, data):
-                return self._find_task(data, turn_id) if data is not None else None
-        except ProjectError:
-            return None
+            with self.projects.local.transaction():
+                self.projects._recover()
+                directory, _ = self.projects._find(None, project_id)
+                if not self._file(directory).is_file():
+                    return None
+                return self._find_task(self._read_raw(directory), turn_id)
+        except ProjectError as err:
+            if err.status == 404:
+                return None
+            raise
 
     def record_question(self, project_id: UUID, turn_id: UUID, call_id: str, payload: AskUserInput) -> dict:
         request_id = str(uuid5(turn_id, f'ask_user:{call_id}'))
-        with self._open_store(project_id) as (_, directory, records, data):
+        with self._open_store(project_id, include_snapshot=True) as (_, directory, snapshot, data):
             task = self._find_task(data, turn_id) or self._lazy_auto_task(directory, data, project_id, turn_id)
             if task is None:
                 raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
@@ -294,7 +300,7 @@ class DecisionStore:
                 'callId': call_id,
                 'stage': payload.stage,
                 'planRevision': int(task.get('planRevision', 0)),
-                'relatedVersions': capture_related_versions(records[0].snapshot.model_dump(mode='json'), task),
+                'relatedVersions': capture_related_versions(snapshot.model_dump(mode='json'), task),
                 'questions': [q.model_dump(mode='json') for q in payload.questions],
                 'status': 'waiting_input',
                 'answers': None,
@@ -389,7 +395,7 @@ class DecisionStore:
         submission: DecisionAnswerSubmit,
     ) -> dict:
         req_id = str(request_id)
-        with self._open_store(project_id, session=session, open_project=True) as (_, directory, records, data):
+        with self._open_store(project_id, session=session, open_project=True, include_snapshot=True) as (_, directory, snapshot, data):
             decision = data['decisions'].get(req_id)
             if decision is None:
                 raise ProjectError('待回答的问题不存在。', 404, code='missing_object')
@@ -413,7 +419,7 @@ class DecisionStore:
                 raise ProjectError('该问题已在其他页面提交了不同答案，已展示当前保存的结果。', 409, code='decision_answer_conflict')
 
             if decision['status'] == 'invalidated' or not related_versions_valid(
-                records[0].snapshot.model_dump(mode='json'), task, decision,
+                snapshot.model_dump(mode='json'), task, decision,
             ):
                 decision['status'] = 'invalidated'
                 if task.get('activeDecisionId') == req_id:
@@ -476,14 +482,21 @@ class DecisionStore:
         never guesses whether a segment, remote job or pending write finished.
         """
         cid = str(conversation_id)
-        with self._open_store(project_id) as (_, directory, records, data):
-            snapshot = records[0].snapshot.model_dump(mode='json')
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            directory, manifest = self.projects._find(None, project_id)
+            if not self._file(directory).is_file():
+                return {'tasks': [], 'decisions': []}
+            data = self._read_raw(directory)
+            active_decisions = [
+                decision for decision in data['decisions'].values()
+                if decision['conversationId'] == cid
+                and decision['status'] in {'waiting_input', 'answer_saved', 'resume_failed'}
+            ]
+            if active_decisions:
+                snapshot = self.projects._current(None, project_id, directory, manifest).snapshot.model_dump(mode='json')
             changed = False
-            for decision in data['decisions'].values():
-                if decision['conversationId'] != cid or decision['status'] not in {
-                    'waiting_input', 'answer_saved', 'resume_failed',
-                }:
-                    continue
+            for decision in active_decisions:
                 task = data['tasks'].get(decision['taskId'])
                 if not related_versions_valid(snapshot, task, decision):
                     decision['status'] = 'invalidated'
@@ -491,7 +504,12 @@ class DecisionStore:
                         task['activeDecisionId'] = None
                     changed = True
             if changed:
-                self._write_raw(directory, data)
+                try:
+                    self.projects._find(db, project_id)
+                except Timeout:
+                    pass
+                else:
+                    self._write_raw(directory, data)
             return {
                 'tasks': [task for task in data['tasks'].values() if task['conversationId'] == cid],
                 'decisions': [dec for dec in data['decisions'].values() if dec['conversationId'] == cid],

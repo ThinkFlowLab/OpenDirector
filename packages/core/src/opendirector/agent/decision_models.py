@@ -6,7 +6,7 @@ import json
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH
@@ -117,7 +117,7 @@ class PlanStepInput(BaseModel):
     _non_blank = field_validator('content')(_require_non_blank)
 
 
-PlanStep = PlanStepInput | Annotated[str, Field(min_length=1, max_length=1000)]
+PlanStep = PlanStepInput | Annotated[str, Field(min_length=1, max_length=1000), AfterValidator(_require_non_blank)]
 
 
 class PlanDraftInput(BaseModel):
@@ -135,6 +135,13 @@ class AskUserInput(BaseModel):
     questions: list[QuestionItemModel] = Field(min_length=1, max_length=4, description='1 to 4 questions in this decision group.')
     stage: str = Field(default='planning', min_length=1, max_length=80, description='Logical task stage.')
     plan: PlanDraftInput | str | None = Field(default=None, description='Optional current plan summary or structured plan draft.')
+
+    _non_blank = field_validator('stage')(_require_non_blank)
+
+    @field_validator('plan')
+    @classmethod
+    def _non_blank_plan(cls, value: PlanDraftInput | str | None) -> PlanDraftInput | str | None:
+        return _require_non_blank(value) if isinstance(value, str) else value
 
     @model_validator(mode='after')
     def _unique_question_ids(self) -> AskUserInput:
@@ -159,6 +166,8 @@ class CompleteStepInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     stepId: str = Field(min_length=1, max_length=120, description='Plan step ID such as step-1.')
     summary: str = Field(min_length=1, max_length=2000, description='Concise verified outcome of this read or inspection step.')
+
+    _non_blank = field_validator('stepId', 'summary')(_require_non_blank)
 
 
 class AnswerItemInput(BaseModel):

@@ -1,13 +1,16 @@
 """Decision-state contracts using real project storage, without API or runtime tools."""
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import json
+import threading
 from uuid import UUID, uuid4, uuid5
 
 import pytest
+from filelock import Timeout
 from pydantic import ValidationError
 
 from opendirector.agent.decisions import (
-    AnswerItemInput, AskUserInput, DecisionAnswerSubmit, DecisionStore,
+    AnswerItemInput, AskUserInput, CompleteStepInput, DecisionAnswerSubmit, DecisionStore,
     PlanAdjustInput, PlanConfirmInput, PlanDraftInput, QuestionItemModel,
     UpdatePlanInput, build_continuation_prompt_block, build_execution_prompt_block,
     capture_related_versions, extract_plan_steps, normalize_answers,
@@ -173,6 +176,30 @@ def test_plan_models_and_step_extraction():
             model.model_validate(payload)
 
 
+@pytest.mark.parametrize(('model', 'payload'), [
+    (UpdatePlanInput, {'summary': 'Plan', 'steps': ['   ']}),
+    (PlanDraftInput, {'summary': 'Plan', 'steps': ['   ']}),
+    (AskUserInput, {'questions': [SAMPLE_QUESTION], 'plan': '   '}),
+    (AskUserInput, {'questions': [SAMPLE_QUESTION], 'stage': '   '}),
+    (AskUserInput, {'questions': [SAMPLE_QUESTION], 'plan': {'summary': 'Plan', 'steps': ['   ']}}),
+    (CompleteStepInput, {'stepId': '  ', 'summary': 'ok'}),
+    (CompleteStepInput, {'stepId': 'step-1', 'summary': '  '}),
+])
+def test_plan_and_question_string_branches_reject_blank_values(model, payload):
+    with pytest.raises(ValidationError, match='Field must not be blank'):
+        model.model_validate(payload)
+
+
+def test_plan_and_question_string_branches_trim_valid_values():
+    assert UpdatePlanInput(summary='Plan', steps=['  Write  ']).steps == ['Write']
+    assert PlanDraftInput(summary='Plan', steps=['  Inspect  ']).steps == ['Inspect']
+    question = AskUserInput(questions=[SAMPLE_QUESTION], stage=' planning ', plan=' Draft ')
+    assert (question.stage, question.plan) == ('planning', 'Draft')
+    assert CompleteStepInput(stepId=' step-1 ', summary=' Verified ').model_dump() == {
+        'stepId': 'step-1', 'summary': 'Verified',
+    }
+
+
 @pytest.mark.parametrize('runtime', sorted(ASK_SUPPORTED_RUNTIMES))
 def test_supported_runtimes_including_pi_accept_ask(project, runtime):
     projects, pid, _ = project
@@ -270,6 +297,174 @@ def test_project_task_question_identity_isolation(project, task):
         store.record_question(pid, tid, 'second-question', AskUserInput(questions=[SAMPLE_QUESTION]))
     assert caught.value.code == 'task_waiting_input'
     assert store.get_task(pid, tid)['activeDecisionId'] == decision['requestId']
+
+
+def test_task_for_turn_returns_none_for_missing_project_or_store(project):
+    projects, pid, _ = project
+    store = DecisionStore(projects)
+    assert store.task_for_turn(uuid4(), uuid4()) is None
+    assert store.task_for_turn(pid, uuid4()) is None
+
+
+@pytest.mark.parametrize('failure', ['blocked', 'symlink'])
+def test_task_for_turn_rejects_storage_integrity_errors(project, task, tmp_path, failure):
+    projects, pid, _ = project
+    store, tid = task
+    if failure == 'blocked':
+        projects._journal(pid).write_text('{}')
+        with projects.local.transaction():
+            projects._recover()
+        assert projects._blocked[str(pid)]
+    else:
+        with store._open_store(pid) as (_, directory, _, _):
+            file = store._file(directory)
+        target = tmp_path / 'external-decisions.json'
+        file.rename(target)
+        file.symlink_to(target)
+    with pytest.raises(ProjectError) as caught:
+        store.task_for_turn(pid, tid)
+    assert caught.value.status == 409
+    if failure == 'blocked':
+        assert caught.value.code == 'storage_unavailable'
+    else:
+        assert file.is_symlink() and target.is_file()
+
+
+def test_task_for_turn_propagates_other_project_errors(project, monkeypatch):
+    projects, pid, _ = project
+    error = ProjectError('Injected storage failure', 500)
+
+    def fail_find(*args):
+        raise error
+
+    monkeypatch.setattr(projects, '_find', fail_find)
+    with pytest.raises(ProjectError) as caught:
+        DecisionStore(projects).task_for_turn(pid, uuid4())
+    assert caught.value is error
+
+
+def test_store_uses_head_only_snapshots_only_when_needed(project, monkeypatch):
+    projects, pid, session = project
+    store, tid, cid = DecisionStore(projects), uuid4(), uuid5(pid, 'assistant')
+
+    def fail_load(*args):
+        pytest.fail('Decision state must not replay project history')
+
+    def fail_current(*args):
+        pytest.fail('This operation does not need a project snapshot')
+
+    monkeypatch.setattr(projects, '_load', fail_load)
+    with monkeypatch.context() as patch:
+        patch.setattr(projects, '_current', fail_current)
+        assert store.get_task(pid, tid) is None
+        assert store.task_for_turn(pid, tid) is None
+        assert store.public_state(pid, cid) == {'tasks': [], 'decisions': []}
+        store.begin_task(pid, cid, tid, mode='ask', runtime='default', referenced_asset_ids=[])
+        store.save_plan(pid, tid, UpdatePlanInput(summary='Plan'))
+        adjusted = store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=1, prompt='Revised plan'))
+        assert store.get_task(pid, tid) == store.task_for_turn(pid, tid) == adjusted
+        assert store.public_state(pid, cid) == {'tasks': [adjusted], 'decisions': []}
+    recorded = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))
+    assert store.public_state(pid, cid)['decisions'] == [recorded['decision']]
+    with monkeypatch.context() as patch:
+        patch.setattr(projects, '_current', fail_current)
+        assert store.public_state(pid, uuid4()) == {'tasks': [], 'decisions': []}
+        assert store.get_task(pid, tid) == store.task_for_turn(pid, tid) == recorded['task']
+    saved = store.submit_answer(pid, session, recorded['decision']['requestId'], CUSTOM_SUBMISSION)
+    assert store.task_for_turn(pid, saved['continuationId']) == saved['task']
+    assert store.public_state(pid, cid)['decisions'] == [saved['decision']]
+
+
+@pytest.mark.parametrize('status', ['completed', 'invalidated', 'resuming', 'status_unknown'])
+def test_public_state_skips_snapshot_for_inactive_decisions(project, task, monkeypatch, status):
+    projects, pid, _ = project
+    store, tid = task
+    decision = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))['decision']
+    with store._open_store(pid) as (_, directory, _, data):
+        data['decisions'][decision['requestId']]['status'] = status
+        store._write_raw(directory, data)
+
+    def fail_current(*args):
+        pytest.fail('Inactive decisions do not need a project snapshot')
+
+    monkeypatch.setattr(projects, '_current', fail_current)
+    assert store.public_state(pid, uuid5(pid, 'assistant'))['decisions'][0]['status'] == status
+
+
+@pytest.mark.parametrize(('status', 'asset_changed'), [
+    ('absent', False), ('task', False), ('waiting_input', False),
+    ('waiting_input', True), ('answer_saved', True), ('resume_failed', True),
+])
+def test_decision_reads_remain_available_during_canvas_publication(project, monkeypatch, status, asset_changed):
+    projects, pid, session = project
+    store, tid, cid = DecisionStore(projects), uuid4(), uuid5(pid, 'assistant')
+    assert projects.execute(parse_command({
+        'type': 'asset.writeText', 'commandId': uuid4(), 'projectId': pid,
+        'payload': {'name': 'brief.md', 'text': 'Original brief'},
+    }), session=session).status == 'applied'
+    asset = projects.snapshot(pid).assets[-1]
+    if status != 'absent':
+        store.begin_task(pid, cid, tid, mode='ask', runtime='default', referenced_asset_ids=[str(asset.id)])
+    if status not in {'absent', 'task'}:
+        decision = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))['decision']
+        if status in {'answer_saved', 'resume_failed'}:
+            store.submit_answer(pid, session, decision['requestId'], CUSTOM_SUBMISSION)
+        if status == 'resume_failed':
+            with store._open_store(pid) as (_, directory, _, data):
+                data['decisions'][decision['requestId']]['status'] = status
+                store._write_raw(directory, data)
+    if asset_changed:
+        assert projects.execute(parse_command({
+            'type': 'asset.updateMetadata', 'commandId': uuid4(), 'projectId': pid,
+            'payload': {'assetId': asset.id, 'name': 'Updated brief.md'},
+            'expectedVersions': [{'objectType': 'asset', 'id': asset.id, 'revision': asset.revision}],
+        }), session=session).status == 'applied'
+    with store._open_store(pid) as (_, directory, _, before):
+        file = store._file(directory)
+        original_bytes = file.read_bytes() if file.is_file() else None
+    journaled, resume = threading.Event(), threading.Event()
+
+    def pause(stage):
+        if stage == 'bundle_written':
+            journaled.set()
+            assert resume.wait(10)
+
+    def fail_load(*args):
+        pytest.fail('Decision state must not replay project history')
+
+    monkeypatch.setattr(projects, '_checkpoint', pause)
+    command = parse_command({
+        'type': 'canvas.show', 'commandId': uuid4(), 'projectId': pid,
+        'payload': {'item': {'id': uuid4(), 'projectId': pid, 'kind': 'text',
+                             'title': 'Writing', 'binding': {'role': 'empty'}}},
+    })
+    with ThreadPoolExecutor() as pool:
+        publication = pool.submit(projects.execute, command, session=session)
+        try:
+            assert journaled.wait(5)
+            with monkeypatch.context() as patch:
+                patch.setattr(projects, '_load', fail_load)
+                expected_task = before['tasks'].get(str(tid))
+                assert store.get_task(pid, tid) == store.task_for_turn(pid, tid) == expected_task
+                state = store.public_state(pid, cid)
+                if status == 'absent':
+                    assert state == {'tasks': [], 'decisions': []}
+                elif status == 'task':
+                    assert state == {'tasks': [expected_task], 'decisions': []}
+                else:
+                    assert state['decisions'][0]['status'] == ('invalidated' if asset_changed else status)
+                    assert state['tasks'][0]['activeDecisionId'] == (None if asset_changed else decision['requestId'])
+                assert (file.read_bytes() if file.is_file() else None) == original_bytes
+                with pytest.raises(Timeout):
+                    store.save_plan(pid, tid, UpdatePlanInput(summary='Concurrent edit'))
+        finally:
+            resume.set()
+        assert publication.result(timeout=5).status == 'applied'
+    assert store.public_state(pid, cid) == state
+    if asset_changed:
+        persisted = json.loads(file.read_text())
+        assert persisted['decisions'][decision['requestId']]['status'] == 'invalidated'
+        assert persisted['tasks'][str(tid)]['activeDecisionId'] is None
 
 
 def test_switched_conversation_rejects_mutations_and_filters_public_state(project, task):
