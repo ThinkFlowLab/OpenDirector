@@ -270,6 +270,36 @@ def test_shot_evidence_and_interleaved_user_agent_edits(tmp_path, monkeypatch, m
         assert len(calls) == 1
 
 
+def test_slow_model_leaves_detector_available_to_another_project(monkeypatch):
+    async def run():
+        service = creation_shots.CreationShots(None, None)
+        first, second, asset, session = uuid4(), uuid4(), uuid4(), str(uuid4())
+        model_started, release_model = asyncio.Event(), asyncio.Event()
+        monkeypatch.setattr(service, 'get', lambda *_: None)
+        monkeypatch.setattr(service, '_model', lambda _: object())
+        monkeypatch.setattr(service, '_inspect', lambda *_: (None, {'shots': []}))
+        monkeypatch.setattr(service, '_save_detection', lambda project_id, *_: project_id)
+
+        async def slow_description(document, *_):
+            model_started.set()
+            await release_model.wait()
+            return document, None
+
+        monkeypatch.setattr(service, '_describe_missing', slow_description)
+        pending = asyncio.create_task(service.create(first, asset, session, model_config_id=uuid4()))
+        try:
+            await asyncio.wait_for(model_started.wait(), timeout=5)
+            assert await asyncio.wait_for(service.create(second, asset, session), timeout=5) == (second, None)
+            with pytest.raises(ProjectError) as busy:
+                await service.fill_missing(first, asset, session, model_config_id=uuid4(), language='en-US')
+            assert busy.value.code == 'shot_analysis_busy'
+        finally:
+            release_model.set()
+            assert await pending == (first, None)
+
+    asyncio.run(run())
+
+
 def test_cancellation_keeps_scan_files_and_slot_until_worker_stops(monkeypatch):
     async def run():
         service = creation_shots.CreationShots(None, None)

@@ -1,6 +1,6 @@
 """Build a retained shot breakdown from a pinned project video."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
 from shutil import copyfileobj
@@ -30,6 +30,7 @@ class CreationShots:
         self.model_configs = model_configs
         self.assets = CreationAssets(projects)
         self.analysis_slot = asyncio.Lock()
+        self.suggestion_slot = asyncio.Lock()
 
     def get(self, project_id, asset_id):
         snapshot = self.projects.snapshot(project_id)
@@ -144,10 +145,10 @@ class CreationShots:
                 self.assets.uploads.discard_outputs(project_id, staged)
 
     @asynccontextmanager
-    async def _analysis(self):
-        if self.analysis_slot.locked():
+    async def _available(self, slot):
+        if slot.locked():
             raise ProjectError('正在分析另一段参考视频，请稍后重试。', 409, code='shot_analysis_busy')
-        async with self.analysis_slot:
+        async with slot:
             yield
 
     def _model(self, model_config_id):
@@ -159,21 +160,24 @@ class CreationShots:
         return config
 
     async def create(self, project_id, asset_id, session, *, model_config_id=None, language='en-US'):
-        async with self._analysis():
-            saved = await asyncio.to_thread(self.get, project_id, asset_id)
-            if saved is not None:
-                return saved, None
-            config = await asyncio.to_thread(self._model, model_config_id) if model_config_id is not None else None
-            with TemporaryDirectory(prefix='opendirector-shots-') as temporary:
-                directory = Path(temporary)
-                source, analysis = await blocking(self._inspect, project_id, asset_id, session, directory)
-                if len(analysis['shots']) > MAX_SHOTS:
-                    raise ProjectError('切镜超过 48 个。请截取较短的参考片段再试。', code='shot_count_limit')
-                saved = await blocking(self._save_detection, project_id, source, analysis, directory, session)
+        async with AsyncExitStack() as suggestions:
+            async with self._available(self.analysis_slot):
+                saved = await asyncio.to_thread(self.get, project_id, asset_id)
+                if saved is not None:
+                    return saved, None
+                config = await asyncio.to_thread(self._model, model_config_id) if model_config_id is not None else None
+                if config is not None:
+                    await suggestions.enter_async_context(self._available(self.suggestion_slot))
+                with TemporaryDirectory(prefix='opendirector-shots-') as temporary:
+                    directory = Path(temporary)
+                    source, analysis = await blocking(self._inspect, project_id, asset_id, session, directory)
+                    if len(analysis['shots']) > MAX_SHOTS:
+                        raise ProjectError('切镜超过 48 个。请截取较短的参考片段再试。', code='shot_count_limit')
+                    saved = await blocking(self._save_detection, project_id, source, analysis, directory, session)
             return (saved, None) if config is None else await self._describe_missing(saved, config, session, language)
 
     async def fill_missing(self, project_id, asset_id, session, *, model_config_id, language):
-        async with self._analysis():
+        async with self._available(self.suggestion_slot):
             await asyncio.to_thread(self._require_session, project_id, session)
             saved = await asyncio.to_thread(self._require_breakdown, project_id, asset_id)
             if all(shot.frameSuggestion is not None for shot in saved.data.shots):
