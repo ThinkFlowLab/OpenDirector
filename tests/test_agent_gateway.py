@@ -173,27 +173,53 @@ async def test_timeline_errors_keep_the_code_at_the_agent_boundary(gateway, monk
 
 
 @pytest.mark.anyio
-async def test_disconnect_keeps_accepted_operation_and_close_blocks_new_calls(gateway, monkeypatch):
-    entered, release = asyncio.Event(), asyncio.Event()
-    committed = []
-    async def execute(*args):
-        entered.set()
-        await release.wait()
-        committed.append('receipt')
-        return {'status': 'accepted', 'jobIds': ['job-1']}
-    monkeypatch.setattr(gateway.business, 'execute', execute)
-    waiter = asyncio.create_task(gateway.call('submit', 'read_project', {}))
-    await entered.wait()
-    waiter.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await waiter
-    close = asyncio.create_task(gateway.close())
-    await asyncio.sleep(0)
-    assert (await gateway.call('another', 'read_project', {})).error == '本轮工具入口已关闭。'
-    assert not close.done()
-    release.set()
-    await close
-    assert committed == ['receipt']
+async def test_disconnect_keeps_committed_write_and_close_blocks_new_calls(gateway, monkeypatch):
+    from opendirector.domain.creation.commands import parse_command
+
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Disconnected write'})))
+    projects.open(run.project_id, run.session)
+
+    committed, release = asyncio.Event(), asyncio.Event()
+    execute = gateway.business.execute
+
+    async def hold_write_response(*args, **kwargs):
+        result = await execute(*args, **kwargs)
+        if args[4] == 'execute_command':
+            committed.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(gateway.business, 'execute', hold_write_response)
+    operation_id = str(uuid4())
+    call_id = f'cli:{operation_id}'
+    arguments = {'type': 'asset.writeText', 'payload': {'name': 'draft.md', 'text': 'saved'}}
+    waiter = asyncio.create_task(gateway.call(call_id, 'execute_command', arguments))
+    try:
+        await asyncio.wait_for(committed.wait(), timeout=5)
+        _, task = gateway.calls[call_id]
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        changed = {**arguments, 'payload': {**arguments['payload'], 'text': 'changed'}}
+        conflict = await asyncio.wait_for(gateway.call(call_id, 'execute_command', changed), timeout=5)
+        assert conflict.value['code'] == 'command_conflict'
+        receipt = await asyncio.wait_for(
+            gateway.call('lookup', 'query', {'type': 'receipt.get', 'objectId': operation_id}), timeout=5,
+        )
+        assert receipt.error is None and receipt.value['status'] == 'applied'
+
+        close = asyncio.create_task(gateway.close())
+        await asyncio.sleep(0)
+        assert (await gateway.call('another', 'read_project', {})).error == '本轮工具入口已关闭。'
+        assert not close.done()
+    finally:
+        release.set()
+    await asyncio.wait_for(close, timeout=5)
+    assert gateway.calls[call_id][1] is task
+    assert task.result().value == receipt.value
+    assert len(projects.snapshot(run.project_id).assets) == 1
 
 
 @pytest.mark.anyio
@@ -748,6 +774,30 @@ async def test_invalid_tool_arguments_allow_corrected_input_with_same_call_id(ga
     assert 'read' not in gateway.calls
     corrected = await gateway.call('read', 'read', {'path': str(resource)})
     assert corrected.error is None and corrected.value == 'tool input retry'
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_cancelled_waiter_releases_call_id_after_validation_rejection(gateway, tmp_path):
+    resource = tmp_path / 'resource.md'
+    resource.write_text('tool input retry')
+    gateway.roots = [tmp_path]
+
+    async with gateway.execution_lock:
+        waiter = asyncio.create_task(gateway.call('read', 'read', {'path': 7}))
+        await asyncio.sleep(0)
+        _, task = gateway.calls['read']
+        assert not task.done()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+
+    invalid = await asyncio.wait_for(task, timeout=5)
+    assert invalid.error and invalid.release_id
+    assert 'read' not in gateway.calls
+    corrected = await gateway.call('read', 'read', {'path': str(resource)})
+    assert corrected.error is None, corrected.value
+    assert corrected.value == 'tool input retry'
     await gateway.close()
 
 

@@ -204,14 +204,17 @@ class ToolGateway:
                     return _command_conflict(call_id)
                 task = previous[1]
             else:
-                task = asyncio.create_task(self.execute(call_id, name, deepcopy(arguments)))
+                task = asyncio.create_task(self._execute_call(call_id, identity, name, deepcopy(arguments)))
                 self.calls[call_id] = (identity, task)
         # Transport cancellation must not discard an accepted write or its receipt.
-        outcome = await asyncio.shield(task)
+        return await asyncio.shield(task)
+
+    async def _execute_call(self, call_id: str, identity: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:
+        outcome = await self.execute(call_id, name, arguments)
         if outcome.release_id:
             async with self.lock:
-                if self.calls.get(call_id) == (identity, task):
-                    self.calls.pop(call_id, None)
+                if self.calls.get(call_id) == (identity, asyncio.current_task()):
+                    del self.calls[call_id]
         return outcome
 
     async def execute(self, call_id: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:
@@ -288,7 +291,6 @@ class ToolGateway:
                     if issue['type'] in CONTRACT_MESSAGES:
                         codes.append(issue['type'])
                 error = '; '.join(messages)
-                # Business failures can also be ValidationErrors after a write.
                 return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error,
                     release_id=not dispatched or bool(getattr(failure, '_invalid_tool_input', False)))
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
