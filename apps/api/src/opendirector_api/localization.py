@@ -108,6 +108,13 @@ ENGLISH_BY_CODE = {
     'kling_prompt': 'Enter a Kling prompt. English allows 26,000 characters and other text 11,000 characters; mixed text shares these limits proportionally.',
     'kling_aspect': 'Kling keyframe generation follows the image framing. Choose Auto for frames, or a supported ratio for text and image references.',
     'kling_output': 'Choose an output resolution and integer duration supported by the selected Kling model.',
+    'happywan_connection': 'Enter a valid Model Studio workspace ID and use an API key from the same region.',
+    'happywan_model': 'Choose HappyWan Standard or HappyWan Prime.',
+    'happywan_options': 'The selected duration, aspect ratio or output options are unavailable for this model and mode.',
+    'happywan_source': 'Video editing and extension require a single source video.',
+    'happywan_duration': 'Each HappyWan reference video or audio clip must be 2–45 seconds. Each media type is limited to 45 seconds in total.',
+    'happywan_media': 'Check the reference file format, dimensions, length and the model reference limits.',
+    'happywan_prompt': 'Enter a HappyWan prompt or reference. Editing and extension require an instruction of up to 25,000 characters.',
     'kling_cancel': 'Remote Kling cancellation is not connected. The task may continue running and incur charges.',
     'capability_unavailable': 'This request is not supported.',
     'capability_paused': 'Service paused. Resume it and try again.',
@@ -340,6 +347,10 @@ def localized_error_for_language(
         return 'This trim is already running. Wait for its result.'
     if status == 409 and chinese == '此动效发布正在进行，请等待结果。':
         return 'This motion publication is already running. Wait for its result.'
+    if status == 409 and chinese == '这条对话正在删除，请稍后重试。':
+        return 'This conversation is being deleted. Try again in a moment.'
+    if status == 409 and chinese == '对话正在生成，请稍后重试。':
+        return 'This conversation is still generating. Try again after it stops.'
     if code == 'reference_invalid':
         chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
         if chat:

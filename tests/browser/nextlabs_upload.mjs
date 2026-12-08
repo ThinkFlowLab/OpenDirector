@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launchBrowser } from "./engine.mjs";
+import { acceptanceRecord } from "./support/nextlabsAcceptance.ts";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5507";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8507";
@@ -170,7 +171,7 @@ try {
       await page.screenshot({ path: join(output, `${scenario.name}-${locale}.png`), fullPage: true });
       assert.deepEqual((await snapshot()).jobs, result.jobs);
       assert.equal((await call("/api/magi2-test-health")).calls.filter((request) => request.key === job.externalTaskId).length, 1);
-      evidence.push({ locale, scenario: scenario.name, projectId, jobId: job.id, assetId: job.asset.assetId, path: sent.path });
+      evidence.push(acceptanceRecord({ locale, scenario: scenario.name, projectId, jobId: job.id, assetId: job.asset.assetId, path: sent.path }));
     }
     assert.deepEqual(errors, []);
     const recording = page.video();

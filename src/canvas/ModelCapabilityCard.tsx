@@ -51,6 +51,7 @@ export function ModelCapabilityCard({
     "auto";
   const official = [
     "minimax_video_v2",
+    "happywan_video",
     "kling_video",
     "bigmodel_video",
     "higgsfield_open",
@@ -173,12 +174,14 @@ export function ModelCapabilityCard({
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiSummary"
               : connection.protocol === "higgsfield_open"
-                ? "models.service.higgsfieldSummary"
+              ? "models.service.higgsfieldSummary"
+              : connection.protocol === "happywan_video"
+                ? "models.service.happywanSummary"
                 : connection.protocol === "kling_video"
-                  ? modelId === "kling-4.0-flash"
-                    ? "models.service.klingFlashSummary"
-                    : "models.service.klingSummary"
-                  : "models.service.officialSummary",
+                ? modelId === "kling-4.0-flash"
+                  ? "models.service.klingFlashSummary"
+                  : "models.service.klingSummary"
+                : "models.service.officialSummary",
         )}
       </span>
       {nativeCapabilities ? (
@@ -205,10 +208,12 @@ export function ModelCapabilityCard({
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiReferences"
               : connection.protocol === "higgsfield_open"
-                ? "models.service.higgsfieldReferences"
+              ? "models.service.higgsfieldReferences"
+              : connection.protocol === "happywan_video"
+                ? "models.service.happywanReferences"
                 : connection.protocol === "kling_video"
-                  ? "models.service.klingReferences"
-                  : "models.service.officialReferences",
+                ? "models.service.klingReferences"
+                : "models.service.officialReferences",
         )}
       </small>
     </div>
