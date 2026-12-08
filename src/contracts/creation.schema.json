@@ -4800,6 +4800,13 @@
               "higgsfield_frames",
               "higgsfield_references",
               "higgsfield_prompt",
+              "opendev_magi_model",
+              "opendev_magi_key",
+              "opendev_magi_prompt",
+              "opendev_magi_url",
+              "opendev_magi_reference_count",
+              "opendev_magi_local_reference",
+              "opendev_magi_reference_model",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -10526,6 +10533,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -10715,6 +10723,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -10824,6 +10833,22 @@
             "default": null,
             "description": "Service automatic-check override; omission preserves the existing preference.",
             "title": "Capabilityautocheck"
+          },
+          "nextLabsToken": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 8192,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.",
+            "title": "Nextlabstoken"
           }
         },
         "required": [
@@ -10881,6 +10906,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -11015,6 +11041,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -19578,9 +19605,48 @@
             "pattern": "^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$",
             "title": "Resolution",
             "type": "string"
+          },
+          "referenceMediaUrls": {
+            "default": [],
+            "description": "OpenDev MAGI-2 remote references, in the order supplied.",
+            "items": {
+              "$ref": "#/$defs/VideoReferenceUrl"
+            },
+            "maxItems": 20,
+            "title": "Referencemediaurls",
+            "type": "array"
           }
         },
         "title": "VideoParameters",
+        "type": "object"
+      },
+      "VideoReferenceUrl": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Media type of the remote reference.",
+            "enum": [
+              "image",
+              "video",
+              "audio"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "description": "Public HTTPS media URL readable without signing in.",
+            "maxLength": 4096,
+            "minLength": 9,
+            "pattern": "^https://",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "VideoReferenceUrl",
         "type": "object"
       },
       "VideoTrim": {
@@ -25543,6 +25609,13 @@
               "higgsfield_frames",
               "higgsfield_references",
               "higgsfield_prompt",
+              "opendev_magi_model",
+              "opendev_magi_key",
+              "opendev_magi_prompt",
+              "opendev_magi_url",
+              "opendev_magi_reference_count",
+              "opendev_magi_local_reference",
+              "opendev_magi_reference_model",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -31485,6 +31558,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -31664,6 +31738,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -31773,6 +31848,22 @@
             "default": null,
             "description": "Service automatic-check override; omission preserves the existing preference.",
             "title": "Capabilityautocheck"
+          },
+          "nextLabsToken": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 8192,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.",
+            "title": "Nextlabstoken"
           }
         },
         "required": [
@@ -31786,7 +31877,8 @@
           "inputModalities",
           "videoAdapter",
           "videoCapabilities",
-          "apiKey"
+          "apiKey",
+          "nextLabsToken"
         ],
         "title": "ModelConfigWrite",
         "type": "object"
@@ -31835,6 +31927,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -31973,6 +32066,7 @@
               "openai",
               "volcengine",
               "higgsfield_open",
+              "opendev_magi",
               "bigmodel_video",
               "happywan_video",
               "kling_video",
@@ -40842,6 +40936,16 @@
             "pattern": "^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$",
             "title": "Resolution",
             "type": "string"
+          },
+          "referenceMediaUrls": {
+            "default": [],
+            "description": "OpenDev MAGI-2 remote references, in the order supplied.",
+            "items": {
+              "$ref": "#/$defs/VideoReferenceUrl"
+            },
+            "maxItems": 20,
+            "title": "Referencemediaurls",
+            "type": "array"
           }
         },
         "required": [
@@ -40852,6 +40956,35 @@
           "resolution"
         ],
         "title": "VideoParameters",
+        "type": "object"
+      },
+      "VideoReferenceUrl": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Media type of the remote reference.",
+            "enum": [
+              "image",
+              "video",
+              "audio"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "description": "Public HTTPS media URL readable without signing in.",
+            "maxLength": 4096,
+            "minLength": 9,
+            "pattern": "^https://",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "VideoReferenceUrl",
         "type": "object"
       },
       "VideoTrim": {

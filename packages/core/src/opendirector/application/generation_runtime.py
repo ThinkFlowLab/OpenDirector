@@ -107,7 +107,7 @@ class GenerationRuntime(ABC):
         if hasattr(self.provider, 'generate_all'):
             return tuple(await self.provider.generate_all(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache))
-        if task.get('protocol') == 'higgsfield_open':
+        if task.get('protocol') in {'higgsfield_open', 'opendev_magi'}:
             suffix, data = await self.provider.generate(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache)
         elif hasattr(self.provider, 'resume_result'):

@@ -19,6 +19,7 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax 官方语音": "MiniMax Official Speech",
   "MOSS 开放平台": "MOSS Open Platform",
   "火山方舟 / Agent Plan": "Volcano Ark / Agent Plan",
+  "OpenDev 视频": "OpenDev video",
   "火山方舟 / 内容生成": "Volcano Ark / Content Generation",
   "vLLM-Omni 图片接口": "vLLM-Omni image API",
   "vLLM-Omni 语音合成接口": "vLLM-Omni speech synthesis API",
@@ -42,6 +43,7 @@ const EN_OPTION_LABELS: Record<string, string> = {
 };
 
 const EN_GROUPS: Record<string, string> = {
+  "OpenDev 视频": "OpenDev video",
   "vLLM-Omni 兼容": "vLLM-Omni compatible",
   "自定义 API": "Custom API",
 };
@@ -317,6 +319,30 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: "opendev-magi-2",
+    name: "OpenDev 视频",
+    group: "OpenDev 视频",
+    optionLabel: "MAGI-2",
+    kinds: ["video"],
+    url: "https://api.openai-next.com",
+    protocol: "opendev_magi",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["magi-2"] },
+  },
+  {
+    id: "opendev-seedance",
+    name: "OpenDev 视频",
+    group: "OpenDev 视频",
+    optionLabel: "Seedance",
+    kinds: ["video"],
+    url: "https://api.openai-next.com/seedance/api/v3",
+    protocol: "volcengine",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["doubao-seedance-2-0-260128"] },
+  },
+  {
     id: "ark-content",
     logoOrganization: "ByteDance-Seed",
     name: "火山方舟 / 内容生成",
@@ -419,7 +445,7 @@ export function providerOptions(
         ? optionLabel(preset.optionLabel)
         : preset.optionLabel,
       group: groupLabel(
-        preset.group === "vLLM-Omni" ? "vLLM-Omni 兼容" : "自定义 API",
+        preset.group === "vLLM-Omni" ? "vLLM-Omni 兼容" : (preset.group ?? "自定义 API"),
       ),
     }),
   );

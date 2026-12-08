@@ -13,7 +13,7 @@ from opendirector.application.creation_assets import CreationAssets
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
-from opendirector.domain.creation.commands import CanvasShow, EditorWrite, Query, ReferenceWrite, SpecWrite
+from opendirector.domain.creation.commands import CanvasShow, EditorWrite, Query, SpecWrite
 from opendirector.domain.creation.generation import FollowingSource, ResolvedReference
 from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, TimelineCanvasItem, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
@@ -515,6 +515,70 @@ class CreationCanvas:
                                   editorDocumentId=str(doc.id), editorRevision=doc.revision,
                                   sources=[ref.model_dump(mode='json') for ref in sources])
 
+    def _write_reference(self, data, kind, reference) -> str | None:
+        ref = reference.model_dump(mode='json')
+        source_key = reference_source_key(ref)
+        connected = [r for r in data['references'] if r['active'] and r['targetSpecId'] == ref['targetSpecId']
+                     and reference_source_key(r) == source_key]
+        changed_source = False
+        if str(ref['projectId']) != str(data['project']['id']):
+            raise ContractError('invalid_input', '参考不属于当前工程。')
+        spec = self._get(data, 'generation_spec', reference.targetSpecId)
+        for item in data['canvasItems']:
+            binding_ref = item['binding'].get('objectRef') or item['binding'].get('draftSpec')
+            if binding_ref and binding_ref.get('id') == spec['id']:
+                self._editable(data, item['id'])
+        if kind == 'reference.add':
+            if not reference.active:
+                raise ContractError('invalid_input', '新增参考必须为有效关系。', reference.id)
+            if connected:
+                return None
+            if any(r['id'] == ref['id'] for r in data['references']):
+                raise ContractError('invalid_input', '参考标识已使用。', reference.id)
+            spec['purpose'] = 'generation'
+            for item in data['canvasItems']:
+                if (item['binding'].get('draftSpec') or {}).get('id') == spec['id']:
+                    item['binding'] = {'role': 'generation', 'objectRef': {'objectType': 'generation_spec', 'id': spec['id']}}
+            data['references'].append(ref)
+        else:
+            old = self._get(data, 'reference', reference.id)
+            changed_source = reference_source_key(old) != source_key
+            if kind == 'reference.restore':
+                if old['revision'] != ref['revision']:
+                    raise ContractError('revision_conflict', '参考已发生变化，请重新读取后恢复。', reference.id)
+                if old['active'] or not ref['active']:
+                    raise ContractError('invalid_input', '仅能恢复已移除的参考关系。', reference.id)
+                if old['targetSpecId'] != ref['targetSpecId'] or changed_source:
+                    raise ContractError('invalid_input', '恢复参考不能改变原有来源和目标。', reference.id)
+            elif old['active'] != ref['active']:
+                raise ContractError('role_restricted', '参考的移除与恢复需使用对应生命周期命令。', reference.id)
+            if old['targetSpecId'] != ref['targetSpecId']:
+                raise ContractError('invalid_input', '不能转移参考的目标配置。', reference.id)
+            if any(other['id'] != old['id'] for other in connected):
+                raise ContractError('reference_invalid', '该参考来源已连接到目标配置。', reference.id)
+            old.clear()
+            old.update(ref)
+        if reference.binding == 'follow_current':
+            if kind in {'reference.add', 'reference.restore'} or changed_source:
+                self._editable(data, reference.source.id)
+            else:
+                self._get(data, 'canvas_item', reference.source.id)
+        return spec['kind']
+
+    def _validate_reference_source(self, snapshot, reference, target_kind):
+        source_item = None
+        if reference.binding == 'follow_current':
+            source_item = next(item for item in snapshot.canvasItems if item.id == reference.source.id)
+            allowed = downstream_kinds(snapshot, source_item)
+        else:
+            allowed = DOWNSTREAM.get(reference.source.kind, set())
+        if target_kind not in allowed:
+            raise ContractError('reference_invalid', '该节点类型不能作为目标节点的参考。', reference.id)
+        if source_item is not None and source_item.binding.role == 'generation' and current_asset(snapshot, source_item) is None:
+            return
+        for value in resolve_reference(snapshot, reference):
+            self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
+
     def _mutate(self, data, kind, payload):
         value = payload.model_dump(mode='json', exclude_unset=True)
         if kind in {'editor.create', 'editor.save'} and payload.document.kind == 'timeline':
@@ -535,8 +599,14 @@ class CreationCanvas:
         elif kind == 'canvas.createGeneration':
             self._mutate(data, 'generationSpec.create', SpecWrite(spec=payload.spec))
             self._mutate(data, 'canvas.show', CanvasShow(item=payload.item, positionSpace=payload.positionSpace))
-            for reference in payload.references:
-                self._mutate(data, 'reference.add', ReferenceWrite(reference=reference))
+            added_references = []
+            for reference in payload.ordered_references():
+                if self._write_reference(data, 'reference.add', reference) is not None:
+                    added_references.append(reference)
+            if added_references:
+                snapshot = ProjectSnapshot.model_validate(data)
+                for reference in added_references:
+                    self._validate_reference_source(snapshot, reference, payload.spec.kind)
         elif kind in {'generationSpec.create', 'editor.create'}:
             key, collection = ('spec', 'generationSpecs') if kind.startswith('generation') else ('document', 'editorDocuments')
             obj = getattr(payload, key).model_dump(mode='json')
@@ -695,71 +765,9 @@ class CreationCanvas:
                 raise ContractError('role_restricted', '仅媒体节点可解除附属编辑器。', payload.itemId)
             item['editors'] = [ref for ref in item['editors'] if ref['id'] != str(payload.editorId)]
         elif kind in {'reference.add', 'reference.update', 'reference.restore'}:
-            ref = payload.reference.model_dump(mode='json')
-            source_key = reference_source_key(ref)
-            connected = [r for r in data['references'] if r['active'] and r['targetSpecId'] == ref['targetSpecId']
-                         and reference_source_key(r) == source_key]
-            changed_source = False
-            if str(ref['projectId']) != str(data['project']['id']):
-                raise ContractError('invalid_input', '参考不属于当前工程。')
-            spec = self._get(data, 'generation_spec', payload.reference.targetSpecId)
-            for item in data['canvasItems']:
-                binding_ref = item['binding'].get('objectRef') or item['binding'].get('draftSpec')
-                if binding_ref and binding_ref.get('id') == spec['id']:
-                    self._editable(data, item['id'])
-            if kind == 'reference.add':
-                if not payload.reference.active:
-                    raise ContractError('invalid_input', '新增参考必须为有效关系。', payload.reference.id)
-                if connected:
-                    return
-                if any(r['id'] == ref['id'] for r in data['references']):
-                    raise ContractError('invalid_input', '参考标识已使用。', payload.reference.id)
-                spec['purpose'] = 'generation'
-                for item in data['canvasItems']:
-                    # An empty binding serialises draftSpec as null, not absent.
-                    if (item['binding'].get('draftSpec') or {}).get('id') == spec['id']:
-                        item['binding'] = {'role': 'generation', 'objectRef': {'objectType': 'generation_spec', 'id': spec['id']}}
-                data['references'].append(ref)
-            else:
-                old = self._get(data, 'reference', payload.reference.id)
-                changed_source = reference_source_key(old) != source_key
-                if kind == 'reference.restore':
-                    if old['revision'] != ref['revision']:
-                        raise ContractError('revision_conflict', '参考已发生变化，请重新读取后恢复。', payload.reference.id)
-                    if old['active'] or not ref['active']:
-                        raise ContractError('invalid_input', '仅能恢复已移除的参考关系。', payload.reference.id)
-                    if old['targetSpecId'] != ref['targetSpecId'] or changed_source:
-                        raise ContractError('invalid_input', '恢复参考不能改变原有来源和目标。', payload.reference.id)
-                elif old['active'] != ref['active']:
-                    raise ContractError('role_restricted', '参考的移除与恢复需使用对应生命周期命令。', payload.reference.id)
-                if old['targetSpecId'] != ref['targetSpecId']:
-                    raise ContractError('invalid_input', '不能转移参考的目标配置。', payload.reference.id)
-                if any(other['id'] != old['id'] for other in connected):
-                    raise ContractError('reference_invalid', '该参考来源已连接到目标配置。', payload.reference.id)
-                old.clear()
-                old.update(ref)
-                if 'frameTimeMs' not in ref:
-                    old.pop('frameTimeMs', None)
-            if ref['binding'] == 'follow_current':
-                source = self._get(data, 'canvas_item', ref['source']['id'])
-                source_kind = source['kind']
-                if kind in {'reference.add', 'reference.restore'} or changed_source:
-                    self._editable(data, source['id'])
-            else:
-                source_kind = ref['source']['kind']
-            snapshot = ProjectSnapshot.model_validate(data)
-            source_item = next((item for item in snapshot.canvasItems if str(item.id) == ref['source'].get('id')), None)
-            allowed = downstream_kinds(snapshot, source_item) if source_item else DOWNSTREAM.get(source_kind, set())
-            if spec['kind'] not in allowed:
-                raise ContractError('reference_invalid', '该节点类型不能作为目标节点的参考。', payload.reference.id)
-            pending_generation = (
-                ref['binding'] == 'follow_current' and source_item is not None
-                and source_item.binding.role == 'generation'
-                and current_asset(snapshot, source_item) is None
-            )
-            if not pending_generation:
-                for value in resolve_reference(snapshot, payload.reference):
-                    self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
+            target_kind = self._write_reference(data, kind, payload.reference)
+            if target_kind is not None:
+                self._validate_reference_source(ProjectSnapshot.model_validate(data), payload.reference, target_kind)
         elif kind == 'reference.remove':
             ref = self._get(data, 'reference', payload.referenceId)
             spec = self._get(data, 'generation_spec', ref['targetSpecId'])

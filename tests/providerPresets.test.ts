@@ -33,6 +33,31 @@ test("OpenAI compatible remains first in the image provider dropdown", () => {
   assert.equal(providerOptions("image")[0]?.id, "custom");
 });
 
+test("OpenDev video presets preserve MAGI-2, Seedance, and native Ark connections", () => {
+  const original = getActiveLocale();
+  try {
+    for (const [locale, group] of [["zh-CN", "OpenDev 视频"], ["en-US", "OpenDev video"]] as const) {
+      setActiveLocale(locale);
+      const options = providerOptions("video");
+      assert.deepEqual(options.filter((item) => item.group === group).map((item) => item.optionLabel),
+        ["MAGI-2", "Seedance"]);
+    }
+  } finally {
+    setActiveLocale(original);
+  }
+  for (const [id, protocol, modelId, url] of [
+    ["opendev-magi-2", "opendev_magi", "magi-2", "https://api.openai-next.com"],
+    ["opendev-seedance", "volcengine", "doubao-seedance-2-0-260128", "https://api.openai-next.com/seedance/api/v3"],
+    ["ark", "volcengine", "doubao-seedance-2.0", "https://ark.cn-beijing.volces.com/api/plan/v3"],
+  ] as const) {
+    const model: ModelConfig = { id: "saved-model", kind: "video", modelId, url: url + "/", protocol,
+      connectionType: "api", authMode: "bearer",
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] } };
+    assert.equal(providerPresetFor(model), id);
+    assert.equal(PROVIDER_PRESETS.find((item) => item.id === id)?.url, url);
+  }
+});
+
 test("BigModel offers GLM-Image with a localized label and a persistent provider identity", () => {
   const preset = PROVIDER_PRESETS.find((item) => item.id === "bigmodel")!;
   assert.equal(preset.url, "https://open.bigmodel.cn/api/paas/v4");

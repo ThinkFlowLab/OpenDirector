@@ -1,5 +1,9 @@
 /** Model connection and service forms. */
 export const models = {
+  "models.service.nextLabsToken": "NextLabs upload token",
+  "models.service.nextLabsNote": "Add a NextLabs personal token with works:write permission to use connected local images. Generation uploads images to NextLabs with temporary publicly accessible URLs. This is separate from the model API key; leave blank to keep the saved token.",
+  "models.service.nextLabsRemove": "Remove the saved upload token",
+
   "models.localH3.title": "Local H3 runtime",
   "models.localH3.hint": "Run MiniMax H3 on this machine: ComfyUI engine with ModelScope weights, offline after install.",
   "models.localH3.gpu": "Requires Windows x64 and an NVIDIA GPU; 8 GB of VRAM runs the lite tier",
@@ -261,6 +265,9 @@ export const models = {
   "models.protocolOption.minimaxVideo": "MiniMax official video V2",
   "models.protocolOption.klingVideo": "Kling official video API",
   "models.protocolOption.higgsfieldOpen": "Higgsfield Open API",
+  "models.protocolOption.opendevMagi": "OpenDev MAGI-2 API",
+  "models.service.opendevMagiSummary": "Text and linked media to video",
+  "models.service.opendevMagiReferences": "Use public HTTPS links for image, video, and audio references.",
   "models.service.higgsfieldNote": "Enter KEY_ID:KEY_SECRET from Higgsfield Open.",
   "models.service.higgsfieldSummary": "Text-to-video / first-last frames / image, video and audio references",
   "models.service.higgsfieldReferences": "References: up to 10 JPEG/PNG/WebP/GIF images, 5 MP4 videos and 5 WAV audio clips. Each clip must be 2–30 seconds; video and audio each allow 30 seconds in total. Convert MOV to MP4 and MP3 to WAV before uploading.",

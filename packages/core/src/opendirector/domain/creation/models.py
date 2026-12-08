@@ -13,7 +13,7 @@ from opendirector.domain.rule_facts import SERVICE_VOICE_PATTERN
 from .base import Contract
 
 ModelKind = Literal['agent', 'image', 'video', 'audio', 'vision']
-Protocol = Literal['openai', 'volcengine', 'higgsfield_open', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'comfyui']
+Protocol = Literal['openai', 'volcengine', 'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'comfyui']
 VideoMode = Literal['first_frame', 'reference', 'continuation', 'control', 'edit', 'extend']
 ImageQuality = Literal['auto', 'low', 'medium', 'high']
 Count = Annotated[int, Field(strict=True, ge=0)]
@@ -166,7 +166,7 @@ class ModelConnection(Contract):
     @model_validator(mode='after')
     def connection(self):
         allowed = {'agent': {'openai'}, 'image': {'openai', 'volcengine', 'vllm_omni_segmentation'},
-                   'video': {'higgsfield_open', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
+                   'video': {'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
                    'audio': {'openai', 'volcengine', 'vllm_omni_music', 'vllm_omni_score'}, 'vision': {'vllm_omni'}}
         if self.protocol not in allowed[self.kind]:
             raise ValueError('Protocol is incompatible with model category')
@@ -255,7 +255,7 @@ class ModelConfigPublic(ModelConnection):
     def from_service(cls, config: dict, rules: InputRules) -> 'ModelConfigPublic':
         fields = set(cls.model_fields)
         return cls.model_validate({key: value for key, value in config.items()
-                                   if key not in {'apiKey', 'storage'} and key in fields}
+                                   if key not in {'apiKey', 'storage', 'nextLabsToken'} and key in fields}
                                   | {'inputRules': rules})
 
 
@@ -265,7 +265,9 @@ class ModelConfigWrite(ModelConnection):
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None,
         description='Service automatic-check override; omission preserves the existing preference.')
 
-    @field_validator('apiKey')
+    nextLabsToken: SecretStr | None = Field(default=None, max_length=8192, description='NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.')
+
+    @field_validator('apiKey', 'nextLabsToken')
     @classmethod
     def credential(cls, value):
         if value and any(ord(char) < 32 for char in value.get_secret_value()):

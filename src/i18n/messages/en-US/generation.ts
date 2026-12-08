@@ -1,5 +1,6 @@
 /** Composer, generation state, model choice and generation rules. */
 export const generation = {
+  "generation.magiLinks.imageLimit": "Use at most 10 image references, counting local images and links together.",
   "generation.duration.fractionalHint":
     "H3 accepts fractional seconds and aligns output frames upward to 17k+5 at 24 fps.",
   "generation.duration.aligned": "Output: {frames} frames · {seconds} s",
@@ -70,6 +71,17 @@ export const generation = {
   "generation.preset.copied": "Copied",
   "generation.preset.close": "Close",
   "generation.referenceMode": "Reference mode",
+  "generation.magiLinks.label": "Reference media links",
+  "generation.magiLinks.kind": "Media type",
+  "generation.magiLinks.url": "Public HTTPS media URL",
+  "generation.magiLinks.image": "Image",
+  "generation.magiLinks.video": "Video",
+  "generation.magiLinks.audio": "Audio",
+  "generation.magiLinks.add": "Add link",
+  "generation.magiLinks.remove": "Remove reference link {index}",
+  "generation.magiLinks.invalid": "Enter a public HTTPS URL readable without signing in.",
+  "generation.magiLinks.limit": "This media type accepts up to {count} links.",
+  "generation.magiLinks.localReference": "Configure a NextLabs upload token in the model service for local images. Use public links for video and audio references.",
   "generation.referenceMode.melody": "Follow reference melody",
   "generation.referenceMode.full": "Follow melody and chords",
   "generation.audioType": "Audio type",

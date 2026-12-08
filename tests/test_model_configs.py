@@ -511,6 +511,31 @@ def test_batch_video_cards_keep_distinct_adapter_and_output_settings(api):
     assert second['videoCapabilities'] is None and second['inputRules']['profile'] == 'vllm-omni-h3'
 
 
+def test_nextlabs_token_is_private_preserved_and_removable(api):
+    client, store = api
+    body = dict(kind='video', url='https://api.openai-next.com', modelId='magi-2',
+                protocol='opendev_magi', apiKey='fixture-model-key', nextLabsToken='nlab_fixture_upload')
+    saved = client.post('/api/model-configs', json=body)
+    assert saved.status_code == 200, saved.text
+    model = saved.json()
+    assert model['inputRules']['maxImages'] == 10
+    assert 'nlab_fixture_upload' not in saved.text and 'nextLabsToken' not in saved.text
+    path = '/api/model-configs/' + model['id']
+    body.pop('nextLabsToken')
+    body['apiKey'] = ''
+    assert client.patch(path, json=body).json()['inputRules']['maxImages'] == 10
+    configs = ModelConfigs(store.repository)
+    assert configs.resolve(model['id'], 'video')['nextLabsToken'] == 'nlab_fixture_upload'
+    assert 'nlab_fixture_upload' not in client.get('/api/model-configs').text
+    batch = {**body, 'modelIds': ['magi-2'], 'configId': model['id']}
+    assert client.post('/api/model-configs/batch', json=batch).json()[0]['inputRules']['maxImages'] == 10
+    batch['nextLabsToken'] = ''
+    response = client.post('/api/model-configs/batch', json=batch)
+    assert response.status_code == 200, response.text
+    assert response.json()[0]['inputRules']['maxImages'] == 0
+    assert 'nextLabsToken' not in configs.resolve(model['id'], 'video')
+
+
 def test_object_storage_belongs_to_the_provider_account(tmp_path):
     configs = ModelConfigs(tmp_path)
     saved = configs.save_many('audio', 'https://ark.example/api/v3', ['doubao-seed-audio-1-5-261128', 'seed-tts-2.0'],
@@ -644,3 +669,27 @@ def test_happywan_legacy_placeholder_service_can_be_listed_and_repaired(api):
     assert updated.status_code == 200
     assert updated.json()[0]['id'] == original_id
     assert updated.json()[0]['url'] == saved['url']
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_magi_migration_preserves_private_upload_token_and_source(tmp_path, existing):
+    source = ModelConfigs(tmp_path / 'source')
+    model = source.save('video', 'https://api.openai-next.com', 'magi-2',
+                        'fixture-model-key', protocol='opendev_magi',
+                        next_labs_token='nlab_fixture_upload')
+    original = source.path.read_bytes()
+    destination = tmp_path / 'destination'
+    target = ModelConfigs(destination)
+    if existing:
+        target.save('agent', 'https://models.example/v1', 'demo', 'fixture-agent-key')
+    target.adopt_legacy(source.path)
+    target.adopt_legacy(source.path)
+    reopened = ModelConfigs(destination)
+    private = reopened.resolve(model['id'], 'video')
+    assert private['nextLabsToken'] == 'nlab_fixture_upload'
+    assert private['apiKey'] == 'fixture-model-key'
+    public = reopened.list()
+    assert len(public) == 1 + int(existing)
+    assert 'nlab_fixture_upload' not in json.dumps(public)
+    assert 'fixture-model-key' not in json.dumps(public)
+    assert source.path.read_bytes() == original

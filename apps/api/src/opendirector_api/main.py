@@ -296,6 +296,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                                  video_capabilities=video_capabilities(value), input_modalities=value.inputModalities,
                                  model_options=model_options(value),
                                  capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
+                                 next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
                                  storage=value.storage.model_dump() if value.storage is not None else None)
 
     @app.post('/api/model-configs/discover')
@@ -318,7 +319,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
-                            capability_auto_check=value.capabilityAutoCheck)
+                            capability_auto_check=value.capabilityAutoCheck,
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
 
     @app.post('/api/model-configs/capabilities')
     async def model_capabilities(value: ModelCapabilityRequest):
@@ -333,7 +335,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), str(config_id), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
-                            capability_auto_check=value.capabilityAutoCheck)
+                            capability_auto_check=value.capabilityAutoCheck,
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
 
     @app.delete("/api/model-configs/{config_id}", status_code=204)
     def delete_model_config(config_id: UUID):

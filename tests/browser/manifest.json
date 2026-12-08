@@ -1,6 +1,11 @@
 {
   "scripts": [
     {
+      "file": "nextlabs_upload.mjs",
+      "lanes": ["manual"],
+      "note": "Run with nextlabs_server.py and Vite. Bilingual upload-token configuration, real local image import, followed references, mocked NextLabs upload and MAGI-2 submission, adoption and reopening. No real service calls."
+    },
+    {
       "file": "antigravity_trace.mjs",
       "previewSafe": true,
       "lanes": ["extended", "production"],

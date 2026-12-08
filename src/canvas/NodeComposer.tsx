@@ -1,5 +1,6 @@
 import { availabilitySummary } from "./availabilityPresentation.ts";
 import { VoiceLibrary } from "./VoiceLibrary";
+import { MagiReferenceLinks } from "./MagiReferenceLinks";
 import { modelDescription } from "./modelDescriptions";
 import { SearchableSelect } from "./SearchableSelect";
 import { providerLabel } from "./providerPresets";
@@ -419,6 +420,7 @@ export function NodeComposer({
     ? backendResolutions(settings, config, incomingNodes)
     : (model?.resolutions ?? []);
   const firstLast = mode === "video" && settings.videoMode === "first-last";
+  const opendevMagi = mode === "video" && config?.protocol === "opendev_magi";
   // Service speech models only read text aloud.
   const music =
     mode === "audio" &&
@@ -1022,6 +1024,13 @@ export function NodeComposer({
             </span>
           </p>
         )}
+        {opendevMagi && (
+          <MagiReferenceLinks
+            links={settings.referenceMediaUrls ?? []}
+            disabled={running || optimizing}
+            onChange={(referenceMediaUrls) => updateSettings({ referenceMediaUrls })}
+          />
+        )}
         {backend && music && (
           <textarea
             className="cw-prompt-input cw-lyrics-input"
@@ -1187,7 +1196,7 @@ export function NodeComposer({
               </select>
               </span>
             )}
-            {mode === "video" && (
+            {mode === "video" && !opendevMagi && (
               <select
                 aria-label={t("generation.videoMode")}
                 value={settings.videoMode ?? "reference"}
@@ -1839,7 +1848,8 @@ export function NodeComposer({
           {mode === "video" &&
             (!backend ||
               config?.protocol === "volcengine" ||
-              config?.protocol === "higgsfield_open") && (
+              config?.protocol === "higgsfield_open" ||
+              config?.protocol === "opendev_magi") && (
               <label className="cw-audio-toggle">
                 <span>
                   <CanvasIcon name="volume" size={16} />
