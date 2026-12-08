@@ -1,0 +1,261 @@
+{
+  "test": "tests/test_tool_tasks.py::test_dynamic_poster_runs_first_frame_video_and_cancel_reaches_the_service",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/videos",
+      "fields": {
+        "model": "MiniMaxAI/MiniMax-H3",
+        "prompt": "霓虹闪烁. The poster comes gently alive with subtle natural motion; the subject and its text stay stable. Clean picture.",
+        "fps": "24",
+        "num_frames": "124",
+        "extra_params": "{\"task\": \"fl2va\"}",
+        "negative_prompt": "subtitles, captions, on-screen text, letters, words, watermark, logo"
+      },
+      "files": [
+        {
+          "field": "input_reference",
+          "bytes": 139,
+          "sha256": "9790bda9f7a1304ce48d81be46adb6a87549ae3eef5609f655336ef228d0482f"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1/content"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/videos",
+      "fields": {
+        "model": "MiniMaxAI/MiniMax-H3",
+        "prompt": "The poster comes gently alive with subtle natural motion; the subject and its text stay stable. Clean picture.",
+        "fps": "24",
+        "num_frames": "124",
+        "extra_params": "{\"task\": \"fl2va\"}",
+        "negative_prompt": "subtitles, captions, on-screen text, letters, words, watermark, logo"
+      },
+      "files": [
+        {
+          "field": "input_reference",
+          "bytes": 139,
+          "sha256": "9790bda9f7a1304ce48d81be46adb6a87549ae3eef5609f655336ef228d0482f"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/videos/video_1"
+    }
+  ],
+  "projectId": "769d5375-e3fc-44da-95ae-022f5db9105f",
+  "outputs": [
+    {
+      "id": "63161a48-707f-5457-a91e-5374f3078f67",
+      "file": "output-0.mp4",
+      "bytes": 3412,
+      "sha256": "6965c98e10f0eecc7698c51ae657604d24a8b3456aa70818d97b5d738616a290",
+      "metadata": {
+        "mimeType": "video/mp4",
+        "size": 3412,
+        "width": 64,
+        "height": 36,
+        "durationSeconds": 1.0,
+        "frameRate": 24.0,
+        "hasAudio": false,
+        "sampleRate": null,
+        "channels": null,
+        "videoCodec": "h264",
+        "audioCodecs": []
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "h264",
+            "width": 64,
+            "height": 36
+          }
+        ],
+        "format": {
+          "duration": "1.000000"
+        }
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "ad6dd626-1dad-5260-a974-1ea88b8102b6",
+      "projectId": "769d5375-e3fc-44da-95ae-022f5db9105f",
+      "revision": 3,
+      "ownerId": "3d9f169f-3dd8-48f3-b5ce-510c24510089",
+      "line": {
+        "operation": "video.first_frame",
+        "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+        "modelId": "MiniMaxAI/MiniMax-H3",
+        "source": "connection",
+        "sourceVersion": "6cc61ed0890c6765b2ad5c65ae6ae49c562f9029435aa460c7cd1cc9214e224c",
+        "price": {
+          "unit": "output_second",
+          "rate": "0.02",
+          "currency": "USD"
+        },
+        "quantityBasis": "maximum",
+        "quantity": "5.166666666667",
+        "amount": "0.10333333333334"
+      },
+      "createdAt": "2026-12-08T16:38:16.574181Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "media",
+      "calculated": "0.02",
+      "reported": null
+    },
+    {
+      "id": "68ff47b8-7b7a-54b8-bba8-2ae3d4aba8ed",
+      "projectId": "769d5375-e3fc-44da-95ae-022f5db9105f",
+      "revision": 2,
+      "ownerId": "46754707-ac02-4a35-85c0-276644efa1a3",
+      "line": {
+        "operation": "video.first_frame",
+        "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+        "modelId": "MiniMaxAI/MiniMax-H3",
+        "source": "connection",
+        "sourceVersion": "6cc61ed0890c6765b2ad5c65ae6ae49c562f9029435aa460c7cd1cc9214e224c",
+        "price": {
+          "unit": "output_second",
+          "rate": "0.02",
+          "currency": "USD"
+        },
+        "quantityBasis": "maximum",
+        "quantity": "5.166666666667",
+        "amount": "0.10333333333334"
+      },
+      "createdAt": "2026-12-08T16:38:17.189184Z",
+      "state": "submitted",
+      "usage": null,
+      "usageSource": null,
+      "calculated": null,
+      "reported": null
+    }
+  ],
+  "jobs": [],
+  "tools": [
+    {
+      "id": "3d9f169f-3dd8-48f3-b5ce-510c24510089",
+      "tool": "dynamic-poster",
+      "parameters": {
+        "prompt": "霓虹闪烁"
+      },
+      "sourceAssetIds": [
+        "26d2b207-f2a4-528b-8ed3-c97226f86765"
+      ],
+      "videoExecution": {
+        "requests": [
+          {
+            "fps": 24,
+            "num_frames": 124,
+            "task": "fl2va"
+          }
+        ]
+      }
+    },
+    {
+      "id": "46754707-ac02-4a35-85c0-276644efa1a3",
+      "tool": "dynamic-poster",
+      "parameters": {},
+      "sourceAssetIds": [
+        "26d2b207-f2a4-528b-8ed3-c97226f86765"
+      ],
+      "videoExecution": {
+        "requests": [
+          {
+            "fps": 24,
+            "num_frames": 124,
+            "task": "fl2va"
+          }
+        ]
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "id": "4402fe02-aac8-54f6-af2c-91d06aad9893",
+      "status": "accepted",
+      "quote": {
+        "count": 1,
+        "inputFingerprint": "a584ff51e9043863e6b9d4af094dec9ad24509f7392eebc1e42a117c88bf8fa3",
+        "lines": [
+          {
+            "operation": "video.first_frame",
+            "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+            "modelId": "MiniMaxAI/MiniMax-H3",
+            "providerUrl": "http://gpu:8010/v1",
+            "source": "connection",
+            "sourceVersion": "6cc61ed0890c6765b2ad5c65ae6ae49c562f9029435aa460c7cd1cc9214e224c",
+            "price": {
+              "unit": "output_second",
+              "rate": "0.02",
+              "currency": "USD"
+            },
+            "quantityBasis": "maximum",
+            "quantity": "5.166666666667",
+            "amount": "0.10333333333334"
+          }
+        ]
+      }
+    },
+    {
+      "id": "f6772da0-98ec-5777-b491-b8be84aad127",
+      "status": "accepted",
+      "quote": {
+        "count": 1,
+        "inputFingerprint": "aabc7b3c98eb99730fff861d44889749fa10f3447619c2aaed77c41eee54381b",
+        "lines": [
+          {
+            "operation": "video.first_frame",
+            "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+            "modelId": "MiniMaxAI/MiniMax-H3",
+            "providerUrl": "http://gpu:8010/v1",
+            "source": "connection",
+            "sourceVersion": "6cc61ed0890c6765b2ad5c65ae6ae49c562f9029435aa460c7cd1cc9214e224c",
+            "price": {
+              "unit": "output_second",
+              "rate": "0.02",
+              "currency": "USD"
+            },
+            "quantityBasis": "maximum",
+            "quantity": "5.166666666667",
+            "amount": "0.10333333333334"
+          }
+        ]
+      }
+    }
+  ]
+}

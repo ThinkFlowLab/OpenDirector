@@ -1,0 +1,186 @@
+{
+  "test": "tests/test_minimax_speech.py::test_failed_download_recovers_after_model_removal_without_resubmitting[deleted]",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/t2a_v2",
+      "body": {
+        "model": "speech-2.8-hd",
+        "text": "Read this",
+        "stream": false,
+        "voice_setting": {
+          "voice_id": "Chinese (Mandarin)_Reliable_Executive"
+        },
+        "audio_setting": {
+          "format": "mp3"
+        },
+        "output_format": "url"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    }
+  ],
+  "projectId": "1610803b-4948-4865-b849-969a3244405b",
+  "outputs": [
+    {
+      "id": "b9c5a11a-3877-5e8a-acde-e75327e0e4cf",
+      "file": "output-0.mp3",
+      "bytes": 1100,
+      "sha256": "4a499c1e30995037b4f6e15183338eedf989ad5b2af671268061024c8fddfeb3",
+      "metadata": {
+        "mimeType": "audio/mpeg",
+        "size": 1100,
+        "width": null,
+        "height": null,
+        "durationSeconds": 0.264,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": 24000,
+        "channels": 1,
+        "audioCodecs": [
+          "mp3"
+        ]
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "mp3",
+            "sample_rate": "24000",
+            "channels": 1
+          }
+        ],
+        "format": {
+          "duration": "0.264000"
+        }
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "6ec48195-7511-5c52-83be-a75bbf5801a3",
+      "projectId": "1610803b-4948-4865-b849-969a3244405b",
+      "revision": 3,
+      "ownerId": "6cfa9889-7e17-50de-a3af-e3ac0fc2255f",
+      "line": {
+        "operation": "speech",
+        "modelConfigId": "b559fd66-dccf-4a8a-8f9f-abf488342e4e",
+        "modelId": "speech-2.8-hd",
+        "source": "connection",
+        "sourceVersion": "dbf746672780f65126c32363b9e7b4d06b44d5e0eb55c5f044d50527c08e6985",
+        "price": {
+          "unit": "input_character",
+          "rate": "0.01",
+          "currency": "USD"
+        },
+        "quantity": "9",
+        "amount": "0.09"
+      },
+      "createdAt": "2026-12-08T16:38:13.939097Z",
+      "state": "completed",
+      "usage": "7",
+      "usageSource": "provider",
+      "calculated": "0.07",
+      "reported": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": "6cfa9889-7e17-50de-a3af-e3ac0fc2255f",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "57cfb212-c630-4435-a730-241e1b215a7d",
+          "projectId": "1610803b-4948-4865-b849-969a3244405b",
+          "revision": 3,
+          "purpose": "generation",
+          "modelConfigId": "b559fd66-dccf-4a8a-8f9f-abf488342e4e",
+          "prompt": "Read this",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "audio",
+          "parameters": {
+            "creationType": "audio",
+            "mode": "tts",
+            "voice": "Chinese (Mandarin)_Reliable_Executive",
+            "voiceSelection": {
+              "connectionId": "8b6cce22f94fb62d0eb7e7ecfbba39e3a2a7fc88f08a7d77c7c5c9ce7b881482",
+              "voiceId": "Chinese (Mandarin)_Reliable_Executive",
+              "name": "Narrator",
+              "source": "builtin",
+              "hasReferenceAudio": false,
+              "embeddingDim": null,
+              "refText": null
+            }
+          }
+        },
+        "model": {
+          "modelConfigId": "b559fd66-dccf-4a8a-8f9f-abf488342e4e",
+          "kind": "audio",
+          "modelId": "speech-2.8-hd",
+          "url": "https://api.minimax.cn/v1",
+          "protocol": "openai",
+          "connectionType": "api",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "minimax-speech",
+            "voiceLibrary": {
+              "provider": "minimax",
+              "connectionId": "8b6cce22f94fb62d0eb7e7ecfbba39e3a2a7fc88f08a7d77c7c5c9ce7b881482",
+              "requiresTranscript": false,
+              "acceptsTranscript": false,
+              "requiresReferenceAudio": false,
+              "supportsUploadedVoices": false,
+              "referenceEmbeddingDimension": null,
+              "canDelete": false,
+              "maxBytes": 10485760,
+              "formats": [],
+              "minSeconds": null,
+              "maxSeconds": null
+            },
+            "maxPromptCharacters": 3000,
+            "voiceRequired": true,
+            "referencesAllowed": false,
+            "allowedKinds": [],
+            "maxImages": 0,
+            "maxVideos": 0,
+            "maxAudios": 0,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [],
+            "imageOutputs": [],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null
+          }
+        },
+        "references": []
+      },
+      "parameters": {
+        "voice": "Chinese (Mandarin)_Reliable_Executive",
+        "format": "mp3",
+        "output_format": "url",
+        "stream": false
+      }
+    }
+  ],
+  "tools": [],
+  "decisions": []
+}

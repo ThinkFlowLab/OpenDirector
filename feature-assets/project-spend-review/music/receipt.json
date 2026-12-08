@@ -1,0 +1,275 @@
+{
+  "test": "tests/test_creation_parameters.py::test_music_follows_a_reference_recording_through_its_transcribed_score[melody]",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "fields": {
+        "model": "m-a-p/SheetSage2",
+        "response_format": "json",
+        "melody_only": "true"
+      },
+      "files": [
+        {
+          "field": "file",
+          "bytes": 320044,
+          "sha256": "3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+        "model": "m-a-p/YuE2-3B",
+        "input": "[verse]\n雨落在窗前",
+        "instructions": "Make an output",
+        "response_format": "mp3",
+        "max_new_tokens": 550,
+        "seed": 778258721,
+        "extra_params": {
+          "cot": "melody",
+          "abc": "X:1\nM:4/4\nL:1/16\nK:A\nV: Vocal\nA4A2F2A4A2F2|\n"
+        }
+      }
+    }
+  ],
+  "projectId": "84586cfb-40a2-4310-aa32-623f78457911",
+  "outputs": [
+    {
+      "id": "ad99c0ee-3a0a-50bf-9c59-a4022411d666",
+      "file": "output-0.mp3",
+      "bytes": 5420,
+      "sha256": "fcdc3d8af92384318d399cee5bcae4c31487370fa41390bc4c486c361efc2bcd",
+      "metadata": {
+        "mimeType": "audio/mpeg",
+        "size": 5420,
+        "width": null,
+        "height": null,
+        "durationSeconds": 0.336,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": 48000,
+        "channels": 2,
+        "audioCodecs": [
+          "mp3"
+        ]
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "mp3",
+            "sample_rate": "48000",
+            "channels": 2
+          }
+        ],
+        "format": {
+          "duration": "0.336000"
+        }
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "e003fe3e-8732-5a85-80fd-b8e8a182a732",
+      "projectId": "84586cfb-40a2-4310-aa32-623f78457911",
+      "revision": 3,
+      "ownerId": "e05af84b-0ade-52d5-a3c5-451d5dc289a2",
+      "line": {
+        "operation": "score",
+        "modelConfigId": "db418a10-2f5a-4102-9c62-50313db73e01",
+        "modelId": "m-a-p/SheetSage2",
+        "source": "connection",
+        "sourceVersion": "0bea47a635686fc36af02412ce19fd296647e8c3c2fede4bfc8a248a3788e2d6",
+        "price": {
+          "unit": "input_second",
+          "rate": "0.01",
+          "currency": "USD"
+        },
+        "quantity": "20",
+        "amount": "0.20"
+      },
+      "createdAt": "2026-12-08T16:38:12.774131Z",
+      "state": "completed",
+      "usage": "20",
+      "usageSource": "execution",
+      "calculated": "0.20",
+      "reported": null
+    },
+    {
+      "id": "a46204f7-fca2-5c04-a640-c550d2b16eed",
+      "projectId": "84586cfb-40a2-4310-aa32-623f78457911",
+      "revision": 3,
+      "ownerId": "e05af84b-0ade-52d5-a3c5-451d5dc289a2",
+      "line": {
+        "operation": "music",
+        "modelConfigId": "54c05e0c-a5c8-4c4a-bfcc-ed33ef5f0e4f",
+        "modelId": "m-a-p/YuE2-3B",
+        "source": "connection",
+        "sourceVersion": "0e04084c3770f771217e6a8ed2ee3443b4939378c2bfcd3a03cd9329bcc26ce1",
+        "price": {
+          "unit": "requested_second",
+          "rate": "0.02",
+          "currency": "USD"
+        },
+        "quantity": "22",
+        "amount": "0.44"
+      },
+      "createdAt": "2026-12-08T16:38:12.774131Z",
+      "state": "completed",
+      "usage": "22",
+      "usageSource": "execution",
+      "calculated": "0.44",
+      "reported": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": "e05af84b-0ade-52d5-a3c5-451d5dc289a2",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "d36a0452-8b60-4633-8c30-505a6d3d0abc",
+          "projectId": "84586cfb-40a2-4310-aa32-623f78457911",
+          "revision": 3,
+          "purpose": "generation",
+          "modelConfigId": "54c05e0c-a5c8-4c4a-bfcc-ed33ef5f0e4f",
+          "prompt": "Make an output",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "audio",
+          "parameters": {
+            "creationType": "music",
+            "mode": "tts",
+            "voice": null,
+            "lyrics": "[verse]\n雨落在窗前",
+            "durationSeconds": 60.0
+          }
+        },
+        "model": {
+          "modelConfigId": "54c05e0c-a5c8-4c4a-bfcc-ed33ef5f0e4f",
+          "kind": "audio",
+          "modelId": "m-a-p/YuE2-3B",
+          "url": "http://fixture.invalid/v1",
+          "protocol": "vllm_omni_music",
+          "connectionType": "self_hosted",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "vllm-omni-music",
+            "allowedKinds": [
+              "audio"
+            ],
+            "maxImages": 0,
+            "maxVideos": 0,
+            "maxAudios": 1,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [],
+            "imageOutputs": [],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null
+          }
+        },
+        "references": [
+          {
+            "referenceId": "20111a1e-5e42-4b1a-a078-8ee9cce7af75",
+            "role": "reference",
+            "asset": {
+              "assetId": "9f018bcd-7872-585b-be37-0a4c1af11408",
+              "revision": 1,
+              "fingerprint": "sha256:3a4075165eae03a178af902902dce747dcf642caa4538bca578e0a02a84fa017",
+              "kind": "audio"
+            },
+            "metadata": {
+              "mimeType": "audio/wav",
+              "size": 320044,
+              "width": null,
+              "height": null,
+              "durationSeconds": 20.0,
+              "frameRate": null,
+              "hasAudio": null,
+              "sampleRate": 8000,
+              "channels": 1,
+              "audioCodecs": [
+                "pcm_s16le"
+              ]
+            },
+            "sourceVersion": {
+              "objectType": "canvas_item",
+              "id": "7692b4a3-936d-4f8e-beba-28d31c5643ec",
+              "revision": 1
+            },
+            "documentVersion": null,
+            "subjectRole": null,
+            "name": "reference.wav",
+            "sourceTitle": "reference.wav",
+            "transmission": "content"
+          }
+        ]
+      },
+      "parameters": {
+        "creation_type": "music",
+        "lyrics": "[verse]\n雨落在窗前",
+        "duration": 22,
+        "seed": 778258721,
+        "score_mode": "melody",
+        "score_model": {
+          "id": "db418a10-2f5a-4102-9c62-50313db73e01",
+          "kind": "audio",
+          "modelId": "m-a-p/SheetSage2",
+          "url": "http://score.invalid/v1",
+          "protocol": "vllm_omni_score",
+          "connectionType": "self_hosted"
+        }
+      }
+    }
+  ],
+  "tools": [],
+  "decisions": [
+    {
+      "id": "591fe2fb-647a-458b-9b77-85a1ec192186",
+      "status": "accepted",
+      "quote": {
+        "count": 1,
+        "inputFingerprint": "b16cfa3f077c4caa4391daf8ff51d7982b4d3b19ff6ad0c845f6ca5b5d4b3fe8",
+        "lines": [
+          {
+            "operation": "score",
+            "modelConfigId": "db418a10-2f5a-4102-9c62-50313db73e01",
+            "modelId": "m-a-p/SheetSage2",
+            "providerUrl": "http://score.invalid/v1",
+            "source": "connection",
+            "sourceVersion": "0bea47a635686fc36af02412ce19fd296647e8c3c2fede4bfc8a248a3788e2d6",
+            "price": {
+              "unit": "input_second",
+              "rate": "0.01",
+              "currency": "USD"
+            },
+            "quantity": "20",
+            "amount": "0.20"
+          },
+          {
+            "operation": "music",
+            "modelConfigId": "54c05e0c-a5c8-4c4a-bfcc-ed33ef5f0e4f",
+            "modelId": "m-a-p/YuE2-3B",
+            "providerUrl": "http://fixture.invalid/v1",
+            "source": "connection",
+            "sourceVersion": "0e04084c3770f771217e6a8ed2ee3443b4939378c2bfcd3a03cd9329bcc26ce1",
+            "price": {
+              "unit": "requested_second",
+              "rate": "0.02",
+              "currency": "USD"
+            },
+            "quantity": "22",
+            "amount": "0.44"
+          }
+        ]
+      }
+    }
+  ]
+}
