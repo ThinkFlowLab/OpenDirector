@@ -10,8 +10,15 @@ Browser-only checks are described in `docs/architecture/unified-project.md`.
 """
 import json
 
-# Storage/structure guard. Provider budgets are checked separately.
-MAX_REFERENCES = 64
+SEED_AUDIO_MODEL_PREFIX = 'doubao-seed-audio-1-5'
+SEED_AUDIO_REFERENCE_BYTES = 15 * 1024 * 1024
+SEED_AUDIO_REFERENCE_MS = (2000, 30000)
+SEED_AUDIO_REFERENCE_TOTAL_MS = 180000
+SEED_AUDIO_DUBBING_MS = (4000, 360000)
+SEED_AUDIO_SUBTITLE_BYTES = 2 * 1024 * 1024
+SEED_AUDIO_SEPARATION_MS = (1000, 360000)
+SEED_AUDIO_SEPARATION_TOTAL_MS = 2160000
+
 TEXT_REFERENCE_BYTES = 64 * 1024
 # Chat and agent image references, and the browser fallback when a payload
 # omits imageBytes. Adapter profiles publish their own imageBytes.
@@ -33,6 +40,7 @@ TIMELINE_FONT_TOTAL_BYTES = 64 * 1024 * 1024
 TIMELINE_DURATION_EPSILON = 0.0005
 FRAME_IMAGE_LIMIT = 2
 PROMPT_MAX_LENGTH = 20000
+REFERENCE_CONTENT_PARTS = 2000
 TEXT_MAX_TOKENS = 32768
 TEXT_DEFAULT_MAX_TOKENS = 8192
 LYRICS_MAX_LENGTH = 5000
@@ -42,6 +50,7 @@ MUSIC_SECONDS_MAX = 360
 MUSIC_SECONDS_INITIAL = 30
 REFERENCE_MEDIA_SECONDS = 15
 FASTH3_MEDIA_REFERENCE_LIMIT = 12
+KEYFRAME_FPS = 24
 # FastH3 structure control: the control video sets the output length (long_video_mode=full up to 30 s).
 CONTROL_VIDEO_SECONDS = (4, 30)
 # Identifiers sent to a speech adapter. Stored specs may also keep a Unicode
@@ -63,12 +72,12 @@ def facts_payload():
         'timelineFontBytes': TIMELINE_FONT_BYTES,
         'timelineFontTotalBytes': TIMELINE_FONT_TOTAL_BYTES,
         'timelineDurationEpsilon': TIMELINE_DURATION_EPSILON,
-        'maxReferences': MAX_REFERENCES,
         'textReferenceBytes': TEXT_REFERENCE_BYTES,
         'agentImageBytes': AGENT_IMAGE_BYTES,
         'defaultVideoBytes': DEFAULT_VIDEO_BYTES,
         'frameImageLimit': FRAME_IMAGE_LIMIT,
         'promptMaxLength': PROMPT_MAX_LENGTH,
+        'referenceContentParts': REFERENCE_CONTENT_PARTS,
         'textMaxTokens': TEXT_MAX_TOKENS,
         'textDefaultMaxTokens': TEXT_DEFAULT_MAX_TOKENS,
         'lyricsMaxLength': LYRICS_MAX_LENGTH,
@@ -77,6 +86,7 @@ def facts_payload():
         'musicSecondsInitial': MUSIC_SECONDS_INITIAL,
         'referenceMediaSeconds': REFERENCE_MEDIA_SECONDS,
         'fasth3MediaReferenceLimit': FASTH3_MEDIA_REFERENCE_LIMIT,
+        'keyframeFps': KEYFRAME_FPS,
         'controlVideoSeconds': list(CONTROL_VIDEO_SECONDS),
         'serviceVoicePattern': SERVICE_VOICE_PATTERN,
         'storedVoicePattern': STORED_VOICE_PATTERN,
@@ -96,7 +106,7 @@ def aspect_ratio_choices(spec):
     if kind == 'image':
         return ['auto', *_unique(ratio for ratio in spec.get('imageOutputRatios') or [] if ratio != 'auto')]
     if kind == 'video' and published is not None:
-        if video_mode in {'first-last', 'control'}:
+        if video_mode in {'control', 'edit', 'extend'} or (video_mode == 'first-last' and spec.get('protocol') not in {'higgsfield_open', 'happywan_video', 'comfyui'}):
             return ['auto']
         return ['auto', *list(published)]
     framed = spec.get('protocol') == 'volcengine' or bool(spec.get('dimensioned'))
@@ -142,7 +152,7 @@ def effective_video_mode(spec):
     the model allows it. The same function freezes a job and fills the menu.
     """
     mode = spec.get('mode')
-    if mode in {'continuation', 'control'}:
+    if mode in {'continuation', 'control', 'edit', 'extend'}:
         return mode
     if mode in {'first-last', 'first_frame'}:
         return 'first_frame'
@@ -168,7 +178,16 @@ def reference_byte_limit(spec):
         return AGENT_IMAGE_BYTES if spec.get('imageBytes') is None else spec['imageBytes']
     if kind == 'video':
         return DEFAULT_VIDEO_BYTES if spec.get('videoBytes') is None else spec['videoBytes']
+    if kind == 'audio' and spec.get('audioBytes') is not None:
+        return spec['audioBytes']
     return DEFAULT_VIDEO_BYTES
+
+
+def prompt_optional_with_media(spec):
+    """These profiles can generate with media alone."""
+    profile = spec.get('profile')
+    return bool(spec.get('hasMedia')) and (profile == 'higgsfield-magi-2'
+        or profile == 'happywan' and spec.get('mode') not in {'edit', 'extend'})
 
 
 DERIVATIONS = {
@@ -177,15 +196,28 @@ DERIVATIONS = {
     'effectiveVideoMode': effective_video_mode,
     'generateAudioOptions': generate_audio_options,
     'referenceByteLimit': reference_byte_limit,
+    'promptOptionalWithMedia': prompt_optional_with_media,
 }
 
 _CASES = (
+    ('magi2-image-ratios', 'aspectRatioChoices', {
+        'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16'],
+        'protocol': 'higgsfield_open', 'dimensioned': False, 'imageOutputRatios': []}),
+    ('magi2-audio-bytes', 'referenceByteLimit', {'kind': 'audio', 'audioBytes': 15 * 1024 * 1024}),
+    ('magi2-media-prompt-optional', 'promptOptionalWithMedia', {'profile': 'higgsfield-magi-2', 'hasMedia': True}),
+    ('magi2-text-prompt-required', 'promptOptionalWithMedia', {'profile': 'higgsfield-magi-2', 'hasMedia': False}),
+    ('other-model-prompt-required', 'promptOptionalWithMedia', {'profile': 'minimax-h3-official', 'hasMedia': True}),
+    ('happywan-frame-prompt-optional', 'promptOptionalWithMedia', {'profile': 'happywan', 'mode': 'first_frame', 'hasMedia': True}),
+    ('happywan-edit-prompt-required', 'promptOptionalWithMedia', {'profile': 'happywan', 'mode': 'edit', 'hasMedia': True}),
     ('image-ratios-drop-auto-and-duplicates', 'aspectRatioChoices', {
         'kind': 'image', 'videoMode': None, 'publishedRatios': None, 'protocol': None,
         'dimensioned': False, 'imageOutputRatios': ['16:9', 'auto', '16:9', '1:1']}),
     ('video-published-first-last-is-auto-only', 'aspectRatioChoices', {
         'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['9:16', '16:9'],
         'protocol': 'minimax_video_v2', 'dimensioned': False, 'imageOutputRatios': []}),
+    ('video-first-last-comfyui-keeps-ratios', 'aspectRatioChoices', {
+        'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16'],
+        'protocol': 'comfyui', 'dimensioned': True, 'imageOutputRatios': []}),
     ('video-published-ratios-keep-order', 'aspectRatioChoices', {
         'kind': 'video', 'videoMode': 'reference', 'publishedRatios': ['9:16', '9:16'],
         'protocol': None, 'dimensioned': False, 'imageOutputRatios': []}),
@@ -333,7 +365,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "first-last" || input.videoMode === "control") return ["auto"];
+    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;
@@ -411,8 +443,8 @@ export function effectiveVideoMode(input: {
   readonly allowedModes: readonly string[];
   readonly hasNonTextMedia: boolean;
   readonly configured: boolean;
-}): "continuation" | "control" | "first_frame" | "reference" {
-  if (input.mode === "continuation" || input.mode === "control") return input.mode;
+}): "continuation" | "control" | "first_frame" | "reference" | "edit" | "extend" {
+  if (input.mode === "continuation" || input.mode === "control" || input.mode === "edit" || input.mode === "extend") return input.mode;
   if (input.mode === "first-last" || input.mode === "first_frame") {
     return "first_frame";
   }
@@ -434,6 +466,7 @@ export function referenceByteLimit(input: {
   readonly kind: string;
   readonly imageBytes?: number | null;
   readonly videoBytes?: number | null;
+  readonly audioBytes?: number | null;
 }): number {
   if (input.kind === "text") return RULE_FACTS.textReferenceBytes;
   if (input.kind === "image") {
@@ -442,7 +475,17 @@ export function referenceByteLimit(input: {
   if (input.kind === "video") {
     return input.videoBytes ?? RULE_FACTS.defaultVideoBytes;
   }
+  if (input.kind === "audio" && input.audioBytes != null) return input.audioBytes;
   return RULE_FACTS.defaultVideoBytes;
+}
+
+export function promptOptionalWithMedia(input: {
+  readonly profile?: string;
+  readonly mode?: string;
+  readonly hasMedia: boolean;
+}): boolean {
+  return input.hasMedia && (input.profile === "higgsfield-magi-2" ||
+    (input.profile === "happywan" && input.mode !== "edit" && input.mode !== "extend"));
 }
 
 export const RULE_DERIVATION_VECTORS = __VECTORS__ as const;
@@ -453,3 +496,7 @@ def typescript_module():
     facts = json.dumps(facts_payload(), ensure_ascii=False, indent=2)
     vectors = json.dumps(derivation_vectors(), ensure_ascii=False, indent=2)
     return _TYPESCRIPT.replace('__FACTS__', facts).replace('__VECTORS__', vectors)
+
+
+def keyframe_frame(milliseconds: int) -> int:
+    return round(milliseconds * KEYFRAME_FPS / 1000)

@@ -1,6 +1,7 @@
 """C04 real bytes, scoped staging and recoverable asset registration."""
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -162,6 +163,17 @@ def test_install_failure_leaves_no_partial_asset_and_can_retry_from_journal(stor
     assert (projects.intents / f'{project_id}.json').exists()
     monkeypatch.setattr(creation_files, 'rename_path', original)
     assert len(projects.snapshot(project_id).assets) == 1
+
+
+def test_media_reads_use_the_committed_head_without_replaying_history(storage, monkeypatch):
+    projects, project_id, session = storage
+    info = upload(storage)
+    projects.execute(import_command(project_id, info), session=session)
+    monkeypatch.setattr(projects, '_history', lambda *args: pytest.fail('media read replayed history'))
+    stream, asset = CreationAssets(projects).open_media(project_id, upload_asset_id(project_id, info.id))
+    with stream:
+        assert stream.read() == png()
+    assert asset.fingerprint == info.fingerprint
 
 
 def test_pending_or_corrupt_files_cannot_be_exposed_as_a_committed_asset(storage):
@@ -567,6 +579,14 @@ def test_empty_text_and_generic_files_have_safe_content_access(api):
     assert response.headers['content-disposition'].startswith('attachment;')
 
 
+def test_an_srt_upload_becomes_a_subtitle_asset(api):
+    client, base, _, project_id = api
+    lines = '1\n00:00:00,000 --> 00:00:02,000\n你好\n\n'.encode()
+    info, _, asset_id = api_upload(client, base, data=lines, name='lines.srt')
+    assert info['kind'] == 'text' and info['metadata']['mimeType'] == 'application/x-subrip'
+    assert client.get(base + '/assets/' + asset_id + '/content').content == lines
+
+
 def test_clipboard_image_without_suffix_is_inspected_from_its_bytes(api):
     client, base, _, _ = api
     info, _, asset_id = api_upload(client, base, name='clipboard')
@@ -618,6 +638,34 @@ def test_thumbnail_is_bounded_cached_and_revalidates_source(storage):
         service.thumbnail(pid, asset.id)
 
 
+@pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='requires local FFmpeg')
+def test_cold_large_video_thumbnail_seeks_without_a_temporary_copy(storage, tmp_path, monkeypatch):
+    if os.name == 'nt':
+        protocols = subprocess.check_output(['ffmpeg', '-hide_banner', '-protocols'], text=True)
+        if 'fd' not in protocols.split():
+            pytest.skip('seekable FFmpeg descriptors are unavailable on this Windows build')
+    source = tmp_path / 'sample.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x48:r=10',
+                    '-t', '0.5', '-c:v', 'mpeg4', '-an', str(source)], check=True)
+    content = source.read_bytes()
+    moov = content.rfind(b'moov') - 4
+    assert content.index(b'mdat') < moov
+    padding = 32 * 1024 * 1024
+    free_box = padding.to_bytes(4, 'big') + b'free' + bytes(padding - 8)
+    asset, _, _ = import_asset(storage, 'large.mp4', content[:moov] + free_box + content[moov:])
+    projects, pid, _ = storage
+
+    def no_temporary_copy(*args, **kwargs):
+        pytest.fail('first poster must not create a temporary video copy')
+
+    monkeypatch.setattr('opendirector.application.creation_assets.TemporaryDirectory', no_temporary_copy)
+    preview, returned = CreationAssets(projects).thumbnail(pid, asset.id)
+    assert returned == asset
+    with Image.open(BytesIO(preview)) as image:
+        image.load()
+        assert image.format == 'WEBP' and image.size == (64, 48)
+
+
 def test_media_read_basis_cannot_cross_projects(storage):
     projects, pid, _ = storage
     asset, _, _ = import_asset(storage)
@@ -642,3 +690,27 @@ def test_imported_assets_record_the_archive_source_they_came_from():
     # A generated asset still needs real job evidence, not just a claim.
     with pytest.raises(ValueError, match='job and input identity'):
         AssetProvenance(source='generated', importedFrom='generated')
+
+
+def test_media_reads_replay_a_chain_once_and_keep_rejecting_a_damaged_ancestor(storage):
+    projects, project_id, _ = storage
+    asset, *_ = import_asset(storage)
+    replays = []
+    fresh = CreationProjects(LocalProjects(projects.local.repository))
+    fresh._schedule_warm = lambda *args: None
+    original_fresh = fresh._history
+    fresh._history = lambda *args: (replays.append(1), original_fresh(*args))[1]
+    reader = CreationAssets(fresh)
+    for _ in range(3):
+        stream, _asset = reader.open_media(project_id, asset.id)
+        stream.close()
+    assert len(replays) == 1
+    root = projects.root / 'Assets' / 'commits'
+    head = json.loads((projects.root / 'Assets' / 'project.json').read_text())['head']
+    ancestor = next(path for path in root.iterdir() if path.stem != head)
+    ancestor.write_bytes(ancestor.read_bytes().replace(b'Assets', b'Corrupt', 1))
+    cold = CreationProjects(LocalProjects(projects.local.repository))
+    cold._schedule_warm = lambda *args: None
+    with pytest.raises(ProjectError) as damaged:
+        CreationAssets(cold).open_media(project_id, asset.id)
+    assert damaged.value.code == 'storage_unavailable'

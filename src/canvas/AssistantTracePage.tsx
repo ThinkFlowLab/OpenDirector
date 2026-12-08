@@ -1,12 +1,18 @@
 import { useT } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { traceCategory, isThinkingTokenEstimate, readableTraceValue } from "./traceCategory.ts";
 
-import { initialTurn, normalizeTrace, runtimeName, traceRuntime, traceSources, type ConversationTurn } from "./traceTurns.ts";
+import { turnTiming, TURN_STATUS_KEYS } from "./turnTiming.ts";
+import { initialTurn, runtimeName, traceRuntime, traceSources, type ConversationTurn } from "./traceTurns.ts";
 
+import { createTraceCursor, type TraceSnapshot } from "./traceCursor.ts";
 import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
+import TraceTimingOverview from "./TraceTimingOverview.tsx";
+import { downloadFile } from "./assets.ts";
+import { conversationTraceArchive, TraceExportError } from "./traceExport.ts";
+import { maskSecrets } from "./secretText.ts";
 
 import "./assistant-trace.css";
 
@@ -30,7 +36,8 @@ type TraceRecord = {
     role?: string;
     payload?: { text?: string };
     timestamp?: number;
-    part?: { text?: string; tool?: string; reason?: string; state?: { status?: string } };
+    durationMs?: number;
+    part?: { text?: string; tool?: string; reason?: string; error?: string; state?: { status?: string } };
     item?: { type?: string; text?: string; role?: string; command?: string; aggregated_output?: string; exit_code?: number | null; status?: string; message?: string };
     message?: { role?: string; content?: { type?: string; text?: string }[] };
   };
@@ -42,54 +49,57 @@ const labels: Record<string, MessageKey> = {
   event: "trace.role.event", reasoning: "trace.role.reasoning",
 };
 
-function TraceRow({ kind, summary, value }: {
+const TraceRow = memo(function TraceRow({ kind, summary, value }: {
   kind: string; summary: string; value: unknown;
 }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
+  const shownSummary = kind === "user" ? maskSecrets(summary) : summary;
+  const shownValue = kind === "user" && typeof value === "string" ? maskSecrets(value) : value;
   return (
-    <details className="cw-trace-row">
+    <details className="cw-trace-row" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <span className={`cw-trace-badge is-${kind}`}>{t(labels[kind] ?? "trace.role.event")}</span>
-        <span className="cw-trace-preview">{summary}</span>
+        <span className="cw-trace-preview">{shownSummary.slice(0, 512)}</span>
       </summary>
-      <pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre>
+      {open && <pre>{typeof shownValue === "string" ? shownValue : JSON.stringify(readableTraceValue(shownValue), null, 2)}</pre>}
     </details>
   );
-}
+});
 
-function TraceEntries({ traces, rawModel }: { traces: string[]; rawModel: boolean }) {
+const TraceEntries = memo(function TraceEntries({ traces, rawModel }: {
+  traces: readonly (TraceSnapshot | undefined)[]; rawModel: boolean;
+}) {
   const t = useT();
   const entries = useMemo(() => {
-    const parsed = traces.flatMap((trace, sourceIndex) => {
-    let timestamp = 0;
-    return trace.split("\n").flatMap((line, index) => {
-      if (!line.trim()) return [];
-      let record: TraceRecord | null;
-      try {
-        record = readableTraceValue(JSON.parse(line)) as TraceRecord | null;
-      } catch {
-        record = null;
-      }
-      if (isThinkingTokenEstimate(record?.native)) return [];
-      if (record?.native?.type === "assistant" && record.native.message?.content?.length === 0) return [];
-      timestamp = record?.native?.timestamp ??
-        (record?.timestamp === undefined ? timestamp : record.timestamp * 1000);
-      return [{ line, record, timestamp, key: `${sourceIndex}:${index}` }];
-    });
-  }).sort((a, b) => a.timestamp - b.timestamp);
+    const sources = rawModel ? traces.slice(0, 1) : traces;
+    const parsed = sources.flatMap((trace, sourceIndex) => {
+      let timestamp = 0;
+      return trace?.rows.flatMap((value, index) => {
+        const line = typeof value === "string" ? value : "";
+        const record = value && typeof value === "object" ? value as TraceRecord : null;
+        if (!record && !line) return [];
+        if (isThinkingTokenEstimate(record?.native)) return [];
+        if (record?.native?.type === "assistant" && record.native.message?.content?.length === 0) return [];
+        timestamp = record?.native?.timestamp ??
+          (record?.timestamp === undefined ? timestamp : record.timestamp * 1000);
+        return [{ line, record, timestamp, key: `${sourceIndex}:${trace.generation}:${index}` }];
+      }) ?? [];
+    }).sort((a, b) => a.timestamp - b.timestamp);
     const reasoning = new Map<string, typeof parsed[number]>();
-    return parsed.filter((entry) => {
-      if (entry.record?.event !== "model.reasoning") return true;
+    return parsed.flatMap((entry) => {
+      if (entry.record?.event !== "model.reasoning") return [entry];
       const identity = `${entry.record.requestId}:${entry.record.choiceIndex ?? 0}`;
       const previous = reasoning.get(identity);
       if (previous?.record) {
         previous.record.text = (previous.record.text ?? "") + (entry.record.text ?? "");
-        return false;
+        return [];
       }
-      reasoning.set(identity, entry);
-      return true;
+      const merged = { ...entry, record: { ...entry.record } };
+      reasoning.set(identity, merged);
+      return [merged];
     });
-  }, [traces]);
+  }, [traces, rawModel]);
   let request = 0;
   const seenInputs = new Set<string>();
   const seenReasoning = new Set<string>();
@@ -109,7 +119,7 @@ function TraceEntries({ traces, rawModel }: { traces: string[]; rawModel: boolea
       const thoughts = (payload.messages ?? []).flatMap((message, index) => {
         const text = message.reasoning_content?.trim();
         if (!text || message.role !== "assistant") return [];
-        const identity = JSON.stringify(message);
+        const identity = JSON.stringify(readableTraceValue(message));
         if (seenReasoning.has(identity)) return [];
         seenReasoning.add(identity);
         if (hasStreamedReasoning || firstModelRequest || titleRequest) return [];
@@ -118,7 +128,7 @@ function TraceEntries({ traces, rawModel }: { traces: string[]; rawModel: boolea
       if (!titleRequest) firstModelRequest = false;
       const inputs = titleRequest ? [] : (payload.messages ?? []).flatMap((message, index) => {
         if (!["system", "developer"].includes(message.role)) return [];
-        const identity = JSON.stringify(message);
+        const identity = JSON.stringify(readableTraceValue(message));
         if (seenInputs.has(identity)) return [];
         seenInputs.add(identity);
         const content = typeof message.content === "string" ? message.content : identity;
@@ -126,7 +136,7 @@ function TraceEntries({ traces, rawModel }: { traces: string[]; rawModel: boolea
           summary={t("trace.systemPrompt")}
           value={content} />];
       });
-      const toolsKey = payload.tools?.length ? JSON.stringify(payload.tools) : undefined;
+      const toolsKey = payload.tools?.length ? JSON.stringify(readableTraceValue(payload.tools)) : undefined;
       if (toolsKey && !seenInputs.has(toolsKey)) {
         seenInputs.add(toolsKey);
         inputs.push(<TraceRow key="tools" kind="context"
@@ -138,6 +148,14 @@ function TraceEntries({ traces, rawModel }: { traces: string[]; rawModel: boolea
     const type = record?.native?.event_type ?? record?.native?.type ?? record?.event ?? record?.type;
     const part = record?.native?.part;
     const codexItem = record?.native?.item;
+    if (type === "error" && part?.reason?.startsWith("antigravity_")) {
+      const summary = [
+        t(part.reason === "antigravity_agent_response" ? "trace.responseFailed" : "trace.upstreamError"),
+        record?.native?.durationMs === undefined ? undefined : t("trace.elapsedSeconds", { seconds: Math.round(record.native.durationMs / 100) / 10 }),
+        part.error?.trim(), part.text?.trim(),
+      ].filter(Boolean).join(" · ");
+      return <TraceRow key={key} kind="event" summary={summary} value={record} />;
+    }
     if (codexItem?.type === "command_execution") {
       const state = codexItem.status ?? "in_progress";
       const status = state === "in_progress" ? t("trace.running") : codexItem.exit_code === 0 ? t("trace.succeeded") : t("trace.failed");
@@ -181,7 +199,7 @@ function TraceEntries({ traces, rawModel }: { traces: string[]; rawModel: boolea
     ].filter(Boolean).join(" · ") || line;
     return <TraceRow key={key} kind={kind} summary={summary} value={record ?? line} />;
   });
-}
+});
 
 function TraceJobs({ jobs }: { jobs: TurnJob[] }) {
   const t = useT();
@@ -209,17 +227,18 @@ function TurnTrace({ project, turn, runtime, live }: {
   project: string; turn: string; runtime: string; live: boolean;
 }) {
   const [input, setInput] = useState<string | null>(null);
-  const [traces, setTraces] = useState<string[]>([]);
+  const [traces, setTraces] = useState<readonly (TraceSnapshot | undefined)[]>([]);
   const [showModel, setShowModel] = useState(false);
   const rawModel = runtime === "opencode" && showModel;
   const [status, setStatus] = useState<number | null>(null);
+  const [waiting, setWaiting] = useState(live);
   const [jobs, setJobs] = useState<TurnJob[]>([]);
   const t = useT();
 
   useEffect(() => {
     const controller = new AbortController();
     const [projectPath, turnPath] = [project, turn].map(encodeURIComponent);
-    const sources = traceSources(runtime);
+    const sources = traceSources(runtime).map(createTraceCursor);
     setInput(null);
     const traceUrl = `/api/creation/projects/${projectPath}/assistant/traces/${turnPath}`;
     const options = { headers: { "X-OpenDirector-Request": "1" }, signal: controller.signal };
@@ -232,27 +251,36 @@ function TurnTrace({ project, turn, runtime, live }: {
     setTraces([]);
     setJobs([]);
     let timer: number | undefined;
+    let polling = live;
     async function refresh() {
+      let delay = 750;
       try {
-        if (live && document.hidden) return;
-        const jobsRequest = fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/jobs`, options)
-          .then(readTurnJobs, () => [] as TurnJob[]);
-        const snapshots = await Promise.all(sources.map(async (name) => {
-          const response = await fetch(`${traceUrl}/${encodeURIComponent(name)}`, options);
-          const body = response.ok ? await response.text() : "";
-          return { status: response.status, body: normalizeTrace(name, body) };
-        }));
-        const nextJobs = await jobsRequest;
-        const status = snapshots.some((item) => item.status === 200) ? 200 : snapshots[0].status;
+        if (polling && document.hidden) return;
+        const snapshots = await Promise.all(sources.map((source) => source.read(traceUrl, options, live)
+          .catch(() => null)));
         if (controller.signal.aborted) return;
-        setStatus(status);
-        setJobs((previous) => JSON.stringify(previous) === JSON.stringify(nextJobs) ? previous : nextJobs);
-        const bodies = snapshots.map((item) => item.body);
-        setTraces((previous) => bodies.every((body, index) => body === previous[index]) ? previous : bodies);
-      } catch {
-        if (!controller.signal.aborted) setStatus(0);
+        setWaiting(snapshots.some((item) => item?.follow));
+        const available = snapshots.some((item) => item?.status === 200);
+        if (available) setStatus(200);
+        else setStatus((previous) => previous === 200 && snapshots.includes(null) ? previous
+          : snapshots.every((item) => item?.status === 404) ? 404 : 0);
+        setTraces((previous) => {
+          const rows = snapshots.map((item, index) => item?.snapshot ?? previous[index]);
+          return rows.every((body, index) => body === previous[index]) ? previous : rows;
+        });
+        const more = snapshots.some((item) => item?.more);
+        polling = more || snapshots.some((item) => item?.follow) || (polling && snapshots.includes(null));
+        if (more) {
+          delay = 0;
+          return;
+        }
+        const nextJobs = await fetch(`/api/creation/projects/${projectPath}/assistant/turns/${turnPath}/jobs`, options)
+          .then(readTurnJobs, () => null);
+        if (!controller.signal.aborted && nextJobs) {
+          setJobs((previous) => JSON.stringify(previous) === JSON.stringify(nextJobs) ? previous : nextJobs);
+        }
       } finally {
-        if (live && !controller.signal.aborted) timer = window.setTimeout(refresh, 750);
+        if (polling && !controller.signal.aborted) timer = window.setTimeout(refresh, delay);
       }
     }
     void refresh();
@@ -276,14 +304,14 @@ function TurnTrace({ project, turn, runtime, live }: {
       )}
       {!rawModel && input !== null && <TraceRow kind="user" summary={input} value={input} />}
       {status === 200 ? (
-        rawModel && !traces[0]?.trim() ? (
+        rawModel && !traces[0]?.rows.length ? (
           <p role="status">{t("trace.noModelRequests")}</p>
         ) : (
-          <TraceEntries traces={rawModel ? traces.slice(0, 1) : traces} rawModel={rawModel} />
+          <TraceEntries traces={traces} rawModel={rawModel} />
         )
       ) : (
         <p role="status">{status === null ? t("trace.loading") :
-          status === 404 && live ? t("trace.waiting") :
+          status === 404 && waiting ? t("trace.waiting") :
           status === 404 ? t("trace.notFound") :
           t("trace.loadFailed")}</p>
       )}
@@ -292,19 +320,52 @@ function TurnTrace({ project, turn, runtime, live }: {
   );
 }
 
-const STATUS_KEYS: Record<ConversationTurn["status"], MessageKey> = {
-  streaming: "trace.turn.status.streaming", complete: "trace.turn.status.complete",
-  stopped: "trace.turn.status.stopped", interrupted: "trace.turn.status.interrupted",
-};
-
-function ConversationTrace({ project, target, turns }: {
-  project: string; target: string; turns: ConversationTurn[];
+function ConversationTrace({ project, conversationId, target, turns }: {
+  project: string; conversationId: string; target: string; turns: ConversationTurn[];
 }) {
   const t = useT();
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [loaded, setLoaded] = useState<Set<string>>(() => new Set());
+  const [selected, setSelected] = useState<string | null>(null);
   const placed = useRef(false);
   const initial = initialTurn(turns, target);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const exportAbort = useRef<AbortController | null>(null);
+  const running = turns.some((item) => item.status === "streaming");
+  useEffect(() => () => exportAbort.current?.abort(), []);
+  function exportMessage(error: unknown): string | null {
+    if (!(error instanceof TraceExportError)) return t("trace.export.failed");
+    const { turn, source, status, limit } = error.detail;
+    const params = { turn: turn ?? "-", source: source ?? "-", status: status ?? "-",
+      limit: limit ? Math.round(limit / 1048576) : 0 };
+    switch (error.code) {
+      case "aborted": return null;
+      case "running": return t("trace.export.error.running", params);
+      case "tooLarge": return t("trace.export.error.tooLarge", params);
+      case "tooManyFiles": return t("trace.export.error.tooManyFiles", params);
+      case "timeout": return t("trace.export.error.timeout", params);
+      case "changed": return t("trace.export.error.changed", params);
+      case "incomplete": return t("trace.export.error.incomplete", params);
+      default: return t("trace.export.error.read", params);
+    }
+  }
+  async function exportArchive() {
+    if (exporting || running || !window.confirm(t("trace.export.warning"))) return;
+    const controller = new AbortController();
+    exportAbort.current = controller;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const archive = await conversationTraceArchive(project, conversationId, { signal: controller.signal });
+      downloadFile(archive, "opendirector-trace-" + conversationId + ".zip");
+    } catch (error) {
+      setExportError(exportMessage(error));
+    } finally {
+      exportAbort.current = null;
+      setExporting(false);
+    }
+  }
 
   function toggle(id: string, value: boolean) {
     setOpen((previous) => {
@@ -313,12 +374,16 @@ function ConversationTrace({ project, target, turns }: {
       if (value) next.add(id); else next.delete(id);
       return next;
     });
+    // Opening selects the turn. Closing keeps the selection: it marks the last turn the user worked on, and the turnnav shows open state.
+    if (value) setSelected(id);
     if (value) setLoaded((previous) => previous.has(id) ? previous : new Set(previous).add(id));
   }
-  function reveal(id: string) {
+  // Only calls state setters, so it is stable and memoized overview rows are not re-rendered by it.
+  const reveal = useCallback((id: string) => {
+    setSelected(id);
     toggle(id, true);
     window.requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({ block: "start" }));
-  }
+  }, []);
   useEffect(() => {
     if (placed.current || !initial) return;
     placed.current = true;
@@ -327,10 +392,19 @@ function ConversationTrace({ project, target, turns }: {
 
   return (
     <>
+      <div className="cw-trace-export">
+        <button type="button" disabled={exporting || running || turns.length === 0} onClick={() => void exportArchive()}>
+          {t(exporting ? "trace.export.working" : "trace.export.button")}
+        </button>
+        {exporting && <button type="button" onClick={() => exportAbort.current?.abort()}>{t("trace.export.cancel")}</button>}
+        {running && !exporting && <span role="status">{t("trace.export.blockedRunning")}</span>}
+        {exportError && <span role="alert">{exportError}</span>}
+      </div>
+      <TraceTimingOverview turns={turns} selected={selected} onSelect={reveal} />
       <nav className="cw-trace-turnnav" aria-label={t("trace.turns.nav")}>
         {turns.map((item) => (
           <button key={item.id} type="button" aria-pressed={open.has(item.id)}
-            title={item.text} onClick={() => reveal(item.id)}>{item.number}</button>
+            title={maskSecrets(item.text)} onClick={() => reveal(item.id)}>{item.number}</button>
         ))}
       </nav>
       {turns.length === 0 && <p role="status">{t("trace.turns.empty")}</p>}
@@ -339,15 +413,17 @@ function ConversationTrace({ project, target, turns }: {
           open={open.has(item.id)} onToggle={(event) => toggle(item.id, event.currentTarget.open)}>
           <summary>
             <span className="cw-trace-turn-number">{t("trace.turn.number", { number: item.number })}</span>
-            <span className="cw-trace-preview">{item.text}</span>
+            <span className="cw-trace-preview">{maskSecrets(item.text)}</span>
             <span className="cw-trace-turn-meta">
               <span>{runtimeName(item.runtime)}</span>
-              <span className={`cw-trace-badge is-turn-${item.status}`}>{t(STATUS_KEYS[item.status])}</span>
+              <span className={`cw-trace-badge is-turn-${item.status}`}>{t(TURN_STATUS_KEYS[item.status])}</span>
+              {item.status !== "streaming" && (
+                <span className="cw-trace-turn-duration">{turnTiming(item, t).duration ?? t("trace.turn.duration.unavailable")}</span>
+              )}
             </span>
           </summary>
           {loaded.has(item.id) && (
-            <TurnTrace project={project} turn={item.id} runtime={traceRuntime(item.runtime)}
-              live={item.status === "streaming"} />
+            <TurnTrace project={project} turn={item.id} runtime={traceRuntime(item.runtime)} live />
           )}
         </details>
       ))}
@@ -405,9 +481,9 @@ export default function AssistantTracePage({ params }: { params: URLSearchParams
         {!wide && <p><code>{turn}</code></p>}
       </header>
       {conversation === undefined ? <p role="status">{t("trace.loading")}</p> : wide ? (
-        <ConversationTrace project={project} target={turn} turns={conversation.turns} />
+        <ConversationTrace project={project} conversationId={conversation.id} target={turn} turns={conversation.turns} />
       ) : (
-        <TurnTrace project={project} turn={turn} runtime={runtime} live={live} />
+        <TurnTrace key={`${project}:${turn}:${runtime}`} project={project} turn={turn} runtime={runtime} live={live} />
       )}
     </main>
   );

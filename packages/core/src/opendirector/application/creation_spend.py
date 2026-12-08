@@ -151,21 +151,21 @@ def resolve(before, request, decision_id, status):
 
 def observe(projects, project_id, call_id, state, **facts):
     observation = SpendObservation(callId=call_id, state=state, **facts)
-    with projects.local.transaction():
+    for attempt in range(16):
         snapshot = projects.snapshot(project_id)
         call = next((c for c in snapshot.spendCalls if c.id == observation.callId), None)
-        if call is None:
-            return  # Historical jobs have no agreed rate.
-        edited = observed_call(call, observation)
-        if edited == call:
+        if call is None or observed_call(call, observation) == call:
             return
         command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='spend.observe', payload=observation,
             expectedVersions=[dict(objectType='spend_call', id=call.id, revision=call.revision)]))
         def apply(current):
-            return current.model_copy(update={'spendCalls': tuple(edited if c.id == call.id else c for c in current.spendCalls)})
+            return current.model_copy(update={'spendCalls': tuple(
+                observed_call(c, observation) if c.id == observation.callId else c for c in current.spendCalls)})
         receipt = projects.commit(command, apply, source='background')
-        if receipt.status == 'rejected':
-            raise ProjectError(receipt.issues[0].message, 409)
+        if receipt.status != 'rejected':
+            return
+        if attempt == 15 or any(issue.code != 'revision_conflict' for issue in receipt.issues):
+            raise ProjectError(receipt.issues[0].message, 409, code=receipt.issues[0].code)
 
 
 def reserve_calls(owner_id, project_id, quote):

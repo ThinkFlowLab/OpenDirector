@@ -283,6 +283,8 @@ try {
       return groupId;
     }, {pid: grouped, modelId: model.id});
     const groupNode = page.locator(`.react-flow__node[data-id="${groupId}"]`);
+    await page.locator(".cw-workspace").focus();
+    await page.keyboard.press("Shift+Digit1");
     await groupNode.click({position: {x: 12, y: 14}});
     await page.locator(".cw-group-estimate summary").filter({hasText: "0.80"}).click();
     assert.match(await page.locator(".cw-group-estimate summary").innerText(), en ? /Project total.*0\.80/ : /工程预计合计.*0\.80/);
@@ -295,7 +297,7 @@ try {
       const client = creationClient(pid);
       await client.command("spend.policy", {threshold: "0.60", currency: "USD"}, [objectVersion("project", client.snapshot.project)]);
     }, grouped);
-    await page.getByRole("button", {name: en ? "Run workflow" : "运行工作流", exact: true}).click();
+    await page.getByRole("button", {name: en ? "Run pipeline" : "运行流水线", exact: true}).click();
     const groupPending = await until(() => call(groupPath), s => s.spendRequests?.some(r => r.status === "pending"));
     assert.equal(groupPending.spendRequests.at(-1).groupItems.length, 2);
     assert.equal(groupPending.jobs.length, 0);
@@ -340,6 +342,7 @@ try {
       await welcome.getByRole("button", {name: "Get started", exact: true}).click();
       await welcome.getByRole("button", {name: "Set up a language model", exact: true}).click();
       await welcome.getByRole("button", {name: "review-translation Use this saved language model", exact: true}).click();
+      await welcome.getByRole("button", {name: "Canvas", exact: true}).click();
       await welcome.getByRole("checkbox", {name: "Generate an image", exact: true}).check();
       const imagePicker = welcome.getByRole("combobox", {name: "Choose a text-to-image model", exact: true});
       if (await imagePicker.count()) await imagePicker.selectOption(model.id);
@@ -354,6 +357,10 @@ try {
     }
     await page.close();
   }
+} catch (error) {
+  if (process.env.CREATION_SCREENSHOTS) for (const [index, page] of browser.contexts().flatMap(c => c.pages()).entries())
+    await page.screenshot({path: `${process.env.CREATION_SCREENSHOTS}/spend-failure-${index}.png`});
+  throw error;
 } finally {
   await browser.close();
   service.close();

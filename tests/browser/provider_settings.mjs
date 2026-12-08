@@ -36,12 +36,13 @@ try {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Model connections", exact: true }).click();
   await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
+  const modelCategories = page.getByRole("navigation", { name: "Model categories", exact: true });
   for (const [category, interfaces] of [
     ["Image", ["vLLM-Omni image API", "vLLM-Omni segmentation API"]],
     ["Audio", ["vLLM-Omni speech synthesis API", "vLLM-Omni music generation API", "vLLM-Omni transcription API"]],
     ["Chat", ["OpenAI compatible"]],
   ]) {
-    await page.getByRole("button", { name: category, exact: true }).click();
+    await modelCategories.getByRole("button", { name: category, exact: true }).click();
     await page.getByRole("button", { name: "Add service", exact: true }).click();
     for (const name of interfaces) {
       await page.getByRole("combobox", { name: "Provider", exact: true }).click();
@@ -53,12 +54,32 @@ try {
     await page.screenshot({ path: `/tmp/provider-${category}.png` });
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
-  await page.getByRole("button", { name: "Video", exact: true }).click();
+  await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "Volcano Ark / Content Generation", exact: true }).click();
+  await page.getByLabel("API Key", { exact: true }).fill("fixture-only");
+  const storageDetails = page
+    .locator("details.cw-model-connection-details")
+    .filter({ hasText: "Object storage" });
+  assert.equal(await storageDetails.getAttribute("open"), null);
+  assert.equal(await storageDetails.locator("fieldset").isVisible(), false);
+  assert.equal(await storageDetails.locator("fieldset input").count(), 4);
+  assert.equal(
+    await page.getByRole("button", { name: "Save service", exact: true }).isEnabled(),
+    true,
+  );
+  await storageDetails.locator("summary").click();
+  assert.equal(await storageDetails.locator("fieldset").isVisible(), true);
+  assert.equal(await storageDetails.locator("fieldset input").count(), 4);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await modelCategories.getByRole("button", { name: "Video", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
   assert.equal(await page.getByRole("option", { name: "Custom service", exact: true }).count(), 0);
-  assert.equal(await page.getByRole("group", { name: "vLLM-Omni compatible", exact: true }).getByRole("option").count(), 3);
-  for (const name of ["vLLM-Omni video API", "vLLM-Omni segmentation API", "vLLM-Omni depth API"]) {
+  assert.equal(await page.getByRole("group", { name: "vLLM-Omni compatible", exact: true }).getByRole("option").count(), 4);
+  for (const name of ["vLLM-Omni video API", "vLLM-Omni segmentation API", "vLLM-Omni depth API", "vLLM-Omni 3D body API"]) {
     await page.getByRole("option", { name, exact: true }).click();
     assert.equal(await page.getByText("API protocol", { exact: true }).count(), 0);
     assert.equal(await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(), name);
@@ -104,6 +125,7 @@ try {
   } finally {
     await page.unroute(discoveryEndpoint);
   }
+  await page.locator(".cw-model-row-toggle").first().click();
   await page
     .getByText("Text-to-video / first-last frame / multimodal references", { exact: true }).first()
     .waitFor();
@@ -116,7 +138,7 @@ try {
   await page.screenshot({ path: "/tmp/provider-settings-video.png" });
   await page.getByRole("button", { name: "Save service", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Chat", exact: true }).click();
+  await modelCategories.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
   await page.getByRole("option", { name: "DeepSeek", exact: true }).click();
@@ -135,9 +157,9 @@ try {
     .locator(".cw-model-option")
     .filter({ hasText: "image-card" });
   const textCard = page.locator(".cw-model-option").filter({ hasText: "text-card" });
-  await textCard.locator("summary").click();
+  await textCard.locator(".cw-model-row-toggle").click();
   await textCard.getByRole("checkbox", { name: "Image understanding", exact: true }).uncheck();
-  await card.locator("summary").click();
+  await card.locator(".cw-model-row-toggle").click();
   await card.getByRole("checkbox", { name: "Image understanding", exact: true }).check();
   await page.screenshot({ path: "/tmp/provider-settings-agent.png" });
   await page.getByRole("button", { name: "Save service", exact: true }).click();
@@ -186,7 +208,8 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal((await call("/api/model-configs")).length, models.length);
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
-  await page.locator(".cw-chat-button").click();
+  const chatToggle = page.locator(".cw-chat-button");
+  if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
   await page.getByRole("button", { name: "Model settings: Multimodal", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Model settings", exact: true });
   await picker.getByRole("tab", { name: /Video/ }).click();
@@ -197,7 +220,7 @@ try {
   await page.screenshot({ path: "/tmp/assistant-model-logos.png" });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /^Agent:/ }).click();
-  for (const name of ["OpenCode", "Codex", "Claude Code"]) {
+  for (const name of ["OpenCode", "Codex", "Claude Code", "Pi", "Antigravity"]) {
     const row = page.getByRole("menuitemradio").filter({ has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) });
     const icon = row.locator("img.cw-brand-mono");
     await icon.waitFor();

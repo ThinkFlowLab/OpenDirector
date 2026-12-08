@@ -10,6 +10,7 @@ from .base import Contract, NonNegative, ObjectVersion, Point, ProjectEntity, Re
 from .canvas import CanvasItem, EditorBinding, GenerationBinding, MaterialBinding, MediaCanvasItem
 from .editors import EditorDocument, MediaEditDocument, LayerDocument, StackDocument, SubjectDocument, TimelineDocument
 from .generation import FollowingReference, GenerationSpec, Job, PromptReference, Reference, ResultVersion
+from ..projects import project_name
 from ..rule_facts import TIMELINE_DURATION_EPSILON
 
 
@@ -68,6 +69,15 @@ class ProjectSnapshot(Contract):
     spendCalls: tuple[SpendCall, ...] = Field(default=(), exclude_if=lambda v: not v, description='One reservation and its subsequent evidence per model call.')
     undoClearedThrough: int = Field(default=0, strict=True, ge=0, description='Event cursor through which undo history was cleared.')
 
+    def renamed(self, name: str) -> 'ProjectSnapshot':
+        name = project_name(name)
+        if self.project.name == name and self.project.defaultNameIndex is None:
+            return self
+        return ProjectSnapshot.model_validate({
+            **self.model_dump(),
+            'project': dict(id=self.project.id, name=name, revision=self.project.revision + 1),
+        })
+
     @model_validator(mode='after')
     def project_relations(self):
         if self.undoClearedThrough > self.eventCursor:
@@ -91,6 +101,8 @@ class ProjectSnapshot(Contract):
         parents = {}
         for item in self.canvasItems:
             if item.parentId:
+                if item.kind == 'group' and item.autoLayout in {'run', 'pipeline'}:
+                    raise ValueError('Pipeline layout requires a top-level group')
                 if item.parentId not in items or items[item.parentId].kind != 'group':
                     raise ValueError('Parent must be a group in the same project')
                 parents[item.id] = [item.parentId]
@@ -141,11 +153,13 @@ class ProjectSnapshot(Contract):
                 source = items.get(reference.source.id)
                 if source is None or source.kind not in {'text', 'image', 'video', 'audio', 'subject'}:
                     raise ValueError('Following reference needs a stable logical media source')
-                if reference.role == 'first_frame' and source.kind != 'image' or reference.role in {'continuation', 'control'} and source.kind != 'video':
+                if reference.role in {'first_frame', 'keyframe'} and source.kind != 'image' or reference.role in {'continuation', 'control'} and source.kind != 'video':
                     raise ValueError('Reference source kind does not match its role')
-            elif ((reference.role == 'first_frame' and reference.source.kind != 'image')
+            elif ((reference.role in {'first_frame', 'keyframe'} and reference.source.kind != 'image')
                   or (reference.role in {'continuation', 'control'} and reference.source.kind != 'video')):
                 raise ValueError('Reference source kind does not match its role')
+            if (reference.frameTimeMs is not None) != (reference.role == 'keyframe') and reference.active:
+                raise ValueError('frameTimeMs is set exactly on keyframe references')
         for spec in self.generationSpecs:
             if spec.promptContent:
                 for part in spec.promptContent:
@@ -165,13 +179,20 @@ class ProjectSnapshot(Contract):
         acyclic({job.id: [job.previousJobId] for job in self.jobs if job.previousJobId}, 'job attempts')
         for result in self.results:
             job = jobs.get(result.jobId)
-            if job is None or job.status != 'succeeded' or job.inputSnapshot.spec.id != result.specId or job.asset != result.asset or job.inputFingerprint != result.inputFingerprint:
+            if job is None or job.status != 'succeeded' or job.inputSnapshot.spec.id != result.specId or job.inputFingerprint != result.inputFingerprint:
+                raise ValueError('Result version must match the completed job and output')
+            if result.role == 'primary':
+                matched = job.asset == result.asset
+            else:
+                matched = any(asset.id == result.asset.assetId and asset.provenance.jobId == job.id for asset in self.assets)
+            if not matched:
                 raise ValueError('Result version must match the completed job and output')
         for asset in self.assets:
             provenance = asset.provenance
             if provenance.source == 'generated':
                 job = jobs.get(provenance.jobId)
-                if job is None or job.asset is None or job.asset.assetId != asset.id or job.inputFingerprint != provenance.inputFingerprint:
+                extra = any(result.asset.assetId == asset.id for result in self.results if result.jobId == provenance.jobId)
+                if job is None or job.asset is None or job.inputFingerprint != provenance.inputFingerprint or (job.asset.assetId != asset.id and not extra):
                     raise ValueError('Generated asset provenance does not match its job')
             if provenance.sourceItemId and provenance.sourceItemId not in items:
                 raise ValueError('Edited asset refers to a missing logical source')

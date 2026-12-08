@@ -1,3 +1,4 @@
+import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -56,7 +57,7 @@ const copy = {
     close: "Close settings",
     summary: "Text-to-video / first-last frame / image references",
     flashSummary: "Text-to-video / first frame / image references",
-    addVideo: "Add Video",
+    videoNode: "Video",
     saved: "Saved on this device",
     first: "Choose First frame",
     last: "Choose Last frame",
@@ -76,7 +77,7 @@ const copy = {
     close: "关闭设置",
     summary: "文生视频 / 首尾帧 / 图片参考",
     flashSummary: "文生视频 / 首帧 / 图片参考",
-    addVideo: "添加视频",
+    videoNode: "视频",
     saved: "已保存到本机",
     first: "选择首帧",
     last: "选择尾帧",
@@ -126,13 +127,13 @@ try {
     });
     await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
     await page.getByText(text.saved, { exact: true }).waitFor();
+    const chatToggle = page.locator(".cw-chat-button");
+    if (await chatToggle.getAttribute("aria-expanded") === "true") await chatToggle.click();
     assert.equal(
       await page.locator(".cw-chat-button").getAttribute("aria-expanded"),
       "false",
     );
-    await page
-      .getByRole("button", { name: text.addVideo, exact: true })
-      .click();
+    await addCanvasNode(page, text.videoNode);
     const initial = await until(
       snapshot,
       (value) => value.generationSpecs.length === 1,
@@ -176,17 +177,24 @@ try {
     await page
       .getByLabel("API Key", { exact: true })
       .fill("kling-browser-fixture-only");
-    await page.getByText(text.summary, { exact: true }).waitFor();
-    await page.getByText("720P / 1080P", { exact: true }).waitFor();
-    await page
-      .getByRole("checkbox", { name: "kling-4.0", exact: true })
-      .check();
-    await page
-      .getByRole("checkbox", { name: "kling-4.0-flash", exact: true })
-      .check();
-    await page.getByText(text.flashSummary, { exact: true }).waitFor();
-    await page.getByText("720P", { exact: true }).waitFor();
-    await page
+    const modelRow = (id) =>
+      page.locator(".cw-model-option").filter({
+        has: page.getByRole("checkbox", { name: id, exact: true }),
+      });
+    const standardRow = modelRow("kling-4.0");
+    const flashRow = modelRow("kling-4.0-flash");
+    for (const [row, id] of [
+      [standardRow, "kling-4.0"],
+      [flashRow, "kling-4.0-flash"],
+    ]) {
+      await row.getByRole("checkbox", { name: id, exact: true }).check();
+      await row.locator(".cw-model-row-toggle").click();
+    }
+    await standardRow.getByText(text.summary, { exact: true }).waitFor();
+    await standardRow.getByText("720P / 1080P", { exact: true }).waitFor();
+    await flashRow.getByText(text.flashSummary, { exact: true }).waitFor();
+    await flashRow.getByText("720P", { exact: true }).waitFor();
+    await standardRow
       .getByText("720P / 1080P", { exact: true })
       .scrollIntoViewIfNeeded();
     await page.screenshot({
@@ -198,9 +206,7 @@ try {
     await page.getByRole("button", { name: text.close, exact: true }).click();
     await page.reload();
     await page.getByText(text.saved, { exact: true }).waitFor();
-    await page
-      .getByRole("button", { name: text.addVideo, exact: true })
-      .click();
+    await addCanvasNode(page, text.videoNode);
     const defaults = await until(
       snapshot,
       (value) => value.generationSpecs.length === 2,
@@ -501,13 +507,14 @@ try {
       );
       await unopened.getByText(text.saved, { exact: true }).waitFor();
       await until(async () => assistantHeld, Boolean, "assistant read held");
+      // Keep the canvas-only path while the assistant's model selection is loading.
+      const chatToggle = unopened.locator(".cw-chat-button");
+      if (await chatToggle.getAttribute("aria-expanded") === "true") await chatToggle.click();
       assert.equal(
         await unopened.locator(".cw-chat-button").getAttribute("aria-expanded"),
         "false",
       );
-      await unopened
-        .getByRole("button", { name: text.addVideo, exact: true })
-        .click();
+      await addCanvasNode(unopened, text.videoNode);
       const defaultAfterAdding = await until(
         () => call(`/api/creation/projects/${unopenedId}`),
         (value) => value.generationSpecs.length === 1,
@@ -525,9 +532,7 @@ try {
         (value) => Boolean(value.modelSelections?.video),
         "assistant picker persisted",
       );
-      await unopened
-        .getByRole("button", { name: text.addVideo, exact: true })
-        .click();
+      await addCanvasNode(unopened, text.videoNode);
       const afterLoading = await until(
         () => call(`/api/creation/projects/${unopenedId}`),
         (value) => value.generationSpecs.length === 2,

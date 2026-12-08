@@ -5,7 +5,14 @@ import { defaultTranslate } from "./assistantTranslate.ts";
 
 export type ContentPart =
   | { type: "text"; text: string }
-  | { type: "skill"; name: string }
+  | {
+      type: "skill";
+      name: string;
+      /** Set for an image preset atom; the id published by the tool catalog. */
+      preset?: string;
+      /** The preset's alternate framing. */
+      faceEmphasis?: boolean;
+    }
   | {
       type: "reference";
       assetId: string;
@@ -33,24 +40,41 @@ export type ReferenceAsset = ChatAsset & {
   height?: number | null;
   durationSeconds?: number | null;
 };
+export function referenceNodeId(
+  part: Extract<ContentPart, { type: "reference" }>,
+  asset: ReferenceAsset | undefined,
+) {
+  return part.binding === "asset"
+    ? (asset?.logicalNodeId ?? asset?.nodeId)
+    : (part.nodeId ?? asset?.nodeId ?? asset?.logicalNodeId);
+}
 /** Visibility is about source identity, never a matching filename or asset. */
 export function referenceIsOffCanvas(
   part: Extract<ContentPart, { type: "reference" }>,
   asset: ReferenceAsset | undefined,
   visibleNodeIds: ReadonlySet<string>,
 ) {
-  const id =
-    part.binding === "asset"
-      ? (asset?.logicalNodeId ?? asset?.nodeId)
-      : (part.nodeId ?? asset?.nodeId ?? asset?.logicalNodeId);
+  const id = referenceNodeId(part, asset);
   return !id || !visibleNodeIds.has(id);
+}
+export function referencedCanvasNodeIds(
+  content: ReferenceContent | null | undefined,
+  assets: readonly ReferenceAsset[],
+) {
+  const byId = new Map(assets.map((asset) => [asset.id, asset]));
+  const ids = new Set<string>();
+  for (const part of content ?? [])
+    if (part.type === "reference") {
+      const id = referenceNodeId(part, byId.get(part.assetId));
+      if (id) ids.add(id);
+    }
+  return ids;
 }
 export function fingerprintMatches(asset: ReferenceAsset, value: string) {
   return (
     asset.fingerprint === value || !!asset.fingerprintAliases?.includes(value)
   );
 }
-export const REFERENCE_LIMIT = RULE_FACTS.maxReferences; // Structural guard, separate from each provider's media budget.
 export const CONTENT_LIMIT = RULE_FACTS.promptMaxLength;
 export function assetKind(asset: ReferenceAsset) {
   return (
@@ -75,7 +99,13 @@ export function normalizeContent(parts: ReferenceContent): ReferenceContent {
       const last = result.at(-1);
       if (last?.type === "text") last.text += text;
       else result.push({ type: "text", text });
-    } else if (part.type === "skill") result.push({type: "skill", name: part.name});
+    } else if (part.type === "skill")
+      result.push({
+        type: "skill",
+        name: part.name,
+        ...(part.preset ? { preset: part.preset } : {}),
+        ...(part.preset && part.faceEmphasis ? { faceEmphasis: true } : {}),
+      });
     else
       result.push({
         type: "reference",
@@ -97,6 +127,16 @@ export function normalizeContent(parts: ReferenceContent): ReferenceContent {
 export function blankContent(content: ReferenceContent) {
   return content.every(
     (part) => part.type === "text" && !part.text.replace(/[\s\u200b]/g, ""),
+  );
+}
+
+/** Whether the prompt holds nothing but its preset chip. */
+export function presetOnlyContent(content: ReferenceContent) {
+  return content.every(
+    (part) =>
+      part.type === "text"
+        ? !part.text.replace(/[\s\u200b]/g, "")
+        : part.type === "skill" && Boolean(part.preset),
   );
 }
 export function referenceIds(content: ReferenceContent) {
@@ -219,9 +259,8 @@ export function currentReferences(
 
 export function validContent(content: ReferenceContent) {
   return (
-    content.length <= 2000 &&
+    content.length <= RULE_FACTS.referenceContentParts &&
     content.filter(part => part.type === "skill").length <= 1 &&
-    contentText(content).length <= CONTENT_LIMIT &&
-    referenceIds(content).length <= REFERENCE_LIMIT
+    contentText(content).length <= CONTENT_LIMIT
   );
 }

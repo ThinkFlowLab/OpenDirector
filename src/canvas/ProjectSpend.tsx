@@ -1,4 +1,3 @@
-import { workflowRequest } from "./workspace/workflowMembers.ts";
 import { generationOutput, money, uniformOutputPrice } from "./spendPresentation.ts";
 import { TooltipButton } from "./TooltipButton.tsx";
 import { CANVAS_TOOLS } from "./toolCatalog.ts";
@@ -103,19 +102,17 @@ export function GroupEstimate({ document, groupId, models }: {
 }) {
   const { t, locale } = useI18n();
   const snapshot = useSnapshot(document.id);
-  const workflow = snapshot && workflowRequest(document, groupId, snapshot, models);
-  const members = workflow && JSON.stringify(workflow.members);
-  const key = JSON.stringify([document.id, members, snapshot?.eventCursor, models.map(model => model.price)]);
+  const key = JSON.stringify([document.id, groupId, snapshot?.eventCursor, models.map(model => model.price)]);
   const [result, setResult] = useState<{ key: string; value: QuoteView }>();
   useEffect(() => {
-    if (!members) return;
+    if (!snapshot) return;
     const abort = new AbortController();
     const timer = window.setTimeout(() => {
-      void spendQuery<QuoteView>(document.id, "generation.groupQuote", {workflow: {members: JSON.parse(members)}}, abort.signal)
-        .then(value => { if (!abort.signal.aborted) setResult({ key, value }); }).catch(() => {});
+      void spendQuery<{spend?: QuoteView}>(document.id, "pipeline.plan", {scope: {kind: "group", groupId}}, abort.signal)
+        .then(value => { if (!abort.signal.aborted && value.spend) setResult({ key, value: value.spend }); }).catch(() => {});
     }, 180);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [document.id, members, key]);
+  }, [document.id, groupId, key]);
   if (!result || result.key !== key) return null;
   const { quote, currency, amount, subtotals, projectAfter } = result.value;
   return <details className="cw-spend-estimate cw-group-estimate">

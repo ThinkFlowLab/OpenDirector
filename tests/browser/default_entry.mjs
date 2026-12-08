@@ -97,24 +97,27 @@ try {
   );
   await page.goto(base + "/");
   await saved();
+  const first = (await api("/creation/projects")).projects;
+  assert.equal(new URL(page.url()).pathname, `/projects/${ownProjectId ?? first[0].id}`);
   assert.equal(new URL(page.url()).search, "");
   if (initiallyEmpty) {
-    const first = (await api("/creation/projects")).projects;
     assert.equal(first.length, 1);
     assert.equal(first[0].name, "未命名画布 (2)");
   }
   await page.getByRole("button", { name: "切换项目", exact: true }).click();
   await page.getByText(/使用旧格式/).waitFor();
-  // The current project's check shares the trailing slot with its row actions
-  // button, which covers it while the row is hovered.
+  // On hover the new-tab shortcut takes the checkmark's trailing slot.
   const currentRow = page
     .locator(".cw-project-row:has(.cw-project-check)")
     .first();
   const checkBox = await currentRow.locator(".cw-project-check").boundingBox();
   const moreBox = await currentRow.locator(".cw-project-more").boundingBox();
-  assert.ok(checkBox && moreBox);
-  assert.equal(Math.round(checkBox.x), Math.round(moreBox.x));
-  assert.equal(Math.round(checkBox.width), Math.round(moreBox.width));
+  const openTab = currentRow.locator(".cw-project-open-tab");
+  const openTabBox = await openTab.boundingBox();
+  assert.ok(checkBox && moreBox && openTabBox);
+  assert.equal(Math.round(checkBox.x), Math.round(openTabBox.x));
+  assert.equal(Math.round(checkBox.width), Math.round(openTabBox.width));
+  assert.ok(Math.round(moreBox.x + moreBox.width) <= Math.round(openTabBox.x));
   await currentRow.hover();
   await page.waitForTimeout(250);
   assert.equal(
@@ -127,6 +130,10 @@ try {
     await currentRow
       .locator(".cw-project-more")
       .evaluate((element) => getComputedStyle(element).opacity),
+    "1",
+  );
+  assert.equal(
+    await openTab.evaluate((element) => getComputedStyle(element).opacity),
     "1",
   );
   assert.equal(
@@ -146,6 +153,7 @@ try {
   const response = await created;
   assert.equal((await response.json()).status, "applied");
   const id = response.request().postDataJSON().projectId;
+  await page.waitForURL(`${base}/projects/${id}`);
   await saved();
   const createdName = page.getByRole("textbox", { name: "项目名称", exact: true });
   await createdName.waitFor();
@@ -166,6 +174,7 @@ try {
   await page
     .getByRole("button", { name: name + " renamed", exact: true })
     .waitFor();
+  assert.equal(new URL(page.url()).pathname, `/projects/${id}`);
   assert.equal(
     (await api(`/creation/projects/${id}`)).project.name,
     name + " renamed",
@@ -187,7 +196,8 @@ try {
   await page
     .getByRole("button", { name: name + " renamed", exact: true })
     .waitFor();
-  await page.getByRole("button", { name: "与 AI 对话", exact: true }).click();
+  const chatToggle = page.getByRole("button", { name: "与 AI 对话", exact: true });
+  if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
   const message = page.getByRole("textbox", { name: "消息内容", exact: true });
   await message.waitFor();
   assert.equal((await message.innerText()).replace(/\u200b/g, "").trim(), "");

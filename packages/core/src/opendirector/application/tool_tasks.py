@@ -255,8 +255,13 @@ class ToolTasks(ToolTaskLifecycle):
                 self.projects._lease(db, project_id, path, session)
             return path
 
+    def _read_directory(self, project_id):
+        path, manifest = self.projects._published_manifest(project_id)
+        self.projects._current(None, project_id, path, manifest)
+        return path
+
     def list(self, project_id):
-        folder = self._folder(self._directory(project_id), create=False)
+        folder = self._folder(self._read_directory(project_id), create=False)
         tasks = [self._read_task(project_id, gateway().child(folder, path.name)) for path in folder.glob('*.json')]
         return sorted(tasks, key=lambda task: (task['createdAt'], task['id']), reverse=True)
 
@@ -306,7 +311,9 @@ class ToolTasks(ToolTaskLifecycle):
     def get(self, project_id, task_id, session=None):
         identifier(project_id)
         identifier(task_id)
-        path = gateway().child(self._folder(self._directory(project_id, session), create=False), task_id + '.json')
+        directory = (self._read_directory(project_id) if session is None
+                     else self._directory(project_id, session))
+        path = gateway().child(self._folder(directory, create=False), task_id + '.json')
         return self._read_task(project_id, path, session)
 
     def _read_task(self, project_id, path, session=None):
@@ -359,6 +366,11 @@ class ToolTasks(ToolTaskLifecycle):
         if spec.recipe is None:
             raise ProjectError(f"该工具需要接入具备「{'、'.join(LABELS[item] for item in spec.requires({}))}」能力的模型。", 409)
         parameters = value.get('parameters') or {}
+        if spec.id == 'video-compress':
+            from .tool_video_compression import compression_preset
+            compression_preset(parameters)
+            if len(value.get('sourceAssetIds') or []) != 1:
+                raise ProjectError('压缩时请选择一个视频。', 422, code='video_compression_source')
         mask_id = identifier(str(value['maskAssetId'])) if value.get('maskAssetId') else None
         annotation_id = identifier(str(value['annotationAssetId'])) if value.get('annotationAssetId') else None
         needs = spec.requires(parameters)
@@ -458,7 +470,7 @@ class ToolTasks(ToolTaskLifecycle):
                 'sourceAssetIds': source_ids, 'maskAssetId': mask_id, 'annotationAssetId': annotation_id,
                 'boxes': value.get('boxes') or [], 'parameters': parameters,
                 'modelConfigIds': {item: config['id'] for item, config in models.items()},
-                'modelSnapshots': {item: {key: val for key, val in config.items() if key not in {'apiKey', 'capabilityAutoCheck', 'availability'}} for item, config in models.items()}, 'requestedModelConfigIds': chosen, 'requires': list(needs),
+                'modelSnapshots': {item: {key: val for key, val in config.items() if key not in {'apiKey', 'nextLabsToken', 'capabilityAutoCheck', 'availability'}} for item, config in models.items()}, 'requestedModelConfigIds': chosen, 'requires': list(needs),
                 'outputs': [], 'error': None, 'createdAt': _now(), 'finishedAt': None,
                 'revision': 1, 'workerId': self.worker_id, 'localState': 'active',
                 'cancelRequested': False, 'modelCalls': [],
@@ -603,8 +615,8 @@ class ToolTasks(ToolTaskLifecycle):
                 async def edit_model(request, submitted):
                     config, adapter = frozen_model('video.edit')
 
-                    return await self._model_call(task, 'video.edit',
-                        lambda remember: adapter.edit_video(config, request, submitted=remember))
+                    return await adapter.edit_video(config, request,
+                        remote_job=lambda run: self._model_call(task, 'video.edit', run))
 
                 async def segment_model(request):
                     config, adapter = frozen_model('image.segment')
@@ -617,6 +629,14 @@ class ToolTasks(ToolTaskLifecycle):
                 async def depth_model(request):
                     config, adapter = frozen_model('video.motion_capture')
                     return await self._model_call(task, 'video.motion_capture', lambda _: adapter.depth(config, request))
+
+                async def camera_model(request):
+                    config, adapter = frozen_model('video.camera')
+                    return await self._model_call(task, 'video.camera', lambda _: adapter.camera(config, request))
+
+                async def body_model(request):
+                    config, adapter = frozen_model('video.body_capture')
+                    return await self._model_call(task, 'video.body_capture', lambda _: adapter.bodies(config, request))
 
                 keeps_layout, edit_max_images = True, 1
                 if 'image.edit' in task['requires']:
@@ -640,7 +660,8 @@ class ToolTasks(ToolTaskLifecycle):
                                       segment_model=segment_model, track_model=track_model, edit_keeps_layout=keeps_layout,
                                       annotation=annotation, edit_max_images=edit_max_images,
                                       native_mask=task.get('imageExecutionPolicy') is not None and task.get('imageExecution', {}).get('mode') == 'native_mask',
-                                      segment_available='image.segment' in task['requires'], depth_model=depth_model)
+                                      segment_available='image.segment' in task['requires'], depth_model=depth_model,
+                                      camera_model=camera_model, body_model=body_model)
                 outputs = await spec.recipe(context)
                 # Preserve already-produced bytes even if cancellation arrives
                 # during registration. Each asset is checkpointed independently.

@@ -14,16 +14,13 @@ export async function smokeWindow({ window, host, getLocale }) {
   })()`);
   if (result.health.status !== 'ok' || result.projects !== 200 || !result.isolated || !result.bridge) throw new Error('Desktop smoke failed');
   await waitFor(() => window.webContents.executeJavaScript('document.querySelectorAll("button").length > 2'), 'Workbench did not become interactive');
-  if (process.platform === 'win32' && await window.webContents.executeJavaScript('!localStorage.getItem("opendirector.modelSetup.v1")')) {
-    await checkWindowsWelcomeCaption(window);
+  if (process.env.OPENDIRECTOR_DESKTOP_DATA && !process.env.OPENDIRECTOR_DESKTOP_SMOKE_MEDIA_PROJECT) {
+    if (process.platform === 'win32') await checkWindowsWelcomeCaption(window);
+    await completeWelcome(window);
   }
-  await window.webContents.executeJavaScript('document.querySelector(".cw-welcome-secondary")?.click()');
   await waitFor(() => window.webContents.executeJavaScript('!!document.querySelector(".react-flow") && !!document.querySelector(".cw-save-status i.saved")'), 'Canvas did not open');
   result.projectIds = await waitFor(() => window.webContents.executeJavaScript(`fetch('/api/creation/projects', {headers: {'X-OpenDirector-Request': '1'}})
     .then(r => r.json()).then(value => value.projects.length ? value.projects.map(project => project.id).sort() : null)`), 'Canvas project was not persisted');
-  await delay(500);
-  await window.webContents.executeJavaScript('document.querySelector(".cw-welcome-secondary")?.click()');
-  await delay(300);
   if (await window.webContents.executeJavaScript('!!document.querySelector("dialog[open]")')) throw new Error('A dialog obscures the canvas');
   if (process.platform === 'win32') await checkWindowsCaption(window);
   if (process.env.OPENDIRECTOR_DESKTOP_DATA) {
@@ -31,26 +28,45 @@ export async function smokeWindow({ window, host, getLocale }) {
       ? result.projectIds[0]
       : process.env.OPENDIRECTOR_DESKTOP_SMOKE_MEDIA_PROJECT;
     if (result.projectIds.length === 1) await dropMedia(window);
-    const fingerprints = Object.fromEntries(
-      Object.entries({ image: 'png', video: 'mp4', audio: 'wav' }).map(([kind, extension]) => {
-        const bytes = readFileSync(join(process.env.OPENDIRECTOR_DESKTOP_DATA, `desktop-drop.${extension}`));
-        return [kind, 'sha256:' + createHash('sha256').update(bytes).digest('hex')];
-      }),
-    );
+    const fingerprints = [
+      ['image', 'desktop-drop.png'],
+      ['video', 'desktop-drop.mp4'],
+      ['audio', 'desktop-drop.wav'],
+      ['audio', 'desktop-welcome.wav'],
+    ].map(([kind, name]) => {
+      const bytes = readFileSync(join(process.env.OPENDIRECTOR_DESKTOP_DATA, name));
+      return [kind, 'sha256:' + createHash('sha256').update(bytes).digest('hex')];
+    });
     let state;
     try {
       await waitFor(async () => {
         state = await droppedMediaState(window, projectId, fingerprints);
         return state.saved;
-      }, 'Dropped video, image and audio were not saved');
+      }, 'Welcome import and dropped media were not saved');
     } catch (error) {
       throw new Error(`${error.message}: ${JSON.stringify(state)}`, { cause: error });
     }
     result.mediaDrop = projectId;
+    if (result.projectIds.length === 1) {
+      await smokeVideoFullscreen(window);
+      result.videoFullscreen = true;
+    }
     const fixture = process.env.OPENDIRECTOR_DESKTOP_SMOKE_LARGE_VIDEO;
     if (fixture) result.largeVideo = await smokeLargeVideo(window, host, projectId, JSON.parse(fixture), result.projectIds.length === 1);
   }
   if (result.projectIds.length === 1) await smokeTraceWindows(window, result.projectIds[0]);
+  if (process.env.OPENDIRECTOR_DESKTOP_SMOKE_USER_PATH === '1') {
+    const projectId = result.projectIds[0];
+    const headers = { 'X-OpenDirector-Request': '1' };
+    const statusResponse = await fetch(`${host.url}/api/creation/projects/${projectId}/assistant/runtimes/pi/status`, { headers });
+    const statusPayload = statusResponse.ok ? await statusResponse.json() : { status: `http-${statusResponse.status}` };
+    const modelsResponse = await fetch(`${host.url}/api/creation/projects/${projectId}/assistant/runtimes/pi/models`, { headers });
+    const modelsPayload = modelsResponse.ok ? await modelsResponse.json() : [];
+    result.inheritedUserPath = {
+      status: statusPayload.status,
+      models: Array.isArray(modelsPayload) ? modelsPayload.map(item => item.id) : [],
+    };
+  }
   result.sidebarInitiallyOpen = await window.webContents.executeJavaScript("document.querySelector('.cw-workspace').dataset.desktopSidebar === 'open'");
   if (!result.sidebarInitiallyOpen) {
     await window.webContents.executeJavaScript("document.querySelector('.od-caption-actions button').click()");
@@ -224,12 +240,16 @@ export async function smokeWindow({ window, host, getLocale }) {
   await waitFor(() => window.webContents.executeJavaScript(
     "!!document.querySelector('.od-sidebar-project-select:not([aria-current]):not(:disabled)')"),
     'No other editable project was available for rapid switching');
+  const rapidSwitchDeadline = performance.now() + 40_000;
   for (let attempt = 0; attempt < 8; attempt++) {
+    const remaining = Math.floor(rapidSwitchDeadline - performance.now());
+    if (remaining <= 0) throw new Error('Rapid project switching exceeded its total wait budget');
+    const switchTimeout = Math.min(10_000, remaining);
     const switched = await window.webContents.executeJavaScript(`(async () => {
       const target = document.querySelector('.od-sidebar-project-select:not([aria-current]):not(:disabled)');
       const canvas = document.querySelector('.react-flow');
       for (let click = 0; click < 5; click++) target.click();
-      const deadline = performance.now() + 5000;
+      const deadline = performance.now() + ${switchTimeout};
       do {
         await new Promise(requestAnimationFrame);
         if (document.querySelector('.canvas-loading-screen') ||
@@ -241,7 +261,9 @@ export async function smokeWindow({ window, host, getLocale }) {
       } while (performance.now() < deadline);
       return false;
     })()`);
-    if (!switched) throw new Error('Rapid project switching did not settle');
+    if (!switched) {
+      throw new Error(`Rapid project switching did not settle on switch ${attempt + 1} of 8 within ${switchTimeout} ms`);
+    }
   }
   result.sidebarFinallyOpen = process.env.OPENDIRECTOR_DESKTOP_SMOKE_SIDEBAR === 'open';
   if (await window.webContents.executeJavaScript("document.querySelector('.cw-workspace').dataset.desktopSidebar === 'open'") !== result.sidebarFinallyOpen) {
@@ -253,6 +275,58 @@ export async function smokeWindow({ window, host, getLocale }) {
   window.close();
   if (window.isVisible() || !(await host.inspect())) throw new Error('Closing a window stopped the Host');
   return result;
+}
+
+async function smokeVideoFullscreen(window) {
+  const { webContents } = window;
+  const evidence = process.env.OPENDIRECTOR_DESKTOP_EVIDENCE;
+  const capture = async name => {
+    if (!evidence) return;
+    mkdirSync(evidence, { recursive: true });
+    writeFileSync(join(evidence, `${name}.png`), (await webContents.capturePage()).toPNG());
+  };
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  window.focus();
+  webContents.focus();
+  await waitFor(() => window.isFocused(), 'Desktop window could not take focus before video fullscreen');
+  const video = 'video.cw-video-preview';
+  const point = await waitFor(() => webContents.executeJavaScript(`(() => {
+    const video = document.querySelector('${video}');
+    if (!video?.videoWidth) return null;
+    const { x, y, width, height } = video.getBoundingClientRect();
+    const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    return document.elementFromPoint(point.x, point.y) === video ? point : null;
+  })()`), 'The dropped video did not render in the canvas viewport');
+  webContents.sendInputEvent({ type: 'mouseMove', ...point });
+  const button = await waitFor(() => webContents.executeJavaScript(`(() => {
+    const frame = document.querySelector('${video}').closest('.cw-video-frame');
+    const button = frame.querySelector('button[aria-label="Full screen"], button[aria-label="全屏"]');
+    if (!button) return null;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    return button.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+  })()`), 'The dropped video did not show a clickable fullscreen control');
+  await capture('video-inline');
+  webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...button });
+  webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...button });
+  try {
+    await waitFor(async () => window.isFullScreen() && await webContents.executeJavaScript(
+      `document.fullscreenElement?.matches('${video}') === true`),
+    'Clicking the dropped video fullscreen control did not enter fullscreen');
+  } finally {
+    await capture('video-after-fullscreen-click');
+  }
+  webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await waitFor(async () => !window.isFullScreen() && await webContents.executeJavaScript(
+    'document.fullscreenElement === null'), 'Escape did not return the dropped video to the canvas');
+  await capture('video-after-fullscreen-exit');
+  await waitFor(() => webContents.executeJavaScript('!navigator.userActivation.isActive'), 'Video fullscreen user activation did not expire');
+  const automaticFullscreen = await webContents.executeJavaScript(`Promise.race([
+    document.querySelector('${video}').requestFullscreen().then(() => 'entered', error => error.name),
+    new Promise(resolve => setTimeout(() => resolve('pending'), 2000)),
+  ])`);
+  if (automaticFullscreen !== 'TypeError') throw new Error(`Unexpected automatic video fullscreen result: ${automaticFullscreen}`);
 }
 
 async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
@@ -281,10 +355,45 @@ async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
   ), 'Large video did not bind to a saved canvas node', 300);
   if (binding.blocked) throw new Error('Large video import attempted FileReader.readAsDataURL');
   const response = await fetch(`${host.url}/api/creation/projects/${projectId}/assets/${binding.assetId}/content`, {
-    headers: { 'X-OpenDirector-Request': '1', 'X-OpenDirector-Desktop': host.token },
+    headers: { 'X-OpenDirector-Request': '1' },
   });
   await verifyLargeVideoBytes(response, fixture);
   return binding;
+}
+
+async function completeWelcome(window) {
+  const { webContents } = window;
+  for (const [selector, label, error] of [
+    ['.cw-welcome-intro .cw-welcome-primary', null, 'Welcome did not offer Get started'],
+    ['.cw-welcome-connection-options > button:last-child', null, 'Welcome did not offer an existing harness'],
+    ['.cw-welcome-options > button', 'OpenCode', 'Bundled OpenCode was not available in Welcome'],
+    ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting OpenCode'],
+  ]) {
+    await waitFor(() => webContents.executeJavaScript(`(() => {
+      const label = ${JSON.stringify(label)};
+      const buttons = document.querySelectorAll(${JSON.stringify(`dialog.cw-welcome[open] ${selector}`)});
+      const button = [...buttons].find(item => !item.matches(':disabled') && (!label || item.querySelector('strong')?.textContent === label));
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`), error);
+  }
+  const input = 'dialog.cw-welcome[open] input[type="file"]';
+  await waitFor(() => webContents.executeJavaScript(
+    '!!document.querySelector(\'dialog.cw-welcome[open] button[aria-labelledby$="-import"]:enabled\')',
+  ), 'Welcome did not enable Import media in Canvas mode');
+  const debuggerSession = webContents.debugger;
+  debuggerSession.attach();
+  try {
+    const { root } = await debuggerSession.sendCommand('DOM.getDocument');
+    const { nodeId } = await debuggerSession.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: input });
+    await debuggerSession.sendCommand('DOM.setFileInputFiles', {
+      nodeId, files: [join(process.env.OPENDIRECTOR_DESKTOP_DATA, 'desktop-welcome.wav')],
+    });
+  } finally {
+    debuggerSession.detach();
+  }
+  await waitFor(() => webContents.executeJavaScript('!document.querySelector("dialog.cw-welcome[open]")'), 'Welcome did not complete after importing media');
 }
 
 async function dropMedia(window) {
@@ -314,7 +423,7 @@ async function droppedMediaState(window, projectId, fingerprints) {
     });
     if (!response.ok) return { status: response.status };
     const { canvasItems, assets } = await response.json();
-    const saved = Object.entries(${JSON.stringify(fingerprints)}).every(([kind, fingerprint]) =>
+    const saved = ${JSON.stringify(fingerprints)}.every(([kind, fingerprint]) =>
       canvasItems.some(item => item.kind === kind && item.binding.role === 'material' &&
         assets.some(asset => asset.id === item.binding.objectRef.assetId && asset.kind === kind &&
           asset.provenance.source === 'upload' && asset.fingerprint === fingerprint)));
@@ -369,9 +478,25 @@ async function smokeTraceWindows(window, projectId) {
     .then(response => response.json()).then(({projects}) => projects.find(project => project.id === '${projectId}').path)`);
   const folder = join(projectPath, 'agent-runs');
   mkdirSync(folder, { recursive: true });
-  await evaluate("document.querySelector('.cw-chat-button').click()");
+  const openedChat = await evaluate(`(() => {
+    const toggle = document.querySelector('.cw-chat-button');
+    if (toggle.getAttribute('aria-expanded') === 'true') return false;
+    toggle.click();
+    return true;
+  })()`);
   const editor = ".cw-assistant-composer [contenteditable=true]";
-  await waitFor(() => evaluate(`!!document.querySelector(${JSON.stringify(editor)})`), 'Assistant composer did not open');
+  await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(editor)})?.checkVisibility()`), 'Assistant composer did not open');
+  await waitFor(() => evaluate(`(() => {
+    const workspace = document.querySelector('.cw-workspace');
+    const chat = document.querySelector('#canvas-assistant').getBoundingClientRect();
+    const canvas = document.querySelector('.cw-canvas-region').getBoundingClientRect();
+    const sidebar = workspace.dataset.desktopSidebar === 'open' ? workspace.querySelector('.od-project-sidebar') : null;
+    const sidebarRight = sidebar?.getBoundingClientRect().right ?? 0;
+    const tolerance = 2;
+    if (sidebarRight > Math.min(chat.left, canvas.left) + tolerance) return false;
+    if (workspace.dataset.chatDock === 'left') return chat.right <= canvas.left + tolerance;
+    return workspace.dataset.chatDock === 'right' && canvas.right <= chat.left + tolerance;
+  })()`), 'The project sidebar, conversation and canvas overlap');
   await evaluate(`document.querySelector(${JSON.stringify(editor)}).focus()`);
   await window.webContents.insertText('Draft before opening trace');
   const draft = () => evaluate(`document.querySelector(${JSON.stringify(editor)})?.textContent`);
@@ -384,24 +509,41 @@ async function smokeTraceWindows(window, projectId) {
     const first = live ? 'Live trace begins' : 'Historical trace';
     writeFileSync(file, event(first));
     const query = new URLSearchParams({ traceProject: projectId, turn, runtime: 'opencode', ...(live ? { live: '1' } : {}) });
-    await evaluate(`window.open('/?${query}', '_blank', 'noopener,noreferrer'); undefined`);
-    const child = await waitFor(() => BrowserWindow.getAllWindows().find(item =>
-      item.getParentWindow() === window && item.webContents.getURL().includes(turn)), 'Desktop trace did not open in its own window');
-    const contains = text => child.webContents.executeJavaScript(
-      `document.querySelector('.cw-trace-page')?.innerText.includes(${JSON.stringify(text)})`);
-    await waitFor(() => contains(first), 'Trace window did not read the stored trace');
-    appendFileSync(file, event('Trace file updated'));
-    if (live) await waitFor(() => contains('Trace file updated'), 'Live trace did not refresh');
-    else if (await contains('Trace file updated')) throw new Error('Historical trace unexpectedly refreshed');
-    child.close();
-    await waitFor(() => child.isDestroyed(), 'Trace window did not close');
+    const { webRequest } = window.webContents.session;
+    if (live) {
+      const prefix = `opendirector://app/api/creation/projects/${projectId}/assistant/traces/${turn}/`;
+      webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, (details, done) => {
+        if (!details.url.startsWith(prefix) || !new URL(details.url).searchParams.has('cursor')) {
+          done({});
+          return;
+        }
+        const headers = Object.fromEntries(Object.entries(details.responseHeaders ?? {})
+          .filter(([name]) => name.toLowerCase() !== 'x-trace-running'));
+        done({ responseHeaders: { ...headers, 'X-Trace-Running': ['1'] } });
+      });
+    }
+    try {
+      await evaluate(`window.open('/?${query}', '_blank', 'noopener,noreferrer'); undefined`);
+      const child = await waitFor(() => BrowserWindow.getAllWindows().find(item =>
+        item.getParentWindow() === window && item.webContents.getURL().includes(turn)), 'Desktop trace did not open in its own window');
+      const contains = text => child.webContents.executeJavaScript(
+        `document.querySelector('.cw-trace-page')?.innerText.includes(${JSON.stringify(text)})`);
+      await waitFor(() => contains(first), 'Trace window did not read the stored trace');
+      appendFileSync(file, event('Trace file updated'));
+      if (live) await waitFor(() => contains('Trace file updated'), 'Live trace did not refresh');
+      else if (await contains('Trace file updated')) throw new Error('Historical trace unexpectedly refreshed');
+      child.close();
+      await waitFor(() => child.isDestroyed(), 'Trace window did not close');
+    } finally {
+      if (live) webRequest.onHeadersReceived(null);
+    }
     if (!(await draft())?.includes('Draft before opening trace')) throw new Error('Closing the trace lost the assistant draft');
   }
   window.focus();
   await evaluate(`document.querySelector(${JSON.stringify(editor)}).focus()`);
   await window.webContents.insertText(' and continued afterward');
   await waitFor(async () => (await draft())?.includes('continued afterward'), 'Assistant composer stopped accepting input');
-  await evaluate("document.querySelector('.cw-chat-button').click()");
+  if (openedChat) await evaluate("document.querySelector('.cw-assistant-collapse').click()");
 }
 
 async function waitFor(check, message, attempts = 150) {

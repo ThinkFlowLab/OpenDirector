@@ -12,7 +12,7 @@ from opendirector.domain.creation.spend import SpendQuote, SpendRequest
 from opendirector.domain.creation.validation import ContractError, validate_command
 
 
-def _member(snapshot, member, workflow):
+def _member(snapshot, member, workflow, *, batch_id=None):
     spec = next((s for s in snapshot.generationSpecs if s.id == member.specId), None)
     item = next((i for i in snapshot.canvasItems if i.id == member.itemId), None)
     if item is None or spec is None:
@@ -24,7 +24,7 @@ def _member(snapshot, member, workflow):
     return parse_command(dict(type='generation.submit', projectId=snapshot.project.id, commandId=uuid5(workflow, str(item.id)),
         expectedVersions=[dict(objectType='generation_spec', id=spec.id, revision=spec.revision),
                           dict(objectType='canvas_item', id=item.id, revision=item.revision)],
-        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id, count=member.count, batchId=workflow)))
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id, count=member.count, batchId=batch_id or workflow)))
 
 
 def _next_members(members, admitted=(), finished=()):
@@ -59,12 +59,12 @@ def _wave(snapshot, plan):
     return _next_members(plan.payload.members, admitted, finished)
 
 
-def _price_members(runtime, before, workflow, members, deferred, skipped, *, checks=None, origin=None, from_upstream=False):
+def _price_members(runtime, before, workflow, members, deferred, skipped, *, checks=None, origin=None, from_upstream=False, batch_id=None):
     draft = before
     lines, prints = [], []
     candidates = 0
     for m in members:
-        member = _member(before, m, workflow)
+        member = _member(before, m, workflow, batch_id=batch_id)
         validate_command(member, before)
         data, job, config, task, records = runtime._propose_job(draft, member, agent_origin=origin, checks=checks.get(m.itemId) if checks is not None else None)
         if m.count > 1 and job.inputSnapshot.spec.kind not in {'image', 'video'}:

@@ -1,24 +1,40 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import openDirectorLogo from "../assets/open_director_logo.png";
-import { runtimeModels, type ChatAsset, type ModelSelections } from "../backend/chat";
+import {
+  runtimeModels,
+  type AssistantModelSelection,
+  type ChatAsset,
+  type ChatMessage,
+  type ModelSelections,
+} from "../backend/chat";
+import { assistantModelSelection } from "./agentPreferences";
+import { assistantFailureText } from "./assistantFailure";
 import { creationClient } from "../backend/creationClient.ts";
 import { fingerprint } from "../backend/generation.ts";
 import type { BackendModels } from "../backend/models";
+import type { Asset } from "../contracts/generated.ts";
 import { loadReferenceCatalog } from "../backend/referenceCatalog.ts";
 import "./assistant-panel.css";
 import "./assistant-experience.css";
+import "./assistant-workspace.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
 import { TurnSpend } from "./ProjectSpend";
 import { AssistantReply } from "./AssistantReply";
+import type { ProjectEditorTarget } from "./assistantResultEditors.ts";
+import { AssistantResultCard, AssistantTimelineResultCard } from "./AssistantResultCard";
+import { useAssistantResults } from "./useAssistantResults.ts";
+import { CreationAssetList } from "./CreationAssetList.tsx";
 import { AssistantConversations } from "./AssistantConversations";
 import { AgentPicker } from "./AgentPicker";
 import { ModelPicker } from "./AssistantPickers";
 import { SkillPicker } from "./SkillPicker";
 import { CanvasIcon } from "./CanvasIcon";
+import { maskSecrets } from "./secretText.ts";
 import {
   currentReferences,
   fingerprintMatches,
   referenceContent,
+  referencedCanvasNodeIds,
   type ReferenceAsset,
 } from "./chatReferenceContent.ts";
 import {
@@ -26,11 +42,13 @@ import {
   type ChatReferenceEditorHandle,
 } from "./ChatReferenceEditor";
 import { nodeReferenceAsset } from "./generationReferenceContent.ts";
+import { pinnedReferenceAsset } from "./pinnedReferenceAssets.ts";
 import type { CanvasNode } from "./model";
 import {
   pendingCanvasReferences,
   pendingReferenceInsertion,
-  samePendingReferences,
+  sameStagedPendingReferences,
+  unreferencedPendingItems,
 } from "./pendingCanvasReferences.ts";
 import { assetOptionId, referenceCandidates } from "./referenceCandidates.ts";
 import { type MentionOption } from "./referenceMentions";
@@ -42,6 +60,7 @@ import { useProjectMentionAssets } from "./useProjectMentionAssets";
 import { useReferenceUploads } from "./useReferenceUploads.tsx";
 import { useT } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
+import { AssetMedia } from "./useAssetMedia.tsx";
 
 function kindOf(asset: ChatAsset) {
   return asset.type.startsWith("image/")
@@ -53,42 +72,63 @@ function kindOf(asset: ChatAsset) {
         : "text";
 }
 
-/** OpenDirector conversation tools in an OpenDirector floating canvas window. */
+function submittedJobs(message: ChatMessage) {
+  return (message.inheritedJobs ?? []).filter((job) => job.jobId);
+}
+
+/** Shared conversation and composer for chat creation and the canvas assistant. */
 export function AssistantPanel({
   documentId,
+  readOnly = false,
   documentTitle,
   catalog,
   nodes,
   visibleNodes,
   selectedNodes,
   open,
+  collapsible = true,
   layout,
   selectionRequest,
   onClose,
   onTurnEnd,
   onModelSelections,
+  onAgentModel,
   onOpenSettings,
   onPrepareReferences,
+  onCreateProjectTimeline,
+  onOpenProjectTimeline,
+  onPreviewResult,
+  onViewResultOnCanvas,
+  onEditResult,
 }: {
   documentId: string;
+  readOnly?: boolean;
   documentTitle: string;
   catalog: BackendModels;
   nodes: CanvasNode[];
   visibleNodes: CanvasNode[];
   selectedNodes: CanvasNode[];
   open: boolean;
+  collapsible?: boolean;
   layout: AssistantLayout;
   selectionRequest: number;
   onClose: () => void;
   onTurnEnd: () => void;
   /** Lets the canvas default new nodes to the model this dialog is using. */
   onModelSelections?: (selections: ModelSelections) => void;
-  onOpenSettings: () => void;
+  onAgentModel?: (projectId: string, selection: AssistantModelSelection | null) => void;
+  onOpenSettings: (kind: keyof ModelSelections) => void;
   onPrepareReferences: () => Promise<boolean>;
+  onCreateProjectTimeline: () => Promise<string>;
+  onOpenProjectTimeline: (itemId: string) => Promise<void>;
+  onPreviewResult: (asset: Asset) => void;
+  onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
+  onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
 }) {
   const t = useT();
-  const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open);
+  const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
   const { value } = chat;
+  const { results, timelines, snapshot } = useAssistantResults(documentId, open && !collapsible, value.messages);
   const [deepseekLabels, setDeepseekLabels] = useState<Record<string, string>>({});
   const hasDeepseekMessages = value.messages.some((message) => message.runtime === "deepseek");
   useEffect(() => {
@@ -109,7 +149,10 @@ export function AssistantPanel({
   const uploads = useReferenceUploads(documentId);
   const projectReferences = useProjectMentionAssets(documentId);
   const editor = useRef<ChatReferenceEditorHandle>(null);
+  const assetListAnchor = useRef<HTMLSpanElement>(null);
+  const [projectAssetsOpen, setProjectAssetsOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
   const [dragOver, setDragOver] = useState(false);
   const [mediaPreview, setMediaPreview] = useState<{assetId: string; anchor: DOMRect} | null>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -125,6 +168,17 @@ export function AssistantPanel({
     selectionRequest,
   );
   const pending = pendingReferences.pending;
+  const referencedNodeIds = referencedCanvasNodeIds(
+    value.draftContent,
+    chat.referenceAssets,
+  );
+  const staged = pending
+    ? {
+        ...pending,
+        items: unreferencedPendingItems(pending.items, referencedNodeIds),
+      }
+    : null;
+  const stagedCount = staged?.items.length ?? 0;
   const [checkingReferences, setCheckingReferences] = useState(false);
   const confirming = useRef<AbortController | null>(null);
   // Keep the canvas defaulting new nodes to the model this dialog is using.
@@ -133,7 +187,12 @@ export function AssistantPanel({
   useEffect(() => {
     report.current?.(value.modelSelections);
   }, [value.modelSelections]);
+  useLayoutEffect(() => {
+    onAgentModel?.(documentId, chat.loaded && !chat.changing ? assistantModelSelection(value, chat.agent?.id) : null);
+  }, [documentId, chat.loaded, chat.changing, chat.agent?.id, value.runtime, value.runtimeModel,
+    value.thinking, value.builtinModelThinking, onAgentModel]);
   const locked =
+    readOnly ||
     !chat.loaded ||
     chat.adding ||
     checkingReferences ||
@@ -146,13 +205,22 @@ export function AssistantPanel({
   const currentRuntime = chat.runtimes.find((item) => item.id === (value.runtime ?? "default"));
   const missingAgentModel = needsAgentModel(chat.loaded, currentRuntime, !!chat.agent);
   const referenceDisabled =
-    !chat.loaded || chat.adding || checkingReferences || chat.sending;
-  const sessionDisabledReason = chat.changing
+    readOnly || !chat.loaded || chat.adding || checkingReferences || chat.sending;
+  const sessionDisabledReason = readOnly ? t("canvas.workspace.preview.mode") : chat.changing
     ? t("assistant.sessions.disabled.switching")
     : !chat.loaded
       ? t("assistant.sessions.disabled.loading")
       : chat.sending
         ? t("assistant.sessions.disabled.sending")
+        : chat.adding || checkingReferences
+          ? t("assistant.sessions.disabled.adding")
+          : "";
+  const sessionActionDisabledReason = readOnly
+    ? t("canvas.workspace.preview.mode")
+    : chat.changing
+      ? t("assistant.sessions.disabled.switching")
+      : !chat.loaded
+        ? t("assistant.sessions.disabled.loading")
         : chat.adding || checkingReferences
           ? t("assistant.sessions.disabled.adding")
           : "";
@@ -177,8 +245,27 @@ export function AssistantPanel({
       chat.setContent(content, projectReferences.assets);
   }, [projectReferences.assets]);
 
+  const previouslyOpen = useRef(open);
+  const openFocusTarget = useRef<Element | null>(null);
   useEffect(() => {
-    if (open && chat.loaded) editor.current?.focus();
+    if (open && !previouslyOpen.current) {
+      // A mode change can reveal chat while the user is still editing elsewhere.
+      openFocusTarget.current = collapsible ? document.activeElement : null;
+    }
+    previouslyOpen.current = open;
+    if (!open) {
+      openFocusTarget.current = null;
+      return;
+    }
+    if (!chat.loaded) return;
+    const active = document.activeElement;
+    // Loading a default-open chat must not dismiss a project menu or rename.
+    // An explicit open retains focus intent until the user chooses another control.
+    if (!active?.closest('[aria-modal="true"]') &&
+        (active === document.body || active?.closest("#canvas-assistant") ||
+         active === openFocusTarget.current))
+      editor.current?.focus();
+    openFocusTarget.current = null;
   }, [open, chat.loaded, value.conversationId]);
   const displayedAssets = [
     ...new Map(
@@ -222,11 +309,14 @@ export function AssistantPanel({
   useEffect(() => {
     if (nearBottom.current && log.current)
       log.current.scrollTop = log.current.scrollHeight;
-  }, [value.messages, open]);
+  }, [value.messages, open, results]);
   useEffect(() => () => confirming.current?.abort(), [pending?.id]);
+  useEffect(() => {
+    if (pending && !stagedCount) pendingReferences.cancel();
+  }, [pending, stagedCount, pendingReferences.cancel]);
   const confirmPending = async (end: number) => {
-    if (!pending || referenceDisabled || confirming.current) return;
-    const batch = pending,
+    if (!staged || referenceDisabled || confirming.current) return;
+    const batch = staged,
       before = latest.current.value;
     const abort = new AbortController();
     confirming.current = abort;
@@ -236,8 +326,9 @@ export function AssistantPanel({
       pendingReferences.isCurrent(batch.id) &&
       latest.current.value.draft === before.draft &&
       latest.current.value.draftContent === before.draftContent &&
-      samePendingReferences(
-        pendingCanvasReferences(latest.current.selectedNodes),
+      sameStagedPendingReferences(
+        latest.current.selectedNodes,
+        referencedNodeIds,
         batch.items,
       );
     try {
@@ -272,15 +363,7 @@ export function AssistantPanel({
   };
 
   const mentionOptions = open
-    ? referenceCandidates(visibleNodes, []).map((option) => ({
-        ...option,
-        disabledReason:
-          option.disabledReason ||
-          (value.assets.length >= 64 &&
-          !value.assets.some((asset) => option.id === assetOptionId(asset))
-            ? t("assistant.panel.mentionLimit")
-            : null),
-      }))
+    ? referenceCandidates(visibleNodes, [])
     : [];
   const chooseMention = async (option: MentionOption, signal: AbortSignal) => {
     if (option.id.startsWith("node:")) {
@@ -307,7 +390,23 @@ export function AssistantPanel({
       (assets) => editor.current?.insert(assets) ?? false,
     );
 
+  function referenceResult(asset: Asset) {
+    const input = editor.current;
+    if (!input || referenceDisabled || chat.changing) return;
+    if (value.draftContent?.some((part) =>
+      part.type === "reference" && part.binding === "asset" &&
+      part.assetId === asset.id && part.fingerprint === asset.fingerprint
+    )) {
+      input.focus();
+      return;
+    }
+    // Insert beside a selection so clicking a result keeps any highlighted draft.
+    const end = input.caret().end;
+    input.insert([pinnedReferenceAsset(asset)], { start: end, end });
+  }
+
   useEffect(() => {setMediaPreview(null);}, [documentId, value.conversationId, open]);
+  useEffect(() => {setRevealed(new Set());}, [documentId, value.conversationId]);
   useEffect(() => {
     const closePreview = () => setMediaPreview(null);
     window.addEventListener("resize", closePreview);
@@ -323,6 +422,17 @@ export function AssistantPanel({
   }
   const hoveredAsset = mediaPreview && displayedAssets.find(item => item.id === mediaPreview.assetId);
 
+  const projectAssetsButton = !collapsible && (
+    <span ref={assetListAnchor} className="cw-asset-list-anchor">
+      <button type="button" className="cw-assistant-icon-button" data-chat-project-assets
+        aria-label={t("workspaceModes.projectAssets")} title={t("workspaceModes.projectAssets")}
+        aria-haspopup="dialog" aria-expanded={projectAssetsOpen}
+        onClick={() => setProjectAssetsOpen((previous) => !previous)}>
+        <CanvasIcon name="folder" size={18} />
+      </button>
+    </span>
+  );
+
   const latestUser = value.messages.at(-2);
   const latestTrace = latestReply?.role === "assistant" && latestUser?.role === "user" &&
     new URLSearchParams({
@@ -337,6 +447,8 @@ export function AssistantPanel({
     <aside
       id="canvas-assistant"
       className={`cw-assistant-panel${dragOver ? " is-drag-over" : ""}`}
+      data-floating={layout.floating || undefined}
+      style={layout.floatingStyle}
       aria-label={t("assistant.panel.aria")}
       hidden={!open}
       onScrollCapture={() => setMediaPreview(null)}
@@ -350,14 +462,14 @@ export function AssistantPanel({
           event.preventDefault();
           event.stopPropagation();
           if (mediaPreview) setMediaPreview(null);
-          else onClose();
+          else if (collapsible) onClose();
         }
       }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
           event.stopPropagation();
-          setDragOver(true);
+          if (!readOnly) setDragOver(true);
         }
       }}
       onDragLeave={(event) => {
@@ -377,18 +489,26 @@ export function AssistantPanel({
       <AssistantConversations
         key={`${documentId}:${open}`}
         activeId={value.conversationId}
-        hasMessages={!!value.messages.length}
+        messageCount={value.messages.length}
+        hasDraft={Boolean(value.draft.trim() || value.assets.length || value.skills?.length)}
         projectTitle={documentTitle}
         items={chat.threads}
         loading={chat.threadsLoading}
         error={chat.threadsError}
         disabledReason={sessionDisabledReason}
+        actionDisabledReason={sessionActionDisabledReason}
         changing={chat.changing}
+        threadBusy={chat.threadBusy}
+        cleanupPending={chat.cleanupPending}
         onRefresh={() =>
           void chat.refreshConversations(chat.loaded && !chat.changing)
         }
         onChange={changeConversation}
+        onRename={chat.renameThread}
+        onDelete={chat.deleteThread}
         onClose={onClose}
+        collapsible={collapsible}
+        placement={collapsible && !layout.mobile ? layout : undefined}
       />
       <div
         className="cw-assistant-log"
@@ -417,6 +537,12 @@ export function AssistantPanel({
         )}
         {value.messages.map((message, index) => {
           const previous = value.messages[index - 1];
+          const next = value.messages[index + 1];
+          const editable = message.role === "user" &&
+            next?.role === "assistant" &&
+            (next.status === "stopped" || next.status === "interrupted") &&
+            index === value.messages.length - 2 &&
+            !chat.sending;
           const trace = message.role === "assistant" && message !== latestReply && message.status !== "streaming" &&
             previous?.role === "user" && new URLSearchParams({
               traceProject: documentId,
@@ -424,6 +550,8 @@ export function AssistantPanel({
               turn: previous.id,
               runtime: message.runtime === "default" ? "opencode" : message.runtime ?? "opencode",
             });
+          const hidesSecret = message.role === "user" && !!message.text && maskSecrets(message.text) !== message.text;
+          const masked = hidesSecret && !revealed.has(message.id);
           return (
           <article
             key={message.id}
@@ -431,6 +559,7 @@ export function AssistantPanel({
           >
             {message.role === "assistant" && (
               <div className="cw-assistant-message-heading">
+                {!collapsible && <img src={openDirectorLogo} width={20} height={20} alt="" />}
                 OpenDirector
                 {(message.modelIsCliDefault || message.model) && <small>{message.modelIsCliDefault
                   ? t("assistant.agent.cliDefault")
@@ -460,7 +589,7 @@ export function AssistantPanel({
                   t,
                 ).map((part, index) =>
                   part.type === "text" ? (
-                    part.text
+                    masked ? maskSecrets(part.text) : part.text
                   ) : part.type === "skill" ? (
                     <span key={index} className="cw-chat-skill-token">/{part.name}</span>
                   ) : (
@@ -486,24 +615,87 @@ export function AssistantPanel({
                   ),
                 )
               ) : (
-                message.text ||
+                (masked ? maskSecrets(message.text) : message.text) ||
                 (message.status === "streaming"
                   ? chat.thinkingNow
                     ? t("assistant.activity.thinking")
                     : t("assistant.activity.replying")
-                  : t("assistant.reply.empty"))
+                  : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>
             {open && message.role === "assistant" && previous?.role === "user" && <TurnSpend projectId={documentId} turnId={previous.id} />}
+            {hidesSecret && (
+              <button
+                type="button"
+                className="cw-assistant-secret-toggle"
+                aria-label={t(masked ? "models.service.showKey" : "models.service.hideKey")}
+                title={t(masked ? "models.service.showKey" : "models.service.hideKey")}
+                onClick={() => setRevealed((previous) => {
+                  const next = new Set(previous);
+                  if (!next.delete(message.id)) next.add(message.id);
+                  return next;
+                })}
+              >
+                <CanvasIcon name={masked ? "preview" : "previewOff"} size={15} />
+              </button>
+            )}
+            {!collapsible && message.role === "assistant" && previous?.role === "user" &&
+              results.get(previous.id)?.map((result) => (
+                <AssistantResultCard
+                  key={result.resultId ?? result.assetId}
+                  projectId={documentId}
+                  result={result}
+                  readOnly={readOnly}
+                  locateDisabled={readOnly && !visibleNodes.some(node => node.id === result.itemId)}
+                  referenceDisabled={referenceDisabled || chat.changing}
+                  onPreview={onPreviewResult}
+                  onReference={referenceResult}
+                  onViewOnCanvas={onViewResultOnCanvas}
+                  timelines={timelines.get(result.assetId) ?? []}
+                  onEdit={onEditResult}
+                />
+              ))}
+            {!collapsible && message.role === "assistant" && message.publishedTimelines?.projectId === documentId &&
+              message.publishedTimelines.timelines.map(result => (
+                <AssistantTimelineResultCard key={result.editorId} result={result} projectId={documentId}
+                  readOnly={readOnly} eventCursor={message.publishedTimelines?.eventCursor} snapshot={snapshot} onEdit={onEditResult} />
+              ))}
             {trace && (
               <a className="cw-assistant-message-status cw-assistant-trace-link"
                 href={`/?${trace}`} target="_blank" rel="noopener noreferrer">
                 {t("assistant.panel.trace")} ↗
               </a>
             )}
+            {editable && (
+              <button
+                type="button"
+                className="cw-assistant-message-edit"
+                disabled={!!chat.editing}
+                onClick={() => chat.beginEdit(message)}
+              >
+                {t("assistant.panel.editResend")}
+              </button>
+            )}
+            {!!submittedJobs(message).length && (
+              <details className="cw-assistant-inherited">
+                <summary>
+                  {t("assistant.panel.inheritedJobs", {
+                    count: submittedJobs(message).length,
+                  })}
+                </summary>
+                <ul>
+                  {(message.inheritedJobs ?? []).map((job) => (
+                    <li key={job.commandId}>
+                      <span>{job.name}</span>
+                      {!job.jobId && <small>{t("assistant.panel.inheritedJobNotSubmitted")}</small>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {message.role === "user" && !!message.assets?.length && <AttachmentStrip projectId={documentId} assets={message.assets.map(resolveAsset)} />}
             {(message.status === "stopped" ||
-              message.status === "interrupted") && (
+              (message.status === "interrupted" && !message.error)) && (
               <small className="cw-assistant-message-status">
                 {message.status === "stopped"
                   ? t("assistant.panel.stopped")
@@ -514,7 +706,16 @@ export function AssistantPanel({
         );
         })}
       </div>
-      <div className="cw-assistant-composer-area">
+      <div className={`cw-assistant-composer-area${chat.editing ? " is-editing" : ""}`}>
+        {chat.editing && (
+          <div className="cw-assistant-editing" role="status">
+            <span>{t("assistant.panel.editingNotice")}</span>
+            <button type="button" onClick={chat.cancelEdit}>
+              {t("assistant.panel.cancelEdit")}
+            </button>
+          </div>
+        )}
+        {readOnly && projectAssetsButton}
         {chat.error && (
           <div className="cw-assistant-error" role="alert">
             <span>{chat.error}</span>
@@ -543,6 +744,7 @@ export function AssistantPanel({
         <form
           className="cw-assistant-composer"
           aria-label={t("assistant.panel.composer")}
+          inert={readOnly}
           onSubmit={(event) => {
             event.preventDefault();
             pendingReferences.cancel();
@@ -550,7 +752,7 @@ export function AssistantPanel({
             void chat.send();
           }}
         >
-          {pending && (
+          {stagedCount > 0 && staged && (
             <div
               className="cw-pending-references"
               data-pending-references
@@ -559,7 +761,7 @@ export function AssistantPanel({
             >
               <div className="cw-pending-reference-heading">
                 <span role="status">
-                  {t("assistant.panel.pendingCount", { count: pending.items.length })} ·{" "}
+                  {t("assistant.panel.pendingCount", { count: staged.items.length })} ·{" "}
                   {referenceDisabled
                     ? t("assistant.panel.pendingDisabled")
                     : t("assistant.panel.pendingHint")}
@@ -573,14 +775,14 @@ export function AssistantPanel({
                 </button>
               </div>
               <div className="cw-pending-reference-list">
-                {pending.items.map((item) => (
+                {staged.items.map((item) => (
                   <div
                     key={item.nodeId}
                     className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
                     title={item.error ?? item.title}
                   >
                     {item.thumbnail && !item.error ? (
-                      <img src={item.thumbnail} alt="" />
+                      <AssetMedia as="img" src={item.thumbnail} alt="" />
                     ) : (
                       <CanvasIcon name={item.kind} size={20} />
                     )}
@@ -676,10 +878,12 @@ export function AssistantPanel({
               return (await chooseMention(option, signal)) ?? [];
             }}
             onOpen={projectReferences.load}
-            loading={projectReferences.loading}
-            loadError={projectReferences.error}
+            // Options are the visible canvas nodes, already known here. The
+            // catalog only refreshes draft references, so it never blocks them.
+            loading={false}
+            loadError=""
             onConfirmPending={
-              pending ? (at) => void confirmPending(at.end) : undefined
+              stagedCount > 0 ? (at) => void confirmPending(at.end) : undefined
             }
             onChange={chat.setContent}
             onPasteFiles={(files) => void upload(files)}
@@ -689,17 +893,24 @@ export function AssistantPanel({
               void chat.send();
             }}
           />
-          <AttachmentStrip projectId={documentId} assets={value.assets.map(resolveAsset)} />
           <div className="cw-assistant-toolbar">
+            {!readOnly && projectAssetsButton}
             <button
               type="button"
-              className="cw-assistant-icon-button"
+              className="cw-assistant-icon-button cw-assistant-upload"
               aria-label={t("assistant.panel.upload")}
               title={t("assistant.panel.uploadHint")}
-              disabled={referenceDisabled || value.assets.length >= 64}
+              disabled={referenceDisabled}
               onClick={() => fileInput.current?.click()}
             >
-              <span className="cw-assistant-symbol cw-assistant-symbol-plus" aria-hidden="true">+</span>
+              {collapsible ? (
+                <span className="cw-assistant-symbol cw-assistant-symbol-plus" aria-hidden="true">+</span>
+              ) : (
+                <>
+                  <CanvasIcon name="upload" size={16} />
+                  <span>{t("assistant.panel.upload")}</span>
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -719,23 +930,23 @@ export function AssistantPanel({
               runtimes={chat.runtimes}
               onRefresh={chat.refreshRuntimes}
               visible={open}
-              disabled={!chat.loaded || chat.sending}
+              disabled={readOnly || !chat.loaded}
               initializing={!chat.loaded || !chat.runtimes.length}
               onChange={chat.selectAgent}
-              onConfigure={onOpenSettings}
+              onConfigure={() => onOpenSettings("agent")}
             />
             <SkillPicker
               projectId={documentId}
               selected={value.skills ?? []}
               slashQuery={slashQuery}
-              disabled={referenceDisabled || chat.sending || chat.runtimes.find((item) => item.id === value.runtime)?.supportsSkills === false}
+              disabled={locked || chat.runtimes.find((item) => item.id === value.runtime)?.supportsSkills === false}
               onChange={(skills, fromSlash) => editor.current?.setSkill(skills[0] ?? null, fromSlash)}
             />
             <ModelPicker
               includeAgent={false}
               models={catalog.models}
               selections={value.modelSelections}
-              disabled={!chat.loaded || !catalog.connected || chat.sending}
+              disabled={readOnly || !chat.loaded || !catalog.connected}
               onChange={chat.selectMediaModel}
               onConfigure={onOpenSettings}
             />
@@ -778,7 +989,7 @@ export function AssistantPanel({
           ) : missingAgentModel ? (
             <>
               {t("assistant.agent.noAgentModels")}{" · "}
-              <button type="button" onClick={onOpenSettings}>
+              <button type="button" onClick={() => onOpenSettings("agent")}>
                 {t("assistant.agent.configureModel")}
               </button>
             </>
@@ -793,7 +1004,7 @@ export function AssistantPanel({
           )}
         </div>
       </div>
-      {!layout.mobile && (
+      {collapsible && !layout.mobile && !layout.floating && (
         <div
           className="cw-assistant-resizer"
           role="separator"
@@ -814,8 +1025,9 @@ export function AssistantPanel({
         ref={fileInput}
         className="sr-only"
         type="file"
+        disabled={readOnly}
         multiple
-        accept="image/*,.heic,.heif,video/*,audio/*,text/*,.md,.markdown,.txt"
+        accept="image/*,.heic,.heif,video/*,.mkv,audio/*,text/*,.md,.markdown,.txt"
         aria-label={t("assistant.panel.selectFiles")}
         onChange={(event) => {
           if (event.target.files?.length) void upload([...event.target.files]);
@@ -828,6 +1040,19 @@ export function AssistantPanel({
           <span>{t("assistant.panel.dropHint")}</span>
         </div>
       )}
+      {projectAssetsOpen && <CreationAssetList
+        hidden={!open || collapsible}
+        projectId={documentId}
+        anchor={assetListAnchor.current}
+        onClose={() => setProjectAssetsOpen(false)}
+        actions={readOnly ? { kind: "preview", onPreview: onPreviewResult } : {
+          kind: "chat",
+          referenceDisabled: referenceDisabled || chat.changing,
+          onReference: referenceResult,
+          onCreateTimeline: onCreateProjectTimeline,
+          onOpenTimeline: onOpenProjectTimeline,
+        }}
+      />}
       {uploads.dialog}
     </aside>
   );

@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../i18n/types.ts";
-import { translateTool } from "./toolText.ts";
+import { translateTool, translateToolText } from "./toolText.ts";
 import { CanvasIcon } from "./CanvasIcon";
 import { ControlSlider } from "./ControlSlider";
 import { TooltipButton } from "./TooltipButton";
@@ -25,6 +25,7 @@ import {
   type CanvasToolTask,
   type ToolParameters,
   type ToolValue,
+  type ToolField,
 } from "./toolCatalog";
 import { centeredVideoCrop, fitVideoCrop, type VideoCrop } from "./videoCrop";
 import { withMediaDuration } from "./editorMedia";
@@ -38,6 +39,7 @@ import {
   type VideoTimeRange,
 } from "./videoActionRuntime";
 import "./video-action-editor.css";
+import { AssetMedia } from "./useAssetMedia.tsx";
 
 export interface VideoActionEditorProps {
   node: CanvasNode;
@@ -56,6 +58,7 @@ export interface VideoActionEditorProps {
   unavailableReason?: string;
   /** Canvas nodes offered as the second source of two-source tools. */
   nodes?: readonly CanvasNode[];
+  fields?: readonly ToolField[];
 }
 
 const LOCAL = new Set<CanvasToolId>([
@@ -105,6 +108,7 @@ function VideoActionSession({
   onGenerate,
   unavailableReason,
   nodes = [],
+  fields = [],
 }: VideoActionEditorProps) {
   const { t, locale } = useI18n();
   const definition = translateTool(
@@ -701,7 +705,14 @@ function VideoActionSession({
                   if (active.current && !operation.signal.aborted)
                     setCurrentPosition(seconds);
                 },
-                tool === "video-crop" ? cropRef.current! : undefined,
+                {
+                  crop: tool === "video-crop" ? cropRef.current! : undefined,
+                  mp4Source:
+                    tool === "video-trim" &&
+                    frozenTask.parameters.outputFormat === "mp4"
+                      ? node.data.src
+                      : undefined,
+                },
               );
       exported.current = { key: outputKey, output };
       if (
@@ -744,6 +755,7 @@ function VideoActionSession({
       <select
         aria-label={label}
         value={String(parameters[field] ?? "")}
+        disabled={busy}
         onChange={(event) => {
           const selected = values.find(
             ([value]) => String(value) === event.target.value,
@@ -782,6 +794,13 @@ function VideoActionSession({
               label: "tools.videoEditor.prompt.mattingLabel",
               placeholder: "tools.videoEditor.prompt.mattingPlaceholder",
             }
+          : tool === "video-structure-reference"
+            ? {
+                key: "prompt",
+                label: "tools.videoEditor.prompt.structureReferenceLabel",
+                placeholder:
+                  "tools.videoEditor.prompt.structureReferencePlaceholder",
+              }
           : tool === "audio-separation" && parameters.mode === "description"
             ? {
                 key: "description",
@@ -790,7 +809,8 @@ function VideoActionSession({
               }
             : null;
   const playback = (
-    <video
+    <AssetMedia
+      as="video"
       ref={bindVideo}
       src={node.data.src}
       crossOrigin="anonymous"
@@ -1235,6 +1255,23 @@ function VideoActionSession({
             ["480P", "480P"],
             ["720P", "720P"],
           ])}
+        {tool === "video-structure-reference" &&
+          choices(
+            t("tools.videoEditor.structureReference.resolution"),
+            "resolution",
+            [
+              ["480P", "480P"],
+              ["720P", "720P"],
+            ],
+          )}
+        {tool === "video-structure-reference" && (
+          <p className="cw-va-hint">
+            {t("tools.videoEditor.structureReference.hint")}
+          </p>
+        )}
+        {tool === "video-blockout" && (
+          <p className="cw-va-hint">{t("tools.videoEditor.blockout.hint")}</p>
+        )}
         {tool === "video-frame-interpolation" &&
           choices(t("tools.videoEditor.interpolation.fps"), "fps", [
             [30, "30 FPS"],
@@ -1302,7 +1339,21 @@ function VideoActionSession({
         {tool === "extract-audio" && (
           <p className="cw-va-hint">{t("tools.videoEditor.extract.hint")}</p>
         )}
-        {(tool === "video-trim" || tool === "video-crop") && (
+        {tool === "video-compress" && (
+          <>
+            {choices(t("tools.compression.preset"), "preset",
+              (fields.find((field) => field.key === "preset")?.options ?? []).map((option) =>
+                [option.value, translateToolText(locale, option.label)]))}
+            <p className="cw-va-hint">{t("tools.compression.hint")}</p>
+          </>
+        )}
+        {tool === "video-trim" &&
+          choices(t("tools.videoEditor.outputFormat"), "outputFormat", [
+            ["webm", "WebM"],
+            ["mp4", "MP4"],
+          ])}
+        {(tool === "video-crop" ||
+          (tool === "video-trim" && parameters.outputFormat !== "mp4")) && (
           <p className="cw-va-hint">{t("tools.videoEditor.local.hint")}</p>
         )}
         {probing && (
@@ -1406,7 +1457,7 @@ function VideoActionSession({
                 }
               }}
             >
-              {t("tools.videoEditor.generate")}
+              {tool === "video-compress" ? t("tools.compression.start") : t("tools.videoEditor.generate")}
             </button>
           </>
         )}

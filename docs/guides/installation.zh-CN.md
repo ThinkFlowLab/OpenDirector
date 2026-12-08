@@ -2,6 +2,36 @@
 
 [English](installation.md) · [简体中文](installation.zh-CN.md) · [返回首页](../../README.zh-CN.md)
 
+<a name="macos-first-launch"></a>
+
+## macOS 首次打开
+
+桌面版 DMG 适用于搭载 Apple 芯片的 Mac。请从 [OpenDirector 官方 GitHub Releases](https://github.com/ThinkFlowLab/OpenDirector/releases) 下载安装包。
+
+1. 在访达中打开 DMG，把 **OpenDirector** 拖入「应用程序」。
+2. 在访达的「应用程序」中双击 **OpenDirector**。
+3. 此版本未经 Apple 公证。若 macOS 提示无法验证 OpenDirector 或其开发者，先确认 DMG 来自官方 Release。关闭提示后，打开「系统设置 → 隐私与安全性」（部分版本称「隐私与安全」），向下滚动到「安全性」，找到 OpenDirector，点按「仍要打开」并按提示确认。[Apple 的首次打开说明](https://support.apple.com/zh-cn/102445)
+
+如果看不到「仍要打开」，请先从「应用程序」尝试打开 OpenDirector 一次，再回到「隐私与安全性」。如果 Mac 由单位管理，请联系管理员。
+
+如果访达无法打开 DMG，请重新下载，并用 GitHub Releases 上对应安装包旁的 `.sha256` 文件核对校验值。在终端输入 `shasum -a 256` 和下载的 DMG 路径，即可查看校验值。如果 DMG 仍打不开，请反馈原始提示和 macOS 版本。
+
+如果 macOS 提示 **App** 已损坏、识别到恶意软件，或提示 App 会损坏电脑，请停止并反馈原始提示。
+
+## 从旧版桌面应用升级
+
+桌面版、从桌面版安装的终端命令和 pip 安装版默认共用 `~/.opendirector/`。工程保存在 `~/.opendirector/projects/`。
+
+桌面版发现旧工程后，选择「立即迁移」即可复制和校验。选择「稍后再说」会把工程留在旧目录。macOS 和 Linux 可从应用菜单选择「迁移旧版工程」，macOS 和 Windows 也可从工作台的「更多」菜单打开。暂停或意外退出后可从剩余工程继续。如果只剩旧版设置，重新打开向导后选择「迁移设置」。已迁移工程及其后续编辑会保留。同一工程 ID 存在不同版本时，目标版本仍可使用，原始工程留在旧目录。
+
+向导会显示源路径、目标路径、文件总大小和可用空间。迁移会保留原始目录。两处均有同一项模型配置或偏好时，以统一目录中的值为准。首次确认迁移时会补齐缺少的模型配置和凭据。桌面日志与语言偏好继续保存在 Electron 用户数据目录。
+
+也可以在用户终端运行 `opendirector migration detect` 查看盘点结果，再执行 `opendirector migration run --yes` 确认复制。复制前请先退出旧版。需要访问旧工作区时，可以重新打开旧版应用，或使用 `OPENDIRECTOR_ROOT` 显式选择旧目录。
+
+<a name="source-installation"></a>
+
+## 通过源码或 wheel 安装
+
 ### 1. 准备环境
 
 | 依赖 | 要求 |
@@ -94,6 +124,6 @@ Windows 示例使用 Python 3.12；如果安装了其他受支持版本，请将
 
 新开终端后，先进入仓库目录并重新激活虚拟环境：macOS/Linux 执行 `source .venv/bin/activate`，Windows PowerShell 执行 `.\.venv\Scripts\Activate.ps1`，然后运行 `opendirector serve`。已有虚拟环境无需每次重新创建。
 
-源码安装默认将 `projects/` 和 `.opendirector/` 保存在源码目录；wheel 安装默认使用用户主目录下的 `.opendirector/`。可通过 `OPENDIRECTOR_ROOT` 指定数据目录；安装目录只用于读取应用资源。
+源码安装和 wheel 安装默认使用 `~/.opendirector/`。可通过 `OPENDIRECTOR_ROOT` 指定其他数据目录，例如已保存源码版工程的检出目录。应用资源仍从安装位置读取。
 
 更新源码后重新运行 `python -m pip install -e .`，再启动服务。修改 Python 源码即时生效；修改前端时使用 `opendirector dev`，或重新安装以构建供 `serve` 使用的产物。开发检查见[验证指南](../development/validation.md)。

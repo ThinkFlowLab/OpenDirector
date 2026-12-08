@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 
-from opendirector.domain.capabilities import agent_input_modalities
+from opendirector.domain.capabilities import AgentInputModality, agent_input_modalities
 from opendirector.domain.video_capabilities import VideoCapabilities as ExistingVideoCapabilities
 from opendirector.domain.video_capabilities import VideoAdapter, check_video_config
 from opendirector.domain.projects import ProjectError
@@ -14,8 +14,8 @@ from .base import Contract
 from .spend import ConnectionPrice
 
 ModelKind = Literal['agent', 'image', 'video', 'audio', 'vision']
-Protocol = Literal['openai', 'volcengine', 'bigmodel_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score']
-VideoMode = Literal['first_frame', 'reference', 'continuation', 'control']
+Protocol = Literal['openai', 'volcengine', 'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'comfyui']
+VideoMode = Literal['first_frame', 'reference', 'continuation', 'control', 'edit', 'extend']
 ImageQuality = Literal['auto', 'low', 'medium', 'high']
 Count = Annotated[int, Field(strict=True, ge=0)]
 
@@ -64,8 +64,16 @@ class InputRules(Contract):
     maxImages: Count = Field(description='Maximum reference image count.')
     maxVideos: Count = Field(description='Maximum reference video count.')
     maxAudios: Count = Field(description='Maximum reference audio count.')
+    maxKeyframes: Count = Field(default=0, exclude_if=lambda value: not value,
+        description='Maximum pictures that can be pinned at chosen moments of a generated video; omitted when unsupported.')
     imageBytes: Count = Field(description='Maximum bytes per reference image.')
     videoBytes: Count = Field(description='Maximum bytes per reference video.')
+    audioBytes: Count | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Maximum bytes per reference audio; omitted preserves the existing request budget.')
+    referenceMediaMinSeconds: float | None = Field(default=None, ge=0, exclude_if=lambda value: value is None,
+        description='Minimum duration of each reference video or audio clip.')
+    referenceMediaSeconds: float | None = Field(default=None, gt=0, exclude_if=lambda value: value is None,
+        description='Maximum total reference duration, applied separately to video and audio.')
     requestBytes: Count = Field(description='Maximum aggregate reference bytes per request.')
     videoModes: tuple[VideoMode, ...] = Field(description='Supported video generation modes.')
     imageOutputs: tuple[ImageOutput, ...] = Field(default=(), description='Supported image aspect ratios and sizes.')
@@ -81,6 +89,15 @@ class InputRules(Contract):
         default=None, exclude_if=lambda value: value is None, description='Supported explicit image frame slots.')
     audioReferenceStandalone: bool | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Whether audio-only references are supported.')
+    audioTasks: tuple[Literal['text2audio', 'reference', 'separation', 'dubbing'], ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Audio operations accepted in unified mode; empty keeps text reading only.')
+    outputFormats: tuple[Literal['mp3', 'wav'], ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Accepted audio container formats in unified mode.')
+    sampleRates: tuple[int, ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description='Accepted audio sample rates in unified mode.')
 
     generateAudioOptions: tuple[Annotated[bool, Field(strict=True)], ...] | None = Field(
         default=None, min_length=1, max_length=2, exclude_if=lambda value: value is None,
@@ -100,6 +117,19 @@ class InputRules(Contract):
         return self
 
 
+class ModelStorage(Contract):
+    accessKey: str = Field(default='', max_length=512, description='Object-storage access key ID; blank keeps the stored one.')
+    secretKey: str = Field(default='', max_length=512, description='Object-storage secret access key; blank keeps the stored one.')
+    bucket: str = Field(default='', max_length=200, description='Bucket the provider may read generated media from.')
+    region: str = Field(default='', max_length=100, description='Object-storage region of that bucket.')
+
+
+class ModelStoragePublic(Contract):
+    bucket: str | None = Field(default=None, description='Stored bucket, or null when no account is configured.')
+    region: str | None = Field(default=None, description='Stored region, or null when no account is configured.')
+    configured: bool = Field(description='Whether the provider account can publish media for remote fetch.')
+
+
 class ModelConnection(Contract):
     kind: ModelKind = Field(description='Business object or media type.')
     url: str = Field(min_length=1, max_length=2048, description='Provider API base URL.')
@@ -108,7 +138,7 @@ class ModelConnection(Contract):
     protocol: Protocol = Field(description='Provider wire protocol.')
     authMode: Literal['none', 'bearer'] = Field(description='Authentication mode for the provider connection.')
     proxyMode: Literal['system', 'direct'] = Field(default='system', description='Use the system proxy or connect directly to the model service.')
-    inputModalities: tuple[Literal['text', 'image'], ...] | None = Field(default=None, description='Supported model input media kinds.')
+    inputModalities: tuple[AgentInputModality, ...] | None = Field(default=None, description='Supported model input media kinds.')
     videoAdapter: VideoAdapter = Field(default='auto', description='Provider-specific video adapter.')
     videoCapabilities: VideoCapabilities | None = Field(default=None, description='Supported video generation capabilities.')
 
@@ -137,7 +167,7 @@ class ModelConnection(Contract):
     @model_validator(mode='after')
     def connection(self):
         allowed = {'agent': {'openai'}, 'image': {'openai', 'volcengine', 'vllm_omni_segmentation'},
-                   'video': {'bigmodel_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth'},
+                   'video': {'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
                    'audio': {'openai', 'volcengine', 'vllm_omni_music', 'vllm_omni_score'}, 'vision': {'vllm_omni'}}
         if self.protocol not in allowed[self.kind]:
             raise ValueError('Protocol is incompatible with model category')
@@ -223,6 +253,13 @@ class ModelConfigPublic(ModelConnection):
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Ephemeral observation, never persisted in project snapshots.')
 
+    @classmethod
+    def from_service(cls, config: dict, rules: InputRules) -> 'ModelConfigPublic':
+        fields = set(cls.model_fields)
+        return cls.model_validate({key: value for key, value in config.items()
+                                   if key not in {'apiKey', 'storage', 'nextLabsToken'} and key in fields}
+                                  | {'inputRules': rules})
+
 
 class ModelConfigWrite(ModelConnection):
     """Only the model-settings write boundary accepts a credential."""
@@ -230,7 +267,9 @@ class ModelConfigWrite(ModelConnection):
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None,
         description='Service automatic-check override; omission preserves the existing preference.')
 
-    @field_validator('apiKey')
+    nextLabsToken: SecretStr | None = Field(default=None, max_length=8192, description='NextLabs upload token; omission preserves it, an empty string removes it. Never included in public records.')
+
+    @field_validator('apiKey', 'nextLabsToken')
     @classmethod
     def credential(cls, value):
         if value and any(ord(char) < 32 for char in value.get_secret_value()):
@@ -246,7 +285,7 @@ class ModelSnapshot(Contract):
     protocol: Protocol = Field(description='Provider wire protocol.')
     connectionType: Literal['api', 'self_hosted'] = Field(description='Hosted or local model connection type.')
     proxyMode: Literal['system', 'direct'] = Field(default='system', exclude_if=lambda value: value == 'system', description='Network routing selected when the job was accepted.')
-    inputModalities: tuple[Literal['text', 'image'], ...] | None = Field(default=None, exclude_if=lambda value: value is None, description='Supported model input media kinds.')
+    inputModalities: tuple[AgentInputModality, ...] | None = Field(default=None, exclude_if=lambda value: value is None, description='Supported model input media kinds.')
     videoAdapter: VideoAdapter = Field(default='auto', description='Provider-specific video adapter.')
     inputRules: InputRules | None = Field(default=None, description='Verified model input limits and output choices.')
 

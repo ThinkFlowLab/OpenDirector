@@ -6,7 +6,7 @@ from opendirector.domain.creation.spend import ConnectionPrice
 from opendirector.domain.creation.editors import ToolDraftBinding
 from opendirector.domain.capabilities import AgentInputModality
 from opendirector.domain.video_capabilities import VideoAdapter, VideoCapabilities
-from opendirector.domain.creation.models import ModelAvailability, AvailabilityCatalog
+from opendirector.domain.creation.models import ModelAvailability, AvailabilityCatalog, ModelStorage, ModelStoragePublic
 
 
 class Model(BaseModel):
@@ -24,9 +24,13 @@ class AssetSource(Model):
     fingerprint: str | None = Field(default=None, max_length=128, description='Expected source content; a different one is refused.')
 
 
+class UrlSource(Model):
+    url: str = Field(min_length=1, max_length=2048)
+
+
 class ModelConnection(Model):
     connectionType: Literal['api', 'self_hosted'] = 'api'
-    protocol: Literal['openai', 'volcengine', 'bigmodel_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score'] | None = None
+    protocol: Literal['openai', 'volcengine', 'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'comfyui'] | None = None
     authMode: Literal['none', 'bearer'] | None = None
     proxyMode: Literal['system', 'direct'] | None = None
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
@@ -42,13 +46,16 @@ class ModelConfigInput(ModelConnection):
     url: str = Field(max_length=2048)
     modelId: str = Field(max_length=200)
     apiKey: SecretStr = SecretStr("")
-    inputModalities: list[AgentInputModality] | None = Field(default=None, min_length=1, max_length=2)
+    nextLabsToken: SecretStr | None = Field(default=None, max_length=8192)
+    inputModalities: list[AgentInputModality] | None = Field(default=None, min_length=1, max_length=4)
     videoAdapter: VideoAdapter | None = None
     videoCapabilities: VideoCapabilities | None = None
+    localCapabilities: list[str] | None = None
+    localRuntimeRunning: bool | None = None
 
 
 class ModelOptions(Model):
-    inputModalities: list[AgentInputModality] | None = Field(default=None, min_length=1, max_length=2)
+    inputModalities: list[AgentInputModality] | None = Field(default=None, min_length=1, max_length=4)
     videoAdapter: VideoAdapter | None = None
     videoCapabilities: VideoCapabilities | None = None
 
@@ -58,6 +65,7 @@ class ModelBatchInput(ModelConfigInput):
     modelIds: list[str] = Field(min_length=1, max_length=200)
     modelOptions: dict[str, ModelOptions] = Field(default_factory=dict, max_length=200)
     configId: UUID | None = None
+    storage: ModelStorage | None = None
 
 
 class ModelDiscoveryRequest(ModelConfigInput):
@@ -81,6 +89,8 @@ class ModelConfigPublic(ModelConnection):
     providerId: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     videoAdapter: VideoAdapter = 'auto'
     videoCapabilities: VideoCapabilities | None = None
+    localCapabilities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    localRuntimeRunning: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     inputModalities: list[AgentInputModality] | None = None
     inputRules: dict = Field(default_factory=dict)
     id: UUID

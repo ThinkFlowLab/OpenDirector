@@ -119,12 +119,15 @@ export const generation = {
   "spend.state.submitted": "Awaiting provider evidence",
   "spend.state.completed": "Completed",
   "spend.state.released": "Released",
-  "generation.duration.fractionalHint": "H3 accepts fractional seconds and aligns output frames upward to 17k+5 at 24 fps.",
+  "generation.magiLinks.imageLimit": "Use at most 10 image references, counting local images and links together.",
+  "generation.duration.fractionalHint":
+    "H3 accepts fractional seconds and aligns output frames upward to 17k+5 at 24 fps.",
   "generation.duration.aligned": "Output: {frames} frames · {seconds} s",
   "generation.bigmodel.watermarkWaiver":
     "BigModel requires a signed waiver to remove watermarks. Complete it in Personal Center → Security Management → Watermark Removal Management; otherwise outputs may still contain watermarks.",
   "generation.model.unconfigured":
     "No generation model is configured yet. Add one in Settings → Model services.",
+  "generation.model.localStopped": "The local service is not running. Start it in Settings → Model services → Local models.",
   "generation.model.unavailable": "The selected model is unavailable",
   "generation.model.unavailableTag": " (unavailable)",
   "generation.model.select": "Generation model",
@@ -133,8 +136,10 @@ export const generation = {
   "generation.model.localDemo": "Local interactive demo",
   "generation.model.agent": "Agent model",
   "generation.model.agentPlaceholder": "Choose an Agent model",
-  "generation.model.agentUnavailable": "The previous Agent model is unavailable",
-  "generation.model.agentUnsupported": "This Agent does not support that reference",
+  "generation.model.agentUnavailable":
+    "The previous Agent model is unavailable",
+  "generation.model.agentUnsupported":
+    "This Agent does not support that reference",
   "generation.model.agentRequired": "Choose an Agent model first",
 
   "generation.mode.reference": "Universal reference",
@@ -145,12 +150,57 @@ export const generation = {
   "generation.imagePreset": "Image presets",
   "generation.videoMode": "Video mode",
   "generation.preset.none": "Free creation",
+  "generation.preset.hint": "Choose a preset image style",
   "generation.preset.productViews": "Product three views",
   "generation.preset.demo": "Local interaction demo",
   "generation.preset.audioWorkflow": "Local audio workflow",
   "generation.preset.musicIdea": "Music idea",
   "generation.preset.ambienceIdea": "Ambient sound idea",
+  "generation.preset.skill.heading": "Preset: {preset}",
+  "generation.preset.skill.references":
+    "{count} reference images are attached: {list}. Match subjects, scenes and other references by number and do not mix the roles of different references.",
+  "generation.preset.skill.referenceItem": "reference {index} ({title})",
+  "generation.preset.skill.separator": ", ",
+  "generation.preset.skill.sequence":
+    "Produce one image per step, in this order:",
+  "generation.preset.description.three-view":
+    "Shows the same character in front, side and back full-body views. Upload a reference image or describe the character in words.",
+  "generation.preset.description.four-view":
+    "Creates a horizontal four-view character sheet with a frontal close-up in the last panel. Upload a reference image or describe the character in words.",
+  "generation.preset.description.face-three-view":
+    "Shows the same face from the front, left and right. Upload a reference image or describe the facial features and hair.",
+  "generation.preset.description.product-three-view":
+    "Shows the same product from the front, side and back. Upload a reference image or describe the product in words.",
+  "generation.preset.description.storyboard":
+    "Plans wide, medium, close and detail shots of the same scene. Upload a reference image or describe the setting and action.",
+  "generation.preset.description.multi-camera":
+    "Shows one scene from the front, front left, front right and above. Upload a reference image or describe the subject and setting.",
+  "generation.preset.description.recommendedRatio": "Recommended aspect ratio {ratio}.",
+  "generation.preset.description.faceEmphasis":
+    "The front and side views keep facial features out of frame to emphasize the frontal close-up.",
+  "generation.preset.faceEmphasis": "Face emphasis",
+  "generation.preset.labelWithEmphasis": "{preset} ({emphasis})",
+  "generation.preset.faceEmphasisHint":
+    "Frames the front and side body views from the shoulders down, with the frontal face shown in the fourth panel.",
+  "generation.preset.tune": "Adjust",
+  "generation.preset.remove": "Remove preset",
+  "generation.preset.view": "View the {preset} prompt",
+  "generation.preset.promptTitle": "{preset} - Prompt",
+  "generation.preset.copy": "Copy",
+  "generation.preset.copied": "Copied",
+  "generation.preset.close": "Close",
   "generation.referenceMode": "Reference mode",
+  "generation.magiLinks.label": "Reference media links",
+  "generation.magiLinks.kind": "Media type",
+  "generation.magiLinks.url": "Public HTTPS media URL",
+  "generation.magiLinks.image": "Image",
+  "generation.magiLinks.video": "Video",
+  "generation.magiLinks.audio": "Audio",
+  "generation.magiLinks.add": "Add link",
+  "generation.magiLinks.remove": "Remove reference link {index}",
+  "generation.magiLinks.invalid": "Enter a public HTTPS URL readable without signing in.",
+  "generation.magiLinks.limit": "This media type accepts up to {count} links.",
+  "generation.magiLinks.localReference": "Configure a NextLabs upload token in the model service for local images. Use public links for video and audio references.",
   "generation.referenceMode.melody": "Follow reference melody",
   "generation.referenceMode.full": "Follow melody and chords",
   "generation.audioType": "Audio type",
@@ -159,10 +209,48 @@ export const generation = {
   "generation.audioMode": "Audio mode",
   "generation.audioMode.unified": "Universal voice",
   "generation.audioMode.tts": "Text to speech",
+  "generation.issue.audioTaskTarget": "Choose the dubbing language",
+  "generation.audioTask": "Audio operation",
+  "generation.audioTask.text2audio": "Speech",
+  "generation.audioTask.dubbing": "Video dubbing",
+  "generation.audioTask.separation": "Track separation",
+  "generation.audioTask.reference": "Voice reference",
+  "generation.outputVideo": "Create a playable re-voiced video",
+  "generation.field.seedVoicePlaceholder": "Default voice, or pick a preset / registered voice ID",
+  "generation.voice.seed.zh_female_vv_uranus_bigtts": "Vivi (Chinese female)",
+  "generation.voice.seed.zh_female_xiaohe_uranus_bigtts": "Xiaohe (Chinese female)",
+  "generation.voice.seed.zh_male_m191_uranus_bigtts": "Yunzhou (Chinese male)",
+  "generation.voice.seed.zh_male_liufei_uranus_bigtts": "Liufei (Chinese male)",
+  "generation.voice.seed.zh_female_shuangkuaisisi_uranus_bigtts": "Shuangkuai Sisi (Chinese female)",
+  "generation.voice.seed.zh_female_tianmeitaozi_uranus_bigtts": "Sweet Peach (Chinese female)",
+  "generation.dubbing.targetLanguage": "Target language",
+  "generation.dubbing.targetLanguagePlaceholder": "Choose the dubbing language",
+  "generation.dubbing.sourceLanguage": "Source language",
+  "generation.dubbing.sourceLanguagePlaceholder": "Detected automatically",
+  "generation.dubbing.subtitle": "Subtitle file",
+  "generation.dubbing.subtitlePlaceholder": "Detected from the video",
+  "generation.language.zh": "Chinese",
+  "generation.language.en": "English",
+  "generation.language.ja": "Japanese",
+  "generation.language.ko": "Korean",
+  "generation.language.es": "Spanish",
+  "generation.language.fr": "French",
+  "generation.language.de": "German",
+  "generation.language.it": "Italian",
+  "generation.language.pt": "Portuguese",
+  "generation.language.ru": "Russian",
+  "generation.language.ar": "Arabic",
+  "generation.language.th": "Thai",
+  "generation.language.vi": "Vietnamese",
+  "generation.language.id": "Indonesian",
+  "generation.language.ms": "Malay",
+  "generation.language.tr": "Turkish",
+  "generation.language.hi": "Hindi",
   "generation.duration": "Video duration",
   "generation.duration.choose": "Choose video duration",
   "generation.duration.default": "Service default",
-  "generation.duration.unavailable": "This model has no selectable durations yet",
+  "generation.duration.unavailable":
+    "This model has no selectable durations yet",
   "generation.duration.seconds": {
     one: "{count} second",
     other: "{count} seconds",
@@ -180,10 +268,13 @@ export const generation = {
   "generation.quality.high": "High",
   "generation.field.count": "Count",
   "generation.field.audio": "Generate audio",
-  "generation.field.audioPending": "Request audio (service support unconfirmed)",
-  "generation.field.waitCapabilities": "Waiting for service capabilities; not verified",
+  "generation.field.audioPending":
+    "Request audio (service support unconfirmed)",
+  "generation.field.waitCapabilities":
+    "Waiting for service capabilities; not verified",
   "generation.field.followReference": "Follow reference duration",
-  "generation.field.maxDuration": "Maximum duration (the model may finish earlier)",
+  "generation.field.maxDuration":
+    "Maximum duration (the model may finish earlier)",
   "generation.field.maxDurationSeconds": "Up to {count} seconds",
   "generation.field.imageCount": {
     one: "{count} image",
@@ -197,7 +288,8 @@ export const generation = {
   "generation.field.defaultVoice": "Default voice",
   "generation.field.requiredVoiceId": "Voice ID (required)",
   "generation.field.voiceIdPlaceholder": "Enter a Voice ID",
-  "generation.field.mossVoiceHelp": "Choose a voice in the MOSS voice library, open its menu, copy its Voice ID, and paste it into the Voice ID field.",
+  "generation.field.mossVoiceHelp":
+    "Choose a voice in the MOSS voice library, open its menu, copy its Voice ID, and paste it into the Voice ID field.",
   "generation.field.mossVoiceLibrary": "MOSS voice library",
   "generation.field.voiceLibrary": "Voice library",
   "generation.field.signature": "Generation settings",
@@ -217,6 +309,19 @@ export const generation = {
   "generation.options.close": "Close options",
   "generation.voice.close": "Close voice library",
   "generation.voice.demo": "Anime Sponge",
+
+  "generation.optimize.action": "Optimize prompt",
+  "generation.optimize.agentLoading": "The Agent model selection is loading. Try again shortly.",
+  "generation.optimize.alreadyDone": "This prompt is already optimized",
+  "generation.optimize.running": "Optimizing prompt...",
+  "generation.optimize.toast": "Prompt optimized. Press {shortcut} to undo.",
+  "generation.optimize.doneAudioOmitted": "Some audio was omitted.",
+  "generation.optimize.changed":
+    "The prompt or node changed. Your latest input was kept.",
+  "generation.optimize.failed":
+    "Optimization failed. Your original prompt was kept.",
+  "generation.optimize.saveFailed":
+    "Save the canvas before optimizing with the latest references.",
 
   "generation.prompt.image": "Prompt",
   "generation.prompt.textLabel": "Text prompt",
@@ -243,6 +348,13 @@ export const generation = {
   "generation.lyricsReferencePlaceholder":
     "Lyrics (optional; leave blank for instrumental music). Follow the sections and phrases of the reference, with each section tag on its own line, for example:\n[verse]\nRain falls by the window\n[chorus]\nLet the melody answer what I cannot say",
 
+  "generation.keyframes.title":
+    "Keyframes: give an image a time and the video shows that picture at that moment",
+  "generation.keyframes.placeholder": "Unpinned",
+  "generation.keyframes.unit": "s",
+  "generation.keyframes.untitled": "Untitled image",
+  "generation.keyframes.time": "Second at which to pin “{title}”",
+  "generation.keyframes.lossless": "With keyframes the video is generated at lossless quality.",
   "generation.frame.title": "First and last frame references",
   "generation.frame.first": "First frame",
   "generation.frame.last": "Last frame",
@@ -269,7 +381,8 @@ export const generation = {
   "generation.reference.connected": "Reference connected node",
   "generation.reference.upload": "Upload node reference",
   "generation.reference.title": "{role}: {title}",
-  "generation.reference.readingContext": "Text-to-speech does not send these references to the model. You can still inspect or remove them.",
+  "generation.reference.readingContext":
+    "Text-to-speech does not send these references to the model. You can still inspect or remove them.",
 
   "generation.action.cancel": "Cancel generation",
   "generation.action.submit": "Generate",
@@ -322,14 +435,11 @@ export const generation = {
   "generation.history.place": "Place result again",
   "generation.history.restoreNode": "Restore request node",
   "generation.history.restoreConfig": "Restore generation settings",
-  "generation.history.restoreFromAssets": "Restore settings from historical assets",
+  "generation.history.restoreFromAssets":
+    "Restore settings from historical assets",
 
   "generation.picker.label": "Choose enabled models",
   "generation.picker.heading": "Models",
-  "generation.picker.selectedCount": {
-    one: "{count} selected",
-    other: "{count} selected",
-  },
   "generation.picker.manual": "Add manually",
   "generation.picker.loading": "Fetching…",
   "generation.picker.refresh": "Refresh list",
@@ -347,8 +457,13 @@ export const generation = {
     one: "{count} model",
     other: "{count} models",
   },
-  "generation.picker.selectAll": "Select all current results",
+  "generation.picker.selectAll": {
+    one: "Select all {count} model",
+    other: "Select all {count} models",
+  },
   "generation.picker.deselectAll": "Deselect all",
+  "generation.picker.showDetails": "Show service capabilities for {id}",
+  "generation.picker.hideDetails": "Hide service capabilities for {id}",
   "generation.picker.fetching": "Fetching the model list",
   "generation.picker.fetched": {
     one: "{count} model fetched",
@@ -361,7 +476,8 @@ export const generation = {
   "generation.picker.connecting": "Connecting to the service…",
   "generation.picker.noReturned": "The service returned no models",
   "generation.picker.noneAdded": "No models added yet",
-  "generation.picker.manualHint": "You can add a model ID supported by the service.",
+  "generation.picker.manualHint":
+    "You can add a model ID supported by the service.",
   "generation.picker.fetchHint":
     "Enter the service address, choose Fetch models, then select the models to enable.",
   "generation.picker.noSelection": "No model selected yet",
@@ -376,8 +492,10 @@ export const generation = {
   "generation.picker.duplicate": "That model is already selected.",
 
   "generation.error.sourceMissing": "The reference source no longer exists.",
-  "generation.error.jobFailed": "Generation failed for “{name}”. Check generation history before retrying.",
-  "generation.error.jobFailedDetail": "Generation failed for “{name}”: {detail}",
+  "generation.error.jobFailed":
+    "Generation failed for “{name}”. Check generation history before retrying.",
+  "generation.error.jobFailedDetail":
+    "Generation failed for “{name}”: {detail}",
   "generation.error.batchNotInserted":
     "The node content or settings changed. The media remains in project assets, but this batch of references was not inserted.",
   "generation.error.batchRejected":
@@ -394,7 +512,8 @@ export const generation = {
     "This mode uses a prompt or text to read, not this reference",
   "generation.issue.firstLastImage":
     "First-and-last-frame mode uses image nodes for frame media",
-  "generation.issue.cameraMotionVideo": "Camera-motion tools are for video only",
+  "generation.issue.cameraMotionVideo":
+    "Camera-motion tools are for video only",
   "generation.issue.toolParams": "The tool has no settings yet",
   "generation.issue.subjectEmpty": "The subject has no usable primary media",
   "generation.issue.subjectResource":
@@ -415,8 +534,10 @@ export const generation = {
     "This resolution is not verified. Choose a verified value in the panel.",
   "generation.issue.duration":
     "The duration is outside the verified range for this model.",
-  "generation.issue.videoMode": "This model does not support the selected video mode.",
-  "generation.issue.lastNeedsFirst": "Choose a first frame before using a last frame.",
+  "generation.issue.videoMode":
+    "This model does not support the selected video mode.",
+  "generation.issue.lastNeedsFirst":
+    "Choose a first frame before using a last frame.",
   "generation.issue.frameMissing":
     "{label} media is not connected or is missing. Choose it again.",
   "generation.issue.promptOrFirst": "Enter a prompt or choose a first frame.",
@@ -431,4 +552,10 @@ export const generation = {
   "generation.role.subject": "Subject reference",
   "generation.role.tool": "Tool parameter context",
   "generation.role.unsupported": "Unsupported reference",
+  "generation.mode.edit": "Edit video",
+  "generation.mode.extend": "Extend video",
+  "generation.duration.autoVideo": "Automatic duration",
+  "generation.videoOutputFormat": "Video format",
+  "generation.returnLastFrame": "Save final frame",
+  "generation.extendOutput": "Describe the direction in the prompt. One direction returns the new clip. Both directions return a complete video that includes the source clip.",
 } as const;

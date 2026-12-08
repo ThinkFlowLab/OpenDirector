@@ -9,13 +9,15 @@ from typing import Awaitable, Callable
 
 from opendirector.application.tool_context import Output, Source, ToolContext
 from opendirector.application.tool_image_edits import (
-    PRESETS, dynamic_poster, image_hd, image_presets, inpainting_remove, lighting, multi_size,
+    dynamic_poster, image_hd, image_presets, inpainting_remove, lighting, multi_size,
     outpaint, panorama, product_replacement, smart_edit, view_control,
 )
 from opendirector.application.tool_image_segments import cutout, layer_decompose, select_image_objects
+from opendirector.application.tool_video_compression import PRESETS as COMPRESSION_PRESETS, video_compress
+from opendirector.domain.image_presets import PRESETS, preset_instructions
 from opendirector.application.tool_video_recipes import (
     AUDIO_MODES, audio_separation, depth_capture, mask_composite, frame_interpolation, partial_reshoot,
-    subtitle_erasure, video_edit, video_matting, video_upscale,
+    structure_reference, subtitle_erasure, video_blockout, video_edit, video_matting, video_upscale,
 )
 
 # Editor previews and tool tasks import this helper from the catalog module.
@@ -44,6 +46,22 @@ def _select(key, label, options, default=None, required=True):
         value['default'] = default
     return value
 
+
+def _preset_select():
+    """Preset options plus the instructions, so the composer can apply the same
+    text as a prompt skill instead of keeping a second copy in the frontend."""
+    options = []
+    for key, value in PRESETS.items():
+        option = {'value': key, 'label': value.title, 'prompts': list(value.prompts),
+                  'textPrompts': list(value.text_prompts), 'size': list(value.size)}
+        if key == 'four-view':
+            option['textPrompt'] = value.text_prompts[0]
+            option['faceEmphasisPrompt'] = preset_instructions(key, True)[0]
+            option['faceEmphasisTextPrompt'] = preset_instructions(key, True, has_reference=False)[0]
+        options.append(option)
+    return {'key': 'preset', 'label': '预设', 'type': 'select', 'required': True, 'default': 'three-view',
+            'options': options}
+
 TOOLS: dict[str, ToolSpec] = {item.id: item for item in [
     ToolSpec('smart-edit', ('image',), _needs('image.edit'), smart_edit),
     ToolSpec('outpaint', ('image',), _needs('image.edit'), outpaint),
@@ -59,7 +77,7 @@ TOOLS: dict[str, ToolSpec] = {item.id: item for item in [
     ToolSpec('panorama', ('image',), _needs('image.edit'), panorama,
              (_select('resolution', '清晰度', [('2K', '2K'), ('4K', '4K')], '2K'),)),
     ToolSpec('image-presets', ('image',), _needs('image.edit'), image_presets,
-             (_select('preset', '预设', [(key, value.title) for key, value in PRESETS.items()], 'three-view'),
+             (_preset_select(),
               {'key': 'faceEmphasis', 'label': '脸部强调', 'type': 'boolean', 'required': False})),
     ToolSpec('multi-size', ('image',), _needs('image.edit'), multi_size),
     ToolSpec('product-replacement', ('image',), _needs('image.edit'), product_replacement),
@@ -75,6 +93,8 @@ TOOLS: dict[str, ToolSpec] = {item.id: item for item in [
              lambda parameters: ('audio.separate',) if parameters.get('mode') in {'soundEffects', 'description'} else (),
              audio_separation, (_select('mode', '分离方式', list(AUDIO_MODES.items()), 'all'),),
              note='本地处理：完整音轨直接分离；人声/背景声为滤波近似，干净分轨需接入音轨分离模型。'),
+    ToolSpec('video-compress', ('video',), _needs(), video_compress,
+             (_select('preset', '压缩档位', [(key, value.label) for key, value in COMPRESSION_PRESETS.items()], 'balanced'),)),
     ToolSpec('video-upscale', ('video',), _needs(), video_upscale, note='本地 Lanczos 插值放大，不调用模型。'),
     ToolSpec('video-frame-interpolation', ('video',), _needs(), frame_interpolation,
              (_select('fps', '输出帧率', [(30, '30 fps'), (60, '60 fps')], 60),), note='本地运动补偿插帧，不调用模型。'),
@@ -91,4 +111,10 @@ TOOLS: dict[str, ToolSpec] = {item.id: item for item in [
              note='本地处理：保留内容视频在遮罩白色区域内的画面，其余变黑；可把遮罩内的明暗拉伸到完整范围（适合人物深度控制视频）。'),
     ToolSpec('video-depth-capture', ('video',), _needs('video.motion_capture'), depth_capture,
              note='逐帧估计景深，输出灰度深度视频（近处亮、远处暗），可作为视频生成的动作与结构参考；最长 30 秒。'),
+    ToolSpec('video-structure-reference', ('video',), _needs('video.matting', 'video.motion_capture'), structure_reference,
+             note='去除外观，只保留原片的动作、时序、机位和场景结构，作为以相同动作、节奏和机位重新生成视频的参考：'
+                  '场景渲染为灰色浮雕，跟踪到的对象（默认人物）各用一种纯色；输出与原片逐帧对齐的无声结构参考视频，最长 30 秒。'),
+    ToolSpec('video-blockout', ('video',), _needs('video.matting', 'video.camera', 'video.body_capture'), video_blockout,
+             note='在三维中重建原片的机位、场景和人物：场景为灰色白模，每个人物为一个固定颜色的人体模型，按原机位逐帧渲染；'
+                  '输出与原片帧率和尺寸一致、按时间对齐的无声视频（恒定帧率素材帧数也一致），并保存相机、尺度和人体参数布局；最长 30 秒。'),
 ]}

@@ -23,6 +23,21 @@ from test_creation_parameters import done, png
 pytestmark = pytest.mark.cpu
 
 
+def test_speech_quote_uses_prepared_inputs_without_querying_voice_service(project, monkeypatch):
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    model = configs.save('audio', 'http://fixture.invalid/v1', 'tts-1', '', auth_mode='none', protocol='openai')
+    configs.set_price(model['id'], dict(rate='0.01', unit='input_character', currency='USD'))
+    runner = CreationGeneration(store, configs)
+    request = command(project, model, prompt='Hello', parameters={'voice': 'alloy'})
+    def unexpected(*args, **kwargs):
+        pytest.fail('A price preview must not query a remote voice registry')
+    monkeypatch.setattr(runner.voices, 'validate_selection', unexpected)
+    quote = runner.quote(pid, request.payload.specId, origin=request.payload.originItemId)
+    assert quote.total('USD') == Decimal('0.05')
+    assert not store.snapshot(pid).jobs
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('cancel_queued', [False, True])
 async def test_restart_retains_queued_budget_until_execution_or_cancellation(project, cancel_queued):

@@ -36,7 +36,7 @@ export interface SpendStatus {
   turn?: { callCount: number; settled: string; held: string; unknown: number };
 }
 
-export function spendQuery<T>(projectId: string, type: "spend.status" | "generation.quote" | "generation.groupQuote", fields = {}, signal?: AbortSignal) {
+export function spendQuery<T>(projectId: string, type: "spend.status" | "generation.quote" | "generation.groupQuote" | "pipeline.plan", fields = {}, signal?: AbortSignal) {
   return request<T>(creationPath(projectId) + "/queries", {
     ...json("POST", { type, projectId, queryId: crypto.randomUUID(), ...fields }), signal,
   });

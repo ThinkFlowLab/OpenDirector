@@ -20,6 +20,7 @@ import {
   createNode,
 } from "../src/canvas/model.ts";
 import type { ModelConfig } from "../src/backend/rules.ts";
+import { presetImageTitles } from "../src/canvas/promptSkill.ts";
 import {
   authorFlowChanges,
   canvasKeyAction,
@@ -28,7 +29,7 @@ import {
   droppedConnectionTarget,
   mergeFlowSelection,
   placeCreatedNode,
-  precheckReferenceSources,
+  presetReferenceSources,
   serviceGenerationPlan,
   textGenerationPlan,
 } from "../src/canvas/workspaceInteraction.ts";
@@ -43,7 +44,6 @@ const key = (
     code: "",
     mod: false,
     shift: false,
-    hasClipboard: false,
     editText: false,
     hasSingle: false,
     ...patch,
@@ -258,11 +258,9 @@ test("canvas shortcuts map to history, selection, import, and nudges", () => {
   assert.equal(key({ key: "o", mod: true })?.type, "import");
   assert.equal(key({ key: "s", mod: true })?.type, "save");
   assert.equal(key({ key: "v", mod: true })?.type, undefined);
-  assert.deepEqual(key({ key: "v", mod: true, hasClipboard: true }), {
-    type: "paste",
-    duplicate: false,
-  });
-  assert.deepEqual(key({ key: "d", mod: true }), { type: "paste", duplicate: true });
+  for (const clipboardKey of ["c", "x", "v"])
+    assert.equal(key({ key: clipboardKey, mod: true }), null);
+  assert.deepEqual(key({ key: "d", mod: true }), { type: "duplicate" });
   assert.deepEqual(key({ key: "g", code: "KeyG", mod: true, shift: true }), {
     type: "group",
     ungroup: true,
@@ -298,6 +296,33 @@ test("canvas shortcuts map to history, selection, import, and nudges", () => {
   );
   assert.deepEqual(history.present.nodes[0]!.position, { x: 6, y: 6 });
   assert.deepEqual(undo(history).present.nodes[0]!.position, { x: 5, y: 6 });
+});
+
+test("image generation can submit with just a preset and keeps its draft prompt empty", () => {
+  const image = model("image");
+  const node = createNode("image", undefined, {
+    settings: {
+      ...generationDefaults("image"),
+      modelConfigId: image.id,
+      imagePreset: "four-view",
+      resolution: "auto",
+      aspectRatio: "auto",
+    },
+  });
+  const input = {
+    document: createDocument(),
+    node,
+    incoming: [],
+    models: [image],
+    assets: [],
+  };
+  assert.equal(serviceGenerationPlan(input).status, "blocked");
+  const plan = serviceGenerationPlan({
+    ...input,
+    promptPrefix: "Generate a character four-view sheet.",
+  });
+  assert.equal(plan.status, "ready", plan.status === "blocked" ? (plan.message ?? "") : "");
+  if (plan.status === "ready") assert.equal(plan.request.prompt, "");
 });
 
 test("generation submission marks unused inputs context-only and keeps one audio run", () => {
@@ -477,12 +502,13 @@ test("run-before precheck counts pinned images that have no follow node", () => 
     assets: pins.slice(0, 8),
   });
   assert.equal(mixed.status, "ready");
-  const sources = precheckReferenceSources({
+  const sources = presetReferenceSources({
     node: mixedNode,
     incoming: [follow],
     assets: pins.slice(0, 8),
   });
-  assert.equal(sources.filter((item) => item.data.kind === "image").length, 8);
+  assert.ok(mixedNode.data.settings);
+  assert.equal(presetImageTitles(mixedNode.data.settings, sources, image).length, 8);
 
   const distinctFollow = ready("image", { backendAssetId: "follow-extra" });
   const overflow = serviceGenerationPlan({
