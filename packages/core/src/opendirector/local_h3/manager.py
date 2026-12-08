@@ -100,7 +100,7 @@ class LocalH3Manager:
         running = self.supervisor.running()
         if running is None:
             raise LookupError('local H3 runtime is not running')
-        return ComfyUIClient(f'http://127.0.0.1:{running.port}')
+        return ComfyUIClient(f'http://127.0.0.1:{running.port}', token=running.token)
 
     def connection(self, capabilities=None, *, require_running: bool = True) -> dict:
         """A video model connection pointing at this machine's runtime."""

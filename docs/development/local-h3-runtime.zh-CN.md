@@ -34,7 +34,7 @@ SHA-256 校验，再去除 `.part` 后缀。
 
 界面路径：**设置 → 模型 → 本地 H3 运行时**，勾选许可、安装、启动，然后点
 **使用本地模型**。该操作会创建一条 `video` 模型连接：`protocol: comfyui`、
-`modelId: minimax-h3-local`、`connectionType: self_hosted`、`authMode: none`。
+`modelId: minimax-h3-lite`、`connectionType: self_hosted`、`authMode: none`。
 
 命令行：
 
@@ -55,9 +55,11 @@ python -m opendirector.local_h3.cli generate --prompt "雪地里的狐狸" --sec
 服务只监听 `127.0.0.1:18188`（可用 `OPENDIRECTOR_LOCAL_H3_PORT` 修改），按需启动，
 API 关闭时一并停止。
 
+ComfyUI API 只绑定回环地址，并要求每次启动生成的令牌头（`X-OpenDirector-Token`，写入 `runtime.json`，由托管客户端自动携带）；缺少令牌的请求返回 401。健康检查端点保持可读，便于就绪探测。
+
 ## 设置界面与能力
 
-**设置 → 模型** 有两页：**接口服务** 与 **本地模型**。本地模型页展示 MiniMax H3
+**设置 → 模型接入** 有两页：**接口服务** 与 **本地模型**。本地模型页展示 MiniMax H3
 （轻量版）的安装/运行状态，以及部署模型、停止模型、查看详情、移除操作。点部署会
 打开能力选择弹窗：
 

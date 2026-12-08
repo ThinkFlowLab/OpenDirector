@@ -142,6 +142,56 @@ def test_client_reads_history_and_video_outputs():
     assert calls == ['/history/p1', '/view']
 
 
+def test_client_cancels_one_prompt():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path, request.headers.get('x-opendirector-token')))
+        return httpx.Response(200, json={'cancelled': True})
+
+    import asyncio
+
+    async def run():
+        client = ComfyUIClient('http://127.0.0.1:9', token='secret',
+                               client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        return await client.cancel('job-1')
+
+    assert asyncio.run(run()) is True
+    assert calls == [('POST', '/api/jobs/job-1/cancel', 'secret')]
+
+
+def test_adapter_cancel_targets_its_job_only():
+    import asyncio
+
+    from opendirector.integrations.comfyui import ComfyLocalGeneration
+
+    class FakeClient:
+        def __init__(self):
+            self.ids = []
+
+        async def cancel(self, prompt_id):
+            self.ids.append(prompt_id)
+            return True
+
+    fake = FakeClient()
+    adapter = ComfyLocalGeneration(None, manager=object(), client_factory=lambda manager: fake)
+    assert asyncio.run(adapter.cancel({}, 'job-1')) == 'accepted'
+    assert asyncio.run(adapter.cancel({}, None)) == 'not-ready'
+    assert fake.ids == ['job-1']
+
+
+def test_supervisor_writes_loopback_auth_node(tmp_path):
+    from opendirector.local_h3.installer import Installer
+    from opendirector.local_h3.supervisor import Supervisor
+
+    installer = Installer(tmp_path)
+    supervisor = Supervisor(installer)
+    supervisor._write_auth_node()
+    node = installer.layout.source / 'custom_nodes' / 'opendirector_auth.py'
+    text = node.read_text(encoding='utf-8')
+    assert 'X-OpenDirector-Token' in text and '/prompt' in text
+
+
 def test_frames_follow_image_roles():
     import base64
 

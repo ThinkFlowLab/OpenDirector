@@ -35,9 +35,9 @@ pinned SHA-256 before a file is promoted out of its `.part` name.
 
 ## Installing and running
 
-From the UI: **Settings → Models → Local H3 runtime**, accept the license,
-install, start, then **Use local model**. The action creates a `video` model
-connection with `protocol: comfyui`, `modelId: minimax-h3-local`,
+From the UI: **Settings → Model connections → Local models**, accept the license,
+install a capability, then start the environment from the model card. The local
+connection is created automatically with `protocol: comfyui`, `modelId: minimax-h3-lite`,
 `connectionType: self_hosted`, `authMode: none` and the runtime URL.
 
 From a shell:
@@ -59,9 +59,14 @@ HTTP endpoints used by the UI:
 The server listens on `127.0.0.1:18188` (`OPENDIRECTOR_LOCAL_H3_PORT`). It is
 started on demand and stopped when the API shuts down.
 
+The ComfyUI API stays bound to loopback and is gated by a per-start token header
+(`X-OpenDirector-Token`, written to `runtime.json` and sent by the managed
+client); requests without it are rejected with 401. The health endpoint remains
+readable so readiness probes work.
+
 ## Settings and capabilities
 
-**Settings → Models** has two tabs: **API services** and **Local models**. The
+**Settings → Model connections** has two tabs: **API services** and **Local models**. The
 local tab lists MiniMax H3 (lite) with its install/run state and the actions
 deploy, stop, details and remove. Deploying opens a capability dialog:
 

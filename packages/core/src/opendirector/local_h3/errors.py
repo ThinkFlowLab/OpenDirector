@@ -31,6 +31,10 @@ LOCAL_H3_MESSAGES_EN = {
     'local_h3_timeout': 'The local H3 runtime did not become ready within {seconds} seconds.',
     'local_h3_prompt': 'ComfyUI rejected the generation request: {detail}',
     'local_h3_generation': 'Local H3 generation failed: {detail}',
+    'local_h3_capabilities': 'The selected local H3 capabilities are invalid.',
+    'local_h3_uninstall_empty': 'Select at least one local model item to remove.',
+    'local_h3_path': 'That install path cannot be used: {detail}',
+    'local_h3_folder_picker': 'The folder picker could not be opened: {detail}',
 }
 
 

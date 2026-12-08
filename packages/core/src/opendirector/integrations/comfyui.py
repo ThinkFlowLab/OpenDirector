@@ -105,8 +105,9 @@ class ComfyLocalGeneration:
         raise ProjectError('本地生成结果保存在本机，不能通过远端地址恢复。', 409, code='local_h3_resume')
 
     async def cancel(self, config, external_id):
+        if not external_id:
+            return 'not-ready'
         try:
-            await self._client().interrupt()
-            return 'accepted'
-        except (LocalH3Error, LookupError):
+            return 'accepted' if await self._client().cancel(external_id) else 'not-ready'
+        except (LocalH3Error, LookupError, ProjectError):
             return 'not-ready'

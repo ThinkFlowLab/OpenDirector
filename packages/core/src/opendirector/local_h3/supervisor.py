@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -18,6 +19,29 @@ from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.installer import Installer, Layout
 
 logger = logging.getLogger(__name__)
+
+_AUTH_NODE = '''"""Loopback token gate for the managed OpenDirector runtime."""
+import os
+
+from aiohttp import web
+from server import PromptServer
+
+TOKEN = os.environ.get("OPENDIRECTOR_H3_TOKEN", "")
+PROTECTED = ("/prompt", "/queue", "/history", "/view", "/upload", "/interrupt", "/api/")
+
+
+@web.middleware
+async def require_open_director_token(request, handler):
+    if TOKEN and request.path.startswith(PROTECTED):
+        if request.headers.get("X-OpenDirector-Token") != TOKEN:
+            return web.json_response({"error": "unauthorized"}, status=401)
+    return await handler(request)
+
+
+_prompt_server = getattr(PromptServer, "instance", None)
+if _prompt_server is not None:
+    _prompt_server.app.middlewares.append(require_open_director_token)
+'''
 
 
 def _port_available(port: int) -> bool:
@@ -42,10 +66,11 @@ def _decode_output(data) -> str:
     return data.decode('utf-8', 'replace')
 
 
-def _command_output(args: list[str], timeout: float = 15.0) -> str:
+def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = None) -> str:
     """Read diagnostic command output as bytes; console codepages vary."""
     try:
-        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   env=env)
     except OSError:
         return ''
     try:
@@ -189,6 +214,7 @@ class Running:
     pid: int
     port: int
     started_at: int
+    token: str = ''
 
 
 class Supervisor:
@@ -210,11 +236,12 @@ class Supervisor:
         try:
             try:
                 value = json.loads(self.layout.runtime_state.read_text(encoding='utf-8-sig'))
-                running = Running(int(value['pid']), int(value['port']), int(value.get('startedAt') or 0))
+                running = Running(int(value['pid']), int(value['port']),
+                                  int(value.get('startedAt') or 0), str(value.get('token') or ''))
                 if self.healthy(running.port):
                     owner = _pid_on_port(running.port)
                     if owner and owner != running.pid:
-                        running = Running(owner, running.port, running.started_at)
+                        running = Running(owner, running.port, running.started_at, running.token)
                         self._remember(running)
                     return running
             except (OSError, ValueError, KeyError):
@@ -229,10 +256,21 @@ class Supervisor:
             logger.exception('failed to inspect the local H3 runtime')
             return None
 
+    def _write_auth_node(self) -> None:
+        folder = self.layout.source / 'custom_nodes'
+        path = folder / 'opendirector_auth.py'
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if not path.is_file() or path.read_text(encoding='utf-8') != _AUTH_NODE:
+                path.write_text(_AUTH_NODE, encoding='utf-8')
+        except OSError:
+            pass
+
     def _remember(self, running: Running) -> None:
         try:
             self.layout.runtime_state.write_text(json.dumps(
-                {'pid': running.pid, 'port': running.port, 'startedAt': running.started_at}),
+                {'pid': running.pid, 'port': running.port, 'startedAt': running.started_at,
+                 'token': running.token}),
                 encoding='utf-8')
         except OSError:
             pass
@@ -261,6 +299,8 @@ class Supervisor:
         if current and self.healthy(current.port):
             return current
         self.layout.ensure()
+        token = secrets.token_urlsafe(32)
+        self._write_auth_node()
         port = self.port
         if not _port_available(port):
             if self.healthy(port) and self._ours(port):
@@ -292,7 +332,8 @@ class Supervisor:
         args.extend(os.environ.get('OPENDIRECTOR_LOCAL_H3_ARGS', '').split())
         environment = {key: value for key, value in os.environ.items()
                        if key not in {'PYTHONHOME', 'PYTHONPATH', 'VIRTUAL_ENV'}}
-        environment.update({'PYTHONUNBUFFERED': '1', 'PYTHONIOENCODING': 'utf-8'})
+        environment.update({'PYTHONUNBUFFERED': '1', 'PYTHONIOENCODING': 'utf-8',
+                            'OPENDIRECTOR_H3_TOKEN': token})
         log = self.log_path.open('ab')
         self._process = subprocess.Popen(args, cwd=str(self.layout.source), env=environment,
                                          stdout=log, stderr=subprocess.STDOUT,
@@ -306,8 +347,9 @@ class Supervisor:
                 raise LocalH3Error('local_h3_start', detail=self.log_tail())
             if self.healthy(port):
                 self.layout.runtime_state.write_text(json.dumps(
-                    {'pid': self._process.pid, 'port': port, 'startedAt': started}), encoding='utf-8')
-                return Running(self._process.pid, port, started)
+                    {'pid': self._process.pid, 'port': port, 'startedAt': started,
+                     'token': token}), encoding='utf-8')
+                return Running(self._process.pid, port, started, token)
             time.sleep(1.0)
         self.stop()
         raise LocalH3Error('local_h3_timeout', seconds=int(timeout))
@@ -350,10 +392,14 @@ class Supervisor:
         if os.name != 'nt':
             output = _command_output(['pgrep', '-f', f'{self.layout.root}.*main.py'], timeout=10)
             return [int(value) for value in output.split() if value.isdigit()]
-        script = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
-                  f"Where-Object {{ $_.CommandLine -like '*{self.layout.root}*main.py*' }} | "
+        script = ("$root = $env:OPENDIRECTOR_H3_ROOT; "
+                  "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+                  "Where-Object { $_.CommandLine -and "
+                  "$_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and "
+                  "$_.CommandLine -like '*main.py*' } | "
                   "Select-Object -ExpandProperty ProcessId | ConvertTo-Json -Compress")
-        output = _command_output(['powershell', '-NoProfile', '-Command', script], timeout=20)
+        output = _command_output(['powershell', '-NoProfile', '-Command', script], timeout=20,
+                                 env={**os.environ, 'OPENDIRECTOR_H3_ROOT': str(self.layout.root)})
         try:
             value = json.loads(output.strip() or '[]')
             return [int(value)] if isinstance(value, int) else [int(item) for item in value]

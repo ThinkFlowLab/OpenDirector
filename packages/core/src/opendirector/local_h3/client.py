@@ -15,9 +15,13 @@ VIDEO_SUFFIXES = ('.mp4', '.webm', '.mkv', '.mov')
 
 
 class ComfyUIClient:
-    def __init__(self, base_url: str, *, client: httpx.AsyncClient | None = None):
+    def __init__(self, base_url: str, *, client: httpx.AsyncClient | None = None, token: str = ''):
         self.base_url = base_url.rstrip('/')
         self._client = client
+        self.token = token
+
+    def _headers(self) -> dict:
+        return {'X-OpenDirector-Token': self.token} if self.token else {}
 
     @asynccontextmanager
     async def _session(self):
@@ -29,7 +33,7 @@ class ComfyUIClient:
 
     async def system_stats(self) -> dict:
         async with self._session() as client:
-            response = await client.get(f'{self.base_url}/system_stats')
+            response = await client.get(f'{self.base_url}/system_stats', headers=self._headers())
             response.raise_for_status()
             return response.json()
 
@@ -37,7 +41,7 @@ class ComfyUIClient:
         async with self._session() as client:
             response = await client.post(f'{self.base_url}/upload/image',
                                          files={'image': (filename, data, 'application/octet-stream')},
-                                         data={'overwrite': 'true'})
+                                         data={'overwrite': 'true'}, headers=self._headers())
             if response.status_code >= 400:
                 raise LocalH3Error('local_h3_prompt', detail=response.text[:300])
             value = response.json()
@@ -48,7 +52,7 @@ class ComfyUIClient:
     async def queue_prompt(self, prompt: dict, client_id: str) -> str:
         async with self._session() as client:
             response = await client.post(f'{self.base_url}/prompt',
-                                         json={'prompt': prompt, 'client_id': client_id})
+                                         json={'prompt': prompt, 'client_id': client_id}, headers=self._headers())
             if response.status_code >= 400:
                 try:
                     detail = json.dumps(response.json().get('node_errors') or response.json())[:400]
@@ -62,7 +66,7 @@ class ComfyUIClient:
 
     async def history(self, prompt_id: str) -> dict | None:
         async with self._session() as client:
-            response = await client.get(f'{self.base_url}/history/{prompt_id}')
+            response = await client.get(f'{self.base_url}/history/{prompt_id}', headers=self._headers())
             response.raise_for_status()
             return (response.json() or {}).get(prompt_id)
 
@@ -83,13 +87,22 @@ class ComfyUIClient:
     async def view(self, filename: str, subfolder: str = '', folder: str = 'output') -> bytes:
         async with self._session() as client:
             response = await client.get(f'{self.base_url}/view',
-                                        params={'filename': filename, 'subfolder': subfolder, 'type': folder})
+                                        params={'filename': filename, 'subfolder': subfolder, 'type': folder},
+                                     headers=self._headers())
             response.raise_for_status()
             return response.content
 
     async def interrupt(self) -> None:
         async with self._session() as client:
-            await client.post(f'{self.base_url}/interrupt')
+            await client.post(f'{self.base_url}/interrupt', headers=self._headers())
+
+    async def cancel(self, prompt_id: str) -> bool:
+        """Cancel exactly one job; queued jobs are dequeued, running ones interrupted."""
+        async with self._session() as client:
+            response = await client.post(f'{self.base_url}/api/jobs/{prompt_id}/cancel', headers=self._headers())
+            if response.status_code >= 400:
+                raise LocalH3Error('local_h3_generation', detail=response.text[:300])
+            return bool((response.json() or {}).get('cancelled'))
 
 
 def _error_text(status: dict) -> str:
