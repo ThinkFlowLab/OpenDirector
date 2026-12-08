@@ -490,7 +490,6 @@ def test_public_state_invalidates_deleted_asset_without_execution_recovery(proje
         'expectedVersions': [{'objectType': 'canvas_item', 'id': item_id, 'revision': 1}],
     }), session=session).status == 'applied'
     assert store.public_state(pid, uuid5(pid, 'assistant'))['decisions'][0]['status'] == 'waiting_input'
-    # Delete through the real service, including its dependency preview contract.
     preview = CreationHistory(projects).delete_preview(pid, [asset.id], clear_history=False)
     receipt = projects.execute(parse_command({
         'type': 'asset.delete', 'commandId': uuid4(), 'projectId': pid,

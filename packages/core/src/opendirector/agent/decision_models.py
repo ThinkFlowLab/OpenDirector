@@ -405,7 +405,7 @@ def build_continuation_prompt_block(task: dict, decision: dict) -> str:
 
 
 def build_execution_prompt_block(task: dict) -> str:
-    """Render S2's approved execution checkpoint, including its stored operation IDs.
+    """Render the approved execution checkpoint, including any stored step operation IDs.
 
     The caller must claim execution and populate step operation IDs first;
     rendering this context does not grant permission or derive write identity.

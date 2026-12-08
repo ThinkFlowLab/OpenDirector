@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid5
 
-# Keep the public contract at this import path for runtime and API consumers.
 from opendirector.agent.decision_models import (
     AnswerItemInput,
     AskUserInput,
@@ -39,17 +38,19 @@ from opendirector.infrastructure.local_projects import child, read_json
 class DecisionStore:
     """Atomically persist tasks, questions and plan drafts in one project file.
 
-    S2 consumes ``stage``, ``plan.revision``, ``confirmedPlanRevision`` and
-    ``executionContinuationId`` for write gating: executing a draft requires approval
-    of that exact revision and the bound execution turn. Saving or adjusting
-    a revision clears approval; S1 never grants it or dispatches a write.
+    The execution gateway consumes ``stage``, ``plan.revision``,
+    ``confirmedPlanRevision`` and ``executionContinuationId`` for write gating:
+    executing a draft requires approval of that exact revision and the bound
+    execution turn. Saving or adjusting a revision clears approval; this store
+    never grants it or dispatches a write.
 
-    ``plan.steps[].id`` is stable within a revision. S2 derives stepOperationId
-    from taskId, plan.revision and step ID, and owns any persisted operationId,
-    pendingWrites and acceptedReceipts used for write/receipt recovery. Draft
-    edits retain these journals and the old executionContinuationId so S2 can reconcile
-    an interrupted operation without treating a new revision as permission to
-    retry it. S1 neither reconciles receipts nor advances execution outcomes.
+    ``plan.steps[].id`` is stable within a revision. The execution layer derives
+    stepOperationId from taskId, plan.revision and step ID, and owns any persisted
+    operationId, pendingWrites and acceptedReceipts used for write/receipt
+    recovery. Draft edits retain these journals and the old executionContinuationId
+    so the execution layer can reconcile an interrupted operation without treating
+    a new revision as permission to retry it. This store neither reconciles
+    receipts nor advances execution outcomes.
     ``planRevision`` mirrors ``plan.revision`` (zero before the first draft)
     for question dependency snapshots. Runtime and API imports remain here.
     """
@@ -171,9 +172,6 @@ class DecisionStore:
                 self._require_current_conversation(directory, existing, project_id)
                 return existing
             if continue_existing and mode == 'ask':
-                # Only the latest task in this conversation can be continued.
-                # A completed or abandoned newer task is a boundary, even if
-                # an older interrupted task still has a reusable plan.
                 candidate = next(
                     (task for task in reversed(data['tasks'].values()) if task['conversationId'] == cid),
                     None,
@@ -342,8 +340,6 @@ class DecisionStore:
                 previous = None
             plan_steps.append({
                 'id': step_id, **step.model_dump(), 'status': previous['status'] if previous else 'pending',
-                # Preserve S2's identity only when the step and requirements
-                # are unchanged. New execution identities are owned by S2.
                 **({'operationId': previous['operationId']} if previous and previous.get('operationId') else {}),
             })
         plan_obj = {
@@ -368,7 +364,6 @@ class DecisionStore:
             previous_revision = task['planRevision']
             stage = task['stage']
             plan = task.get('plan') or {}
-            # Saving an identical draft in a refinement still requires a new confirmation.
             force_revision = stage == 'resuming' or (
                 stage == 'planning' and bool(plan) and plan.get('updatedAtTurnId') != str(turn_id)
             )
@@ -477,7 +472,7 @@ class DecisionStore:
     def public_state(self, project_id: UUID, conversation_id: UUID | str, active_turn_id: UUID | None = None) -> dict:
         """Return conversation state, invalidating stale dependencies without execution recovery.
 
-        ``active_turn_id`` is reserved for S2's recovery integration; a read
+        ``active_turn_id`` is reserved for active-turn recovery integration; a read
         never guesses whether a segment, remote job or pending write finished.
         """
         cid = str(conversation_id)
