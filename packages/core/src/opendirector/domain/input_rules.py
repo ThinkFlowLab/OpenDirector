@@ -123,6 +123,17 @@ def _adapter_rules(config):
                      frameRoles=['first_frame', 'last_frame'], audioReferenceStandalone=True,
                      aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
         return rules
+    if kind == 'video' and config.get('protocol') == 'comfyui':
+        local = config.get('localCapabilities') or ['t2v', 'i2v', 'flf2v']
+        modes = ['first_frame']
+        if 'r2v' in local:
+            modes.append('reference')
+        rules.update(profile='comfyui-h3', allowedKinds=['text', 'image'], maxImages=9 if 'r2v' in local else 2,
+                     imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024,
+                     videoModes=modes, frameRoles=['first_frame', 'last_frame'],
+                     outputResolutions=['480P', '768P'],
+                     aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
+        return rules
     adapter = config.get('videoAdapter', 'auto')
     name = model.rsplit('/', 1)[-1].lower()
     if adapter == 'auto':

@@ -10543,7 +10543,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -10732,7 +10733,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -10914,7 +10916,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11048,7 +11051,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -31564,7 +31568,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -31743,7 +31748,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -31931,7 +31937,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"
@@ -32069,7 +32076,8 @@
               "vllm_omni_music",
               "vllm_omni_depth",
               "vllm_omni_score",
-              "vllm_omni_bodies"
+              "vllm_omni_bodies",
+              "comfyui"
             ],
             "title": "Protocol",
             "type": "string"

@@ -69,6 +69,7 @@ def test_menu_derivations_follow_published_rules_then_the_catalog():
         'happywan-edit-prompt-required': False,
         'image-ratios-drop-auto-and-duplicates': ['auto', '16:9', '1:1'],
         'video-published-first-last-is-auto-only': ['auto'],
+        'video-first-last-comfyui-keeps-ratios': ['auto', '16:9', '9:16'],
         'video-published-ratios-keep-order': ['auto', '9:16', '9:16'],
         'video-empty-published-ratios-are-present': ['auto'],
         'volcengine-uses-catalog': catalog,

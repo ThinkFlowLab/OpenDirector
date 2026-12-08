@@ -82,7 +82,7 @@ def preset_capabilities(profile, model=''):
         return capabilities()
     if profile == 'kling-official':
         return kling_capabilities(model)
-    if profile in {'fasth3-omni', 'vllm-omni-h3'}:
+    if profile in {'fasth3-omni', 'vllm-omni-h3', 'comfyui-h3'}:
         return {'outputs': [{'resolution': label, 'durations': list(range(4, 16)), 'width': width, 'height': height}
                             for label, width, height in [('480P', 832, 480), ('768P', 1344, 768)]],
                 'defaultResolution': 'auto', 'defaultDuration': 5, 'dimensionStep': 32}
@@ -119,7 +119,7 @@ def capability_fields(config, rules):
         validate_kling_outputs(capabilities, config['modelId'])
     if rules['profile'] in {'higgsfield-magi-2', opendev_magi.PROFILE}:
         validate_magi2_outputs(capabilities)
-    if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni'}:
+    if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni', 'comfyui-h3'}:
         rules['fractionalDuration'] = True
     rules['videoCapabilities'] = capabilities
     rules['outputResolutions'] = [item['resolution'] for item in capabilities['outputs']] if capabilities else []

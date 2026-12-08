@@ -96,10 +96,13 @@ export interface ModelConfig {
     | "vllm_omni_depth"
     | "vllm_omni_score"
     | "vllm_omni_bodies"
+    | "comfyui"
     | null;
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
   inputRules: InputRules;
+  localCapabilities?: ("t2v" | "i2v" | "flf2v" | "r2v")[] | null;
+  localRuntimeRunning?: boolean | null;
   inputModalities?: ("text" | "image" | "video" | "audio")[] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
@@ -243,7 +246,13 @@ export function serviceVoice(
       : undefined;
 }
 
+const LOCAL_MODEL_NAMES: Record<string, "models.localH3.liteModelName"> = {
+  "minimax-h3-lite": "models.localH3.liteModelName",
+};
+
 export function modelLabel(config: Pick<ModelConfig, "modelId">) {
+  const local = LOCAL_MODEL_NAMES[config.modelId];
+  if (local) return tNow(local);
   return config.modelId.split("/").at(-1) || config.modelId;
 }
 
@@ -613,6 +622,12 @@ export function serviceVideoSettings(
     !config.inputRules.videoModes.includes(next.videoMode)
   )
     next.videoMode = "reference";
+  if (
+    next.videoMode === "reference" &&
+    !config.inputRules.videoModes.includes("reference") &&
+    config.inputRules.videoModes.includes("first_frame")
+  )
+    next.videoMode = "first-last";
   if (config.protocol !== "happywan_video") {
     next.videoAutoDuration = undefined;
     next.returnLastFrame = undefined;

@@ -452,6 +452,9 @@ export function providerOptions(
 }
 
 export function providerLabel(model: ModelConfig) {
+  if (model.protocol === "comfyui") {
+    return getActiveLocale() === "en-US" ? "Local model" : "本地模型";
+  }
   return (
     providerOptions(model.kind).find(
       (item) => item.id === providerPresetFor(model),

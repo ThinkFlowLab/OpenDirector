@@ -14,7 +14,8 @@ from opendirector.integrations.providers import GeneratedArtifact
 
 def _self_hosted_video(task):
     profile = (task.get('referenceInputs') or {}).get('profile', '')
-    return task['kind'] == 'video' and (task.get('protocol') == 'vllm_omni' or profile.startswith('vllm-omni-h3'))
+    return task['kind'] == 'video' and (task.get('protocol') in {'vllm_omni', 'comfyui'}
+                                        or profile.startswith('vllm-omni-h3') or profile == 'comfyui-h3')
 
 
 def _execution_timeout(task):

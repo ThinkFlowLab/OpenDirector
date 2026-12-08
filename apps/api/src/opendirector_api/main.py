@@ -35,6 +35,8 @@ from opendirector_api.agent import agent_routes
 from opendirector_api.motion import motion_routes
 from opendirector_api.library import library_routes
 from opendirector_api.voices import voice_routes
+from opendirector_api.local_h3 import local_h3_routes
+from opendirector.local_h3.manager import LocalH3Manager
 from opendirector_api.examples import router as example_routes
 from opendirector_api.localization import localized_error
 from opendirector_api.models import (ModelConfigInput, ModelConfigPublic, AgentModelTest,
@@ -72,6 +74,16 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     creation_generation.tool_tasks = creation_tools
     catalog = ModelCatalog(model_configs, chat_provider or ChatCompletions(), availability)
     motion_generation = MotionGeneration(model_configs, chat_provider or ChatCompletions())
+    local_h3 = LocalH3Manager()
+
+    def local_runtime_state(item: dict) -> dict:
+        if item.get('protocol') == 'comfyui':
+            try:
+                port = urlparse(item['url']).port or local_h3.supervisor.port
+                item['localRuntimeRunning'] = local_h3.supervisor.healthy(port)
+            except (ValueError, TypeError):
+                item['localRuntimeRunning'] = False
+        return item
 
     active_agents = {}
 
@@ -94,6 +106,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 motion_web_render_manager.shutdown()
                 await creation_generation.close()
                 availability.probe.close()
+                await asyncio.to_thread(local_h3.shutdown)
 
     app = FastAPI(title="OpenDirector Local API", version="0.1.7", lifespan=lifespan)
     app.include_router(creation_routes(creation_projects, creation_generation,
@@ -103,6 +116,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
     app.include_router(voice_routes(creation_generation.voices))
+    app.include_router(local_h3_routes(local_h3, model_configs))
     app.include_router(example_routes)
     app.state.desktop_activity = lambda: dict(
         agents=len(active_agents), generations=sum(not job.future.done() for job in creation_generation.jobs.values()),
@@ -237,7 +251,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
 
     @app.get("/api/model-configs", response_model=list[ModelConfigPublic])
     def list_model_configs():
-        return catalog.list()
+        return [local_runtime_state(dict(item)) for item in catalog.list()]
 
     @app.get('/api/model-configs/availability', response_model=AvailabilityCatalog)
     def model_availability():

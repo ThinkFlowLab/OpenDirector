@@ -63,6 +63,7 @@ const PROTOCOLS: Record<
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
   ],
   video: [
+    ["comfyui", "models.protocolOption.comfyuiLocal"],
     ["vllm_omni", "models.protocolOption.videos"],
     ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
     ["happywan_video", "models.protocolOption.happywanVideo"],
