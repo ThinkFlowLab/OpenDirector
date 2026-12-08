@@ -361,10 +361,10 @@ class AgentTools:
                 return await asyncio.to_thread(service.placement, pid, task_id, 'placed', session, policy='explicit')
             return task
         if name == 'prompt_optimize':
-            item_id = UUID(arguments['itemId'])
             try:
+                item_id = UUID(TypeAdapter(str).validate_python(arguments['itemId'], strict=True))
                 value = PromptOptimizationInput.model_validate({k: v for k, v in arguments.items() if k != 'itemId'})
-            except ValidationError as err:
+            except ValueError as err:
                 err._invalid_tool_input = True
                 raise
             selection = AssistantModel(runtime=native_runtime or 'default', modelId=(config or {}).get('id'),
@@ -778,7 +778,7 @@ class AgentTools:
         if name == 'read_project':
             try:
                 view = arguments.get('view', 'full')
-                if view not in {'full', 'summary'}:
+                if not isinstance(view, str) or view not in {'full', 'summary'}:
                     raise ProjectError('工程视图模式仅支持 full 或 summary。')
                 raw_ids = arguments.get('itemIds', ())
                 if not isinstance(raw_ids, (list, tuple)) or len(raw_ids) > 100:

@@ -778,6 +778,44 @@ async def test_invalid_tool_arguments_allow_corrected_input_with_same_call_id(ga
 
 
 @pytest.mark.anyio
+async def test_invalid_project_view_allows_corrected_input_with_same_call_id(gateway):
+    from opendirector.domain.creation.commands import parse_command
+
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Project view retry'})))
+
+    invalid = await gateway.call('view', 'read_project', {'view': ['summary']})
+    assert invalid.error and invalid.release_id
+    corrected = await gateway.call('view', 'read_project', {'view': 'summary'})
+    assert corrected.error is None
+    assert corrected.value['project']['view'] == 'summary'
+    assert corrected.value['project']['project']['id'] == str(run.project_id)
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('invalid_item_id', ['invalid-uuid', ['invalid-uuid']], ids=['invalid-uuid', 'array'])
+async def test_invalid_prompt_item_id_allows_corrected_input_with_same_call_id(gateway, monkeypatch, invalid_item_id):
+    item_id = uuid4()
+    prompt = 'A street at dusk'
+    calls = []
+
+    async def rewrite(project_id, item_id, draft, *args):
+        calls.append((project_id, item_id, draft))
+        return {'prompt': 'A quiet street at dusk', 'skill': 'video', 'audioOmitted': False}
+
+    monkeypatch.setattr(gateway.business.prompt_optimization, 'rewrite', rewrite)
+    invalid = await gateway.call('rewrite', 'prompt_optimize', {'itemId': invalid_item_id, 'prompt': prompt})
+    assert invalid.error and invalid.release_id
+    assert not calls
+    corrected = await gateway.call('rewrite', 'prompt_optimize', {'itemId': str(item_id), 'prompt': prompt})
+    assert corrected.error is None and corrected.value['prompt'] == 'A quiet street at dusk'
+    assert calls == [(gateway.run.project_id, item_id, prompt)]
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_cancelled_waiter_releases_call_id_after_validation_rejection(gateway, tmp_path):
     resource = tmp_path / 'resource.md'
     resource.write_text('tool input retry')
