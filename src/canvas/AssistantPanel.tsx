@@ -199,6 +199,15 @@ export function AssistantPanel({
         : chat.adding || checkingReferences
           ? t("assistant.sessions.disabled.adding")
           : "";
+  const sessionActionDisabledReason = readOnly
+    ? t("canvas.workspace.preview.mode")
+    : chat.changing
+      ? t("assistant.sessions.disabled.switching")
+      : !chat.loaded
+        ? t("assistant.sessions.disabled.loading")
+        : chat.adding || checkingReferences
+          ? t("assistant.sessions.disabled.adding")
+          : "";
   const changeConversation = async (id?: string, create = false) => {
     if (sessionDisabledReason) return false;
     confirming.current?.abort();
@@ -334,15 +343,7 @@ export function AssistantPanel({
   };
 
   const mentionOptions = open
-    ? referenceCandidates(visibleNodes, []).map((option) => ({
-        ...option,
-        disabledReason:
-          option.disabledReason ||
-          (value.assets.length >= 64 &&
-          !value.assets.some((asset) => option.id === assetOptionId(asset))
-            ? t("assistant.panel.mentionLimit")
-            : null),
-      }))
+    ? referenceCandidates(visibleNodes, [])
     : [];
   const chooseMention = async (option: MentionOption, signal: AbortSignal) => {
     if (option.id.startsWith("node:")) {
@@ -474,11 +475,16 @@ export function AssistantPanel({
         loading={chat.threadsLoading}
         error={chat.threadsError}
         disabledReason={sessionDisabledReason}
+        actionDisabledReason={sessionActionDisabledReason}
         changing={chat.changing}
+        threadBusy={chat.threadBusy}
+        cleanupPending={chat.cleanupPending}
         onRefresh={() =>
           void chat.refreshConversations(chat.loaded && !chat.changing)
         }
         onChange={changeConversation}
+        onRename={chat.renameThread}
+        onDelete={chat.deleteThread}
         onClose={onClose}
         collapsible={collapsible}
         placement={collapsible && !layout.mobile ? layout : undefined}
@@ -856,7 +862,7 @@ export function AssistantPanel({
               className="cw-assistant-icon-button cw-assistant-upload"
               aria-label={t("assistant.panel.upload")}
               title={t("assistant.panel.uploadHint")}
-              disabled={referenceDisabled || value.assets.length >= 64}
+              disabled={referenceDisabled}
               onClick={() => fileInput.current?.click()}
             >
               {collapsible ? (

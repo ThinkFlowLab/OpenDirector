@@ -395,7 +395,8 @@ def test_create_reuses_an_empty_active_session_instead_of_accumulating(assistant
     listing = client.get(path + '/conversations').json()
     assert listing['activeId'] == first_id
     assert listing['items'] == [
-        {'id': first_id, 'title': None, 'messageCount': 0, 'hasDraft': False},
+        {'id': first_id, 'title': None, 'titleCustom': False, 'messageCount': 0,
+         'hasDraft': False},
     ]
     # Whitespace-only draft is still an empty session and must be reused.
     assert client.put(path + '/draft', json={'conversationId': first_id,
@@ -516,7 +517,6 @@ def test_non_string_draft_content_text_does_not_500_on_new(assistant):
 
 def test_empty_current_session_can_be_reused_when_history_is_full(assistant):
 
-    """New should not 409 when the active session is empty even at the 100-session cap."""
     client, path, _ = assistant
     current_id = client.get(path).json()['conversationId']
     for index in range(99):
@@ -533,9 +533,11 @@ def test_empty_current_session_can_be_reused_when_history_is_full(assistant):
     assert reused.json()['conversationId'] == current_id
     assert len(client.get(path + '/conversations').json()['items']) == 100
     assert client.put(path + '/draft', json={'conversationId': current_id,
-        'draft': '不能再开'}).status_code == 200
-    blocked = client.post(path + '/conversations', json={'id': str(uuid4())})
-    assert blocked.status_code == 409, blocked.text
+        'draft': '继续开'}).status_code == 200
+    beyond = client.post(path + '/conversations', json={'id': str(uuid4())})
+    assert beyond.status_code == 200, beyond.text
+    assert beyond.json()['conversationId'] != current_id
+    assert len(client.get(path + '/conversations').json()['items']) == 101
 
 
 def test_conversation_is_empty_ignores_runtime_settings():
@@ -638,8 +640,10 @@ def test_history_identifies_unsent_drafts_and_replays_creation_without_duplicate
     assert client.post(path + '/conversations', json={'id': second}).json() == created
     items = client.get(path + '/conversations').json()['items']
     assert items == [
-        {'id': second, 'title': None, 'messageCount': 0, 'hasDraft': False},
-        {'id': first, 'title': '海边短片草稿', 'messageCount': 0, 'hasDraft': True},
+        {'id': second, 'title': None, 'titleCustom': False, 'messageCount': 0,
+         'hasDraft': False},
+        {'id': first, 'title': '海边短片草稿', 'titleCustom': False, 'messageCount': 0,
+         'hasDraft': True},
     ]
     restored = client.post(path + f'/conversations/{first}/activate').json()
     assert restored['draft'] == '海边短片草稿\n第二行'
@@ -1374,3 +1378,284 @@ def test_queued_followup_dispatches_after_swept_lease_without_write_tool(assista
     ]
     with store.transaction() as db:
         assert db.execute("SELECT id FROM sessions WHERE id LIKE 'agent:%'").fetchall() == []
+
+
+def rename(client, path, conversation_id, title):
+    return client.put(path + f'/conversations/{conversation_id}/title', json={'title': title})
+
+
+def listing_items(client, path):
+    return client.get(path + '/conversations').json()['items']
+
+
+def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(assistant):
+    client, path, _ = assistant
+    cid = client.get(path).json()['conversationId']
+    assert client.put(path + '/draft', json={'conversationId': cid,
+        'draft': '从草稿派生'}).status_code == 200
+    assert [item['title'] for item in listing_items(client, path)] == ['从草稿派生']
+
+    renamed = rename(client, path, cid, '  重命名后的计划  ')
+    assert renamed.status_code == 200, renamed.text
+    item, = listing_items(client, path)
+    assert renamed.json() == item, 'A rename returns the row the list shows'
+    assert (item['id'], item['title'], item['titleCustom']) == (
+        cid, '重命名后的计划', True)
+    assert (item['id'], item['title'], item['titleCustom']) == (cid, '重命名后的计划', True)
+
+    assert client.put(path + '/draft', json={'conversationId': cid,
+        'draft': '换一个草稿'}).status_code == 200
+    item, = listing_items(client, path)
+    assert (item['title'], item['titleCustom']) == ('重命名后的计划', True)
+
+    cleared = rename(client, path, cid, '')
+    assert cleared.status_code == 200, cleared.text
+    assert (cleared.json()['title'], cleared.json()['titleCustom']) == ('换一个草稿', False)
+    item, = listing_items(client, path)
+    assert (item['title'], item['titleCustom']) == ('换一个草稿', False)
+
+
+def test_rename_rejects_an_unknown_conversation(assistant):
+    client, path, _ = assistant
+    assert rename(client, path, str(uuid4()), '不存在').status_code == 404
+
+
+def test_rename_rejects_a_title_over_the_limit(assistant):
+    client, path, _ = assistant
+    cid = client.get(path).json()['conversationId']
+    assert rename(client, path, cid, 'x' * 201).status_code == 422
+
+
+def test_delete_an_archived_conversation_keeps_the_active_one(assistant):
+    client, path, _ = assistant
+    first = client.get(path).json()['conversationId']
+    assert client.put(path + '/draft', json={'conversationId': first,
+        'draft': '第一条'}).status_code == 200
+    second = str(uuid4())
+    assert client.post(path + '/conversations', json={'id': second}).status_code == 200
+    assert client.put(path + '/draft', json={'conversationId': second,
+        'draft': '第二条'}).status_code == 200
+
+    deleted = client.delete(path + f'/conversations/{first}')
+    assert deleted.status_code == 200, deleted.text
+    body = deleted.json()
+    assert body['activeId'] == second
+    assert [item['id'] for item in body['items']] == [second]
+    assert [item['id'] for item in listing_items(client, path)] == [second]
+    assert client.get(path).json()['draft'] == '第二条'
+
+
+def test_delete_the_active_conversation_promotes_an_archived_one(assistant):
+    client, path, _ = assistant
+    first = client.get(path).json()['conversationId']
+    assert client.put(path + '/draft', json={'conversationId': first,
+        'draft': '旧会话'}).status_code == 200
+    second = str(uuid4())
+    assert client.post(path + '/conversations', json={'id': second}).status_code == 200
+    assert client.put(path + '/draft', json={'conversationId': second,
+        'draft': '新会话'}).status_code == 200
+    assert client.post(path + f'/conversations/{first}/activate').status_code == 200
+
+    deleted = client.delete(path + f'/conversations/{first}')
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()['activeId'] == second
+    current = client.get(path).json()
+    assert current['conversationId'] == second
+    assert current['draft'] == '新会话'
+
+
+def test_delete_the_last_conversation_starts_a_fresh_one(assistant):
+    client, path, _ = assistant
+    only = client.get(path).json()['conversationId']
+    assert client.put(path + '/draft', json={'conversationId': only,
+        'draft': '唯一'}).status_code == 200
+
+    deleted = client.delete(path + f'/conversations/{only}')
+    assert deleted.status_code == 200, deleted.text
+    body = deleted.json()
+    assert body['activeId'] != only
+    assert [item['id'] for item in body['items']] == [body['activeId']]
+    assert body['items'][0]['messageCount'] == 0
+    assert body['items'][0]['hasDraft'] is False
+    fresh = client.get(path).json()
+    assert fresh['conversationId'] == body['activeId']
+    assert fresh['messages'] == []
+    assert fresh.get('draft') == ''
+
+
+def test_delete_an_unknown_conversation_is_not_found(assistant):
+    client, path, _ = assistant
+    assert client.delete(path + f'/conversations/{uuid4()}').status_code == 404
+
+
+def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, tmp_path):
+
+    from io import BytesIO
+    from PIL import Image
+
+    client, path, _ = assistant
+    base = path.removesuffix('/assistant')
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (9, 5), 'navy').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'kept.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': 'kept.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset_id = imported.json()['changed'][0]['id']
+    cid = client.get(path).json()['conversationId']
+    frames(send(client, path, cid, '留证据'))
+    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
+    turn = json.loads(disk.read_text(encoding='utf-8'))['messages'][0]['id']
+    trace = disk.parent / f'{turn}.codex.jsonl'
+    trace.write_text(json.dumps({'native': {'type': 'item.completed'}}), encoding='utf-8')
+    harness = disk.parent / 'codex-sessions' / cid
+    harness.mkdir(parents=True)
+    (harness / 'session.json').write_text('{}', encoding='utf-8')
+
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    assert trace.is_file(), 'A deleted conversation keeps its per-turn traces'
+    assert not harness.exists(), 'Its harness session directory goes with the conversation'
+    kept = client.get(path + f'/traces/{turn}/codex')
+    assert kept.status_code == 200, kept.text
+    assert 'item.completed' in kept.text
+    assert [asset['id'] for asset in client.get(base).json()['assets']] == [asset_id]
+
+
+def test_a_busy_harness_directory_is_reported_and_retried(assistant, tmp_path, monkeypatch):
+    import shutil
+    from pathlib import Path
+
+    client, path, _ = assistant
+    cid = client.get(path).json()['conversationId']
+    assert client.put(path + '/draft', json={'conversationId': cid,
+        'draft': '留下清理失败'}).status_code == 200
+    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
+    harness = disk.parent / 'codex-sessions' / cid
+    harness.mkdir(parents=True)
+    (harness / 'session.json').write_text('{}', encoding='utf-8')
+    real = shutil.rmtree
+
+    def busy(target, *args, **kwargs):
+        if Path(target) == harness:
+            raise OSError('busy')
+        return real(target, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, 'rmtree', busy)
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()['cleanupPending'] == [f'codex-sessions/{cid}']
+    assert harness.is_dir(), 'A busy directory stays for a later retry'
+
+    monkeypatch.setattr(shutil, 'rmtree', real)
+    retried = client.delete(path + f'/conversations/{deleted.json()["activeId"]}')
+    assert retried.status_code == 200, retried.text
+    assert retried.json()['cleanupPending'] == []
+    assert not harness.exists()
+
+
+def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeypatch):
+    client, path, _ = assistant
+    started = threading.Event()
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': '尚未完成的回答'}
+        started.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    turn_id = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(client.post, path + '/turns', json={
+            'id': turn_id, 'runtime': 'default', 'conversationId': cid, 'text': '删除我'})
+        assert started.wait(5)
+        deleted = client.delete(path + f'/conversations/{cid}')
+        assert deleted.status_code == 200, deleted.text
+        assert pending.result(timeout=5).status_code == 200
+    body = deleted.json()
+    assert body['activeId'] != cid
+    assert cid not in {item['id'] for item in body['items']}
+    current = client.get(path).json()
+    assert current['conversationId'] == body['activeId']
+    assert current['messages'] == []
+
+
+def test_messages_for_a_conversation_being_deleted_are_refused(assistant, monkeypatch):
+    client, path, _ = assistant
+    started, stopping = threading.Event(), threading.Event()
+    release = threading.Event()
+
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': '还在回答'}
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stopping.set()
+            await asyncio.to_thread(release.wait, 5)
+            raise
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': '先回答'})
+        assert started.wait(5)
+        deleting = pool.submit(client.delete, path + f'/conversations/{cid}')
+        assert stopping.wait(5)
+        try:
+            for addressed in ({'conversationId': cid}, {}):
+                refused = client.post(path + '/messages', json={
+                    'id': str(uuid4()), 'runtime': 'default', 'text': '趁乱插一句', **addressed})
+                assert refused.status_code == 409, refused.text
+        finally:
+            release.set()
+        deleted = deleting.result(timeout=10)
+        assert running.result(timeout=10).status_code == 200
+    assert deleted.status_code == 200, deleted.text
+    assert cid not in {item['id'] for item in deleted.json()['items']}
+    assert '趁乱插一句' not in json.dumps(deleted.json(), ensure_ascii=False)
+    assert client.get(path).json()['messages'] == []
+
+
+@pytest.mark.parametrize('endpoint', ['/messages', '/turns'])
+def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refused(
+        assistant, monkeypatch, endpoint):
+    client, path, _ = assistant
+    started, waiting = threading.Event(), threading.Event()
+    release = threading.Event()
+
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': '还在回答'}
+        started.set()
+        await asyncio.Event().wait()
+
+    def held_cancel_queued(self, project_id, session=None):
+        waiting.set()
+        assert release.wait(5)
+        return []
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    monkeypatch.setattr(agent.Conversations, 'cancel_queued', held_cancel_queued)
+    cid = client.get(path).json()['conversationId']
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': '先回答'})
+        assert started.wait(5)
+        deleting = pool.submit(client.delete, path + f'/conversations/{cid}')
+        assert waiting.wait(5)
+        sending = pool.submit(client.post, path + endpoint, json={
+            'id': str(uuid4()), 'runtime': 'default', 'text': '趁乱插一句'})
+        time.sleep(0.2)
+        release.set()
+        refused = sending.result(timeout=10)
+        deleted = deleting.result(timeout=10)
+        assert running.result(timeout=10).status_code == 200
+    assert refused.status_code == 409, refused.text
+    assert '正在删除' in refused.text, refused.text
+    assert deleted.status_code == 200, deleted.text
+    assert cid not in {item['id'] for item in deleted.json()['items']}
+    assert client.get(path).json()['messages'] == []

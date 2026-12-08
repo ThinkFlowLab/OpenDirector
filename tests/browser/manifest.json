@@ -177,10 +177,11 @@
       "fixture": true,
       "previewSafe": true,
       "lanes": [
+        "gate",
         "extendedFixture",
         "production"
       ],
-      "note": "Needs --assistant-fixture services."
+      "note": "Needs --assistant-fixture services; the gate runs it in the browser (assistant) journey."
     },
     {
       "file": "workspace_mode_performance.mjs",

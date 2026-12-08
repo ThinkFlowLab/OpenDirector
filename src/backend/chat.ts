@@ -61,6 +61,7 @@ export interface ChatTool {
 export interface ConversationSummary {
   id: string;
   title: string | null;
+  titleCustom?: boolean;
   messageCount: number;
   hasDraft: boolean;
 }
@@ -236,6 +237,17 @@ export const activateConversation = (
       (create ? "/conversations" : `/conversations/${id}/activate`),
     create ? json("POST", { id }) : json("POST", {}),
   ).then(normalizeConversation);
+export const renameConversation = (projectId: string, id: string, title: string) =>
+  request<ConversationSummary>(
+    path(projectId) + `/conversations/${id}/title`,
+    json("PUT", { title }),
+  );
+export const deleteConversation = (projectId: string, id: string) =>
+  request<{
+    activeId: string;
+    items: ConversationSummary[];
+    cleanupPending: string[];
+  }>(path(projectId) + `/conversations/${id}`, { method: "DELETE" });
 const runtimeStatuses = new Map<AgentRuntime, { value: RuntimeInfo; expires: number }>();
 const discoveryTtlMs = 30_000;
 
