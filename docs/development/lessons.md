@@ -12,6 +12,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Evidence / 证据：** [PR #685 review](https://github.com/ThinkFlowLab/OpenDirector/pull/685#discussion_r4809603999) found that `test_nextlabs_upload.py` and `test_opendev_magi.py` passed locally but were absent from `scripts/ci/python_shards.json`. Focused execution and pytest collection did not prove that CI selected them. / 两个模块本地通过，但未登记进分片清单；定向测试通过或成功收集用例不能证明 CI 会执行它们。
 - **Check / 检查：** After [PR #700](https://github.com/ThinkFlowLab/OpenDirector/pull/700), unlisted modules are discovered into default core. Maintain explicit agent-cli/media assignments and renamed or deleted listed paths according to dependencies and responsibility, preserving alphabetical ordering. Run the full module inventory assertion and inspect the selected shard using the [validation commands](validation.md#python-shard-registration). Each module must occur exactly once in the resolved inventory. Compare unrelated failures against the target base and link their tracking issue; do not weaken the assertion or report a failing inventory as passed. / PR #700 后未列出的模块自动归入默认 core；按依赖和职责维护 agent-cli/media 的显式登记及已登记路径的重命名或删除，保持字母排序；运行完整模块清单断言并检查分片选择结果，确保每个模块恰好登记一次。无关失败需对照目标基线并链接跟踪记录，不能放宽断言或把失败报告为通过。
 
+## Failed-job reruns reuse successful job results
+
+- **Trigger / 触发：** A required check reads artifacts named for the current attempt after only failed jobs are rerun. / 只重跑失败 job 时，汇总门禁尝试读取以当前 attempt 命名的产物。
+- **Evidence / 证据：** In [PR #761 Attempt 2](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/48049244148/job/147435170151), the browser retry passed and the Python shard results carried forward. No Python artifact matched attempt 2, leaving the aggregate without its inventory file. / 浏览器重跑通过，Python 分片沿用成功状态。按第 2 次 attempt 查不到 Python 产物，汇总检查因缺少清单而失败。
+- **Check / 检查：** Keep inventory checks and execution evidence in the job that produces them. Verify that the required check uses upstream results alone and still rejects failures and unexpected skips. / 在生成清单和执行证据的 job 内完成相应核对。验证必需门禁仅依赖上游状态，并继续拒绝失败和意外跳过。
+
 ## Incremental style edits must use the property owner
 
 - **Trigger:** A saved CSS change succeeds but repeated inspection or export does not show its intended effect.

@@ -66,6 +66,16 @@ Currently [`ci.yml`](../../.github/workflows/ci.yml) enables static checks on PR
 
 Browser lanes are owned only by [`tests/browser/manifest.json`](../../tests/browser/manifest.json); plugin checks remain path-filtered. Real-engine, provider and GPU lanes are follow-up plans. Human UX smoke, quality samples and manual browser checks stay outside default CI. L5 remains follow-up stability work for weekly or pre-release execution.
 
+<a id="release-checks-contract"></a>
+
+## Release checks 约束 / Release checks contract
+
+| 约束 / Rule | 验收 / Acceptance |
+| --- | --- |
+| **稳定门禁 / Stable required check.** 保留 `checks / checks` 作为 Ruleset 入口。汇总只读取 GitHub `needs` 提供的 job 状态和静态范围判定。 / Keep `checks / checks` as the Ruleset entry point. The aggregate reads upstream job results and the static scope decision through GitHub `needs`. | 任一必跑 job 失败、取消或意外跳过时，汇总失败。只有范围判定或调用方配置明确允许时，才接受跳过。 / Fail the aggregate on failure, cancellation or an unexpected skip. Accept a skip only when the scope decision or caller configuration authorizes it. |
+| **测试分片独立 / Independent test shards.** 每个测试 job 在本 job 内准备输入、执行测试、核对结果。JUnit 和耗时报告供诊断，测试与汇总门禁均不以其他 job 的测试产物为输入。 / Prepare inputs, run tests and verify results within the owning job. JUnit and timing reports support diagnostics. Test jobs and the aggregate consume no test artifacts from other jobs. | 更改重跑逻辑时，用 GitHub Actions 的 `Re-run failed jobs` 验证已通过的 job 状态可复用，重跑通过后汇总也通过。 / When changing retry behavior, verify in GitHub Actions that `Re-run failed jobs` reuses successful job results and the aggregate passes after the failed job succeeds. |
+| **覆盖归属 / Coverage ownership.** 按[分片登记](#python-shard-registration)在同一个 job 内核对完整清单，确保每个测试模块恰好分配一次，代表用例仍在必测范围内。全量执行时，由各分片确认自己的代表用例通过。 / Follow [shard registration](#python-shard-registration) to audit the full inventory in one job. Assign each test module exactly once, keep required representatives in scope, and verify representatives in their owning shards in full runs. | 核对漏文件、重复文件和代表用例。文件归属与代表用例核对只能证明这两个范围；逐用例 ID 一致性需要对照实际分片的收集结果。 / Verify missing and duplicate file assignments and the required representatives. A claim of exact test ID parity requires comparing the actual shard collections. |
+
 ## PR 前轻量静态检查 / Lightweight checks before a PR
 
 静态工具独立安装，不需要安装应用、模型、ffmpeg 或浏览器。使用 Python 3.11+；Windows 可将下方 `python` 替换为 `.venv/Scripts/python.exe`。在仓库根目录执行：
@@ -190,9 +200,9 @@ The first command checks that the resolved inventory contains every module exact
 
 ### 耗时证据 / Timing evidence
 
-Python CI 为全量套件和独立 bundled OpenCode 回归分别保存 JUnit XML、`--durations=50` 日志，以及 `--ci-profile` 生成的 JSON/Markdown；从运行的 `python-test-evidence-<attempt>` artifact 下载，保存 14 天。JSON 记录 SHA、系统、Python/pytest 版本、筛选条件、逐用例 setup/call/teardown 耗时、结果、显式层级与未标记默认归属，不记录 stdout、失败正文或局部变量。
+各 Python 分片与独立的原生 CLI 检查分别记录 `--durations=50` 日志，并将 JUnit XML 和 `--ci-profile` 生成的 JSON/Markdown 上传为诊断产物，保留 14 天。产物名为 `python-test-evidence-<shard>-<attempt>` 和 `python-native-evidence-<attempt>`。JSON 记录 SHA、系统、Python/pytest 版本、筛选条件、逐用例 setup/call/teardown 耗时、结果、显式层级与未标记默认归属，不记录 stdout、失败正文或局部变量。
 
-Python CI saves separate JUnit XML, `--durations=50` logs and opt-in `--ci-profile` JSON/Markdown for the main suite and bundled OpenCode regression. Download `python-test-evidence-<attempt>` from the run; retention is 14 days. JSON records SHA, OS, Python/pytest versions, selection, per-test setup/call/teardown timings, outcomes, explicit layers and transitional defaults. It excludes stdout, failure text and local variables.
+Each Python shard and the native CLI job log `--durations=50` and upload JUnit XML and `--ci-profile` JSON/Markdown for diagnostics. The artifacts are named `python-test-evidence-<shard>-<attempt>` and `python-native-evidence-<attempt>` and retained for 14 days. JSON records SHA, OS, Python/pytest versions, selection, per-test setup/call/teardown timings, outcomes, explicit layers and transitional defaults. It excludes stdout, failure text and local variables.
 
 ```sh
 python -m pytest tests -q -ra --durations=50 --junitxml=test-results/python.xml --ci-profile=test-results/python.json
@@ -208,15 +218,15 @@ First identify mandatory PR representatives for each critical capability, then r
 
 ```sh
 # Full collection only: verify selection accounting without claiming execution.
-python -m pytest tests --collect-only -qq --ci-profile=test-results/inventory.json
-python scripts/ci/check_test_layers.py --profile test-results/inventory.json
+python -m pytest tests --collect-only -qq -m cpu --ci-profile=test-results/inventory.json
+python scripts/ci/check_test_layers.py --profile test-results/inventory.json --check-shards
 # After a completed full run: also require all PR representatives to have passed.
 python scripts/ci/check_test_layers.py --profile test-results/python.json --require-executed
 ```
 
-分层核对要求完整、无 `-m` / `-k` 的 `tests/` 清单，校验所有 ID 唯一、三层无重叠且未标记归 ready、每项代表仍存在且属于 ready，并核对导出脚本仍在浏览器 gate。只有要求执行证据时才把代表用例的 skip / 未执行判为失败。当前 CI 对默认全量调用运行该核对；后续切换子集时必须保留独立的完整收集核对，不能拿子集清单证明全量覆盖守恒。
+CI 在 `core` 中用完整 CPU 清单核对用例 ID、层级、代表用例、浏览器 gate 和分片归属。即使调用方指定了运行子集，静态核对仍使用完整清单。全量运行时，各分片还检查本 job 的代表用例是否通过。汇总门禁只读取 job 状态，因此只重跑失败 job 时可以复用先前已通过的分片结果。
 
-The audit requires a full tests/ inventory without `-m` or `-k`, rejects duplicate/missing IDs and overlapping marks, retains unmarked cases in ready, checks each representative and the export browser gate. Requiring execution evidence also rejects skipped/unexecuted representatives. CI audits the current full/default invocation; future subset activation must retain a separate full-collection audit rather than claim whole-suite conservation from a subset.
+The `core` job audits test IDs, layers, representatives, the browser gate and shard assignments against the full CPU inventory, even when the caller selects a subset for execution. In full runs, each shard also verifies that its own representatives passed. The required check reads job results alone, so a failed-job rerun can reuse earlier successful shards.
 
 只用 `complete: true`、`exit_status: 0` 且平台、运行阶段和环境可比的样本分析正常耗时；保留失败和不完整样本作诊断，不把它们当成提速证据。全量和独立 CLI 回归分开分析，不能把同一用例的 skip 与另一次执行混为一条。安装耗时从 CI 步骤读取，不包含在 pytest 的模块累计时间里。被硬超时终止的运行可能只留下 `complete: false` 的初始清单，甚至来不及上传，不能按零耗时计算。
 
