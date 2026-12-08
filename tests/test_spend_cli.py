@@ -16,6 +16,21 @@ from opendirector_api.main import create_app
 pytestmark = pytest.mark.cpu
 
 
+def test_pipeline_spending_admission_is_not_a_public_command(tmp_path):
+    store, pid, session = new_project(tmp_path)
+    before = store.snapshot(pid)
+    api = TestClient(create_app(store.local))
+    item_id, spec_id = str(uuid4()), str(uuid4())
+    response = api.post(f'/api/creation/projects/{pid}/commands',
+        headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session, 'Sec-Fetch-Site': 'same-origin'},
+        json=dict(type='spend.pipeline', projectId=str(pid), commandId=str(uuid4()),
+            expectedVersions=[dict(objectType='canvas_item', id=item_id, revision=1),
+                              dict(objectType='generation_spec', id=spec_id, revision=1)],
+            payload=dict(executionId=str(uuid4()), members=[dict(itemId=item_id, specId=spec_id)])))
+    assert response.status_code == 403, response.text
+    assert store.snapshot(pid) == before
+
+
 def test_standalone_cli_quotes_submits_and_returns_the_local_review_link(tmp_path, monkeypatch):
     store, pid, session = project = new_project(tmp_path)
     configs = ModelConfigs(tmp_path)
