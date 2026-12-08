@@ -151,7 +151,7 @@ taskkill /PID <pid> /T /F
 ```powershell
 python -m pytest -q tests/test_local_h3.py
 $env:OPENDIRECTOR_LOCAL_H3_E2E='1'
-python -m pytest -q -m gpu tests/test_local_h3_gpu.py
+OPENDIRECTOR_LOCAL_H3_E2E=1 python -m pytest -q tests/test_local_h3_gpu.py
 node scripts/check-i18n.mjs
 node node_modules/typescript/bin/tsc --noEmit
 ```

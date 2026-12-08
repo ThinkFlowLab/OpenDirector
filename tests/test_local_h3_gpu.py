@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-pytestmark = [pytest.mark.gpu,
+pytestmark = [pytest.mark.cpu,
               pytest.mark.skipif(os.environ.get('OPENDIRECTOR_LOCAL_H3_E2E') != '1',
                                  reason='requires an installed local H3 runtime and weights')]
 
