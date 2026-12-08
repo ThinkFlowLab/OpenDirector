@@ -623,8 +623,6 @@ export function serviceVideoSettings(
     !config.inputRules.videoModes.includes("reference") &&
     config.inputRules.videoModes.includes("first_frame")
   )
-    // A first-frame-only model treats a single reference image as its first
-    // frame instead of asking for unsupported universal-reference mode.
     next.videoMode = "first-last";
   if (config.protocol !== "happywan_video") {
     next.videoAutoDuration = undefined;
