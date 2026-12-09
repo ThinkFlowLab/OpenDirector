@@ -315,6 +315,14 @@ TASK_TOOLS = {'compression_task': ('video-compress', 'Select a video compression
               'blockout_task': ('video-blockout', 'Select a video blockout task.')}
 
 
+def _model_config_id(arguments: dict) -> str:
+    try:
+        return str(TOOL_UUID.validate_python(arguments['modelConfigId']))
+    except (KeyError, ValidationError) as err:
+        err._invalid_tool_input = True
+        raise
+
+
 def _motion_operation_id(turn_id: UUID, call_id: str, arguments: dict) -> UUID:
     if 'operationId' in arguments:
         return TOOL_UUID.validate_python(arguments['operationId'])
@@ -763,14 +771,18 @@ class AgentTools:
             return receipt.model_dump(mode='json')
 
         if name in {'voice_list', 'voice_create', 'voice_delete'}:
-            model_id = str(UUID(arguments['modelConfigId']))
+            model_id = _model_config_id(arguments)
             if name == 'voice_list':
                 return await asyncio.to_thread(self.voices.list, model_id, page_size=arguments.get('pageSize'),
                                                after=arguments.get('after'), connection_id=arguments.get('connectionId'))
             if name == 'voice_delete':
                 await asyncio.to_thread(self.voices.delete, model_id, arguments['voiceId'], arguments['connectionId'])
                 return {'deleted': True, 'voiceId': arguments['voiceId'], 'connectionId': arguments['connectionId']}
-            target = Path(arguments['path'])
+            try:
+                target = Path(TypeAdapter(str).validate_python(arguments['path'], strict=True))
+            except (KeyError, ValidationError) as err:
+                err._invalid_tool_input = True
+                raise
             if execution_directory is None:
                 raise ProjectError('只能上传本轮执行目录内的录音。', 403)
             _, capabilities = self.voices._config(model_id)
@@ -886,8 +898,8 @@ class AgentTools:
             for field in ('commandId', 'projectId'):
                 schema['properties'].pop(field)
             schema['required'] = [key for key in schema['required'] if key not in {'commandId', 'projectId'}]
-            if arguments.get('modelConfigId'):
-                config_id = str(UUID(arguments['modelConfigId']))
+            if 'modelConfigId' in arguments:
+                config_id = _model_config_id(arguments)
                 config = next((value for value in self.configs.list() if value['id'] == config_id), None)
                 if config is None:
                     raise ProjectError('所选模型不可用。')

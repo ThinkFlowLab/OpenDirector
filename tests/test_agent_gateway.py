@@ -337,6 +337,83 @@ async def test_skill_read_resolves_directory_alias_and_preserves_boundary(gatewa
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('name,arguments,invalid', [
+    ('voice_list', {}, {'modelConfigId': 'invalid'}),
+    ('voice_delete', {'voiceId': 'voice', 'connectionId': 'scope'}, {'modelConfigId': []}),
+    ('voice_create', {'name': 'Voice', 'path': 'voice.wav', 'connectionId': 'scope'}, {'modelConfigId': None}),
+    ('voice_create', {'name': 'Voice', 'path': 'voice.wav', 'connectionId': 'scope'}, {'path': []}),
+])
+async def test_voice_input_failure_releases_call_id_before_registry_call(gateway, tmp_path, name, arguments, invalid):
+    from unittest.mock import Mock
+
+    registry = Mock()
+    registry._config.return_value = (None, {'maxBytes': 100})
+    registry.list.return_value = {'voices': []}
+    registry.create.return_value = {'id': 'voice'}
+    gateway.business.voices = registry
+    gateway.execution_directory = tmp_path
+    (tmp_path / 'voice.wav').write_bytes(b'recording')
+    valid = {**arguments, 'modelConfigId': str(uuid4())}
+
+    rejected = await gateway.call('voice', name, {**valid, **invalid})
+    assert rejected.error and rejected.release_id
+    assert not registry.mock_calls
+    accepted = await gateway.call('voice', name, valid)
+    assert accepted.error is None, accepted.value
+    assert (await gateway.call('voice', name, valid)).value == accepted.value
+    conflict = await gateway.call('voice', name, {**valid, 'modelConfigId': str(uuid4())})
+    assert conflict.value['code'] == 'command_conflict'
+    method = getattr(registry, name.removeprefix('voice_'))
+    method.assert_called_once()
+    assert method.call_args.args[0] == valid['modelConfigId']
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_voice_provider_failure_keeps_call_id_bound(gateway):
+    from unittest.mock import Mock
+
+    registry = Mock()
+    registry.delete.side_effect = ValueError('no provider confirmation')
+    gateway.business.voices = registry
+    valid = {'modelConfigId': str(uuid4()), 'voiceId': 'voice', 'connectionId': 'scope'}
+    failed = await gateway.call('voice', 'voice_delete', valid)
+    assert failed.error and not failed.release_id
+    assert (await gateway.call('voice', 'voice_delete', valid)).value == failed.value
+    conflict = await gateway.call('voice', 'voice_delete', {**valid, 'voiceId': 'other'})
+    assert conflict.value['code'] == 'command_conflict'
+    registry.delete.assert_called_once_with(valid['modelConfigId'], 'voice', 'scope')
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_command_schema_validates_present_model_id_before_config_lookup(gateway, monkeypatch):
+    from unittest.mock import Mock
+
+    model_id = str(uuid4())
+    configs = Mock(return_value=[{'id': model_id, 'kind': 'agent'}])
+    monkeypatch.setattr(gateway.business.configs, 'list', configs)
+    args = {'type': 'canvas.hide'}
+    assert not (await gateway.call('unfiltered', 'command_schema', args)).error
+    for bad_id in (None, '', [], 'malformed'):
+        rejected = await gateway.call('schema', 'command_schema', {**args, 'modelConfigId': bad_id})
+        assert rejected.error and rejected.release_id
+    configs.assert_not_called()
+
+    valid = {**args, 'modelConfigId': model_id}
+    accepted = await gateway.call('schema', 'command_schema', valid)
+    assert accepted.error is None, accepted.value
+    assert (await gateway.call('schema', 'command_schema', valid)).value == accepted.value
+    assert (await gateway.call('schema', 'command_schema', args)).value['code'] == 'command_conflict'
+    configs.assert_called_once()
+
+    unknown = await gateway.call('lookup', 'command_schema', {**args, 'modelConfigId': str(uuid4())})
+    assert unknown.error and not unknown.release_id
+    assert (await gateway.call('lookup', 'command_schema', valid)).value['code'] == 'command_conflict'
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_canvas_hide_schema_and_field_errors(gateway):
     from opendirector.agent.tools import tools
     item = str(uuid4())
