@@ -42,16 +42,18 @@ function Subtotals({ values }: { values: Record<string, string> }) {
 export function TurnSpend({ projectId, turnId }: { projectId: string; turnId: string }) {
   const { t, locale } = useI18n();
   const snapshot = useSnapshot(projectId);
-  const hasJobs = snapshot?.jobs.some(job => job.agentRunId === turnId);
-  const [status, setStatus] = useState<SpendStatus>();
+  const hasCosts = snapshot?.jobs.some(job => job.agentRunId === turnId) ||
+    snapshot?.spendRequests?.some(request => request.agentRunId === turnId);
+  const [result, setResult] = useState<{projectId: string; turnId: string; status: SpendStatus}>();
+  const status = result?.projectId === projectId && result.turnId === turnId ? result.status : undefined;
   useEffect(() => {
-    if (!hasJobs) return;
+    if (!hasCosts) return;
     const abort = new AbortController();
     void spendQuery<SpendStatus>(projectId, "spend.status", {agentRunId: turnId}, abort.signal)
-      .then(value => { if (!abort.signal.aborted) setStatus(value); }).catch(() => {});
+      .then(value => { if (!abort.signal.aborted) setResult({projectId, turnId, status: value}); }).catch(() => {});
     return () => abort.abort();
-  }, [hasJobs, projectId, turnId, snapshot?.eventCursor]);
-  if (!hasJobs || !status?.turn?.callCount) return null;
+  }, [hasCosts, projectId, turnId, snapshot?.eventCursor]);
+  if (!hasCosts || !status?.turn?.callCount) return null;
   const { settled, held, unknown } = status.turn;
   return <details className="cw-spend-estimate"><summary>{t("spend.turn")}</summary>
     {t("spend.summary", { settled: money(settled, status.policy.currency, locale), held: money(held, status.policy.currency, locale) })}
@@ -334,6 +336,7 @@ export function ProjectSpend({ projectId, onSettings, onNotify }: {
   const review = status?.pending.find(entry => entry.request.id === view && pendingIds.has(view));
   return <div className="cw-spend cw-settings-control">
     <TooltipButton className="cw-icon-button cw-spend-toggle" aria-expanded={shown} aria-haspopup="dialog"
+      tooltipSide="bottom"
       label={pendingCount ? t("spend.pendingHint", {count: pendingCount}) : t("spend.title")}
       onClick={() => setView(pendingCount ? [...pendingIds][0] : "overview")}>
       <CanvasIcon name="wallet" size={18} />

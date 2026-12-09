@@ -186,7 +186,7 @@ Agents use the same validation through `voice_list`, `voice_create`, and `voice_
 
 ## Project spending
 
-Click the wallet icon at the bottom left of the canvas to open **Project spend**, including spending controls and history. A generation estimate lists the selected model, pricing unit, output count and batch total. Reference music lists transcription of the source recording and generation of the music separately. Following the recording uses the effective duration limit shown by the music model. For editing tools, expand the estimate to see each model call.
+Click the wallet icon in the project toolbar to open **Project spend** from either Chat or Canvas, including when the desktop sidebar is open. A generation estimate lists the selected model, pricing unit, output count and batch total. Reference music lists transcription of the source recording and generation of the music separately. Following the recording uses the effective duration limit shown by the music model. For editing tools, expand the estimate to see each model call.
 
 In **Model connections**, set a unit price and currency for an individual model. Media tools that translate prompts use the chat model’s **Media tool call price**. A connection price takes precedence over the built-in official price for an exact service endpoint and model. An unpriced connection remains unknown, including a self-hosted service. Enter an explicit zero unit price only when the service is confirmed to be free. Unknown charges and different currencies remain visible separately. The ledger covers media service calls. Equipment costs and assistant subscriptions are separate expenses.
 

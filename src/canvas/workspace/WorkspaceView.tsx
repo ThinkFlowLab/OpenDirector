@@ -862,6 +862,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           )}
         </div>
         <div className="cw-top-actions">
+          {ready && !welcomeOpen && <ProjectSpend key={doc.id} projectId={doc.id} onNotify={notify} onSettings={() => { setSettingsCategory("models"); setSettingsOpen(true); }} />}
           <div className="cw-canvas-top-actions" hidden={workspaceMode === "agent"}>
           <span ref={assetListAnchor} className="cw-asset-list-anchor">
             <IconButton
@@ -1382,7 +1383,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       {!ready && <div className="cw-loading canvas-loading-message"><span className="canvas-loading-spinner" aria-hidden="true" />{t("canvas.workspace.loading.opening")}</div>}
 
       <div className="cw-bottom-left">
-        {ready && !welcomeOpen && <ProjectSpend key={doc.id} projectId={doc.id} onNotify={notify} onSettings={() => { setSettingsCategory("models"); setSettingsOpen(true); }} />}
         <div className="cw-settings-control">
           <IconButton
             name="settings"

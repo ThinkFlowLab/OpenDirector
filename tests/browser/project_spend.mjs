@@ -49,7 +49,9 @@ try {
   for (const locale of ["zh-CN", "en-US"]) {
     const en = locale === "en-US", pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
     await call(path + "/commands", { type: "project.create", commandId: crypto.randomUUID(), projectId: pid, payload: { name: "Spend " + pid.slice(0, 8) } });
-    const page = await browser.newPage({ locale, viewport: { width: 1480, height: 940 } });
+    const evidence = process.env.CREATION_BROWSER_EVIDENCE;
+    const page = await browser.newPage({ locale, viewport: { width: 1480, height: 940 },
+      ...(evidence ? {recordVideo: {dir: evidence, size: {width: 1480, height: 940}}} : {}) });
     page.setDefaultTimeout(20000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -79,6 +81,7 @@ try {
     }
     await page.getByRole("button", {name: en ? "Close settings" : "关闭设置", exact: true}).click();
     const toggle = page.locator(".cw-spend-toggle");
+    assert.equal(await page.locator(".cw-top-actions .cw-spend-toggle").count(), 1);
     const dialog = page.locator("dialog.cw-spend-dialog[open]");
     const closeDialog = () => dialog.locator(".cw-spend-close").click();
     const collapsed = page.locator('.cw-spend-toggle[aria-expanded="false"]');
@@ -155,6 +158,25 @@ try {
     assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true);
     await page.keyboard.press("Escape");
     await collapsed.waitFor();
+    await page.getByTestId("workspace-mode-agent").click();
+    await page.locator('.cw-workspace[data-workspace-mode="agent"]').waitFor();
+    assert.equal(await toggle.evaluate(el => Boolean(el.closest('[inert], [aria-hidden="true"]'))), false);
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await canvasCard.waitFor();
+    assert.equal((await call(path)).spendRequests.at(-1).status, "pending");
+    if (evidence) await page.screenshot({path: `${evidence}/spend-pending-chat-${locale}.png`});
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width: 390, height: 844});
+    await toggle.click();
+    await canvasCard.waitFor();
+    const narrowBounds = await dialog.boundingBox();
+    assert.ok(narrowBounds.x >= 0 && narrowBounds.x + narrowBounds.width <= 390);
+    if (evidence) await page.screenshot({path: `${evidence}/spend-pending-narrow-${locale}.png`});
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width: 1480, height: 940});
+    await page.getByTestId("workspace-mode-canvas").click();
+    await page.locator('.cw-workspace[data-workspace-mode="canvas"]').waitFor();
     await toggle.click();
     await closeDialog();
     await collapsed.waitFor();
@@ -355,7 +377,32 @@ try {
       assert.equal(posts.length - before, 6);
       console.log("Standalone CLI over HTTP: USD 1.20, replayed request, browser cancellation and zero calls");
     }
+    await page.addInitScript(() => {
+      window.opendirectorDesktop = {registerSession() {}, setLocale() {}, setExporting() {}};
+      const mark = () => {
+        document.documentElement.dataset.desktopChrome = "";
+        document.documentElement.dataset.desktopPlatform = "win32";
+      };
+      if (document.documentElement) mark();
+      else window.addEventListener("DOMContentLoaded", mark, {once: true});
+    });
+    await page.reload();
+    await page.goto(`${web}/ai-tool/ai-canvas/${pid}`);
+    await page.locator('.cw-workspace[aria-busy="false"][data-desktop-sidebar="closed"]').waitFor();
+    await page.locator('.od-caption-actions button[aria-expanded="false"]').click();
+    await page.locator('.cw-workspace[data-desktop-sidebar="open"]').waitFor();
+    for (const mode of ["canvas", "agent"]) {
+      await page.getByTestId(`workspace-mode-${mode}`).click();
+      assert.equal(await toggle.count(), 1);
+      await toggle.click();
+      await dialog.waitFor();
+      if (evidence) await page.screenshot({path: `${evidence}/spend-desktop-${mode}-${locale}.png`});
+      await page.keyboard.press("Escape");
+      assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
+    }
+    const recording = page.video();
     await page.close();
+    if (evidence) await recording.saveAs(`${evidence}/spend-review-${locale}.webm`);
   }
 } catch (error) {
   if (process.env.CREATION_SCREENSHOTS) for (const [index, page] of browser.contexts().flatMap(c => c.pages()).entries())
