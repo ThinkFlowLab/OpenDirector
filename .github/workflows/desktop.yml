@@ -19,3 +19,7 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts --prefix apps/desktop
       - run: npm test --prefix apps/desktop
+
+  focus-diagnostic:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/desktop-installers.yml
