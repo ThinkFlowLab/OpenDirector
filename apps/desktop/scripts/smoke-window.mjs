@@ -126,11 +126,11 @@ export async function smokeWindow({ window, host, getLocale }) {
     searchError = error;
   }
   const diagnostic = { passed: !searchError, before: beforeSearch, after: await searchFocusState() };
-  const evidence = process.env.OPENDIRECTOR_DESKTOP_EVIDENCE;
-  if (evidence) {
-    mkdirSync(evidence, { recursive: true });
-    appendFileSync(join(evidence, 'search-focus.jsonl'), JSON.stringify(diagnostic) + '\n');
-    if (searchError) writeFileSync(join(evidence, 'search-focus-failed.png'), (await window.webContents.capturePage()).toPNG());
+  const focusEvidence = process.env.OPENDIRECTOR_DESKTOP_EVIDENCE;
+  if (focusEvidence) {
+    mkdirSync(focusEvidence, { recursive: true });
+    appendFileSync(join(focusEvidence, 'search-focus.jsonl'), JSON.stringify(diagnostic) + '\n');
+    if (searchError) writeFileSync(join(focusEvidence, 'search-focus-failed.png'), (await window.webContents.capturePage()).toPNG());
   }
   if (searchError) throw new Error(`${searchError.message}: ${JSON.stringify(diagnostic)}`, { cause: searchError });
   const firstProject = await window.webContents.executeJavaScript("document.querySelector('.od-project-sidebar nav button span').textContent");
