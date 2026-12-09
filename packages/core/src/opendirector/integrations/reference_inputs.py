@@ -13,6 +13,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.minimax_image import validate_minimax_image_reference
 from opendirector.domain.references import project_content
 from opendirector.media import heif_type
+from opendirector.media.image_normalize import normalize_reference_image
 
 
 def reference_text(data):
@@ -224,7 +225,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
     prompt = project_content(task['promptContent'], speech=kind == 'audio')[0] if task.get('promptContent') is not None else task['prompt']
-    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
+    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'adjustments': [], 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
     if kind == 'text':
         result['content'] = reference_content(store, task['projectId'], {'text': task['prompt'], 'content': task.get('promptContent'), 'assets': [{'id': asset_id} for asset_id in task['referenceIds']]}, manifest=result['manifest'], overrides=overrides)
         request_size(result['content'], rules['requestBytes'])
@@ -320,9 +321,22 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                 mime = mime or heif_type(data)
             if mime is None:
                 raise ProjectError(f'“{meta["name"]}”不是已支持的参考图片格式。')
+            width, height = meta.get('width'), meta.get('height')
+            # A service that declares an edge range queues first and validates
+            # later, so an oversized picture fails after submission. Scale the
+            # transmitted copy and keep the adjustment visible on the job.
+            normalised = normalize_reference_image(
+                data, mime, width, height, rules.get('referenceImageEdges'), max_bytes=rules['imageBytes'])
+            if normalised is not None:
+                media_bytes += len(normalised.data) - len(data)
+                result['adjustments'].append({
+                    'assetId': meta['id'], 'name': meta['name'],
+                    'from': f'{width}×{height}', 'to': f'{normalised.width}×{normalised.height}',
+                    'reason': 'reference_image_edges'})
+                entry['adjustment'] = f'{width}×{height} → {normalised.width}×{normalised.height}'
+                data, mime, width, height = normalised.data, normalised.mime, normalised.width, normalised.height
             if len(data) > rules['imageBytes']:
                 raise ProjectError(f'“{meta["name"]}”超过当前接口参考图片大小限制。', 413)
-            width, height = meta.get('width'), meta.get('height')
             if rules['profile'] == 'seedance-2.0' and (width is None or height is None or not 300 <= width <= 6000 or not 300 <= height <= 6000 or not .4 <= width / height <= 2.5):
                 raise ProjectError(f'“{meta["name"]}”不符合视频参考图片尺寸要求：边长 300—6000 像素，宽高比 0.4—2.5。')
             if rules['profile'] == 'seedream-5.0-pro' and (width is None or height is None or min(width, height) <= 14 or not 196 <= width * height <= 36000000 or not 1 / 16 <= width / height <= 16):
