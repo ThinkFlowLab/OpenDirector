@@ -2,7 +2,7 @@ import { assistant as chineseAssistant } from "../i18n/messages/zh-CN/assistant.
 import type { ReferenceContent } from "../canvas/chatReferenceContent.ts";
 import { defaultTranslate } from "../canvas/assistantTranslate.ts";
 import type { Translate } from "../i18n/I18nProvider.tsx";
-import { headers, json, request, responseError } from "./api.ts";
+import { headers, json, request, responseError, storageRequest } from "./api.ts";
 
 export type AgentRuntime =
   | "default"
@@ -276,7 +276,7 @@ export async function conversation(
   return { conversation: normalizeConversation(saved), activeTurnId: activeTurnId ?? null };
 }
 export const saveChatDraft = (id: string, draft: ChatDraft) =>
-  request(path(id) + "/draft", json("PUT", draft));
+  storageRequest(path(id) + "/draft", json("PUT", draft));
 export const chatSkills = (id: string, signal?: AbortSignal) =>
   request<ChatSkill[]>(path(id) + "/skills", { signal });
 export const stopChat = (id: string, turn: string) =>

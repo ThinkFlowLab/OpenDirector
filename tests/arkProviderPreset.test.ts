@@ -45,11 +45,16 @@ test("Seed Audio 1.5 has its own content-generation preset", () => {
   assert.notEqual(content.url, ark.url);
 });
 
-test("only the Seed Audio content model asks the account for object storage", () => {
+test("Seed Audio and Ark video connections expose optional object storage", () => {
   assert.equal(needsObjectStorage("volcengine", ["doubao-seed-audio-1-5-261128"]), true);
   assert.equal(needsObjectStorage("volcengine", ["seed-tts-2.0"]), false);
   assert.equal(needsObjectStorage("openai", ["doubao-seed-audio-1-5-261128"]), false);
   assert.equal(needsObjectStorage("volcengine", []), false);
+  assert.equal(needsObjectStorage("volcengine", ["doubao-seedance-2.5"], "video"), true);
+  assert.equal(needsObjectStorage("volcengine", ["custom-video"], "video"), true);
+  assert.equal(needsObjectStorage("volcengine", [], "video"), false);
+  assert.equal(needsObjectStorage("volcengine", ["doubao-seedream-5.0-pro"], "image"), false);
+  assert.equal(needsObjectStorage("vllm_omni", ["MiniMax-H3"], "video"), false);
 });
 
 test("the base URL decides which Ark preset a connection belongs to", () => {

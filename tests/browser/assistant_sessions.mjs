@@ -659,6 +659,48 @@ try {
   );
   await api("/creation-test-assistant-gate", { open: true });
 
+  const secret = "sk-T2fixture7f3a9c2e1b4d8f6a0c5e9b2d7f1a3c8e";
+  const shownText = () => panel.getByRole("log", { name: "对话消息", exact: true }).innerText();
+  const showKey = panel.getByRole("button", { name: "显示密钥", exact: true });
+  await create.click();
+  await until(
+    () => api(path),
+    (value) => value.messages.length === 0,
+    "A new conversation must open for the key check",
+  );
+  await editor.fill(`接入密钥 ${secret}`);
+  await send.click();
+  const keyed = await until(
+    () => api(path),
+    (value) =>
+      value.messages.at(-1)?.status === "complete" && value.activeTurnId === undefined,
+    "The keyed reply must finish",
+  );
+  assert.ok(keyed.messages[0].text.includes(secret), "Stored text keeps the original key");
+  await until(shownText, (value) => value.includes("sk-T…3c8e"), "The bubble must mask the key");
+  assert.ok(!(await shownText()).includes(secret));
+  await showKey.click();
+  await until(shownText, (value) => value.includes(secret), "The eye must reveal the key");
+  await create.click();
+  await until(
+    () => api(path),
+    (value) => value.conversationId !== keyed.conversationId,
+    "Another conversation must activate",
+  );
+  if (!(await picker.isVisible())) await history.click();
+  const keyedRow = picker.getByRole("button", { name: /接入密钥 sk-T…/ });
+  assert.ok(!(await keyedRow.innerText()).includes(secret.slice(0, 12)), "The history title must mask the key");
+  await keyedRow.click();
+  await until(
+    () => api(path),
+    (value) => value.conversationId === keyed.conversationId,
+    "The keyed conversation must restore",
+  );
+  await showKey.waitFor();
+  await until(shownText, (value) => value.includes("sk-T…3c8e"), "Returning must mask the key again");
+  assert.ok(!(await shownText()).includes(secret));
+  if (await picker.isVisible()) await page.keyboard.press("Escape");
+
   // History stays inside a narrow assistant, closes outside, and all header controls fit.
   await panel.evaluate((element) =>
     element.style.setProperty("--assistant-width", "300px"),

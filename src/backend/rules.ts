@@ -85,6 +85,7 @@ export interface ModelConfig {
     | "openai"
     | "volcengine"
     | "higgsfield_open"
+    | "opendev_magi"
     | "minimax_video_v2"
     | "happywan_video"
     | "kling_video"
@@ -95,10 +96,13 @@ export interface ModelConfig {
     | "vllm_omni_depth"
     | "vllm_omni_score"
     | "vllm_omni_bodies"
+    | "comfyui"
     | null;
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
   inputRules: InputRules;
+  localCapabilities?: ("t2v" | "i2v" | "flf2v" | "r2v")[] | null;
+  localRuntimeRunning?: boolean | null;
   inputModalities?: ("text" | "image" | "video" | "audio")[] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
@@ -242,7 +246,13 @@ export function serviceVoice(
       : undefined;
 }
 
+const LOCAL_MODEL_NAMES: Record<string, "models.localH3.liteModelName"> = {
+  "minimax-h3-lite": "models.localH3.liteModelName",
+};
+
 export function modelLabel(config: Pick<ModelConfig, "modelId">) {
+  const local = LOCAL_MODEL_NAMES[config.modelId];
+  if (local) return tNow(local);
   return config.modelId.split("/").at(-1) || config.modelId;
 }
 
@@ -459,7 +469,8 @@ export function backendVideoMode(
   return effectiveVideoMode({
     mode: settings.videoMode,
     allowedModes: config?.inputRules.videoModes ?? [],
-    hasNonTextMedia: references.some((item) => item.node.data.kind !== "text"),
+    hasNonTextMedia: (config?.protocol === "opendev_magi" && Boolean(settings.referenceMediaUrls?.length)) ||
+      references.some((item) => item.node.data.kind !== "text"),
     configured: config != null,
   });
 }
@@ -600,6 +611,8 @@ export function serviceVideoSettings(
   modelChanged = false,
 ): GenerationSettings {
   const next = { ...settings };
+  if (config.protocol === "opendev_magi") next.videoMode = "reference";
+  else if (modelChanged) next.referenceMediaUrls = undefined;
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
@@ -609,6 +622,12 @@ export function serviceVideoSettings(
     !config.inputRules.videoModes.includes(next.videoMode)
   )
     next.videoMode = "reference";
+  if (
+    next.videoMode === "reference" &&
+    !config.inputRules.videoModes.includes("reference") &&
+    config.inputRules.videoModes.includes("first_frame")
+  )
+    next.videoMode = "first-last";
   if (config.protocol !== "happywan_video") {
     next.videoAutoDuration = undefined;
     next.returnLastFrame = undefined;
@@ -676,7 +695,13 @@ export function backendBlocker(
   )
     return tNow("generation.issue.audioTaskTarget");
   const references = backendReferences(settings, [...incoming, ...pinned], config);
+  if (config.protocol === "opendev_magi" && [...incoming, ...pinned].some(
+    (node) => ["video", "audio"].includes(node.data.kind) || node.data.kind === "image" && !config.inputRules.maxImages,
+  )) return tNow("generation.magiLinks.localReference");
   const imageCount = references.filter((ref) => ref.node.data.kind === "image").length;
+  if (config.protocol === "opendev_magi" && new Set(references.filter((ref) => ref.node.data.kind === "image")
+    .map((ref) => ref.node.data.assetId ?? ref.node.id)).size + (settings.referenceMediaUrls ?? []).filter((link) => link.kind === "image").length > 10)
+    return tNow("generation.magiLinks.imageLimit");
   const profile = settings.mode === "audio" ? (isMusicModel(config) ? "lyrics_to_music" : "text_to_speech")
     : settings.mode === "image" ? (imageCount > 1 ? "images_to_image" : imageCount === 1 ? "image_to_image" : "text_to_image")
     : references.some((ref) => ref.role === "continuation") ? "video_continuation"

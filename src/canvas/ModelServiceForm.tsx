@@ -63,11 +63,13 @@ const PROTOCOLS: Record<
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
   ],
   video: [
+    ["comfyui", "models.protocolOption.comfyuiLocal"],
     ["vllm_omni", "models.protocolOption.videos"],
     ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
     ["happywan_video", "models.protocolOption.happywanVideo"],
     ["kling_video", "models.protocolOption.klingVideo"],
     ["higgsfield_open", "models.protocolOption.higgsfieldOpen"],
+    ["opendev_magi", "models.protocolOption.opendevMagi"],
     ["bigmodel_video", "models.protocolOption.bigmodelVideo"],
     ["volcengine", "models.protocolOption.volcengine"],
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
@@ -216,7 +218,7 @@ export function ModelServiceForm({
         ? "generation.picker.keyRequired"
         : null;
   const canFetch = fetchPrerequisite === null;
-  const storageNeeded = needsObjectStorage(value.protocol, selectedModels);
+  const storageNeeded = needsObjectStorage(value.protocol, selectedModels, kind);
   const storageEntered = [
     storage.accessKey,
     storage.secretKey,
@@ -239,7 +241,7 @@ export function ModelServiceForm({
     setValue((current) => ({
       ...current,
       ...patch,
-      ...(["minimax_video_v2", "happywan_video", "kling_video", "bigmodel_video", "higgsfield_open"].includes(patch.protocol ?? "")
+      ...(["minimax_video_v2", "happywan_video", "kling_video", "bigmodel_video", "higgsfield_open", "opendev_magi"].includes(patch.protocol ?? "")
         ? ({
             connectionType: "api",
             authMode: "bearer",
@@ -604,6 +606,23 @@ export function ModelServiceForm({
             </div>
           </fieldset>
         </details>
+        {value.protocol === "opendev_magi" && (
+          <fieldset className="cw-model-connection" disabled={locked}>
+            <label>
+              {t("models.service.nextLabsToken")}
+              <input type="password" autoComplete="off" spellCheck={false} maxLength={8192}
+                value={value.nextLabsToken ?? ""}
+                placeholder={connection?.inputRules.maxImages ? t("models.service.savedKeyPlaceholder") : "nlab_…"}
+                onChange={(event) => update({ nextLabsToken: event.target.value || undefined })} />
+            </label>
+            <p className="cw-model-note">{t("models.service.nextLabsNote")}</p>
+            {connection?.inputRules.maxImages ? (
+              <label><input type="checkbox" checked={value.nextLabsToken === ""}
+                onChange={(event) => update({ nextLabsToken: event.target.checked ? "" : undefined })} />
+                {t("models.service.nextLabsRemove")}</label>
+            ) : null}
+          </fieldset>
+        )}
         <fieldset
           className="cw-model-connection cw-provider-key"
           disabled={locked}
@@ -681,7 +700,9 @@ export function ModelServiceForm({
                 {t(
                   storageConfigured
                     ? "models.service.storageConfiguredNote"
-                    : "models.service.storageNote",
+                    : kind === "video"
+                      ? "models.service.videoStorageNote"
+                      : "models.service.storageNote",
                 )}
               </p>
               <div className="cw-model-connection-grid">

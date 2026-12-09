@@ -310,6 +310,13 @@ def test_workflow_wires_every_heavy_lane_to_successful_static_scope():
     assert jobs['python']['strategy']['matrix']['shard'] == list(shards)
     assert jobs['checks']['if'] == 'always()'
     assert set(jobs['checks']['needs']) == {'static', 'python', 'python-native', 'frontend', 'browser', 'desktop'}
+    checkout, summarize = jobs['checks']['steps']
+    assert checkout['uses'].startswith('actions/checkout@')
+    assert summarize['run'] == 'python scripts/ci/summarize_checks.py'
+    assert summarize['env']['CHECK_RESULTS'] == '${{ toJSON(needs) }}'
+    audit = next(step for step in jobs['python']['steps'] if '--check-shards' in step.get('run', ''))
+    assert '--collect-only' in audit['run']
+    assert "matrix.shard == 'core'" in audit['if']
 
 
 def test_ci_and_release_share_read_only_installer_checks():

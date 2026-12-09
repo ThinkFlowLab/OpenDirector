@@ -10,6 +10,7 @@ from .moss_speech import is_moss_speech
 from .minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
 from .projects import ProjectError
 from .higgsfield import AUDIO_BYTES, IMAGE_BYTES, VIDEO_BYTES, PROFILE, RATIOS, validate_model
+from . import opendev_magi
 from .kling_models import KLING_MODELS, KLING_RATIOS, kling_capabilities
 from .bigmodel_image import is_bigmodel_image
 from .zhipu_speech import ZHIPU_DEFAULT_VOICE, ZHIPU_SPEECH_CHARACTERS, is_zhipu_speech
@@ -35,6 +36,13 @@ def _adapter_rules(config):
                      referenceMediaMinSeconds=2, referenceMediaSeconds=30, maxPromptCharacters=15000,
                      videoModes=['first_frame', 'reference'], frameRoles=['first_frame', 'last_frame'],
                      audioReferenceStandalone=True, aspectRatios=list(RATIOS))
+        return rules
+    if config.get('protocol') == opendev_magi.PROTOCOL:
+        opendev_magi.validate_model(config)
+        rules.update(profile=opendev_magi.PROFILE, allowedKinds=['text', 'image'] if config.get('nextLabsToken') else ['text'],
+                     maxImages=10 if config.get('nextLabsToken') else 0, imageBytes=30_000_000, requestBytes=410_000_000, maxPromptCharacters=opendev_magi.PROMPT_LIMIT,
+                     videoModes=['first_frame', 'reference'], frameRoles=[],
+                     aspectRatios=list(RATIOS), generateAudioOptions=[True, False])
         return rules
     if is_bigmodel_image(config):
         rules.update(profile='bigmodel-glm-image', allowedKinds=['text'], maxImages=0)
@@ -115,6 +123,17 @@ def _adapter_rules(config):
                      frameRoles=['first_frame', 'last_frame'], audioReferenceStandalone=True,
                      aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
         return rules
+    if kind == 'video' and config.get('protocol') == 'comfyui':
+        local = config.get('localCapabilities') or ['t2v', 'i2v', 'flf2v']
+        modes = ['first_frame']
+        if 'r2v' in local:
+            modes.append('reference')
+        rules.update(profile='comfyui-h3', allowedKinds=['text', 'image'], maxImages=9 if 'r2v' in local else 2,
+                     imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024,
+                     videoModes=modes, frameRoles=['first_frame', 'last_frame'],
+                     outputResolutions=['480P', '768P'],
+                     aspectRatios=['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])
+        return rules
     adapter = config.get('videoAdapter', 'auto')
     name = model.rsplit('/', 1)[-1].lower()
     if adapter == 'auto':
@@ -144,7 +163,9 @@ def _adapter_rules(config):
         rules.update(allowedKinds=['text', 'image', 'video', 'audio'], maxImages=REFERENCE_CONTENT_PARTS, imageBytes=AGENT_IMAGE_BYTES)
         if host == 'api.deepseek.com' and path in {'', '/v1'} and model == 'deepseek-flash':
             rules['profile'] = 'deepseek-flash'
-    elif host == 'ark.cn-beijing.volces.com' and path == '/api/plan/v3':
+    elif ((host == 'ark.cn-beijing.volces.com' and path == '/api/plan/v3')
+          or (kind == 'video' and config.get('protocol') == 'volcengine'
+              and (seedance_20_variant(model) or seedance_25_variant(model)))):
         seedance = seedance_20_variant(model) if kind == 'video' else None
         seedance25 = seedance_25_variant(model) if kind == 'video' else None
         if kind == 'image' and model in {'doubao-seedream-5.5', 'doubao-seedream-5.0-pro', 'doubao-seedream-5-0-pro',

@@ -118,3 +118,21 @@ export function pendingReferenceInsertion(
     );
   return { value: next, start, inserted, caret: start + inserted.length };
 }
+
+export function unreferencedPendingItems(
+  items: readonly PendingCanvasReference[],
+  referenced: ReadonlySet<string>,
+) {
+  return items.filter((item) => !referenced.has(item.nodeId));
+}
+
+export function sameStagedPendingReferences(
+  selected: readonly CanvasNode[],
+  referenced: ReadonlySet<string>,
+  batch: readonly PendingCanvasReference[],
+) {
+  return samePendingReferences(
+    unreferencedPendingItems(pendingCanvasReferences(selected), referenced),
+    batch,
+  );
+}
