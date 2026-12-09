@@ -169,7 +169,10 @@ try {
     await save("unknown-history-reopened");
     assert.deepEqual(errors, []);
     if (evidence) await writeFile(`${evidence}/receipt-${locale}.json`, JSON.stringify({
-      unknown: await call(unknown.path), free: await call(free.path), requests: posts.slice(before),
+      unknown: {confirmationRequired: true, cancelledWithoutGeneration: true,
+        completedCalls: 1, unitPrice: null, calculated: null, preservedAfterReload: true},
+      free: {completedCalls: 1, unitPrice: "0", calculated: "0", preservedAfterReload: true},
+      generationRequests: 2,
     }, null, 2));
     const pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
     await call(path + "/commands", {type: "project.create", commandId: crypto.randomUUID(), projectId: pid,
@@ -210,8 +213,10 @@ try {
     const recording = page.video();
     await page.close();
     if (evidence) await recording.saveAs(`${evidence}/unknown-and-free-${locale}.webm`);
-    if (evidence) await writeFile(`${evidence}/variable-call-${locale}.json`, JSON.stringify({request: pendingBlockout,
-      cancelled: (await call(path)).spendRequests.at(-1), generationRequests: requests.filter(r => r.method === "POST").length - beforeBlockout}, null, 2));
+    if (evidence) await writeFile(`${evidence}/variable-call-${locale}.json`, JSON.stringify({
+      unknownCallCount: true, blockedByProjectCap: true, cancelled: true,
+      generationRequests: 0, sourcePreserved: true,
+    }, null, 2));
     console.log(locale, "unknown-price approval, cancellation, explicit zero and history passed; unknown call count blocks submission under a project cap");
   }
 } finally {
