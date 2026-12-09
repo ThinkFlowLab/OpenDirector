@@ -791,8 +791,9 @@ class AgentTools:
                     return stream.read(capabilities['maxBytes'] + 1)
             try:
                 data = await asyncio.to_thread(recording)
-            except FileNotFoundError as err:
-                err._invalid_tool_input = True
+            except (FileNotFoundError, ProjectError) as err:
+                if isinstance(err, FileNotFoundError) or err.code == 'invalid_input':
+                    err._invalid_tool_input = True
                 raise
             return await asyncio.to_thread(self.voices.create, model_id, data, filename=target.name,
                 name=arguments['name'], consent=arguments.get('consent'), connection_id=arguments['connectionId'],

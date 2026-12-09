@@ -369,9 +369,8 @@ async def test_voice_input_failure_releases_call_id_before_registry_call(gateway
     await gateway.close()
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize('corrected_path', ['ready.wav', 'missing.wav'], ids=['correct-path', 'supply-missing-file'])
-async def test_voice_create_retries_missing_recording_with_original_id(gateway, tmp_path, corrected_path):
+@pytest.fixture
+def voice_registry(gateway, tmp_path):
     from unittest.mock import Mock
 
     voices = Mock()
@@ -379,11 +378,27 @@ async def test_voice_create_retries_missing_recording_with_original_id(gateway, 
     voices.create.return_value = {'id': 'created'}
     gateway.business.voices = voices
     gateway.execution_directory = tmp_path
-    arguments = {'modelConfigId': str(uuid4()), 'connectionId': 'scope', 'name': 'Voice', 'path': 'missing.wav'}
+    return voices
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('original_kind', ['missing', 'empty', 'directory'])
+@pytest.mark.parametrize('corrected_path', ['ready.wav', 'input.wav'], ids=['correct-path', 'repair-original'])
+async def test_voice_create_retries_invalid_recording_with_original_id(gateway, tmp_path, voice_registry, corrected_path, original_kind):
+    original = tmp_path / 'input.wav'
+    if original_kind == 'empty':
+        original.touch()
+    elif original_kind == 'directory':
+        original.mkdir()
+    arguments = {'modelConfigId': str(uuid4()), 'connectionId': 'scope', 'name': 'Voice', 'path': original.name}
 
     rejected = await gateway.call('register', 'voice_create', arguments)
     assert rejected.error
-    voices.create.assert_not_called()
+    if original_kind != 'missing':
+        assert rejected.value['code'] == 'invalid_input'
+    voice_registry.create.assert_not_called()
+    if corrected_path == original.name and original.is_dir():
+        original.rmdir()
     (tmp_path / corrected_path).write_bytes(b'recording')
     corrected = {**arguments, 'path': corrected_path}
     accepted = await gateway.call('register', 'voice_create', corrected)
@@ -392,22 +407,29 @@ async def test_voice_create_retries_missing_recording_with_original_id(gateway, 
     assert (await gateway.call('register', 'voice_create', corrected)).value == accepted.value
     conflict = await gateway.call('register', 'voice_create', {**corrected, 'name': 'Other'})
     assert conflict.value['code'] == 'command_conflict'
-    voices.create.assert_called_once()
-    assert voices.create.call_args.args == (arguments['modelConfigId'], b'recording')
+    voice_registry.create.assert_called_once()
+    assert voice_registry.create.call_args.args == (arguments['modelConfigId'], b'recording')
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_voice_create_keeps_outside_path_rejection_bound(gateway, tmp_path, voice_registry):
+    args = {'modelConfigId': str(uuid4()), 'connectionId': 'scope', 'name': 'Voice', 'path': '../outside.wav'}
+    rejected = await gateway.call('register', 'voice_create', args)
+    assert rejected.value['code'] == 'operation_rejected' and not rejected.release_id
+    (tmp_path / 'voice.wav').write_bytes(b'recording')
+    conflict = await gateway.call('register', 'voice_create', {**args, 'path': 'voice.wav'})
+    assert conflict.value['code'] == 'command_conflict'
+    voice_registry.create.assert_not_called()
     await gateway.close()
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('failing_method', ['_config', 'create'])
-async def test_voice_create_service_file_error_keeps_call_id_bound(gateway, tmp_path, failing_method):
-    from unittest.mock import Mock
-
-    voices = Mock()
-    voices._config.return_value = (None, {'maxBytes': 100})
-    service_call = getattr(voices, failing_method)
-    service_call.side_effect = FileNotFoundError('service file unavailable')
-    gateway.business.voices = voices
-    gateway.execution_directory = tmp_path
+@pytest.mark.parametrize('failure_type', [FileNotFoundError, ProjectError])
+async def test_voice_create_service_file_error_keeps_call_id_bound(gateway, tmp_path, voice_registry, failing_method, failure_type):
+    service_call = getattr(voice_registry, failing_method)
+    service_call.side_effect = failure_type('service file unavailable')
     (tmp_path / 'voice.wav').write_bytes(b'recording')
     arguments = {'modelConfigId': str(uuid4()), 'connectionId': 'scope', 'name': 'Voice', 'path': 'voice.wav'}
 
