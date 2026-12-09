@@ -1,6 +1,7 @@
 """Project-scoped persistence for structured decisions and versioned plan drafts."""
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -29,6 +30,7 @@ from opendirector.agent.decision_models import (
     capture_related_versions,
     extract_plan_steps,
     normalize_answers,
+    plan_step_list_context,
     related_versions_valid,
     strip_recommended_marker,
 )
@@ -36,6 +38,9 @@ from opendirector.domain.agent_runtime import ASK_SUPPORTED_RUNTIMES
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import durable_json
 from opendirector.infrastructure.local_projects import child, read_json
+
+
+_PENDING_DECISION_STATUSES = {'waiting_input', 'answer_saved', 'resume_failed'}
 
 
 class DecisionStore:
@@ -50,10 +55,10 @@ class DecisionStore:
     ``plan.steps[].id`` is stable within a revision. The execution layer derives
     stepOperationId from taskId, plan.revision and step ID, and owns any persisted
     operationId, pendingWrites and acceptedReceipts used for write/receipt
-    recovery. Draft edits retain these journals and the old executionContinuationId
-    so the execution layer can reconcile an interrupted operation without treating
-    a new revision as permission to retry it. This store neither reconciles
-    receipts nor advances execution outcomes.
+    recovery. Draft edits retain these journals and the old executionContinuationId.
+    Unambiguously matched completed steps and steps with a successful receipt or
+    unresolved write retain their status and operation ID. The execution layer
+    reconciles receipts and advances execution outcomes.
     ``planRevision`` mirrors ``plan.revision`` (zero before the first draft)
     for question dependency snapshots. Runtime and API imports remain here.
     """
@@ -144,6 +149,34 @@ class DecisionStore:
         current = read_json(file).get('conversationId') if file.is_file() else None
         if task['conversationId'] != (current or str(uuid5(project_id, 'assistant'))):
             raise ProjectError('请切回任务所属对话后再继续。', 409, code='task_conversation_changed')
+
+    @staticmethod
+    def _require_current_turn(data: dict, task: dict, turn_id: UUID) -> None:
+        stage = task['stage']
+        current_turn = None
+        if stage in {'running', 'planning'}:
+            current_turn = task['latestTurnId']
+        elif stage == 'executing':
+            if task.get('confirmedPlanRevision') == task['planRevision']:
+                current_turn = task.get('executionContinuationId')
+        else:
+            decision = data['decisions'].get(task.get('activeDecisionId'), {})
+            pending_turn = task.get('pendingContinuationId')
+            resuming_turn = pending_turn if (
+                decision.get('status') == 'resuming' and decision.get('continuationId') == pending_turn
+            ) else None
+            if stage == 'resuming':
+                current_turn = resuming_turn
+            elif stage == 'waiting_input' and decision.get('status') == stage:
+                current_turn = decision.get('turnId')
+            elif stage == 'waiting_confirmation':
+                plan = task.get('plan') or {}
+                draft_turn = plan.get('updatedAtTurnId')
+                if plan.get('modelAuthored', plan.get('revision') == 1) and draft_turn in {task['latestTurnId'], resuming_turn}:
+                    current_turn = draft_turn
+
+        if current_turn != str(turn_id):
+            raise ProjectError('此回合已无权更新任务，请查看当前任务状态。', 409, code='plan_revision_stale')
 
     def begin_task(
         self,
@@ -274,6 +307,7 @@ class DecisionStore:
                     raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
                 return {'decision': existing, 'task': task}
 
+            self._require_current_turn(data, task, turn_id)
             if task.get('activeDecisionId'):
                 active_dec = data['decisions'].get(task['activeDecisionId'])
                 if active_dec and active_dec.get('status') == 'waiting_input':
@@ -335,29 +369,57 @@ class DecisionStore:
             PlanStepInput(content=step, kind='write') if isinstance(step, str) else step
             for step in steps or extract_plan_steps(cleaned_summary)
         ]
-        unchanged = bool(
-            current_plan
-            and current_plan['summary'] == cleaned_summary
-            and DecisionStore._plan_step_inputs(current_plan) == steps
-        )
+        old_steps = current_plan['steps'] if current_plan else []
+        old_keys = [(step['content'], step.get('kind', 'write')) for step in old_steps]
+        keys = [(step.content, step.kind) for step in steps]
+        same_requirements = bool(current_plan and current_plan['summary'] == cleaned_summary)
+        unchanged = same_requirements and old_keys == keys
         if unchanged and not force_revision:
             return current_plan
+
+        previous_by_key = {}
+        if current_plan and not unchanged:
+            old_counts, counts = Counter(old_keys), Counter(keys)
+            if not same_requirements and (old_counts <= counts or counts <= old_counts):
+                old_context = plan_step_list_context(current_plan['summary'], [content for content, _ in old_keys])
+                new_context = plan_step_list_context(cleaned_summary, [content for content, _ in keys])
+                same_requirements = old_context is not None and old_context == new_context
+            if same_requirements:
+                previous_by_key = {
+                    key: step for key, step in zip(old_keys, old_steps)
+                    if old_counts[key] == counts[key] == 1
+                }
+
+        execution_calls = {
+            entry.get('callId') for entry in task.get('acceptedReceipts', [])
+            if entry.get('status') in {'applied', 'accepted', 'noop', 'verified'} and not entry.get('retryable')
+        } | {entry.get('callId') for entry in task.get('pendingWrites', [])}
+
         next_revision = int(task.get('planRevision', 0)) + 1
         plan_steps = []
-        for index, step in enumerate(steps, start=1):
+        for index, (key, step) in enumerate(zip(keys, steps), start=1):
             step_id = f'step-{index}'
-            previous = current_plan['steps'][index - 1] if unchanged else None
-            if previous is not None and previous['status'] == 'failed':
-                previous = None
+            previous = old_steps[index - 1] if unchanged else previous_by_key.get(key)
+            status = 'pending'
+            operation_id = None
+            if previous is not None and previous['status'] != 'failed':
+                previous_id = previous.get('operationId') or str(uuid5(
+                    UUID(task['taskId']), f"plan:{current_plan['revision']}:{previous['id']}",
+                ))
+                if previous['status'] == 'completed' or f'cli:{previous_id}' in execution_calls:
+                    status, operation_id = previous['status'], previous_id
+                elif unchanged:
+                    status, operation_id = previous['status'], previous.get('operationId')
             plan_steps.append({
-                'id': step_id, **step.model_dump(), 'status': previous['status'] if previous else 'pending',
-                **({'operationId': previous['operationId']} if previous and previous.get('operationId') else {}),
+                'id': step_id, **step.model_dump(), 'status': status,
+                **({'operationId': operation_id} if operation_id else {}),
             })
         plan_obj = {
             'revision': next_revision,
             'summary': cleaned_summary,
             'steps': plan_steps,
             'updatedAtTurnId': str(turn_id),
+            'modelAuthored': True,
         }
         task['planRevision'] = next_revision
         task['plan'] = plan_obj
@@ -370,6 +432,7 @@ class DecisionStore:
             if task is None:
                 raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
             self._require_current_conversation(directory, task, project_id)
+            self._require_current_turn(data, task, turn_id)
             if payload.planOnly:
                 task['planOnly'] = True
             previous_revision = task['planRevision']
@@ -392,6 +455,36 @@ class DecisionStore:
             self._write_raw(directory, data)
             return {'plan': plan_obj, 'task': task}
 
+    @staticmethod
+    def _decision_is_current(snapshot: dict, task: dict | None, decision: dict) -> bool:
+        return (
+            task is not None
+            and task.get('activeDecisionId') == decision['requestId']
+            and related_versions_valid(snapshot, task, decision)
+        )
+
+    @staticmethod
+    def _invalidate_decision(decision: dict, task: dict | None) -> bool:
+        changed = decision['status'] != 'invalidated'
+        decision['status'] = 'invalidated'
+        if task is None:
+            return changed
+
+        if task.get('activeDecisionId') == decision['requestId']:
+            task['activeDecisionId'] = None
+            changed = True
+        continuation_id = decision.get('continuationId')
+        if continuation_id and task.get('pendingContinuationId') == continuation_id:
+            task['pendingContinuationId'] = None
+            changed = True
+
+        waiting_for_answer = task['stage'] == 'waiting_input'
+        waiting_to_continue = task['stage'] == 'answer_saved' and not task.get('pendingContinuationId')
+        if not task.get('activeDecisionId') and (waiting_for_answer or waiting_to_continue):
+            task['stage'] = 'interrupted'
+            changed = True
+        return changed
+
     def submit_answer(
         self,
         project_id: UUID,
@@ -411,7 +504,16 @@ class DecisionStore:
             self._require_current_conversation(directory, task, project_id)
             normalized, fingerprint = normalize_answers(decision['questions'], submission.answers)
 
-            if decision.get('answers') is not None and decision['status'] != 'invalidated':
+            status = decision['status']
+            if status == 'invalidated' or (
+                status in _PENDING_DECISION_STATUSES
+                and not self._decision_is_current(snapshot.model_dump(mode='json'), task, decision)
+            ):
+                if self._invalidate_decision(decision, task):
+                    self._write_raw(directory, data)
+                raise ProjectError('该问题已失效。请查看当前任务状态后再继续。', 409, code='decision_version_invalidated')
+
+            if decision.get('answers') is not None:
                 if decision.get('answerFingerprint') == fingerprint:
                     return {
                         'replayed': True,
@@ -422,15 +524,6 @@ class DecisionStore:
                         'task': task,
                     }
                 raise ProjectError('该问题已在其他页面提交了不同答案，已展示当前保存的结果。', 409, code='decision_answer_conflict')
-
-            if decision['status'] == 'invalidated' or not related_versions_valid(
-                snapshot.model_dump(mode='json'), task, decision,
-            ):
-                decision['status'] = 'invalidated'
-                if task.get('activeDecisionId') == req_id:
-                    task['activeDecisionId'] = None
-                self._write_raw(directory, data)
-                raise ProjectError('相关素材或计划版本已变更，旧问题已失效，不会覆盖新内容。', 409, code='decision_version_invalidated')
 
             continuation_id = str(uuid5(UUID(req_id), 'continuation'))
             decision.update(
@@ -475,7 +568,10 @@ class DecisionStore:
             task['confirmedPlanRevision'] = None
             summary = payload.prompt.strip() if payload.prompt else ''
             steps = extract_plan_steps(summary) if summary else self._plan_step_inputs(plan)
-            self._apply_plan_update_locked(task, summary or plan['summary'], steps, plan['updatedAtTurnId'], force_revision=True)
+            adjusted = self._apply_plan_update_locked(
+                task, summary or plan['summary'], steps, plan['updatedAtTurnId'], force_revision=True,
+            )
+            adjusted['modelAuthored'] = False
             task['stage'] = 'waiting_confirmation'
             self._write_raw(directory, data)
             return task
@@ -493,20 +589,19 @@ class DecisionStore:
             if not self._file(directory).is_file():
                 return {'tasks': [], 'decisions': []}
             data = self._read_raw(directory)
-            active_decisions = [
-                decision for decision in data['decisions'].values()
-                if decision['conversationId'] == cid
-                and decision['status'] in {'waiting_input', 'answer_saved', 'resume_failed'}
-            ]
-            if active_decisions:
-                snapshot = self.projects._current(None, project_id, directory, manifest).snapshot.model_dump(mode='json')
+            decisions = [decision for decision in data['decisions'].values() if decision['conversationId'] == cid]
+            snapshot = None
             changed = False
-            for decision in active_decisions:
+            for decision in decisions:
                 task = data['tasks'].get(decision['taskId'])
-                if not related_versions_valid(snapshot, task, decision):
-                    decision['status'] = 'invalidated'
-                    if task and task.get('activeDecisionId') == decision['requestId']:
-                        task['activeDecisionId'] = None
+                if decision['status'] in _PENDING_DECISION_STATUSES:
+                    if snapshot is None:
+                        snapshot = self.projects._current(None, project_id, directory, manifest).snapshot.model_dump(mode='json')
+                    if self._decision_is_current(snapshot, task, decision):
+                        continue
+                elif decision['status'] != 'invalidated':
+                    continue
+                if self._invalidate_decision(decision, task):
                     changed = True
             if changed:
                 try:
@@ -517,5 +612,5 @@ class DecisionStore:
                     self._write_raw(directory, data)
             return {
                 'tasks': [task for task in data['tasks'].values() if task['conversationId'] == cid],
-                'decisions': [dec for dec in data['decisions'].values() if dec['conversationId'] == cid],
+                'decisions': decisions,
             }

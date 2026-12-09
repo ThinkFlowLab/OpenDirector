@@ -18,6 +18,7 @@ from opendirector.agent.decisions import (
 )
 from opendirector.application.creation_history import CreationHistory
 from opendirector.domain.agent_runtime import ASK_SUPPORTED_RUNTIMES
+from opendirector.domain.creation.base import agent_command_id
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects, durable_json
@@ -380,7 +381,9 @@ def test_store_uses_head_only_snapshots_only_when_needed(project, monkeypatch):
         adjusted = store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=1, prompt='Revised plan'))
         assert store.get_task(pid, tid) == store.task_for_turn(pid, tid) == adjusted
         assert store.public_state(pid, cid) == {'tasks': [adjusted], 'decisions': []}
-    recorded = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))
+    new_turn = uuid4()
+    store.begin_task(pid, cid, new_turn, mode='ask', runtime='default', referenced_asset_ids=[], continue_existing=True)
+    recorded = store.record_question(pid, new_turn, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))
     assert store.public_state(pid, cid)['decisions'] == [recorded['decision']]
     with monkeypatch.context() as patch:
         patch.setattr(projects, '_current', fail_current)
@@ -405,6 +408,33 @@ def test_public_state_skips_snapshot_for_inactive_decisions(project, task, monke
 
     monkeypatch.setattr(projects, '_current', fail_current)
     assert store.public_state(pid, uuid5(pid, 'assistant'))['decisions'][0]['status'] == status
+
+
+@pytest.mark.parametrize('answer_saved', [False, True])
+def test_reopen_repairs_task_links_for_already_invalidated_question(project, task, tmp_path, monkeypatch, answer_saved):
+    _, pid, session = project
+    store, tid = task
+    decision = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))['decision']
+    request_id = decision['requestId']
+    if answer_saved:
+        decision = store.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)['decision']
+    with store._open_store(pid) as (_, directory, _, data):
+        data['decisions'][request_id]['status'] = 'invalidated'
+        data['tasks'][str(tid)]['activeDecisionId'] = None
+        store._write_raw(directory, data)
+
+    def fail_current(*args):
+        pytest.fail('Repairing links to an invalidated question does not require a snapshot')
+
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    monkeypatch.setattr(reopened.projects, '_current', fail_current)
+    state = reopened.public_state(pid, uuid5(pid, 'assistant'))
+    assert state['decisions'] == [{**decision, 'status': 'invalidated'}]
+    current_task = state['tasks'][0]
+    assert current_task['stage'] == 'interrupted'
+    assert current_task['activeDecisionId'] is None
+    assert current_task['pendingContinuationId'] is None
+    assert reopened.get_task(pid, tid) == current_task
 
 
 @pytest.mark.parametrize(('status', 'asset_changed'), [
@@ -469,7 +499,12 @@ def test_decision_reads_remain_available_during_canvas_publication(project, monk
                     assert state == {'tasks': [expected_task], 'decisions': []}
                 else:
                     assert state['decisions'][0]['status'] == ('invalidated' if asset_changed else status)
-                    assert state['tasks'][0]['activeDecisionId'] == (None if asset_changed else decision['requestId'])
+                    if asset_changed:
+                        expected_task = {
+                            **expected_task, 'activeDecisionId': None,
+                            'pendingContinuationId': None, 'stage': 'interrupted',
+                        }
+                    assert state['tasks'] == [expected_task]
                 assert (file.read_bytes() if file.is_file() else None) == original_bytes
                 with pytest.raises(Timeout):
                     store.save_plan(pid, tid, UpdatePlanInput(summary='Concurrent edit'))
@@ -480,7 +515,7 @@ def test_decision_reads_remain_available_during_canvas_publication(project, monk
     if asset_changed:
         persisted = json.loads(file.read_text())
         assert persisted['decisions'][decision['requestId']]['status'] == 'invalidated'
-        assert persisted['tasks'][str(tid)]['activeDecisionId'] is None
+        assert persisted['tasks'][str(tid)] == state['tasks'][0]
 
 
 def test_switched_conversation_rejects_mutations_and_filters_public_state(project, task):
@@ -579,14 +614,17 @@ def test_plan_saving_revisions_adjustment_and_stale_adjustment(project, task):
     assert adjusted['executionContinuationId'] == execution_turn
     assert adjusted['pendingWrites'] == [{'commandId': 'pending-1'}]
     assert adjusted['acceptedReceipts'] == [{'commandId': 'receipt-1'}]
+    current_execution = uuid5(tid, 'execute:2')
     with store._open_store(pid) as (_, directory, _, data):
-        data['tasks'][str(tid)].update(stage='executing', confirmedPlanRevision=2)
+        current = data['tasks'][str(tid)]
+        current.update(stage='executing', confirmedPlanRevision=2, executionContinuationId=str(current_execution))
+        current['segmentTurnIds'].append(str(current_execution))
         store._write_raw(directory, data)
     with pytest.raises(ProjectError) as caught:
         store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=1, prompt='Delayed edit'))
     assert caught.value.code == 'plan_revision_stale'
     assert store.get_task(pid, tid)['confirmedPlanRevision'] == 2
-    changed = store.save_plan(pid, tid, UpdatePlanInput(summary='New draft', steps=['Write']))['task']
+    changed = store.save_plan(pid, current_execution, UpdatePlanInput(summary='New draft', steps=['Write']))['task']
     assert changed['planRevision'] == 3 and changed['confirmedPlanRevision'] is None
 
 
@@ -607,6 +645,210 @@ def test_identical_refinement_forces_revision_and_repeated_begin_preserves_plan(
     assert store.save_plan(pid, new_turn, draft) == updated
 
 
+@pytest.mark.parametrize('writer', ['first-turn', 'answer-continuation', 'execution-continuation'])
+@pytest.mark.parametrize('changed_draft', [False, True])
+def test_refinement_rejects_delayed_plan_writes_from_historical_turns(project, task, tmp_path, writer, changed_draft):
+    _, pid, _ = project
+    store, tid = task
+    draft = UpdatePlanInput(summary='Plan', steps=['Write'])
+    store.save_plan(pid, tid, draft)
+    answer_turn, execution_turn = uuid4(), uuid5(tid, 'execute:1')
+    with store._open_store(pid) as (_, directory, _, data):
+        current = data['tasks'][str(tid)]
+        current.update(pendingContinuationId=str(answer_turn), executionContinuationId=str(execution_turn))
+        current['segmentTurnIds'].extend([str(answer_turn), str(execution_turn)])
+        store._write_raw(directory, data)
+
+    new_turn, cid = uuid4(), uuid5(pid, 'assistant')
+    refinement = store.begin_task(
+        pid, cid, new_turn, mode='ask', runtime='default', referenced_asset_ids=[], continue_existing=True,
+    )
+    assert refinement['stage'] == 'planning'
+    previous_turn = {'first-turn': tid, 'answer-continuation': answer_turn, 'execution-continuation': execution_turn}[writer]
+    delayed = UpdatePlanInput(summary='Late plan', steps=['Rework'], planOnly=True) if changed_draft else draft
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    with pytest.raises(ProjectError) as caught:
+        reopened.save_plan(pid, previous_turn, delayed)
+    assert (caught.value.status, caught.value.code) == (409, 'plan_revision_stale')
+    assert reopened.get_task(pid, tid) == refinement
+
+    revised = reopened.save_plan(pid, new_turn, draft)['task']
+    assert (revised['stage'], revised['planRevision'], revised['confirmedPlanRevision']) == ('waiting_confirmation', 2, None)
+    with pytest.raises(ProjectError) as caught:
+        reopened.save_plan(pid, previous_turn, delayed)
+    assert caught.value.code == 'plan_revision_stale'
+    assert reopened.get_task(pid, tid) == revised
+
+
+@pytest.mark.parametrize(('summary', 'new_question'), [
+    pytest.param('Original plan', False, id='identical-plan'),
+    pytest.param('Revised plan', False, id='changed-plan'),
+    pytest.param('Revised plan', True, id='new-question-with-plan'),
+    pytest.param(None, True, id='new-question-without-plan'),
+])
+def test_saved_answer_waits_for_continuation_before_new_mutations(project, task, tmp_path, summary, new_question):
+    _, pid, session = project
+    store, tid = task
+    original = AskUserInput(questions=[SAMPLE_QUESTION], plan='Original plan')
+    request = store.record_question(pid, tid, 'question', original)['decision']
+    saved = store.submit_answer(pid, session, request['requestId'], CUSTOM_SUBMISSION)
+
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    for turn_id in (tid, UUID(saved['continuationId'])):
+        with pytest.raises(ProjectError) as caught:
+            if new_question:
+                reopened.record_question(pid, turn_id, 'late-question', AskUserInput(questions=[SAMPLE_QUESTION], plan=summary))
+            else:
+                reopened.save_plan(pid, turn_id, UpdatePlanInput(summary=summary))
+        assert (caught.value.status, caught.value.code) == (409, 'plan_revision_stale')
+
+    assert reopened.record_question(pid, tid, 'question', original) == {
+        'decision': saved['decision'], 'task': saved['task'],
+    }
+    assert reopened.submit_answer(pid, session, request['requestId'], CUSTOM_SUBMISSION) == {**saved, 'replayed': True}
+    assert reopened.public_state(pid, uuid5(pid, 'assistant')) == {
+        'tasks': [saved['task']], 'decisions': [saved['decision']],
+    }
+
+
+@pytest.mark.parametrize('segment', ['answer', 'execution'])
+def test_only_active_continuation_can_save_while_it_has_plan_authority(project, task, segment):
+    _, pid, session = project
+    store, tid = task
+    original = UpdatePlanInput(summary='Original plan')
+    if segment == 'answer':
+        decision = store.record_question(pid, tid, 'question', AskUserInput(
+            questions=[SAMPLE_QUESTION], plan=original.summary,
+        ))['decision']
+        saved = store.submit_answer(pid, session, decision['requestId'], CUSTOM_SUBMISSION)
+        active_turn = UUID(saved['continuationId'])
+    else:
+        store.save_plan(pid, tid, original)
+        active_turn = uuid5(tid, 'execute:1')
+    inactive_turn = uuid4()
+    with store._open_store(pid) as (_, directory, _, data):
+        current = data['tasks'][str(tid)]
+        if segment == 'answer':
+            current.update(stage='resuming', executionContinuationId=str(inactive_turn))
+            data['decisions'][decision['requestId']]['status'] = 'resuming'
+        else:
+            current.update(
+                stage='executing', confirmedPlanRevision=1, executionContinuationId=str(active_turn),
+                pendingContinuationId=str(inactive_turn),
+            )
+        current['segmentTurnIds'].extend([str(active_turn), str(inactive_turn)])
+        store._write_raw(directory, data)
+
+    draft = UpdatePlanInput(summary='Current continuation plan')
+    for other_turn in (tid, inactive_turn):
+        with pytest.raises(ProjectError) as caught:
+            store.save_plan(pid, other_turn, draft)
+        assert caught.value.code == 'plan_revision_stale'
+    assert store.get_task(pid, tid) == current
+    revised = store.save_plan(pid, active_turn, draft)['task']
+    assert revised['planRevision'] == 2
+    assert revised['plan']['updatedAtTurnId'] == str(active_turn)
+    assert revised['stage'] == 'waiting_confirmation'
+    assert revised['confirmedPlanRevision'] is None
+    if segment == 'answer':
+        assert store.save_plan(pid, active_turn, draft)['task'] == revised
+    with pytest.raises(ProjectError) as caught:
+        store.save_plan(pid, tid, original)
+    assert caught.value.code == 'plan_revision_stale'
+    assert store.get_task(pid, tid) == revised
+
+
+def test_late_question_with_plan_cannot_overwrite_refinement_but_can_replay_original_receipt(project, task):
+    _, pid, _ = project
+    store, tid = task
+    original = AskUserInput(questions=[SAMPLE_QUESTION], plan='Original plan')
+    request = store.record_question(pid, tid, 'original', original)['decision']
+    new_turn, cid = uuid4(), uuid5(pid, 'assistant')
+    refinement = store.begin_task(
+        pid, cid, new_turn, mode='ask', runtime='default', referenced_asset_ids=[], continue_existing=True,
+    )
+    assert store.record_question(pid, tid, 'original', original) == {
+        'decision': {**request, 'status': 'invalidated'}, 'task': refinement,
+    }
+    changed = AskUserInput(questions=[SAMPLE_QUESTION], plan='Updated plan')
+    with pytest.raises(ProjectError) as caught:
+        store.record_question(pid, tid, 'original', changed)
+    assert caught.value.code == 'command_conflict'
+    for delayed in (changed, AskUserInput(questions=[SAMPLE_QUESTION])):
+        with pytest.raises(ProjectError) as caught:
+            store.record_question(pid, tid, 'delayed', delayed)
+        assert caught.value.code == 'plan_revision_stale'
+    assert store.get_task(pid, tid) == refinement
+
+    new_question = store.record_question(pid, new_turn, 'current', changed)
+    assert new_question['decision']['turnId'] == str(new_turn)
+    assert new_question['task']['stage'] == 'waiting_input'
+    assert new_question['task']['planRevision'] == 2
+
+
+@pytest.mark.parametrize('answer_continuation', [False, True])
+def test_user_adjustment_revokes_original_draft_turn_without_reassigning_it(project, task, tmp_path, answer_continuation):
+    _, pid, session = project
+    store, tid = task
+    author = tid
+    if answer_continuation:
+        question = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))
+        request_id = question['decision']['requestId']
+        saved = store.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
+        author = UUID(saved['continuationId'])
+        with store._open_store(pid) as (_, directory, _, data):
+            data['tasks'][str(tid)]['stage'] = 'resuming'
+            data['decisions'][request_id]['status'] = 'resuming'
+            store._write_raw(directory, data)
+
+    original = UpdatePlanInput(summary='Plan A')
+    assert store.save_plan(pid, author, original)['plan']['revision'] == 1
+    adjusted = store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=1, prompt='Plan B'))
+    assert adjusted['plan']['updatedAtTurnId'] == str(author)
+    assert adjusted['latestTurnId'] == str(tid)
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    for delayed in (original, UpdatePlanInput(summary='Plan B')):
+        with pytest.raises(ProjectError) as caught:
+            reopened.save_plan(pid, author, delayed)
+        assert caught.value.code == 'plan_revision_stale'
+    with pytest.raises(ProjectError) as caught:
+        reopened.record_question(pid, author, 'late-question', AskUserInput(questions=[SAMPLE_QUESTION], plan='Plan A'))
+    assert caught.value.code == 'plan_revision_stale'
+    assert reopened.get_task(pid, tid) == adjusted
+
+    new_turn, cid = uuid4(), uuid5(pid, 'assistant')
+    reopened.begin_task(pid, cid, new_turn, mode='ask', runtime='default', referenced_asset_ids=[], continue_existing=True)
+    draft = UpdatePlanInput(summary='Plan B')
+    revised = reopened.save_plan(pid, new_turn, draft)['task']
+    assert (revised['stage'], revised['planRevision'], revised['confirmedPlanRevision']) == ('waiting_confirmation', 3, None)
+    assert revised['plan']['updatedAtTurnId'] == str(new_turn)
+    assert reopened.save_plan(pid, new_turn, draft)['task'] == revised
+
+
+@pytest.mark.parametrize('user_adjusted', [False, True])
+def test_reopen_legacy_plan_requires_proof_of_draft_turn_authority(project, task, tmp_path, user_adjusted):
+    _, pid, session = project
+    store, tid = task
+    original = UpdatePlanInput(summary='Plan A')
+    store.save_plan(pid, tid, original)
+    if user_adjusted:
+        store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=1, prompt='Plan B'))
+    with store._open_store(pid) as (_, directory, _, data):
+        existing = data['tasks'][str(tid)]
+        existing['plan'].pop('modelAuthored')
+        store._write_raw(directory, data)
+
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    if user_adjusted:
+        with pytest.raises(ProjectError) as caught:
+            reopened.save_plan(pid, tid, original)
+        assert caught.value.code == 'plan_revision_stale'
+        assert reopened.get_task(pid, tid) == existing
+    else:
+        assert reopened.save_plan(pid, tid, original)['task'] == existing
+        assert reopened.save_plan(pid, tid, UpdatePlanInput(summary='New draft'))['plan']['revision'] == 2
+
+
 def test_plan_revision_preserves_only_unchanged_step_evidence(project, task):
     _, pid, session = project
     store, tid = task
@@ -620,8 +862,242 @@ def test_plan_revision_preserves_only_unchanged_step_evidence(project, task):
     first, second = unchanged['plan']['steps']
     assert first['status'] == 'completed' and first['operationId'] == 'completed-operation'
     assert second['status'] == 'pending' and 'operationId' not in second
-    changed = store.save_plan(pid, tid, UpdatePlanInput(summary='Changed requirements', steps=['Completed', 'Failed']))
+    new_turn = uuid4()
+    store.begin_task(pid, uuid5(pid, 'assistant'), new_turn, mode='ask', runtime='default', referenced_asset_ids=[], continue_existing=True)
+    changed = store.save_plan(pid, new_turn, UpdatePlanInput(summary='Changed requirements', steps=['Completed', 'Failed']))
     assert all(step['status'] == 'pending' and 'operationId' not in step for step in changed['plan']['steps'])
+
+
+@pytest.mark.parametrize(('step_status', 'explicit_operation_id'), [
+    pytest.param('completed', True, id='completed-step'),
+    pytest.param('pending', True, id='recorded-receipt'),
+    pytest.param('pending', False, id='legacy-step-with-receipt'),
+])
+@pytest.mark.parametrize(('original', 'revised', 'retained_index'), [
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render']},
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render', 'Review']},
+        0, id='explicit-append',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render']},
+        {'summary': 'Duration: 8 seconds', 'steps': ['Render', 'Write storyboard']},
+        1, id='explicit-reorder',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render', 'Review']},
+        {'summary': 'Duration: 8 seconds', 'steps': ['Review', 'Write storyboard']},
+        1, id='explicit-remove-and-reorder',
+    ),
+    pytest.param(
+        {'summary': '1. Write storyboard\n2. Render'},
+        {'summary': '1. Write storyboard\n2. Render\n3. Review'},
+        0, id='markdown-append',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds\n- Write storyboard\n- Render\n\nUse the project brief.'},
+        {'summary': 'Duration: 8 seconds\n1. Render\n2. Write storyboard\n\nUse the project brief.'},
+        1, id='markdown-reorder',
+    ),
+    pytest.param(
+        {'summary': 'Deliverables\n  - Write storyboard\n  - Render'},
+        {'summary': 'Deliverables\n  - Render\n  - Write storyboard\n  - Review'},
+        1, id='markdown-indented-bullet-append-and-reorder',
+    ),
+    pytest.param(
+        {'summary': 'Deliverables\n   1) Write storyboard\n   2) Render'},
+        {'summary': 'Deliverables\n   1) Render\n   2) Write storyboard'},
+        1, id='markdown-indented-numbered-reorder',
+    ),
+    pytest.param(
+        {'summary': '  1. Write storyboard\n  2. Render'},
+        {'summary': '  1. Render\n  2. Write storyboard\n  3. Review'},
+        1, id='markdown-legacy-indented-numbered-reorder',
+    ),
+    pytest.param(
+        {'summary': '1. Write storyboard\n2. Render\n3. Review'},
+        {'summary': '1. Write storyboard\n2. Review'},
+        0, id='markdown-remove',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds\n- Write storyboard\n- Render\n- Review\n\nUse the project brief.'},
+        {'summary': 'Duration: 8 seconds\n1. Review\n2. Write storyboard\n\nUse the project brief.'},
+        1, id='markdown-remove-and-reorder',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render']},
+        {'summary': 'Duration: 12 seconds', 'steps': ['Write storyboard', 'Render']},
+        None, id='changed-explicit-requirements',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds\n- Write storyboard\n- Render'},
+        {'summary': 'Duration: 12 seconds\n- Write storyboard\n- Render'},
+        None, id='changed-markdown-prose',
+    ),
+    pytest.param(
+        {'summary': '- Write storyboard\n- Set duration to 8 seconds'},
+        {'summary': '- Write storyboard\n- Set duration to 12 seconds'},
+        None, id='changed-markdown-list-requirement',
+    ),
+    pytest.param(
+        {'summary': '- Write storyboard\n  Use the project brief.\n- Render'},
+        {'summary': '- Render\n  Use the project brief.\n- Write storyboard'},
+        None, id='moved-markdown-step-detail',
+    ),
+    pytest.param(
+        {'summary': 'Deliverables\n- Write storyboard\n  - Render'},
+        {'summary': 'Deliverables\n- Render\n  - Write storyboard\n- Review'},
+        None, id='markdown-nested-bullets',
+    ),
+    pytest.param(
+        {'summary': '  - Write storyboard\n  - Render'},
+        {'summary': '  - Render\n  - Write storyboard'},
+        None, id='markdown-legacy-ambiguous-first-bullet',
+    ),
+    pytest.param(
+        {'summary': 'Deliverables\n```text\n  - Write storyboard\n  - Render\n```'},
+        {'summary': 'Deliverables\n```text\n  - Render\n  - Write storyboard\n```'},
+        None, id='markdown-fenced-code',
+    ),
+    pytest.param(
+        {'summary': 'Deliverables\n\n    - Write storyboard\n    - Render'},
+        {'summary': 'Deliverables\n\n    - Render\n    - Write storyboard'},
+        None, id='markdown-indented-code',
+    ),
+    pytest.param(
+        {'summary': 'Deliverables\n  - Write storyboard\n  - Render\n\n    Use the project brief.'},
+        {'summary': 'Deliverables\n  - Render\n  - Write storyboard\n\n    Use the project brief.'},
+        None, id='markdown-indented-list-with-attached-note',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render']},
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render', 'Write storyboard']},
+        None, id='duplicate-added',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Write storyboard', 'Render']},
+        {'summary': 'Duration: 8 seconds', 'steps': ['Render', 'Write storyboard']},
+        None, id='duplicate-removed',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render', 'Render']},
+        {'summary': 'Duration: 8 seconds', 'steps': ['Render', 'Write storyboard', 'Render']},
+        1, id='unrelated-duplicates',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render']},
+        {'summary': 'Duration: 8 seconds', 'steps': [{'content': 'Write storyboard', 'kind': 'inspection'}, 'Render']},
+        None, id='changed-step-kind',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render']},
+        {'summary': 'Duration: 8 seconds', 'steps': ['Write final script', 'Render']},
+        None, id='changed-step-content',
+    ),
+])
+def test_revised_plan_keeps_unambiguous_step_receipt(
+    project, task, tmp_path, original, revised, retained_index, step_status, explicit_operation_id,
+):
+    projects, pid, session = project
+    store, tid = task
+    store.save_plan(pid, tid, UpdatePlanInput(**original))
+
+    execution_turn = uuid5(tid, 'execute:1')
+    operation_id = str(uuid5(tid, 'plan:1:step-1'))
+    call_id = f'cli:{operation_id}'
+    command_id = agent_command_id(execution_turn, call_id)
+    command = parse_command({
+        'type': 'asset.writeText', 'commandId': command_id, 'projectId': pid,
+        'payload': {'name': 'storyboard.md', 'text': '8-second storyboard'},
+    })
+    receipt = projects.execute(command, session=session, source='agent')
+    assert receipt.status == 'applied'
+    receipt_data = receipt.model_dump(mode='json')
+    execution_journal_entry = {
+        'commandId': str(command_id), 'callId': call_id, 'turnId': str(execution_turn),
+        'type': command.type, 'status': receipt.status, 'receipt': receipt_data,
+        'changed': receipt_data['changed'], 'jobIds': receipt_data['jobIds'],
+    }
+    with store._open_store(pid) as (_, directory, _, data):
+        current = data['tasks'][str(tid)]
+        current.update(stage='executing', confirmedPlanRevision=1, executionContinuationId=str(execution_turn))
+        current['segmentTurnIds'].append(str(execution_turn))
+        current['acceptedReceipts'].append(execution_journal_entry)
+        current['plan']['steps'][0]['status'] = step_status
+        if explicit_operation_id:
+            current['plan']['steps'][0]['operationId'] = operation_id
+        current['plan']['steps'][1]['operationId'] = str(uuid5(tid, 'plan:1:step-2'))
+        store._write_raw(directory, data)
+
+    saved = store.save_plan(pid, execution_turn, UpdatePlanInput(**revised))['task']
+    reopened_projects = CreationProjects(LocalProjects(tmp_path))
+    reopened = DecisionStore(reopened_projects).get_task(pid, tid)
+    assert reopened == saved
+    assert reopened['planRevision'] == reopened['plan']['revision'] == 2
+    assert reopened['stage'] == 'waiting_confirmation'
+    assert reopened['confirmedPlanRevision'] is None
+    assert reopened['executionContinuationId'] == str(execution_turn)
+    assert reopened['acceptedReceipts'] == [execution_journal_entry]
+    assert reopened_projects.receipt(pid, command_id) == receipt
+    for index, step in enumerate(reopened['plan']['steps']):
+        if index == retained_index:
+            assert step['content'] == 'Write storyboard'
+            assert step['status'] == step_status
+            assert f"cli:{step['operationId']}" == reopened['acceptedReceipts'][0]['callId']
+        else:
+            assert step['status'] == 'pending'
+            assert 'operationId' not in step
+
+
+@pytest.mark.parametrize('write_state', ['dispatched', 'applied', 'retryable_rejection'])
+def test_adjusted_plan_preserves_operation_with_unresolved_or_committed_write(project, task, tmp_path, write_state):
+    projects, pid, session = project
+    store, tid = task
+    store.save_plan(pid, tid, UpdatePlanInput(summary='- Write storyboard\n- Render'))
+    execution_turn = uuid5(tid, 'execute:1')
+    operation_id = str(uuid5(tid, 'plan:1:step-1'))
+    call_id = f'cli:{operation_id}'
+    command_id = agent_command_id(execution_turn, call_id)
+    command = parse_command({
+        'type': 'asset.writeText', 'commandId': command_id, 'projectId': pid,
+        'payload': {'name': 'storyboard.md', 'text': 'Storyboard'},
+    })
+    entry = {'commandId': str(command_id), 'callId': call_id, 'turnId': str(execution_turn), 'type': command.type}
+    if write_state == 'retryable_rejection':
+        entry.update(status='rejected', retryable=True, receipt={'status': 'rejected', 'retryable': True})
+    else:
+        receipt = projects.execute(command, session=session, source='agent')
+        assert receipt.status == 'applied'
+        if write_state == 'dispatched':
+            entry.update(dispatchState='dispatched', command=command.model_dump(mode='json'))
+        else:
+            entry.update(status='applied', receipt=receipt.model_dump(mode='json'))
+
+    with store._open_store(pid) as (_, directory, _, data):
+        current = data['tasks'][str(tid)]
+        current.update(stage='executing', confirmedPlanRevision=1, executionContinuationId=str(execution_turn))
+        current['segmentTurnIds'].append(str(execution_turn))
+        journal = 'pendingWrites' if write_state == 'dispatched' else 'acceptedReceipts'
+        current[journal].append(entry)
+        store._write_raw(directory, data)
+
+    revised = store.adjust_plan(
+        pid, session, tid, PlanAdjustInput(planRevision=1, prompt='- Review\n- Render\n- Write storyboard'),
+    )
+    reopened_projects = CreationProjects(LocalProjects(tmp_path))
+    assert DecisionStore(reopened_projects).get_task(pid, tid) == revised
+    assert revised['planRevision'] == 2
+    assert revised['stage'] == 'waiting_confirmation'
+    assert revised['confirmedPlanRevision'] is None
+    assert revised[journal] == [entry]
+    storyboard = revised['plan']['steps'][2]
+    assert storyboard['id'] == 'step-3'
+    assert storyboard['status'] == 'pending'
+    if write_state == 'retryable_rejection':
+        assert 'operationId' not in storyboard
+    else:
+        assert storyboard['operationId'] == operation_id
+        assert reopened_projects.receipt(pid, command_id) == receipt
 
 
 @pytest.mark.parametrize('newer_stage', ['completed', 'abandoned', 'waiting_input'])
@@ -666,7 +1142,7 @@ def test_related_versions_track_plan_and_assets_but_ignore_canvas_layout():
     assert not related_versions_valid(snapshot, None, decision)
 
 
-def test_persisted_question_invalidates_after_plan_change(project, task):
+def test_persisted_question_invalidates_after_plan_change(project, task, tmp_path):
     _, pid, session = project
     store, tid = task
     recorded = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION], plan='Original plan'))
@@ -675,12 +1151,136 @@ def test_persisted_question_invalidates_after_plan_change(project, task):
     with pytest.raises(ProjectError) as caught:
         store.submit_answer(pid, session, recorded['decision']['requestId'], CUSTOM_SUBMISSION)
     assert caught.value.code == 'decision_version_invalidated'
-    state = store.public_state(pid, uuid5(pid, 'assistant'))
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    persisted = reopened.get_task(pid, tid)
+    assert persisted['stage'] == 'interrupted'
+    assert persisted['activeDecisionId'] is None
+    assert persisted['pendingContinuationId'] is None
+    state = reopened.public_state(pid, uuid5(pid, 'assistant'))
     assert state['decisions'][0]['status'] == 'invalidated'
-    assert state['tasks'][0]['activeDecisionId'] is None
+    assert state['tasks'] == [persisted]
 
 
-def test_public_state_invalidates_deleted_asset_without_execution_recovery(project, task):
+@pytest.mark.parametrize('read_before_submit', [False, True])
+def test_legacy_stale_saved_answer_cannot_be_replayed_after_reopen(project, task, tmp_path, read_before_submit):
+    _, pid, session = project
+    store, tid = task
+    decision = store.record_question(
+        pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION], plan='Original plan'),
+    )['decision']
+    request_id = decision['requestId']
+    saved = store.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
+    with store._open_store(pid) as (_, directory, _, data):
+        revised = data['tasks'][str(tid)]
+        store._apply_plan_update_locked(revised, 'Changed plan', [], str(tid))
+        revised['stage'] = 'waiting_confirmation'
+        store._write_raw(directory, data)
+
+    expected_task = {**revised, 'activeDecisionId': None, 'pendingContinuationId': None}
+    expected_decision = {**saved['decision'], 'status': 'invalidated'}
+    expected_state = {'tasks': [expected_task], 'decisions': [expected_decision]}
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    if read_before_submit:
+        assert reopened.public_state(pid, uuid5(pid, 'assistant')) == expected_state
+    with pytest.raises(ProjectError) as caught:
+        reopened.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
+    assert caught.value.code == 'decision_version_invalidated'
+
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    with reopened._open_store(pid) as (_, _, _, persisted):
+        assert persisted['tasks'][str(tid)] == expected_task
+        assert persisted['decisions'][request_id] == expected_decision
+    assert reopened.public_state(pid, uuid5(pid, 'assistant')) == expected_state
+
+
+@pytest.mark.parametrize('new_answer_saved', [False, True])
+def test_legacy_superseded_question_cannot_change_new_question_state(project, task, new_answer_saved):
+    _, pid, session = project
+    store, tid = task
+    question = AskUserInput(questions=[SAMPLE_QUESTION])
+    first = store.record_question(pid, tid, 'first', question)['decision']
+    saved = store.submit_answer(pid, session, first['requestId'], CUSTOM_SUBMISSION)
+    with store._open_store(pid) as (_, directory, _, data):
+        data['tasks'][str(tid)]['stage'] = 'resuming'
+        data['decisions'][first['requestId']]['status'] = 'resuming'
+        store._write_raw(directory, data)
+    second = store.record_question(pid, UUID(saved['continuationId']), 'second', question)['decision']
+    with store._open_store(pid) as (_, directory, _, data):
+        data['decisions'][first['requestId']]['status'] = 'answer_saved'
+        store._write_raw(directory, data)
+    assert first['relatedVersions'] == second['relatedVersions']
+    current_pending = None
+    if new_answer_saved:
+        latest = store.submit_answer(pid, session, second['requestId'], CUSTOM_SUBMISSION)
+        current_pending = latest['continuationId']
+
+    with pytest.raises(ProjectError) as caught:
+        store.submit_answer(pid, session, first['requestId'], CUSTOM_SUBMISSION)
+    assert caught.value.code == 'decision_version_invalidated'
+    current_task = store.get_task(pid, tid)
+    assert current_task['activeDecisionId'] == second['requestId']
+    assert current_task['pendingContinuationId'] == current_pending
+    assert current_task['stage'] == ('answer_saved' if new_answer_saved else 'waiting_input')
+    assert store.submit_answer(pid, session, second['requestId'], CUSTOM_SUBMISSION)['replayed'] is new_answer_saved
+
+
+def test_invalidating_current_question_keeps_other_continuation_evidence(project, task):
+    _, pid, session = project
+    store, tid = task
+    question = AskUserInput(questions=[SAMPLE_QUESTION], plan='Original plan')
+    first = store.record_question(pid, tid, 'first', question)['decision']
+    saved = store.submit_answer(pid, session, first['requestId'], CUSTOM_SUBMISSION)
+    with store._open_store(pid) as (_, directory, _, data):
+        data['decisions'][first['requestId']]['status'] = 'resuming'
+        data['tasks'][str(tid)]['stage'] = 'resuming'
+        store._write_raw(directory, data)
+    current_continuation = UUID(saved['continuationId'])
+    second = store.record_question(pid, current_continuation, 'second', question)['decision']
+    store.save_plan(pid, current_continuation, UpdatePlanInput(summary='Changed plan'))
+
+    state = store.public_state(pid, uuid5(pid, 'assistant'))
+    assert state['decisions'] == [
+        {**saved['decision'], 'status': 'resuming'},
+        {**second, 'status': 'invalidated'},
+    ]
+    current_task = state['tasks'][0]
+    assert current_task['stage'] == 'interrupted'
+    assert current_task['activeDecisionId'] is None
+    assert current_task['pendingContinuationId'] == saved['continuationId']
+
+
+@pytest.mark.parametrize('status', ['completed', 'resuming', 'status_unknown'])
+def test_started_continuation_answer_replay_preserves_receipt_after_plan_change(project, task, status):
+    _, pid, session = project
+    store, tid = task
+    decision = store.record_question(
+        pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION], plan='Original plan'),
+    )['decision']
+    request_id = decision['requestId']
+    saved = store.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
+    with store._open_store(pid) as (_, directory, _, data):
+        data['tasks'][str(tid)]['stage'] = 'resuming'
+        data['decisions'][request_id]['status'] = 'resuming'
+        store._write_raw(directory, data)
+    store.save_plan(pid, UUID(saved['continuationId']), UpdatePlanInput(summary='Changed plan'))
+    if status != 'resuming':
+        with store._open_store(pid) as (_, directory, _, data):
+            data['decisions'][request_id]['status'] = status
+            store._write_raw(directory, data)
+
+    replay = store.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
+    assert replay['replayed'] is True
+    assert replay['status'] == status
+    assert replay['continuationId'] == saved['continuationId']
+    assert replay['decision'] == {**saved['decision'], 'status': status}
+    with pytest.raises(ProjectError) as caught:
+        store.submit_answer(pid, session, request_id, DecisionAnswerSubmit(answers=[
+            AnswerItemInput(questionId='duration', source='options', selectedOptionIds=['15s']),
+        ]))
+    assert caught.value.code == 'decision_answer_conflict'
+
+
+def test_public_state_invalidates_deleted_asset_without_execution_recovery(project, task, tmp_path):
     projects, pid, session = project
     store, tid = task
     assert projects.execute(parse_command({
@@ -712,11 +1312,15 @@ def test_public_state_invalidates_deleted_asset_without_execution_recovery(proje
         'expectedPreview': preview['fingerprint'],
     }), session=session)
     assert receipt.status == 'applied'
-    state = store.public_state(pid, uuid5(pid, 'assistant'))
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    state = reopened.public_state(pid, uuid5(pid, 'assistant'))
     assert state['decisions'][0]['status'] == 'invalidated'
-    assert state['tasks'][0]['stage'] == 'waiting_input'
+    assert state['tasks'][0]['stage'] == 'interrupted'
+    assert state['tasks'][0]['activeDecisionId'] is None
+    assert state['tasks'][0]['pendingContinuationId'] is None
+    assert reopened.get_task(pid, tid) == state['tasks'][0]
     with pytest.raises(ProjectError) as caught:
-        store.submit_answer(pid, session, decision['requestId'], CUSTOM_SUBMISSION)
+        reopened.submit_answer(pid, session, decision['requestId'], CUSTOM_SUBMISSION)
     assert caught.value.code == 'decision_version_invalidated'
 
 

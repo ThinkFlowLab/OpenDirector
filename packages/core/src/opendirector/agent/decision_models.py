@@ -194,15 +194,18 @@ class PlanAdjustInput(BaseModel):
     prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH)
 
 
+_PLAN_STEP_LINE = re.compile(r'(?P<marker>[-*+]|\d+[.)、])(?P<gap>\s+)(?P<content>.+)')
+
+
 def extract_plan_steps(text: str) -> list[str]:
     steps: list[str] = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line == '[opendirector-replies]: #':
             continue
-        match = re.match(r'^(?:[-*+]|\d+[.)、])\s+(.+)$', line)
+        match = _PLAN_STEP_LINE.fullmatch(line)
         if match:
-            step = match.group(1).strip()
+            step = match['content'].strip()
             if step and len(step) <= 500:
                 steps.append(step)
         if len(steps) >= 20:
@@ -212,6 +215,45 @@ def extract_plan_steps(text: str) -> list[str]:
         if first_line:
             steps.append(first_line[:500])
     return steps
+
+
+def plan_step_list_context(summary: str, contents: list[str]) -> tuple[list[str], list[str]] | None:
+    """Identify the prose around a flat list matching the steps.
+
+    Adjacent or indented prose may qualify a list item and makes the match ambiguous.
+    """
+    lines = summary.splitlines()
+    items: dict[int, str] = {}
+    previous_content_indent = None
+    for index, line in enumerate(lines):
+        unindented = line.lstrip(' ')
+        indent = len(line) - len(unindented)
+        match = _PLAN_STEP_LINE.fullmatch(unindented) if indent <= 3 else None
+        if match is None:
+            continue
+        gap = match['gap']
+        content = match['content'].strip()
+        if (
+            (previous_content_indent is not None and indent >= previous_content_indent)
+            or gap.strip(' ')
+            or len(gap) > 4
+            or _PLAN_STEP_LINE.fullmatch(content)
+            or content.startswith(('```', '~~~'))
+        ):
+            return None
+        items[index] = content
+        previous_content_indent = indent + len(match['marker']) + len(gap)
+    if not items or list(items.values()) != contents:
+        return None
+    start, end = next(iter(items)), next(reversed(items)) + 1
+    if any(lines[index].strip() and index not in items for index in range(start, end)):
+        return None
+    before, after = lines[:start], lines[end:]
+    if any(line.lstrip().startswith(('```', '~~~')) for line in before):
+        return None
+    if after and (after[0].strip() or next((line for line in after if line.strip()), '').startswith((' ', '\t'))):
+        return None
+    return before, after
 
 
 def _build_default_answer(question: dict, options_by_id: dict[str, dict]) -> dict:
