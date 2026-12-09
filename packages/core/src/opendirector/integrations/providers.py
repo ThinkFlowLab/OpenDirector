@@ -23,7 +23,7 @@ from opendirector.integrations.happywan_video import HappyWanVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
 from opendirector.integrations.opendev_magi import OpenDevMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
-from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts
+from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts, reference_upload
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.comfyui import ComfyLocalGeneration
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
@@ -187,6 +187,8 @@ class GenerationProviders(VolcengineGeneration):
                 result_ready=result_ready, watermark=task['parameters'].get('watermark_enabled', True))
             return result.suffix, result.data
         adapter = self._profile_adapter(config)
+        if task['kind'] == 'video' and (task.get('h3Segment') or task.get('h3Guide')) and input_rules(config)['profile'] == 'fasth3-omni':
+            adapter = self.vllm_omni
         if adapter and task['kind'] != 'text':
             return await adapter.generate(config, task, submitted, result_ready=result_ready)
         if input_rules(config)['profile'] == 'minimax-h3-image':
@@ -238,7 +240,7 @@ class GenerationProviders(VolcengineGeneration):
                             roles = {}
                             for value in task.get('referenceRoles') or []:
                                 roles.setdefault(str(value['assetId']), set()).add(value['role'])
-                            for data, meta, source_kind in references(self.store, task['projectId'], task['referenceIds']):
+                            for index, (data, meta, source_kind) in enumerate(references(self.store, task['projectId'], task['referenceIds']), 1):
                                 if continuing and source_kind == 'video':
                                     continue
                                 if roles.get(str(meta['id'])) == {'keyframe'}:
@@ -247,7 +249,7 @@ class GenerationProviders(VolcengineGeneration):
                                     # FastH3 + ControlNet: the structure video conditions every frame, not as a reference clip.
                                     files.append(('control_reference', (meta['name'], data, meta['type'])))
                                 elif source_kind in {'image', 'video', 'audio'}:
-                                    files.append(('input_references' if fast else 'input_reference', (meta['name'], data, image_type(data) if source_kind == 'image' else meta['type'])))
+                                    files.append(('input_references' if fast else 'input_reference', (reference_upload(data, meta['type'], f'video_{index}') if source_kind == 'video' else (meta['name'], data, image_type(data) if source_kind == 'image' else meta['type']))))
                         parameters = task['parameters']
                         form = {'model': config['modelId'], 'prompt': prepared['prompt']}
                         if not fast and 'duration' in parameters:
