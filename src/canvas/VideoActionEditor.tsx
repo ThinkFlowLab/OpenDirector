@@ -323,8 +323,6 @@ function VideoActionSession({
     );
   };
   useEffect(() => {
-    // Publish the prepared defaults once media is ready, so the quote also
-    // exists before the user changes a parameter or submits the tool.
     if (ready && !local && !initialDraftSaved.current) {
       initialDraftSaved.current = true;
       onDraftChange(task());

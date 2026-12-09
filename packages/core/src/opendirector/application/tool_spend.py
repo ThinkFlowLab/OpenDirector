@@ -1,4 +1,3 @@
-"""Price the model calls in a frozen tool recipe, including optional translation."""
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid5
@@ -113,7 +112,6 @@ def begin_call(projects, project_id, task_id, capability, ordinal, model=None):
     if ordinal >= len(calls) and model is not None:
         line = price_line(model(), capability, {})
         if line.amount == 0:
-            # A free extension can arise in older tool recipes. Keep the physical call visible.
             owner = UUID(task_id)
             call = SpendCall(id=uuid5(owner, f'extra:{capability}:{ordinal}'), projectId=project_id, ownerId=owner,
                 line=line, state='submitted', createdAt=datetime.now(timezone.utc))

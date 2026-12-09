@@ -1,4 +1,3 @@
-"""Service prices are decimal amounts in their original currency."""
 from datetime import datetime
 from decimal import Decimal, ROUND_CEILING, localcontext
 from typing import Annotated, Literal
@@ -17,8 +16,6 @@ Unit = Literal['request', 'input_character', 'input_second', 'requested_second',
 
 
 def spend_math():
-    # Rate × quantity needs up to 48 digits. Another 24 carry digits cover
-    # every call in a project, including an eight-candidate batch.
     return localcontext(prec=3 * MONEY_DIGITS)
 
 
@@ -139,7 +136,6 @@ class SpendObservation(Contract):
 
 
 def observed_call(call, observation):
-    """Repeated transfer and download events cannot charge or release a call twice."""
     state = observation.state
     releasable = call.state == 'reserved' or call.state == 'submitted' and observation.releaseReason is not None
     if ((state == 'released' and not releasable) or (state == 'submitted' and call.state != 'reserved') or
@@ -210,7 +206,6 @@ def spend_decision(summary, quote):
 
 
 def cap_adjustment(current_cap, available, amount):
-    """Return the shortfall and the smallest policy cap that covers this batch."""
     with spend_math():
         missing = amount - available
         required = current_cap + missing
@@ -222,8 +217,6 @@ def cap_adjustment(current_cap, available, amount):
         return missing, required if required < upper_bound else None
 
 
-# These synchronous retail prices cover every supported output specification
-# on the mainland endpoint. A proxy or a different API receives no default.
 OFFICIAL_URL = 'https://open.bigmodel.cn/api/paas/v4'
 OFFICIAL_SOURCE = 'https://docs.bigmodel.cn/cn/guide/start/pricing'
 OFFICIAL_PRICES = {
@@ -234,7 +227,6 @@ OFFICIAL_PRICES = {
 
 
 def video_units(fields, fallback_seconds=None):
-    """Frame-based APIs receive their aligned frame count, including any padding."""
     frames, fps = fields.get('num_frames'), fields.get('fps')
     if frames and fps:
         seconds = (Decimal(frames) / Decimal(str(fps))).quantize(Decimal('0.000000000001'), rounding=ROUND_CEILING)
@@ -244,7 +236,6 @@ def video_units(fields, fallback_seconds=None):
 
 
 def price_line(config, operation, quantities, *, bounded=()):
-    """Count only units for which the effective request supplies a bound."""
     version = None
     price = None
     if config.get('price') is not None:

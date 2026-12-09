@@ -130,7 +130,6 @@ async def test_threshold_equality_unknown_cancellation_and_price_changes(project
     model = configs.save('image', 'https://example.invalid/v1', 'fixture', 'key', protocol='openai',
                          connection_type=connection_type)
     runner = CreationGeneration(store, configs)
-    # This test observes durable admission only. Never dispatch to a model.
     async def no_dispatch(*args, **kwargs):
         pass
     runner.recover = no_dispatch
@@ -302,7 +301,6 @@ async def test_atomic_batch_approval_race_replay_and_cap_raise(project, tmp_path
         assert send(store, pid, 'history.undo', session=session, versions=[ver('canvas_item', item)],
                     targetCommandId=changed.commandId).status == 'applied'
         assert store.snapshot(pid).spendCalls == reopened.spendCalls
-        # A complete project backup retains its identity and historical amounts.
         archive = CreationProjects(LocalProjects(tmp_path / 'restored'))
         original_dir = runner.directory(pid)
         archive.root.mkdir(parents=True, exist_ok=True)

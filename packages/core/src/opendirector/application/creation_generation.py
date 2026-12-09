@@ -697,7 +697,6 @@ class CreationGeneration(GenerationRuntime):
 
 
     def _propose_job(self, before, command, *, agent_origin=None, checks=None):
-        """Prepare exact inputs on a private copy. Only admission publishes it."""
         voice_spec, voice_config, voice_failure, capability_identity, capability_failure = checks or (None,) * 5
         data = before.model_dump(mode='json')
         spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
@@ -718,9 +717,7 @@ class CreationGeneration(GenerationRuntime):
                 item['revision'] += 1
         elif spec_data['purpose'] == 'draft':
             spec_data['purpose'] = 'generation'
-        # Promote every owner of this draft together, including hidden ones.
         for item in data['canvasItems']:
-            # An empty binding serialises draftSpec as null, not absent.
             if (item['binding'].get('draftSpec') or {}).get('id') == spec_data['id']:
                 item['binding'] = dict(role='generation', objectRef=dict(objectType='generation_spec', id=spec_data['id']))
                 item['revision'] += 1
@@ -764,7 +761,6 @@ class CreationGeneration(GenerationRuntime):
                     text = project_content(task['promptContent'], speech=True)[0] if task['promptContent'] is not None else task['prompt']
                     quantities['input_character'] = len(text)
                     if is_minimax_speech(config) and not text.isascii():
-                        # MiniMax reports its billable character count in the response.
                         quantities['input_character'] += sum(not char.isascii() for char in text)
                         bounded = ('input_character',)
             if spec.kind == 'video':
@@ -967,8 +963,6 @@ class CreationGeneration(GenerationRuntime):
                 creation_spend.observe(self.projects, project_id, calls[0].id, 'submitted')
             if task.get('phase') in {'download', 'save', 'adopt', 'complete'} and task.get('status') in {'running', 'succeeded'}:
                 creation_spend.observe(self.projects, project_id, calls[-1].id, 'completed')
-            # A queued task can still submit after restart or model configuration
-            # repair. Keep its accepted budget until execution or explicit cancellation.
             recoverable_queue = task.get('phase') == 'queued' and task.get('status') != 'cancelled' and not job.cancelRequested
             if task.get('status') in {'cancelled', 'failed', 'interrupted'} and not recoverable_queue:
                 failure = task.get('errorDetails') or {}

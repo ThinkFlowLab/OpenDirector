@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { useT } from "../i18n/I18nProvider";
 import { CanvasIcon } from "./CanvasIcon";
 
-/** A review waits for an existing modal, then keeps keyboard focus on the decision. */
 export function SpendDialog({ title, focusKey, busy, onClose, children }: {
   title: string; focusKey: string; busy: boolean; onClose: () => void; children: ReactNode;
 }) {
@@ -19,10 +18,8 @@ export function SpendDialog({ title, focusKey, busy, onClose, children }: {
       close.current?.focus({preventScroll: true});
       observer.disconnect();
     }
-    // Initial setup or model settings must finish before a pending review opens.
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
     show();
-    // Close before React removes the element so the browser restores the opener's focus.
     return () => { observer.disconnect(); element.close(); };
   }, []);
   useLayoutEffect(() => {
@@ -34,7 +31,6 @@ export function SpendDialog({ title, focusKey, busy, onClose, children }: {
       const element = dialog.current!;
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
           !element.open || !element.contains(document.activeElement)) return;
-      // Canvas popovers listen on document capture. The modal owns this Escape.
       event.preventDefault();
       event.stopPropagation();
       if (!busy) onClose();

@@ -376,7 +376,6 @@ class ToolTaskLifecycle:
                     logger.warning('工具远端状态核对未完成：%s', tid, exc_info=True)
 
     def _restore_admissions(self):
-        """Restore a tool if the worker stopped after the project commit and before the task file."""
         ready = []
         for project in self.projects.list_projects()['projects']:
             pid = str(project['id'])

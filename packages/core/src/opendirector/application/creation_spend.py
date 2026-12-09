@@ -1,4 +1,3 @@
-"""Project-scoped admission. All callers invoke these decisions under the project commit lock."""
 from collections import defaultdict
 from datetime import datetime, timezone
 from uuid import UUID, uuid4, uuid5

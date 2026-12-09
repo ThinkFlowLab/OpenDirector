@@ -16,7 +16,6 @@ test("the requested output determines the action even when reference music uses 
   assert.equal(generationOutput(quote(["score", "music"], 1)), "music");
   assert.equal(generationOutput(quote(["video", "video"], 1, 2)), "video");
   assert.equal(generationOutput(quote(["image", "video"], 1, 2)), "tasks");
-  // A text-generation member contributes to the candidate count without a priced call.
   assert.equal(generationOutput(quote(["image"], 1, 2)), "tasks");
 });
 

@@ -320,7 +320,6 @@ async def test_four_edit_calls_survive_a_crash_between_admission_and_task_public
         assert len(task['outputs']) == len(posts) == len(task['modelCalls']) == 4
         assert {c['spendCallId'] for c in task['modelCalls']} == {str(c.id) for c in store.snapshot(pid).spendCalls}
         assert review_status(store.snapshot(pid))['settled'] == Decimal('1.60')
-        # A task written by an older release can have provider call records without a paid rate.
         legacy = dict(task, id=str(uuid4()), modelCalls=[{'id': 'old-physical-call'}])
         restored._write(restored._directory(str(pid)), legacy)
         runner.tools = restored

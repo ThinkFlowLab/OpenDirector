@@ -56,7 +56,6 @@ export function TooltipButton({
   tooltipDelay?: number;
   /** Off when the button already shows its label as text. */
   showTooltip?: boolean;
-  /** An informational trigger can also reveal its description on touch. */
   showOnClick?: boolean;
 }) {
   const id = useId();

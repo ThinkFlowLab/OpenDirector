@@ -342,7 +342,6 @@ def recording(seconds=3):
 
 
 def pcm_recording(seconds):
-    # PCM gives ffprobe the same exact duration on every supported platform.
     import wave
     buffer = BytesIO()
     with wave.open(buffer, 'wb') as audio:

@@ -1,4 +1,3 @@
-/** Full batch review against a loopback image provider, in both UI languages. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -106,7 +105,6 @@ try {
     }, { pid, modelId: model.id });
     await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
     const composer = page.locator(".cw-generation-composer");
-    // Let the real quotation reach the browser between pointer down and pointer up.
     let releaseQuote;
     const waitForRelease = new Promise(resolve => { releaseQuote = resolve; });
     const quotePath = "**" + path + "/queries";
@@ -152,7 +150,6 @@ try {
     assert.equal(await page.locator("dialog:modal").count(), 1);
     assert.equal(await dialog.locator(".cw-spend-close").evaluate(el => el === document.activeElement), true);
     await page.keyboard.press("Shift+Tab");
-    // Native dialogs may tab into browser chrome, but never into the inert canvas.
     assert.equal(await dialog.evaluate(el => document.activeElement === document.body || el.contains(document.activeElement)), true);
     await page.keyboard.press("Tab");
     assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true);
@@ -181,7 +178,6 @@ try {
     await closeDialog();
     await collapsed.waitFor();
     assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
-    // Background project refreshes must not reopen a dismissed request or fill a new chat.
     await page.evaluate(async pid => {
       const { creationClient } = await import("/src/backend/creationClient.ts");
       await creationClient(pid).refresh();
@@ -194,7 +190,6 @@ try {
     if (process.env.CREATION_SCREENSHOTS) await page.screenshot({path: `${process.env.CREATION_SCREENSHOTS}/spend-chat-${locale}.png`});
     assert.equal((await call(path)).spendRequests.at(-1).status, "pending");
     assert.equal(posts.length, before);
-    // A review can arrive while a canvas popover owns a document-level Escape handler.
     await composer.locator(".cw-parameter-trigger").click();
     await page.locator(".cw-count-options").waitFor();
     await page.evaluate(pid => window.dispatchEvent(new CustomEvent("opendirector:spend-review", {detail: pid})), pid);
@@ -213,8 +208,6 @@ try {
     assert.equal(posts.length - before, 3);
     assert.ok(posts.slice(before).every(post => post.prompt === "Blue" && post.n === 1));
     assert.ok(completed.spendCalls.every(c => c.state === "completed" && Number(c.calculated) === 0.4));
-    // Put the next batch above the remaining cap. A background request must wait
-    // for model settings to close before asking for approval.
     await toggle.click();
     const cap = controls.getByLabel(en ? "Project cap" : "工程上限", {exact: true});
     if (!await cap.isVisible()) await controls.getByText(en ? "Spending controls" : "费用设置", {exact:true}).click();
@@ -254,7 +247,6 @@ try {
     assert.ok(tip.x >= 0 && tip.y >= 0 && tip.x + tip.width <= 1480 && tip.y + tip.height <= 940);
     await card.locator(".cw-spend-title").hover();
     await tooltip.waitFor({state: "hidden"});
-    // Queue another request while this one is open; there is still only one modal.
     const third = await second();
     assert.equal(third.status, "awaiting_confirmation");
     assert.equal(await page.locator("dialog:modal").count(), 1);
@@ -351,7 +343,6 @@ try {
       assert.equal(waiting.status, "awaiting_confirmation");
       assert.equal((await cli(args, body)).spendRequestId, waiting.spendRequestId);
       assert.ok(waiting.reviewUrl.endsWith(`/ai-tool/ai-canvas/${grouped}?spendReview=${waiting.spendRequestId}`));
-      // Release the editing lease before opening the CLI link in a fresh browser session.
       await page.evaluate(async () => (await import("/src/backend/projects.ts")).releaseBackendProject());
       await page.goto("about:blank");
       const reviewPath = new URL(waiting.reviewUrl, web);

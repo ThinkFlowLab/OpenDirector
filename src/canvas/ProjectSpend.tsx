@@ -311,8 +311,6 @@ export function ProjectSpend({ projectId, onSettings, onNotify }: {
     window.addEventListener("opendirector:spend-review", reveal);
     return () => window.removeEventListener("opendirector:spend-review", reveal);
   }, [projectId, pendingKey]);
-  // Both canvas and Agent requests arrive through the project snapshot. Show each
-  // new request once; closing the dialog keeps it pending without reopening it.
   useEffect(() => {
     if (view && pendingIds.has(view)) { seen.current.add(view); return; }
     const next = [...pendingIds].find(id => !seen.current.has(id));

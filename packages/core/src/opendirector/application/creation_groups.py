@@ -1,4 +1,3 @@
-"""Price runnable workflow members together and continue from their adopted outputs."""
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -28,7 +27,6 @@ def _member(snapshot, member, workflow, *, batch_id=None):
 
 
 def _next_members(members, admitted=(), finished=()):
-    # graphlib still yields every reachable node after detecting a cycle.
     graph = TopologicalSorter({m.itemId: m.after for m in members})
     try:
         graph.prepare()
