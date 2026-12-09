@@ -162,10 +162,10 @@ class HappyWanVideoGeneration:
                 if not isinstance(value, dict):
                     raise protocol_failure(stage)
                 return value
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, error=error) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, error=error) from None
 
     async def _upload(self, client, config, source, suffix, policy):
         filename = f'{uuid4().hex}.{suffix}'

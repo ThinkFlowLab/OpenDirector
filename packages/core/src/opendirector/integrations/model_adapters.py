@@ -52,10 +52,10 @@ def _client(adapter, config, timeout=240):
 async def _call(stage, work):
     try:
         return await work()
-    except httpx.TimeoutException:
-        raise transport_failure(stage, timeout=True) from None
-    except httpx.HTTPError:
-        raise transport_failure(stage) from None
+    except httpx.TimeoutException as error:
+        raise transport_failure(stage, timeout=True, error=error) from None
+    except httpx.HTTPError as error:
+        raise transport_failure(stage, error=error) from None
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         raise protocol_failure(stage) from None
 
@@ -695,10 +695,10 @@ class VllmOmniVideo(ModelAdapter):
                     if status not in {'queued', 'in_progress', 'running'}:
                         raise protocol_failure(stage)
                     await asyncio.sleep(self.poll_interval)
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, error=error) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, error=error) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 

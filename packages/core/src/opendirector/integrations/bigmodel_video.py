@@ -99,10 +99,10 @@ class BigModelVideoGeneration(VolcengineGeneration):
                     raise provider_failure(value, stage=stage, http_status=response.status_code,
                                            secrets=(config.get('apiKey', ''),))
                 return value
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, error=error) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, error=error) from None
         except (ValueError, TypeError):
             raise protocol_failure(stage) from None
 

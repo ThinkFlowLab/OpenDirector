@@ -183,7 +183,13 @@ class ToolTasks(ToolTaskLifecycle):
             ordinal = ordinals.get(capability, 0)
             call_id = await blocking(tool_spend.begin_call, self.projects, project_id, task_id, capability, ordinal)
             ordinals[capability] = ordinal + 1
-            result = await fn()
+            try:
+                result = await fn()
+            except GenerationError as error:
+                if error.details.stage == 'submit' and error.details.submissionOutcome:
+                    await blocking(creation_spend.observe, self.projects, project_id, call_id, 'released',
+                                   releaseReason=error.details.submissionOutcome)
+                raise
             await blocking(creation_spend.observe, self.projects, project_id, call_id, 'completed')
             return result
 

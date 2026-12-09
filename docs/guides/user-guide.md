@@ -200,6 +200,8 @@ Select a group to see the subtotal for runnable steps and how many are waiting f
 
 Spend history retains the original estimate, any charge calculated from confirmed usage, and any amount explicitly reported by the service. A lost response leaves the call pending verification. Restoring a full project backup retains these records. Importing an asset into a new project starts with that project's own usage history. Undo applies to creative edits.
 
+Cancelling releases reservations for calls that have not started. A connection failure before sending or an explicit refusal before generation acceptance also releases that call's reservation. Lost responses, output moderation, and download or save failures after generation keep their cost records. Completed steps in a cancelled pipeline retain their results and costs.
+
 ## Monitor and manage generation tasks
 
 Open **Generation history** at the top right to view task progress, results, and failure details.

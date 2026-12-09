@@ -6968,6 +6968,23 @@
             "default": null,
             "description": "Provider terminal task status.",
             "title": "Providerstatus"
+          },
+          "submissionOutcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_sent",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Evidence that this call was not sent or was refused before generation acceptance.",
+            "title": "Submissionoutcome"
           }
         },
         "required": [
@@ -16963,6 +16980,23 @@
             "default": null,
             "description": "Charge explicitly reported by the provider in the line currency.",
             "title": "Reported"
+          },
+          "releaseReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_sent",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Evidence allowing a submitted reservation to be released.",
+            "title": "Releasereason"
           }
         },
         "required": [
@@ -17058,6 +17092,23 @@
             ],
             "title": "Evidence",
             "type": "string"
+          },
+          "releaseReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_sent",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Proven submission outcome; absent for cancellation of an uncalled reservation.",
+            "title": "Releasereason"
           }
         },
         "required": [
@@ -29448,6 +29499,23 @@
             "default": null,
             "description": "Provider terminal task status.",
             "title": "Providerstatus"
+          },
+          "submissionOutcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_sent",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Evidence that this call was not sent or was refused before generation acceptance.",
+            "title": "Submissionoutcome"
           }
         },
         "required": [
@@ -39742,6 +39810,23 @@
             "default": null,
             "description": "Charge explicitly reported by the provider in the line currency.",
             "title": "Reported"
+          },
+          "releaseReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_sent",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Evidence allowing a submitted reservation to be released.",
+            "title": "Releasereason"
           }
         },
         "required": [
@@ -39835,6 +39920,23 @@
             ],
             "title": "Evidence",
             "type": "string"
+          },
+          "releaseReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_sent",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Proven submission outcome; absent for cancellation of an uncalled reservation.",
+            "title": "Releasereason"
           }
         },
         "required": [

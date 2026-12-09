@@ -107,6 +107,8 @@ class SpendCall(ProjectEntity):
     usageSource: Literal['execution', 'provider', 'media'] | None = Field(default=None, description='Origin of the quantity used for settlement.')
     calculated: Amount | None = Field(default=None, description='Amount calculated from confirmed usage and the agreed rate.')
     reported: Money | None = Field(default=None, description='Charge explicitly reported by the provider in the line currency.')
+    releaseReason: Literal['not_sent', 'rejected'] | None = Field(default=None, exclude_if=lambda v: v is None,
+        description='Evidence allowing a submitted reservation to be released.')
 
     def accounted(self):
         if self.state == 'released':
@@ -132,15 +134,22 @@ class SpendObservation(Contract):
     usage: Money | None = Field(default=None, description='Provider units or measured output length.')
     reported: Money | None = Field(default=None, description='Verified provider amount in the quoted currency.')
     evidence: Literal['execution', 'provider', 'media'] = Field(default='execution', description='Source of the observation.')
+    releaseReason: Literal['not_sent', 'rejected'] | None = Field(default=None, exclude_if=lambda v: v is None,
+        description='Proven submission outcome; absent for cancellation of an uncalled reservation.')
 
 
 def observed_call(call, observation):
     """Repeated transfer and download events cannot charge or release a call twice."""
     state = observation.state
-    if ((state in {'released', 'submitted'} and call.state != 'reserved') or
+    releasable = call.state == 'reserved' or call.state == 'submitted' and observation.releaseReason is not None
+    if ((state == 'released' and not releasable) or (state == 'submitted' and call.state != 'reserved') or
             (call.state == 'released' and observation.evidence != 'provider')):
         return call
     changes = dict(state=state)
+    if state == 'released':
+        changes['releaseReason'] = observation.releaseReason
+    elif state == 'completed':
+        changes['releaseReason'] = None
     price = call.line.price
     if state == 'completed' and price is not None:
         if observation.reported is not None:

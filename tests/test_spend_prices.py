@@ -24,6 +24,22 @@ def test_connection_price_takes_precedence_and_an_alias_is_unpriced():
     assert price_line(dict(mirror, connectionType='self_hosted'), 'image', {}).amount is None
 
 
+def test_release_evidence_never_discards_recorded_usage_and_preserves_legacy_serialization():
+    line = price_line(dict(id=uuid4(), modelId='image', price=dict(unit='request', rate='.40', currency='USD')), 'image', {})
+    call = SpendCall(id=uuid4(), projectId=uuid4(), ownerId=uuid4(), line=line,
+                     createdAt=datetime.now(timezone.utc), state='submitted')
+    assert 'releaseReason' not in call.model_dump(mode='json')
+    release = SpendObservation(callId=call.id, state='released', releaseReason='not_sent')
+    released = observed_call(call, release)
+    assert released.state == 'released' and released.releaseReason == 'not_sent'
+    charge = SpendObservation(callId=call.id, state='completed', evidence='provider', reported='.35')
+    completed = observed_call(released, charge)
+    assert completed.state == 'completed' and completed.reported == Decimal('.35')
+    assert completed.releaseReason is None
+    assert observed_call(completed, release) == completed
+    assert observed_call(call, SpendObservation(callId=call.id, state='released')) == call
+
+
 @pytest.mark.parametrize('connection_type', ['api', 'self_hosted'])
 def test_unverified_connection_has_no_price_and_explicit_zero_is_free(connection_type):
     config = dict(id=uuid4(), connectionType=connection_type, url='http://localhost:8000/v1',

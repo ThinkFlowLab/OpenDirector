@@ -157,6 +157,12 @@ UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象
 
 ## 模型与渲染边界
 
+### 调用费用记录 / Call cost records
+
+执行前先保存 `SpendCall` 的 `submitted` 状态，避免进程中断后重复发送。`GenerationFailure.submissionOutcome` 仅记录发送前连接失败（`not_sent`）或接受生成前的明确拒绝（`rejected`）；查询、下载、输出审核和不明结果不提供释放依据。调用没有远端任务标识时，应用服务可以据此释放对应预留，并将依据保存在 `SpendCall.releaseReason`。已经完成的用量记录不被迟到的释放事件覆盖。缺少这些可选字段的旧记录保持原有序列化结果。
+
+Execution persists `SpendCall.state = submitted` before dispatch to prevent duplicate calls after interruption. `GenerationFailure.submissionOutcome` records only a pre-send connection failure (`not_sent`) or an explicit refusal before generation acceptance (`rejected`). Polling, downloads, output moderation, and unknown outcomes provide no release evidence. For calls without a remote task identity, the application can release the reservation and persist that evidence as `SpendCall.releaseReason`. A late release cannot overwrite completed usage. Older records omit the optional fields and retain their original serialization.
+
 模型接入使用能力契约和协议适配器，参数依次贯穿表单、生成配置、实际执行和历史依据。无法支持的参数明确限制，不静默忽略或降级。
 
 生成结果保留服务端返回的原始文件，不自动裁剪、丢帧、重编码或替换音轨。请求时长与帧数属于执行输入，输出媒体事实依据实际文件记录；模型对齐产生的差异如实保留。片段范围通过时间线显式编辑，转码和音轨调整产生独立派生素材，保留原始结果及来源关系。首次下载、失败恢复及各操作入口遵循同一规则。

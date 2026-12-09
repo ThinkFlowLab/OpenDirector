@@ -98,6 +98,11 @@ class ToolTaskLifecycle:
             if changes.get('state') == 'succeeded' and call.get('spendCallId'):
                 creation_spend.observe(self.projects, project_id, call['spendCallId'], 'completed',
                                        unit='request', usage=Decimal(1), evidence='execution')
+            failure = changes.get('errorDetails') or {}
+            if (call.get('spendCallId') and not call.get('externalTaskId') and failure.get('stage') == 'submit'
+                    and failure.get('submissionOutcome')):
+                creation_spend.observe(self.projects, project_id, call['spendCallId'], 'released',
+                                       releaseReason=failure['submissionOutcome'])
             call.update(changes)
             updates = {'modelCalls': calls}
             if task.get('cancelRequested'):
@@ -152,7 +157,11 @@ class ToolTaskLifecycle:
             # A transport/protocol failure does not prove that submission failed.
             unknown = not isinstance(error, GenerationError) or (error.details.category in {'submission_unknown', 'temporary', 'protocol'}
                 or error.details.stage in {'poll', 'download'} and error.details.providerStatus is None)
-            await blocking(self._change_call, project_id, task_id, call['id'], {'state': 'unknown' if unknown else 'failed'})
+            if isinstance(error, GenerationError) and error.details.submissionOutcome:
+                unknown = False
+            await blocking(self._change_call, project_id, task_id, call['id'],
+                           {'state': 'unknown' if unknown else 'failed',
+                            'errorDetails': error.details.model_dump(mode='json') if isinstance(error, GenerationError) else None})
             raise
         price = task.get('modelSnapshots', {}).get(capability, {}).get('price') or {}
         if (call.get('spendCallId') and price.get('unit') == 'output_second' and

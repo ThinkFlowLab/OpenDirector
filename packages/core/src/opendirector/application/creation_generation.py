@@ -971,9 +971,14 @@ class CreationGeneration(GenerationRuntime):
             # repair. Keep its accepted budget until execution or explicit cancellation.
             recoverable_queue = task.get('phase') == 'queued' and task.get('status') != 'cancelled' and not job.cancelRequested
             if task.get('status') in {'cancelled', 'failed', 'interrupted'} and not recoverable_queue:
+                failure = task.get('errorDetails') or {}
+                release_reason = (failure.get('submissionOutcome') if failure.get('stage') == 'submit'
+                                  and not task.get('externalTaskId') else None)
                 for call in calls:
                     if call.state == 'reserved':
                         creation_spend.observe(self.projects, project_id, call.id, 'released')
+                    elif call.state == 'submitted' and release_reason:
+                        creation_spend.observe(self.projects, project_id, call.id, 'released', releaseReason=release_reason)
         if job.status == 'succeeded':
             return
         changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}

@@ -143,10 +143,10 @@ class KlingVideoGeneration:
                 if response.status_code != 200 or value['code'] != 0:
                     raise provider_failure(value, stage=stage, http_status=response.status_code, headers=response.headers, secrets=secrets, provider='kling')
                 return value, response.headers
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, error=error) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, error=error) from None
 
     async def _query(self, client, config, external_id):
         for attempt in range(len(self.retry_delays) + 1):

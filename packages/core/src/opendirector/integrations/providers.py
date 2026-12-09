@@ -340,10 +340,10 @@ class GenerationProviders(VolcengineGeneration):
                     if result_ready:
                         await result_ready('png', result['url'])
                     return await self.resume_result(config, 'png', result['url'])
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, error=error) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, error=error) from None
         except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 

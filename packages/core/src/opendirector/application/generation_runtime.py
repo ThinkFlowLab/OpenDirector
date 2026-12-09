@@ -93,6 +93,8 @@ class GenerationRuntime(ABC):
             return 'download'
         if task.get('phase') == 'queued':
             return 'submit'  # Proven durable checkpoint before any provider call.
+        if details.get('stage') == 'submit' and details.get('submissionOutcome'):
+            return 'retry'
         if (details.get('stage') == 'submit' and details.get('httpStatus') in {400, 401, 402, 403, 404, 413, 422, 429}
                 and details.get('category') not in {'submission_unknown', 'local', 'protocol'}):
             return 'retry'  # An explicit continuation may create a new attempt.

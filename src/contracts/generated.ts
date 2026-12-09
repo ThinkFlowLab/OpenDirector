@@ -681,6 +681,7 @@ export interface GenerationFailureInput {
   readonly requestId?: string | null;
   readonly httpStatus?: number | null;
   readonly providerStatus?: "failed" | "cancelled" | "expired" | null;
+  readonly submissionOutcome?: "not_sent" | "rejected" | null;
 }
 
 export interface GenerationGroupInput extends ContractInput {
@@ -1742,6 +1743,7 @@ export interface SpendCallInput extends ProjectEntityInput {
   readonly usageSource?: "execution" | "provider" | "media" | null;
   readonly calculated?: number | string | null;
   readonly reported?: number | string | null;
+  readonly releaseReason?: "not_sent" | "rejected" | null;
 }
 
 export interface SpendObservationInput extends ContractInput {
@@ -1751,6 +1753,7 @@ export interface SpendObservationInput extends ContractInput {
   readonly usage?: number | string | null;
   readonly reported?: number | string | null;
   readonly evidence?: "execution" | "provider" | "media";
+  readonly releaseReason?: "not_sent" | "rejected" | null;
 }
 
 export interface SpendObservationCommandInput extends CommandBaseInput {
@@ -2961,6 +2964,7 @@ export interface GenerationFailure {
   readonly requestId?: string | null;
   readonly httpStatus?: number | null;
   readonly providerStatus?: "failed" | "cancelled" | "expired" | null;
+  readonly submissionOutcome?: "not_sent" | "rejected" | null;
 }
 
 export interface GenerationGroup extends Contract {
@@ -4021,6 +4025,7 @@ export interface SpendCall extends ProjectEntity {
   readonly usageSource: "execution" | "provider" | "media" | null;
   readonly calculated: string | null;
   readonly reported: string | null;
+  readonly releaseReason?: "not_sent" | "rejected" | null;
 }
 
 export interface SpendObservation extends Contract {
@@ -4030,6 +4035,7 @@ export interface SpendObservation extends Contract {
   readonly usage: string | null;
   readonly reported: string | null;
   readonly evidence: "execution" | "provider" | "media";
+  readonly releaseReason?: "not_sent" | "rejected" | null;
 }
 
 export interface SpendObservationCommand extends CommandBase {
