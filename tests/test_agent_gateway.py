@@ -1064,6 +1064,10 @@ async def test_task_service_failure_keeps_id_bound(gateway, failure_kind):
     ('motion_render', {'editorId': 'invalid-uuid', 'path': 'render.mp4'}),
     ('motion_render', {'publishItemId': 'invalid-uuid'}),
     ('motion_render', {'operationId': 'invalid-uuid', 'publishItemId': str(uuid4())}),
+    ('motion_render', {'operationId': [], 'editorId': str(uuid4()), 'path': 'render.mp4'}),
+    ('motion_render', {'operationId': None, 'publishItemId': str(uuid4())}),
+    ('motion_render', {'editorId': [], 'publishItemId': str(uuid4())}),
+    ('motion_render', {'publishItemId': False, 'editorId': str(uuid4()), 'path': 'render.mp4'}),
     ('motion_render', {'editorId': str(uuid4())}),
     ('motion_render', {'path': 'render.mp4'}),
     ('motion_render', {'editorId': str(uuid4()), 'path': 'render.mp4', 'timeout': {}}),
@@ -1118,7 +1122,8 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
     missing = await gateway.call('edit', 'motion_edit', {})
     assert missing.error and missing.release_id and not renewed
     arguments = {'action': 'save_files', 'html': '<div data-clip-id="hero" data-track="text">Hello</div>'}
-    for invalid_args in ({'operationId': 'invalid'}, {'width': 321}, {'patches': 'invalid'}):
+    for invalid_args in ({'operationId': 'invalid'}, {'operationId': []}, {'operationId': None}, {'operationId': ''},
+                         {'width': 321}, {'patches': 'invalid'}):
         invalid = await gateway.call('edit', 'motion_edit', {**arguments, **invalid_args})
         assert invalid.error and invalid.release_id
         assert 'edit' not in gateway.calls
@@ -1128,8 +1133,11 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
         invalid = await gateway.call('edit', 'motion_edit', {**arguments, 'patchesPath': 'patches.json'})
         assert invalid.error and invalid.release_id
         assert not projects.snapshot(run.project_id).editorDocuments
+    operation_id = str(uuid4())
+    arguments['operationId'] = operation_id
     created = await gateway.call('edit', 'motion_edit', arguments)
     assert created.error is None and created.value['status'] == 'applied'
+    assert created.value['commandId'] == operation_id
     assert not created.release_id
     editor_id = created.value['editorId']
     assert run.edited_documents == {editor_id: 1}

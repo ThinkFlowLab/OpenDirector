@@ -315,6 +315,12 @@ TASK_TOOLS = {'compression_task': ('video-compress', 'Select a video compression
               'blockout_task': ('video-blockout', 'Select a video blockout task.')}
 
 
+def _motion_operation_id(turn_id: UUID, call_id: str, arguments: dict) -> UUID:
+    if 'operationId' in arguments:
+        return TOOL_UUID.validate_python(arguments['operationId'])
+    return agent_command_id(turn_id, call_id)
+
+
 class AgentTools:
     def __init__(self, projects, generation, configs, chat_provider=None):
         self.prompt_optimization = PromptOptimization(projects, configs, chat_provider or ChatCompletions(),
@@ -428,7 +434,7 @@ class AgentTools:
                     raise
             if name == 'motion_scene':
                 try:
-                    editor_id = UUID(str(arguments['editorId']))
+                    editor_id = TOOL_UUID.validate_python(arguments['editorId'])
                     obj_query = TypeAdapter(Query).validate_python(
                         {
                             'type': 'object.get',
@@ -455,8 +461,7 @@ class AgentTools:
                 )
             if name == 'motion_edit':
                 try:
-                    raw_op = arguments.get('operationId')
-                    command_id = UUID(str(raw_op)) if raw_op else agent_command_id(turn_id, call_id)
+                    command_id = _motion_operation_id(turn_id, call_id, arguments)
                     params = dict(arguments)
                     needs_work = any(params.get(k) is not None for k in ('htmlPath', 'cssPath', 'scriptPath', 'patchesPath'))
                     if needs_work:
@@ -490,7 +495,7 @@ class AgentTools:
 
             if name == 'motion_inspect':
                 try:
-                    editor_id = UUID(str(arguments['editorId']))
+                    editor_id = TOOL_UUID.validate_python(arguments['editorId'])
                     targets = TypeAdapter(list[str] | None).validate_python(arguments.get('targets'), strict=True)
                     times = TypeAdapter(list[float] | None).validate_python(arguments.get('times'), strict=True)
                     frame_indices = TypeAdapter(list[int] | None).validate_python(arguments.get('frameIndices'), strict=True)
@@ -571,16 +576,13 @@ class AgentTools:
                     inspect_res = {**inspect_res, 'code': inspect_res['errorCode']}
                 return inspect_res
             try:
-                raw_editor = arguments.get('editorId')
-                editor_id = UUID(str(raw_editor)) if raw_editor else None
-                raw_publish = arguments.get('publishItemId')
-                publish_item_id = UUID(str(raw_publish)) if raw_publish else None
+                editor_id = TOOL_UUID.validate_python(arguments['editorId']) if 'editorId' in arguments else None
+                publish_item_id = TOOL_UUID.validate_python(arguments['publishItemId']) if 'publishItemId' in arguments else None
                 raw_target = arguments.get('path')
                 target_arg = str(raw_target) if raw_target is not None and str(raw_target).strip() else None
                 raw_title = arguments.get('title')
                 title = str(raw_title) if raw_title is not None else None
-                raw_op = arguments.get('operationId')
-                command_id = UUID(str(raw_op)) if raw_op else agent_command_id(turn_id, call_id)
+                command_id = _motion_operation_id(turn_id, call_id, arguments)
                 if target_arg is None and publish_item_id is None:
                     raise ProjectError('请提供导出路径 path 或发布目标 publishItemId。', 422, code='invalid_input')
                 if editor_id is None and publish_item_id is None:
