@@ -925,41 +925,11 @@ try {
         .locator(".cw-generation-composer button.cw-run-button")
         .isDisabled(),
   );
-  const pauseEvents = await page.evaluate(() => {
-    const events = [];
-    const button = document.querySelector(".cw-generation-composer button.cw-run-button");
-    for (const type of ["pointerenter", "pointerleave", "pointermove", "focus", "blur"])
-      button.addEventListener(type, () => events.push({ type, time: performance.now() }));
-    window.__pauseEvents = events;
-    for (const type of ["scroll", "resize", "blur", "pointerdown"])
-      window.addEventListener(type, event => events.push({ type, time: performance.now(), target: event.target?.className }), true);
-    const nativeSet = window.setTimeout;
-    const nativeClear = window.clearTimeout;
-    window.setTimeout = (callback, delay, ...args) => {
-      const id = nativeSet(() => { events.push({type: "timer-fired", id, delay, time: performance.now()}); callback(...args); }, delay);
-      events.push({type: "timer-set", id, delay, time: performance.now()});
-      return id;
-    };
-    window.clearTimeout = id => { events.push({type: "timer-cleared", id, time: performance.now()}); nativeClear(id); };
-    return { now: Date.now(), time: performance.now(), disabled: button.disabled,
-      rect: button.getBoundingClientRect().toJSON(), active: document.activeElement?.outerHTML?.slice(0, 160) };
-  });
   await page.locator(".cw-generation-composer button.cw-run-button").hover();
-  await page.clock.runFor(250);
-  console.log(JSON.stringify({ pauseBeforeHover: pauseEvents, pauseAfterHover: await page.evaluate(() => ({
-    now: Date.now(), time: performance.now(), events: window.__pauseEvents,
-    tooltips: [...document.querySelectorAll('[role="tooltip"]')].map(el => el.textContent),
-    button: document.querySelector(".cw-generation-composer button.cw-run-button")?.outerHTML,
-  })), availability: (await call("/api/model-configs")).find(item => item.id === saved.id)?.availability }));
   await until(async () => {
-    if (await page.getByText("Service paused").first().isVisible()) return true;
-    await page.mouse.move(0, 0);
-    await page.locator(".cw-generation-composer button.cw-run-button").hover();
-    await page.clock.runFor(250);
-    console.log(JSON.stringify({ pauseRetry: await page.evaluate(() => window.__pauseEvents) }));
+    await page.clock.runFor(50);
     return page.getByText("Service paused").first().isVisible();
   });
-  await page.getByText("Service paused").first().waitFor();
   await page.clock.fastForward(5100);
   await until(
     async () =>
@@ -1119,10 +1089,6 @@ try {
           nodes.map((node) => node.getAttribute("data-id")),
         )
         .catch(() => []),
-      pauseFailure: await page.evaluate(() => ({now: Date.now(), time: performance.now(),
-        events: window.__pauseEvents, tooltips: [...document.querySelectorAll('[role="tooltip"]')].map(el => el.textContent),
-        button: document.querySelector(".cw-generation-composer button.cw-run-button")?.outerHTML,
-      })).catch(() => null),
     }),
   );
   throw failure;
