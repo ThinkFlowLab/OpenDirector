@@ -360,15 +360,18 @@ class DecisionStore:
         return [PlanStepInput(content=step['content'], kind=step.get('kind', 'write')) for step in plan['steps']]
 
     @staticmethod
-    def _apply_plan_update_locked(task: dict, summary: str, steps: list[PlanStep], turn_id: str, *, force_revision=False) -> dict:
+    def _normalize_plan_steps(summary: str, steps: list[PlanStep]) -> list[PlanStepInput]:
+        return [
+            PlanStepInput(content=step, kind='write') if isinstance(step, str) else step
+            for step in steps or extract_plan_steps(summary)
+        ]
+
+    def _apply_plan_update_locked(self, task: dict, summary: str, steps: list[PlanStep], turn_id: str, *, force_revision=False) -> dict:
         cleaned_summary = summary.strip()
         if not cleaned_summary:
             return task.get('plan') or {}
         current_plan = task.get('plan')
-        steps = [
-            PlanStepInput(content=step, kind='write') if isinstance(step, str) else step
-            for step in steps or extract_plan_steps(cleaned_summary)
-        ]
+        steps = self._normalize_plan_steps(cleaned_summary, steps)
         old_steps = current_plan['steps'] if current_plan else []
         old_keys = [(step['content'], step.get('kind', 'write')) for step in old_steps]
         keys = [(step.content, step.kind) for step in steps]
@@ -432,23 +435,38 @@ class DecisionStore:
             if task is None:
                 raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
             self._require_current_conversation(directory, task, project_id)
+            stage = task['stage']
+            plan = task.get('plan') or {}
+            tid = str(turn_id)
+            if (
+                stage == 'waiting_confirmation'
+                and plan.get('modelAuthored') is True
+                and plan.get('updatedAtTurnId') == task.get('executionContinuationId') == tid
+                and plan.get('revision') == task['planRevision']
+                and plan['summary'] == payload.summary.strip()
+                and (payload.planOnly is None or payload.planOnly == task.get('planOnly', False))
+                and self._plan_step_inputs(plan) == self._normalize_plan_steps(payload.summary, payload.steps)
+            ):
+                return {'plan': plan, 'task': task}
+
             self._require_current_turn(data, task, turn_id)
+            if stage == 'executing' and task.get('planOnly') and payload.planOnly is False:
+                raise ProjectError('此回合已无权更新任务，请查看当前任务状态。', 409, code='plan_revision_stale')
             if payload.planOnly:
                 task['planOnly'] = True
             previous_revision = task['planRevision']
-            stage = task['stage']
-            plan = task.get('plan') or {}
-            force_revision = stage == 'resuming' or (
-                stage == 'planning' and bool(plan) and plan.get('updatedAtTurnId') != str(turn_id)
+            force_revision = (
+                stage == 'resuming'
+                or (stage == 'executing' and bool(task.get('planOnly')))
+                or (stage == 'planning' and bool(plan) and plan.get('updatedAtTurnId') != tid)
             )
-            steps = payload.steps or extract_plan_steps(payload.summary)
             plan_obj = self._apply_plan_update_locked(
-                task, payload.summary, steps, str(turn_id), force_revision=force_revision,
+                task, payload.summary, payload.steps, tid, force_revision=force_revision,
             )
             if (
                 (task.get('mode') == 'ask' or bool(task.get('planOnly')))
                 and stage != 'waiting_input'
-                and plan_obj.get('updatedAtTurnId') == str(turn_id)
+                and plan_obj.get('updatedAtTurnId') == tid
                 and (stage != 'executing' or task['planRevision'] != previous_revision)
             ):
                 task['stage'] = 'waiting_confirmation'

@@ -2,6 +2,7 @@
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import threading
 from uuid import UUID, uuid4, uuid5
 
@@ -758,6 +759,93 @@ def test_only_active_continuation_can_save_while_it_has_plan_authority(project, 
     assert store.get_task(pid, tid) == revised
 
 
+@pytest.mark.parametrize(('plan_only', 'legacy_plan_only'), [
+    pytest.param(None, False, id='implicit-steps'),
+    pytest.param(True, False, id='plan-only-activation'),
+    pytest.param(True, True, id='legacy-plan-only-execution'),
+])
+def test_execution_continuation_replays_only_its_pending_plan(project, task, tmp_path, plan_only, legacy_plan_only):
+    _, pid, _ = project
+    store, tid = task
+    summary = 'Revised plan\n- Review\n- Render'
+    steps = [{'content': 'Review', 'kind': 'inspection'}, 'Render'] if plan_only else []
+    draft = UpdatePlanInput(summary=summary, steps=steps, planOnly=plan_only)
+    original = (
+        UpdatePlanInput(summary=summary, steps=steps, planOnly=False)
+        if plan_only else UpdatePlanInput(summary='Original plan')
+    )
+    store.save_plan(pid, tid, original)
+    execution_turn = uuid5(tid, 'execute:1')
+    with store._open_store(pid) as (_, directory, _, data):
+        current = data['tasks'][str(tid)]
+        current.update(
+            stage='executing', confirmedPlanRevision=1, executionContinuationId=str(execution_turn),
+            planOnly=legacy_plan_only,
+        )
+        current['segmentTurnIds'].append(str(execution_turn))
+        store._write_raw(directory, data)
+
+    if legacy_plan_only:
+        conflicting = UpdatePlanInput(summary='Conflicting legacy edit', planOnly=False)
+        with pytest.raises(ProjectError) as caught:
+            store.save_plan(pid, execution_turn, conflicting)
+        assert (caught.value.status, caught.value.code) == (409, 'plan_revision_stale')
+        assert store.get_task(pid, tid) == current
+    elif plan_only:
+        unchanged = store.save_plan(pid, execution_turn, original)
+        assert unchanged['task'] == current
+        assert store.save_plan(pid, execution_turn, original) == unchanged
+    saved = store.save_plan(pid, execution_turn, draft)
+    assert saved['plan']['revision'] == saved['task']['planRevision'] == 2
+    assert saved['plan']['updatedAtTurnId'] == str(execution_turn)
+    assert saved['task']['stage'] == 'waiting_confirmation'
+    assert saved['task']['confirmedPlanRevision'] is None
+    assert saved['task']['planOnly'] is bool(plan_only)
+
+    decisions_file = directory / 'agent-runs' / 'decisions.json'
+    contents = decisions_file.read_bytes()
+    os.utime(decisions_file, (1_700_000_000, 1_700_000_000))
+    modified_at = decisions_file.stat().st_mtime_ns
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    assert reopened.save_plan(pid, execution_turn, draft) == saved
+    replay_steps = [
+        {'content': 'Review', 'kind': 'inspection' if plan_only else 'write'},
+        {'content': 'Render', 'kind': 'write'},
+    ]
+    equivalent = UpdatePlanInput(summary=summary, steps=replay_steps, planOnly=False if plan_only is None else None)
+    assert reopened.save_plan(pid, execution_turn, equivalent) == saved
+
+    for change in (
+        {'summary': 'Changed summary'}, {'steps': ['Review', 'Deliver']},
+        {'steps': list(reversed(replay_steps))},
+        {'steps': [{'content': 'Review', 'kind': 'read'}, 'Render']},
+        {'planOnly': not plan_only},
+    ):
+        changed = UpdatePlanInput.model_validate({**draft.model_dump(), **change})
+        with pytest.raises(ProjectError) as caught:
+            reopened.save_plan(pid, execution_turn, changed)
+        assert (caught.value.status, caught.value.code) == (409, 'plan_revision_stale')
+    with pytest.raises(ProjectError) as caught:
+        reopened.save_plan(pid, tid, draft)
+    assert caught.value.code == 'plan_revision_stale'
+    with pytest.raises(ProjectError) as caught:
+        reopened.record_question(pid, execution_turn, 'late-question', AskUserInput(questions=[SAMPLE_QUESTION]))
+    assert caught.value.code == 'plan_revision_stale'
+    assert decisions_file.read_bytes() == contents
+    assert decisions_file.stat().st_mtime_ns == modified_at
+
+    new_turn = uuid4()
+    refinement = reopened.begin_task(
+        pid, uuid5(pid, 'assistant'), new_turn, mode='ask', runtime='default',
+        referenced_asset_ids=[], plan_only=bool(plan_only), continue_existing=True,
+    )
+    assert refinement['taskId'] == str(tid) and refinement['stage'] == 'planning'
+    with pytest.raises(ProjectError) as caught:
+        reopened.save_plan(pid, execution_turn, draft)
+    assert caught.value.code == 'plan_revision_stale'
+    assert reopened.save_plan(pid, new_turn, draft)['plan']['revision'] == 3
+
+
 def test_late_question_with_plan_cannot_overwrite_refinement_but_can_replay_original_receipt(project, task):
     _, pid, _ = project
     store, tid = task
@@ -786,12 +874,12 @@ def test_late_question_with_plan_cannot_overwrite_refinement_but_can_replay_orig
     assert new_question['task']['planRevision'] == 2
 
 
-@pytest.mark.parametrize('answer_continuation', [False, True])
-def test_user_adjustment_revokes_original_draft_turn_without_reassigning_it(project, task, tmp_path, answer_continuation):
+@pytest.mark.parametrize('writer', ['first-turn', 'answer-continuation', 'execution-continuation'])
+def test_user_adjustment_revokes_original_draft_turn_without_reassigning_it(project, task, tmp_path, writer):
     _, pid, session = project
     store, tid = task
     author = tid
-    if answer_continuation:
+    if writer == 'answer-continuation':
         question = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))
         request_id = question['decision']['requestId']
         saved = store.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
@@ -800,10 +888,19 @@ def test_user_adjustment_revokes_original_draft_turn_without_reassigning_it(proj
             data['tasks'][str(tid)]['stage'] = 'resuming'
             data['decisions'][request_id]['status'] = 'resuming'
             store._write_raw(directory, data)
+    elif writer == 'execution-continuation':
+        store.save_plan(pid, tid, UpdatePlanInput(summary='Original plan'))
+        author = uuid5(tid, 'execute:1')
+        with store._open_store(pid) as (_, directory, _, data):
+            current = data['tasks'][str(tid)]
+            current.update(stage='executing', confirmedPlanRevision=1, executionContinuationId=str(author))
+            current['segmentTurnIds'].append(str(author))
+            store._write_raw(directory, data)
 
     original = UpdatePlanInput(summary='Plan A')
-    assert store.save_plan(pid, author, original)['plan']['revision'] == 1
-    adjusted = store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=1, prompt='Plan B'))
+    revision = 2 if writer == 'execution-continuation' else 1
+    assert store.save_plan(pid, author, original)['plan']['revision'] == revision
+    adjusted = store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=revision, prompt='Plan B'))
     assert adjusted['plan']['updatedAtTurnId'] == str(author)
     assert adjusted['latestTurnId'] == str(tid)
     reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
@@ -820,7 +917,7 @@ def test_user_adjustment_revokes_original_draft_turn_without_reassigning_it(proj
     reopened.begin_task(pid, cid, new_turn, mode='ask', runtime='default', referenced_asset_ids=[], continue_existing=True)
     draft = UpdatePlanInput(summary='Plan B')
     revised = reopened.save_plan(pid, new_turn, draft)['task']
-    assert (revised['stage'], revised['planRevision'], revised['confirmedPlanRevision']) == ('waiting_confirmation', 3, None)
+    assert (revised['stage'], revised['planRevision'], revised['confirmedPlanRevision']) == ('waiting_confirmation', revision + 2, None)
     assert revised['plan']['updatedAtTurnId'] == str(new_turn)
     assert reopened.save_plan(pid, new_turn, draft)['task'] == revised
 
