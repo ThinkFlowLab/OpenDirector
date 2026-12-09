@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from decimal import Decimal
+from threading import Event
 from uuid import UUID, uuid4
 
 import httpx
@@ -42,6 +43,92 @@ def image_pipeline(project):
     start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
                               payload=dict(scope=dict(kind='group', groupId=group))))
     return runner, pipelines, calls, start, model
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('boundary', ['before_acceptance', 'after_acceptance'])
+async def test_cancel_during_pipeline_admission_releases_only_uncalled_jobs(project, monkeypatch, boundary):
+    store, pid, session = project
+    runner, pipelines, calls, start, model = image_pipeline(project)
+    entered, resume = Event(), Event()
+    prepare = pipelines._prepare_spend
+
+    def held_prepare(command, **kwargs):
+        if boundary == 'before_acceptance':
+            entered.set()
+            assert resume.wait(10)
+        receipt = prepare(command, **kwargs)
+        if boundary == 'after_acceptance':
+            entered.set()
+            assert resume.wait(10)
+        return receipt
+
+    monkeypatch.setattr(pipelines, '_prepare_spend', held_prepare)
+    control = parse_command(dict(type='pipeline.cancel', projectId=pid, commandId=uuid4(),
+        payload=dict(executionId=start.commandId)))
+    try:
+        await runner.execute(start, session=session)
+        assert await asyncio.to_thread(entered.wait, 10)
+        cancelled = await runner.execute(control, session=session)
+        resume.set()
+        state = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert state['status'] == 'cancelled', state
+        assert {step['status'] for step in state['steps']} == {'cancelled'}, state['steps']
+        assert all(step['issue'] is None for step in state['steps']), state['steps']
+        final = store.snapshot(pid)
+        assert not calls
+        assert len(final.jobs) == (2 if boundary == 'after_acceptance' else 0)
+        assert all(job.status == 'cancelled' for job in final.jobs)
+        assert all(call.state == 'released' for call in final.spendCalls)
+        assert await runner.execute(control, session=session) == cancelled
+        await pipelines.close()
+        await runner.start()
+        await pipelines.start()
+        assert store.snapshot(pid).spendCalls == final.spendCalls
+        assert not calls
+    finally:
+        resume.set()
+        await pipelines.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_cancelling_downstream_admission_keeps_completed_output_and_cost(project, monkeypatch):
+    store, pid, session = project
+    runner, pipelines, calls, start, model = image_pipeline(project)
+    snapshot = store.snapshot(pid)
+    parent, child = [i for i in snapshot.canvasItems if i.kind == 'image']
+    spec = next(s for s in snapshot.generationSpecs if s.id == child.binding.objectRef.id)
+    _link(project, parent, child, spec)
+    entered, resume = Event(), Event()
+    prepare = pipelines._prepare_spend
+
+    def held_prepare(command, **kwargs):
+        if command.payload.fromUpstream:
+            entered.set()
+            assert resume.wait(10)
+        return prepare(command, **kwargs)
+
+    monkeypatch.setattr(pipelines, '_prepare_spend', held_prepare)
+    try:
+        await runner.execute(start, session=session)
+        assert await asyncio.to_thread(entered.wait, 10)
+        before = store.snapshot(pid)
+        await runner.execute(parse_command(dict(type='pipeline.cancel', projectId=pid,
+            commandId=uuid4(), payload=dict(executionId=start.commandId))), session=session)
+        resume.set()
+        state = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert state['status'] == 'cancelled'
+        assert {s['itemId']: s['status'] for s in state['steps']} == {str(parent.id): 'succeeded', str(child.id): 'cancelled'}
+        final = store.snapshot(pid)
+        assert len(calls) == len(final.jobs) == 1
+        assert final.jobs == before.jobs and final.assets == before.assets
+        assert final.spendCalls == before.spendCalls
+        assert final.spendCalls[0].calculated == Decimal('0.60')
+    finally:
+        resume.set()
+        await pipelines.close()
+        await runner.close()
 
 
 @pytest.mark.anyio
