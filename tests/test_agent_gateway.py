@@ -977,10 +977,14 @@ async def test_task_tool_input_failure_releases_id_before_service_dispatch(gatew
 
     gateway.business.generation = SimpleNamespace(tool_tasks=SimpleNamespace(submit=submit, get=get))
     arguments = {'taskId': str(uuid4()), **parameters}
+    invalid_arguments = [{'taskId': 'invalid-uuid'}]
     if name.startswith('video_'):
         arguments['sourceAssetId'] = str(uuid4())
-    for field in ('taskId', 'sourceAssetId') if name.startswith('video_') else ('taskId',):
-        invalid = await gateway.call('task', name, {**arguments, field: 'invalid-uuid'})
+        invalid_arguments.append({'sourceAssetId': 'invalid-uuid'})
+    else:
+        invalid_arguments.extend([{'action': []}, {'action': {}}])
+    for invalid_fields in invalid_arguments:
+        invalid = await gateway.call('task', name, {**arguments, **invalid_fields})
         assert invalid.error and invalid.release_id
         assert 'task' not in gateway.calls and not calls
     accepted = await gateway.call('task', name, arguments)

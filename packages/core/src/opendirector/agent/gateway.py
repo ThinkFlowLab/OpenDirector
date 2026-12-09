@@ -159,8 +159,9 @@ def _requires_edit_lease(name: str, arguments: object) -> bool:
         return True
     if name == 'motion_render':
         return isinstance(arguments, dict) and bool(arguments.get('publishItemId'))
-    if name in _LEASE_TASK_TOOLS:
-        return isinstance(arguments, dict) and arguments.get('action') in {'cancel', 'publish'}
+    if name in _LEASE_TASK_TOOLS and isinstance(arguments, dict):
+        action = TypeAdapter(str).validate_python(arguments.get('action'), strict=True)
+        return action in {'cancel', 'publish'}
     return False
 
 
