@@ -789,7 +789,11 @@ class AgentTools:
             def recording():
                 with execution_file(execution_directory, str(target)) as stream:
                     return stream.read(capabilities['maxBytes'] + 1)
-            data = await asyncio.to_thread(recording)
+            try:
+                data = await asyncio.to_thread(recording)
+            except FileNotFoundError as err:
+                err._invalid_tool_input = True
+                raise
             return await asyncio.to_thread(self.voices.create, model_id, data, filename=target.name,
                 name=arguments['name'], consent=arguments.get('consent'), connection_id=arguments['connectionId'],
                 ref_text=arguments.get('refText'), speaker_description=arguments.get('speakerDescription'))
