@@ -1,4 +1,24 @@
-# Unknown and confirmed-free prices
+# Project spending review evidence
+
+## Cancellation, access and assistant costs
+
+The follow-up application code is `3d38b420`. These workflows use the actual API, project storage and browser with loopback model responses. The desktop-sidebar check supplies the desktop bridge in the browser; it does not test a packaged desktop application.
+
+| Workflow | English | Chinese |
+| --- | --- | --- |
+| Approval, cancellation, history, Chat/Canvas and desktop sidebar | [Recording](spend-review-en-US.webm), [chat screenshot](spend-pending-chat-en-US.png), [desktop screenshot](spend-desktop-agent-en-US.png) | [录屏](spend-review-zh-CN.webm), [对话截图](spend-pending-chat-zh-CN.png), [桌面侧栏截图](spend-desktop-agent-zh-CN.png) |
+| Assistant pipeline, human approval and reload | [Recording](spend-agent-pipeline-en-US.webm), [screenshot](spend-agent-pipeline-en-US.png) | [录屏](spend-agent-pipeline-zh-CN.webm), [截图](spend-agent-pipeline-zh-CN.png) |
+| Assistant tool, partial failure and retained costs | [Recording](spend-agent-tool-en-US.webm), [screenshot](spend-agent-tool-en-US.png) | [录屏](spend-agent-tool-zh-CN.webm), [截图](spend-agent-tool-zh-CN.png) |
+
+`project_spend.mjs` opens the wallet from Chat, Canvas and the desktop-sidebar layout, including keyboard access and a 390-pixel window. Dismissing a review leaves it pending. Approval sends the quoted batch; cancellation sends no generation requests. Six completed image calls total USD 2.40; unused group work stays cancelled.
+
+`spend_agent.mjs` submits through the assistant's tool gateway, waits for human approval and checks the original turn identity. A pipeline sends two image requests at USD 0.40 each. A video tool completes segmentation at USD 0.40, then receives a refusal on its depth request; the refused call and unused body-reconstruction reservation are released. The original turn displays USD 0.40 spent and zero reserved. Reload preserves the saved calls and the typed draft. The script checks the exact request paths, task states and ledger totals, including that the tool costs are visible without a generation job.
+
+Run both scripts against `tests/browser/creation_server.py --http-generation-fixture --assistant-fixture` and its development web proxy, with `CREATION_API_URL`, `CREATION_WEB_URL` and `CREATION_BROWSER_EVIDENCE` configured. They are in the `extendedHttpFixture` lane. `test_pipeline_spend.py` controls cancellation before and after admission and preserves completed outputs; `test_spend_failures.py` distinguishes proven non-submission from unknown outcomes. These tests do not establish provider billing behavior.
+
+中文：顶部费用入口在对话、画布和桌面侧栏打开时均可使用。关闭确认弹窗保留申请，重新打开后可以批准或取消。助手流水线批准后发送两次图片请求，原对话显示 0.80 美元。助手工具完成分割后，深度请求被明确拒绝，原对话仍显示已完成的 0.40 美元，未执行和明确未受理的预留释放。重新打开后费用和草稿保留。录屏采用本地模型响应；桌面布局通过浏览器中的桌面桥接配置检查。
+
+## Unknown and confirmed-free prices
 
 These recordings exercise the application code at `0dcadd92`. The reproduction scripts and evidence accompany the follow-up commit. They use the real API, browser, image adapter and project storage, with a loopback HTTP image fixture. They do not establish a real provider's billing behavior.
 
@@ -18,7 +38,7 @@ The final recorded flow uploads a video and opens Video Blockout without editing
 
 The prompt is `Blue`. [The saved output](generated-blue.png) is a decodable 1024 × 1024 PNG. [The receipt](receipt.json) records the decisions, job and call identities, frozen prices, image fingerprint and actual HTTP request fields. Each locale sends exactly two requests: one explicitly approved unknown-price request and one explicit-zero request.
 
-Run `tests/browser/spend_unknown_price.mjs` against `tests/browser/creation_server.py --http-generation-fixture --assistant-fixture` and the development web server. Set `CREATION_API_URL` and `CREATION_WEB_URL` to those services; set `CREATION_BROWSER_EVIDENCE` to an output directory to capture the recordings, screenshots and project snapshots. The browser script is included in the `extendedHttpFixture` manifest lane.
+Run `tests/browser/spend_unknown_price.mjs` against `tests/browser/creation_server.py --http-generation-fixture --assistant-fixture` and the development web server. Set `CREATION_API_URL` and `CREATION_WEB_URL` to those services; set `CREATION_BROWSER_EVIDENCE` to an output directory to capture recordings, screenshots and verified result summaries. The browser script is included in the `extendedHttpFixture` manifest lane.
 
 `tests/browser/project_spend.mjs` separately checks a three-image USD 1.20 batch, approval, cancellation, raising the project cap to USD 2.40, whole-pipeline cancellation and the CLI review link. Both scripts compare saved project records with the requests received by their HTTP fixtures.
 
