@@ -20,7 +20,7 @@ async function until(read, matches) {
     const value = await read();
     if (matches(value)) return value;
     assert.ok(Date.now() < deadline, typeof value === "string"
-      ? `Expected saved draft, received ${JSON.stringify(value)}` : "Expected saved spend state did not arrive");
+      ? `Expected visible state, received ${JSON.stringify(value)}` : "Expected saved spend state did not arrive");
     await new Promise(resolve => setTimeout(resolve, 100));
   }
 }
@@ -140,12 +140,13 @@ try {
       const tasks = await call(path + "/tool-tasks");
       assert.equal(tasks.tasks[0].status, "failed");
       assert.equal(final.spendCalls.filter(c => c.releaseReason === "rejected").length, 1);
+      if (en) await page.getByText(/Generation failed for “Video Blockout”/).waitFor();
     } else {
       assert.ok(final.jobs.every(j => j.status === "succeeded" && j.asset));
     }
     const turnSpend = assistant.locator(".cw-spend-estimate");
     await turnSpend.locator("summary").click();
-    assert.match(await turnSpend.innerText(), operation === "pipeline" ? /0\.80/ : /0\.40/);
+    await until(() => turnSpend.innerText(), text => (operation === "pipeline" ? /0\.80/ : /0\.40/).test(text));
     assert.equal(await editor.innerText(), draft);
     await until(() => call(path + "/assistant"), value => value.draft === draft);
     if (evidence) await page.screenshot({path: `${evidence}/spend-agent-${operation}-${locale}.png`});
@@ -155,6 +156,9 @@ try {
     await until(() => editor.innerText(), text => text.replaceAll("\u200b", "") === draft);
     assert.deepEqual((await call(path)).spendCalls, final.spendCalls);
     assert.equal(requests.length - before, 2);
+    assert.deepEqual(requests.slice(before), operation === "pipeline"
+      ? ["/v1/images/generations", "/v1/images/generations"]
+      : ["/v1/videos/segmentations", "/v1/videos/depth"]);
     assert.deepEqual(errors, []);
     const recording = page.video();
     await page.close();

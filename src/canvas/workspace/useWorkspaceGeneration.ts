@@ -552,7 +552,9 @@ export function useWorkspaceGeneration(
       const node = [...doc.nodes, ...(doc.hiddenNodes ?? [])].find(
         (item) => item.id === (job.targetNodeId ?? job.nodeId),
       );
-      const name = node?.data.title ?? job.targetTitle ?? job.title;
+      const title = node?.data.title ?? job.targetTitle ?? job.title;
+      const name = job.tool && title === CANVAS_TOOLS.find(tool => tool.id === job.tool?.tool)?.title
+        ? translateToolText(locale, title) : title;
       // Tool jobs keep their reason in `message`; generation jobs have a phase
       // there, so only the explicit failure text may be shown.
       const detail = (
@@ -564,7 +566,7 @@ export function useWorkspaceGeneration(
           : t("generation.error.jobFailed", { name }),
       );
     }
-  }, [jobs, doc.nodes, doc.hiddenNodes, failureNotifications, notify, t]);
+  }, [jobs, doc.nodes, doc.hiddenNodes, failureNotifications, notify, t, locale]);
 
   const toolPlacementQueue = useRef<Promise<unknown>>(Promise.resolve());
   const placingTools = useRef(new Set<string>());

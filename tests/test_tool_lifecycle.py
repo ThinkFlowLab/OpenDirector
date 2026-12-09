@@ -321,8 +321,8 @@ def test_disconnected_submission_still_starts_its_accepted_execution(tool_projec
     service = factory()
     entered, release = threading.Event(), threading.Event()
     original = service._prepare
-    def prepare(*args):
-        result = original(*args)
+    def prepare(*args, **kwargs):
+        result = original(*args, **kwargs)
         entered.set()
         assert release.wait(5)
         return result
@@ -448,7 +448,8 @@ def test_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstandin
     asyncio.run(run())
 
 
-def test_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submission_unknown(project, monkeypatch):
+@pytest.mark.parametrize('error,expected', [(httpx.ConnectError, 'failed'), (httpx.ReadTimeout, 'unknown')])
+def test_two_pass_edit_distinguishes_unaccepted_from_unknown_second_submission(project, monkeypatch, error, expected):
     from opendirector.domain.capabilities import EditMask, VideoEditRequest
     from opendirector.integrations.model_adapters import FastH3VideoEdit
     posts = 0
@@ -457,7 +458,7 @@ def test_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submissi
         if request.method == 'POST':
             posts += 1
             if posts == 2:
-                raise httpx.ConnectError('second submission lost')
+                raise error('second submission interrupted')
             return httpx.Response(200, json={'id': 'remote-1'})
         if request.url.path.endswith('/content'):
             return httpx.Response(200, content=b'first pass')
@@ -481,7 +482,11 @@ def test_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submissi
             await service.submit(pid, value, session)
             await asyncio.gather(*service.jobs.values(), return_exceptions=True)
             task = service.get(pid, value['id'])
-            assert [(call['externalTaskId'], call['state']) for call in task['modelCalls']] == [('remote-1', 'succeeded'), (None, 'unknown')]
+            assert [(call['externalTaskId'], call['state']) for call in task['modelCalls']] == [('remote-1', 'succeeded'), (None, expected)]
+            saved = service.projects.snapshot(pid).spendCalls
+            assert [call.state for call in saved if call.line.operation == 'video.first_frame'] == ['released']
+            calls = [call for call in saved if call.line.operation == 'video.edit']
+            assert [call.state for call in calls] == ['completed', 'released' if expected == 'failed' else 'submitted']
             assert posts == 2
         finally:
             await service.close()
