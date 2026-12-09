@@ -3,6 +3,7 @@ import os
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from capabilities import requires_posix
 
@@ -1167,8 +1168,8 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('validation_error', [False, True])
-async def test_motion_failure_after_write_keeps_call_id_bound(gateway, monkeypatch, validation_error):
+@pytest.mark.parametrize('failure_type', [ValueError, FileNotFoundError, ValidationError])
+async def test_motion_failure_after_write_keeps_call_id_bound(gateway, monkeypatch, failure_type):
     from pydantic import TypeAdapter
     from opendirector.domain.creation.commands import parse_command
 
@@ -1182,9 +1183,9 @@ async def test_motion_failure_after_write_keeps_call_id_bound(gateway, monkeypat
     def fail_after_write(*args, **kwargs):
         attempts.append(args[0].commandId)
         execute(*args, **kwargs)
-        if validation_error:
+        if failure_type is ValidationError:
             TypeAdapter(int).validate_python('invalid receipt', strict=True)
-        raise ValueError('Failure after motion write')
+        raise failure_type('Failure after motion write')
 
     monkeypatch.setattr(projects, 'execute', fail_after_write)
     arguments = {'action': 'save_files', 'html': '<div data-clip-id="hero" data-track="text">Hello</div>'}

@@ -413,8 +413,12 @@ class AgentTools:
                 return work_dir
 
             def _read_exec_text(work_dir: Path, raw_path: str, *, max_bytes: int = 524288, allow_empty: bool = False) -> str:
-                with execution_file(work_dir, raw_path, create=False, allow_empty=allow_empty) as stream:
-                    raw = stream.read(max_bytes + 1)
+                try:
+                    with execution_file(work_dir, raw_path, create=False, allow_empty=allow_empty) as stream:
+                        raw = stream.read(max_bytes + 1)
+                except FileNotFoundError as err:
+                    err._invalid_tool_input = True
+                    raise
                 if len(raw) > max_bytes:
                     raise ProjectError('执行文件超过大小上限。', 413, code='invalid_input')
                 return raw.decode('utf-8-sig')
