@@ -98,7 +98,7 @@ export async function smokeWindow({ window, host, getLocale }) {
   window.focus();
   window.webContents.focus();
   await waitFor(() => window.isFocused(), 'Desktop window could not take focus before search');
-  const searchFocusState = async () => ({
+  const searchFocusState = async (click = false) => ({
     windows: BrowserWindow.getAllWindows().map(item => ({
       id: item.id, main: item === window, visible: item.isVisible(),
       focused: item.isFocused(), webFocused: item.webContents.isFocused(),
@@ -106,7 +106,7 @@ export async function smokeWindow({ window, host, getLocale }) {
     renderer: await window.webContents.executeJavaScript(`(() => {
       const input = document.querySelector('.od-sidebar-search');
       const sidebar = document.querySelector('.od-project-sidebar');
-      return {
+      const state = {
         focused: document.hasFocus(), activeTag: document.activeElement?.tagName,
         activeClass: typeof document.activeElement?.className === 'string' ? document.activeElement.className : null,
         inputPresent: !!input, inputVisible: input?.checkVisibility(), inputConnected: input?.isConnected,
@@ -114,22 +114,25 @@ export async function smokeWindow({ window, host, getLocale }) {
         sidebarInert: sidebar?.inert, sidebarVisibility: sidebar ? getComputedStyle(sidebar).visibility : null,
         modalPresent: !!document.querySelector('dialog[open], [aria-modal="true"]'),
       };
+      if (${click}) document.querySelector('.od-sidebar-search-toggle').click();
+      return state;
     })()`),
   });
-  const beforeSearch = await searchFocusState();
-  await window.webContents.executeJavaScript("document.querySelector('.od-sidebar-search-toggle').click()");
+  const beforeSearch = await searchFocusState(true);
+  let searchError;
   try {
     await waitFor(() => window.webContents.executeJavaScript("document.activeElement === document.querySelector('.od-sidebar-search')"), 'Project search did not take focus');
   } catch (error) {
-    const diagnostic = { before: beforeSearch, after: await searchFocusState() };
-    const evidence = process.env.OPENDIRECTOR_DESKTOP_EVIDENCE;
-    if (evidence) {
-      mkdirSync(evidence, { recursive: true });
-      writeFileSync(join(evidence, 'search-focus-failed.json'), JSON.stringify(diagnostic, null, 2));
-      writeFileSync(join(evidence, 'search-focus-failed.png'), (await window.webContents.capturePage()).toPNG());
-    }
-    throw new Error(`${error.message}: ${JSON.stringify(diagnostic)}`, { cause: error });
+    searchError = error;
   }
+  const diagnostic = { passed: !searchError, before: beforeSearch, after: await searchFocusState() };
+  const evidence = process.env.OPENDIRECTOR_DESKTOP_EVIDENCE;
+  if (evidence) {
+    mkdirSync(evidence, { recursive: true });
+    appendFileSync(join(evidence, 'search-focus.jsonl'), JSON.stringify(diagnostic) + '\n');
+    if (searchError) writeFileSync(join(evidence, 'search-focus-failed.png'), (await window.webContents.capturePage()).toPNG());
+  }
+  if (searchError) throw new Error(`${searchError.message}: ${JSON.stringify(diagnostic)}`, { cause: searchError });
   const firstProject = await window.webContents.executeJavaScript("document.querySelector('.od-project-sidebar nav button span').textContent");
   for (const query of ['__no_matching_project__', `  ${firstProject.toLocaleUpperCase()}  `, '']) {
     await window.webContents.executeJavaScript(`(() => {
