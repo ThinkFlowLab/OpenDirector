@@ -47,7 +47,8 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#motion-studio">Motion Studio</a> ·
+  <a href="#overview">Overview</a> ·
+  <a href="#architecture">Architecture</a> ·
   <a href="#what-you-can-do">Features</a> ·
   <a href="#example-film-we-can-still-win">Example film</a> ·
   <a href="#documentation">Documentation</a> ·
@@ -63,6 +64,17 @@
 
 OpenDirector is a local-first AI video creation workspace for desktop and browser. Start in **Chat** or **Canvas** mode, collaborate with AI agents to generate media or declarative motion graphics, refine clips and subtitles on the timeline, and export an MP4. Projects stay on your machine; generation runs against the model APIs or self-hosted services you configure.
 
+## Architecture
+
+[![OpenDirector architecture: endpoints, the local Project Host, model services, and the data boundary](docs/guides/assets/architecture.en.png)](docs/guides/assets/architecture.en.png)
+
+*What runs where, what the Host owns, and what leaves your machine.*
+
+- **Endpoints.** The desktop app and a browser tab reach the same local Host; Chat, Canvas, the `opendirector` CLI, and external agent CLIs all work on one project. External agents use their own credentials, not the model credentials OpenDirector stores.
+- **Local Host.** Business capabilities live in the Host rather than in the window: users and agents share the same commands, validation, receipts, and project state. Closing the desktop window keeps the Host and its running jobs alive.
+- **Model services.** Self-hosted services (for example vLLM-Omni) and hosted APIs are configured in the same place and validated against the same capability contracts. vLLM-Omni is one supported integration, not the default engine.
+- **Data boundary.** Projects, assets, edit history, and credentials stay on your machine; a generation sends only the prompt and reference media to the service you configured. A submitted job can keep running and billing after you quit the app.
+
 ## News
 
 - **[2026/12/04] [v0.1.7](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.7)** — Introduced **Motion Studio** (declarative web motion graphics editor, headless MP4 renderer, and CLI), web-link video import, video version comparison and export, local video compression, and Chat / Canvas dual creation modes.
@@ -70,15 +82,15 @@ OpenDirector is a local-first AI video creation workspace for desktop and browse
 - **[2026/11/21] [v0.1.5](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.5)** — Shipped native installers for macOS (Apple Silicon) and Windows (x64) and downloadable example canvases.
 - **[2026/11/06] [v0.1.0](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.0)** — First OpenDirector release, uniting AI-assisted generation, canvas asset management, media editing, and timeline export in one local workspace.
 
-## Motion Studio
+## Overview
 
-https://github.com/user-attachments/assets/ba7e2e00-6fd0-4af9-ba8a-e1fbc6dfa11d
+https://github.com/user-attachments/assets/2a22030b-fb9b-4043-95cc-1ba88c377fb0
 
-*Motion Studio demo · 50 seconds · 1920 × 1080 · 30 fps*
+*OpenDirector overview · 58 seconds · 1920 × 1080 · 30 fps · [Watch on the website](https://thinkflowlab.github.io/OpenDirector/en/#promo)*
 
-- Create and revise motion graphics in chat.
-- Preview frame by frame and edit clips and audio on a timeline.
-- Render MP4 and publish to the canvas from Motion Studio or the `opendirector motion` CLI.
+- Switch between Chat and Canvas on the same project.
+- Connect hosted APIs or self-hosted services for text, image, audio, and video models.
+- Create declarative motion graphics in Motion Studio, refine clips on the timeline, and export MP4 locally.
 
 ## What you can do
 

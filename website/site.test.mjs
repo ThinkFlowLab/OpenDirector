@@ -47,7 +47,9 @@ const [english, chinese] = locales;
 const alternateUrls = { en: english.canonical, "zh-CN": chinese.canonical, "x-default": canonicalRoot };
 const filmUrl = new URL("film/we-can-still-win.mp4", entryUrl).href;
 const motionUrl = new URL("motion/motion-studio-demo.mp4", entryUrl).href;
-const sectionIds = ["workflow", "features", "motion-studio", "film", "news", "install", "community"];
+const promoUrl = new URL("promo/promo.mp4", entryUrl).href;
+const promoPosterUrl = new URL("promo/poster.jpg", entryUrl).href;
+const sectionIds = ["promo", "workflow", "features", "motion-studio", "film", "news", "install", "community"];
 const viewports = [{ width: 1440, height: 900 }, { width: 820, height: 1180 }, { width: 390, height: 844 }];
 
 function shape(value) {
@@ -245,6 +247,11 @@ try {
     assert.equal(await staticPage.locator(".hero-backdrop img").evaluate(image => image.naturalWidth), 1672);
     assert.equal(await staticPage.locator(".film-player video").evaluate(video => video.src), filmUrl);
     assert.equal(await staticPage.locator(".studio-video video").evaluate(video => video.src), motionUrl);
+    assert.equal(await staticPage.locator(".promo-video video").evaluate(video => video.src), promoUrl);
+    assert.equal(await staticPage.locator(".promo-video video").evaluate(video => video.poster), promoPosterUrl);
+    const promoPosterResponse = await staticPage.request.get(promoPosterUrl);
+    assert.equal(promoPosterResponse.status(), 200);
+    assert.ok((await promoPosterResponse.body()).length > 0);
     assert.equal(
       await staticPage.locator('.install a[href*="/docs/guides/installation"]').getAttribute("href"),
       `${repository}/blob/main/docs/guides/${locale.guide}`,
@@ -359,6 +366,13 @@ try {
     });
     await page.waitForFunction(() => document.querySelector(".studio-video video").currentTime > 0);
     await motion.evaluate(video => video.pause());
+    const promo = page.locator(".promo-video video");
+    await promo.evaluate(async video => {
+      video.muted = true;
+      await video.play();
+    });
+    await page.waitForFunction(() => document.querySelector(".promo-video video").currentTime > 0);
+    await promo.evaluate(video => video.pause());
     await page.route(filmUrl, route => route.fulfill({ status: 404 }));
     const film = page.locator(".film-player video");
     await Promise.all([
