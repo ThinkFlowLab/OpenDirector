@@ -337,10 +337,11 @@ class AgentTools:
             if name == 'video_structure_reference':
                 return await service.submit(pid, dict(id=task_id, tool='video-structure-reference',
                     sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
-                    parameters={'resolution': arguments['resolution'], 'prompt': arguments.get('subjects', '')}), session)
+                    parameters={'resolution': arguments['resolution'], 'prompt': arguments.get('subjects', '')}), session,
+                    agent_origin=(turn_id, call_id))
             if name == 'video_blockout':
                 return await service.submit(pid, dict(id=task_id, tool='video-blockout',
-                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))], parameters={}), session)
+                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))], parameters={}), session, agent_origin=(turn_id, call_id))
             tool, refusal = TASK_TOOLS[name]
             task = await asyncio.to_thread(service.get, pid, task_id)
             if task['tool'] != tool:
@@ -844,9 +845,9 @@ class AgentTools:
             'commandId': str(agent_command_id(turn_id, call_id))})
         if command.type == 'creation.batch' and any(operation.type not in COMMANDS for operation in command.payload.operations):
             raise ProjectError('批量命令包含未开放的 Agent 操作。', 403)
-        if command.type in {'generation.submit', 'generation.group'}:
+        if command.type in {'generation.submit', 'generation.group', 'pipeline.start'}:
             receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id))
-        elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',
+        elif command.type in {'job.cancel', 'job.recover', 'pipeline.pause',
                               'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             receipt = await self.generation.execute(command, session=session, source='agent')
         elif command.type in {'asset.writeText', 'artifact.publish'}:

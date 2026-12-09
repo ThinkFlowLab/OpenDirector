@@ -74,7 +74,7 @@ def pending_receipt(task, admission):
     return dict(id=task['id'], projectId=task['projectId'], status='awaiting_confirmation', spendRequestId=str(admission.id))
 
 
-def admit(projects, value, task, records, session, review=None):
+def admit(projects, value, task, records, session, review=None, *, agent_origin=None):
     owner = UUID(task['id'])
     pid = UUID(task['projectId'])
     command = parse_command(dict(type='spend.tool', projectId=pid, commandId=uuid5(owner, 'tool-spend'),
@@ -83,12 +83,13 @@ def admit(projects, value, task, records, session, review=None):
     if not quote.lines and review is None:
         return None
     def apply(before):
-        decided = creation_spend.decide(before, command, quote, None, review)
+        decided = creation_spend.decide(before, command, quote, agent_origin, review)
         if review is not None:
             return decided.model_copy(update={'spendCalls': (*decided.spendCalls, *creation_spend.reserve_calls(owner, pid, quote))})
         if decided is before:
             record = SpendRequest(id=command.commandId, projectId=pid, versions=(), quote=quote, toolTask=task,
-                status='accepted', createdAt=datetime.now(timezone.utc))
+                status='accepted', createdAt=datetime.now(timezone.utc),
+                agentRunId=agent_origin[0] if agent_origin else None, agentCallId=agent_origin[1] if agent_origin else None)
             return before.model_copy(update={'spendRequests': (*before.spendRequests, record),
                 'spendCalls': (*before.spendCalls, *creation_spend.reserve_calls(owner, pid, quote))})
         queued = decided.spendRequests[-1].model_copy(update={'toolTask': task})

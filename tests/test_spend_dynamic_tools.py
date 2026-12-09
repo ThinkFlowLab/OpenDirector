@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from generation_helpers import policy, review
+from opendirector.agent.tools import AgentTools
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_spend import review_status
 from opendirector.application.creation_tool_assets import CreationToolAssets
@@ -22,7 +23,7 @@ pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 @pytest.mark.anyio
 @pytest.mark.parametrize('rate,mode', [
     ('0.40', 'cap'), ('0', 'cap'), ('0.40', 'change'), ('0.40', 'cancel'),
-    ('0.40', 'no_people'), (None, 'unknown'),
+    ('0.40', 'no_people'), (None, 'unknown'), ('0.40', 'agent'),
 ])
 async def test_dynamic_body_calls_keep_unknown_coverage_until_the_tool_finishes(project, rate, mode):
     store, pid, session = project
@@ -47,6 +48,8 @@ async def test_dynamic_body_calls_keep_unknown_coverage_until_the_tool_finishes(
                         transport=httpx.MockTransport(handle), poll_interval=0.01)
     runner = CreationGeneration(store, configs)
     runner.tools = service
+    runner.tool_tasks = service
+    turn = uuid4()
     try:
         await runner.execute(policy(store, UUID(pid), **({'cap': '1'} if mode == 'cap' else {'threshold': '0.01'})), session=session)
         quoted = await asyncio.to_thread(service.quote, pid, value, session)
@@ -55,7 +58,12 @@ async def test_dynamic_body_calls_keep_unknown_coverage_until_the_tool_finishes(
         assert line.quantity is None
         if rate is not None:
             assert line.price.rate == Decimal(rate)
-        pending = await service.submit(pid, value, session)
+        pending = (await AgentTools(store, runner, configs).execute(UUID(pid), turn, session, 'blockout',
+            'video_blockout', dict(taskId=value['id'], sourceAssetId=source), [], None)
+            if mode == 'agent' else await service.submit(pid, value, session))
+        request = store.snapshot(pid).spendRequests[-1]
+        assert request.agentRunId == (turn if mode == 'agent' else None)
+        assert request.agentCallId == ('blockout' if mode == 'agent' else None)
         if rate != '0':
             assert pending['status'] == 'awaiting_confirmation'
             assert not posts and not body_requests and not service.list(pid)
@@ -98,8 +106,14 @@ async def test_dynamic_body_calls_keep_unknown_coverage_until_the_tool_finishes(
         else:
             assert review_status(store.snapshot(pid))['unknown'] > 0
         count = len(posts)
+        if mode == 'agent':
+            snapshot = store.snapshot(pid)
+            assert not snapshot.jobs
+            assert review_status(snapshot, turn)['turn']['settled'] == Decimal('0.80')
+            assert review_status(snapshot, uuid4())['turn']['callCount'] == 0
         assert (await service.submit(pid, value, session))['id'] == value['id']
         assert len(posts) == count
+        assert store.snapshot(pid).spendRequests[-1].agentRunId == request.agentRunId
     finally:
         release.set()
         await service.close()

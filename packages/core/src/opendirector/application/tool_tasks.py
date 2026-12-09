@@ -338,7 +338,7 @@ class ToolTasks(ToolTaskLifecycle):
 
     # Submission ----------------------------------------------------------------
 
-    def _prepare(self, project_id, value, session, review=None, *, quote_only=False):
+    def _prepare(self, project_id, value, session, review=None, *, quote_only=False, agent_origin=None):
         # Snapshot validation and accepted ledger publication share the project
         # lock. A source cannot be replaced between checking and acceptance.
         with self.store.transaction():
@@ -357,9 +357,10 @@ class ToolTasks(ToolTaskLifecycle):
                     if tool_request(config, capability) is not None}
         prepared = {} if quote_only else dict(zip(selected, self.availability.prepare_many(selected.values()), strict=True))
         with self._project_transaction(project_id):
-            return self._prepare_locked(project_id, value, session, prepared=prepared, review=review, quote_only=quote_only)
+            return self._prepare_locked(project_id, value, session, prepared=prepared, review=review,
+                                        quote_only=quote_only, agent_origin=agent_origin)
 
-    def _prepare_locked(self, project_id, value, session, *, inspect=False, prepared=None, review=None, quote_only=False):
+    def _prepare_locked(self, project_id, value, session, *, inspect=False, prepared=None, review=None, quote_only=False, agent_origin=None):
         if self.closing:
             raise ProjectError('工具服务正在关闭，请稍后查询原任务。', 503)
         if not quote_only:
@@ -492,7 +493,7 @@ class ToolTasks(ToolTaskLifecycle):
         task = to_jsonable_python(task)
         if quote_only:
             return task, directory, records
-        admission = tool_spend.admit(self.projects, value, task, records, session, review)
+        admission = tool_spend.admit(self.projects, value, task, records, session, review, agent_origin=agent_origin)
         if admission is not None:
             if admission.status == 'cancelled':
                 raise ProjectError('该费用请求已取消，请重新发起任务。', 409, code='spend_cancelled')
@@ -522,12 +523,12 @@ class ToolTasks(ToolTaskLifecycle):
         self.jobs[key] = job
         job.add_done_callback(lambda done: self.jobs.pop(key, None) if self.jobs.get(key) is done else None)
 
-    async def submit(self, project_id, value, session, review=None):
+    async def submit(self, project_id, value, session, review=None, *, agent_origin=None):
         key = (project_id, identifier(str(value['id'])))
         self.accepting.add(key)
         async def accept():
             try:
-                task, directory, records = await blocking(self._prepare, project_id, value, session, review)
+                task, directory, records = await blocking(self._prepare, project_id, value, session, review, agent_origin=agent_origin)
                 if records is not None and key not in self.jobs:
                     self._schedule(task, directory, records)
                 return task

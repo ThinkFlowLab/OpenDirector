@@ -1,7 +1,7 @@
 """Project-scoped admission. All callers invoke these decisions under the project commit lock."""
 from collections import defaultdict
 from datetime import datetime, timezone
-from uuid import uuid4, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.spend import SpendCall, SpendPolicy, SpendRequest, call_totals, cap_adjustment, spend_decision, spend_math, spend_summary
@@ -80,6 +80,8 @@ def review_status(snapshot, agent_run_id=None):
         result['settledBatch'] = dict(kind=settled_jobs[0].execution.kind, count=len(settled_jobs))
     if agent_run_id is not None:
         owners = {j.id for j in snapshot.jobs if j.agentRunId == agent_run_id}
+        owners.update(UUID(r.toolTask['id']) for r in snapshot.spendRequests
+                      if r.agentRunId == agent_run_id and r.toolTask and r.status == 'accepted')
         calls = [call for call in snapshot.spendCalls if call.ownerId in owners]
         result['turn'] = dict(callCount=len(calls), **call_totals(calls, policy.currency))
     return result

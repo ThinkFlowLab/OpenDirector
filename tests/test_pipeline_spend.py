@@ -10,6 +10,8 @@ import pytest
 from generation_helpers import policy, review
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_pipeline import PipelineExecutor
+from opendirector.application.creation_spend import review_status
+from opendirector.agent.tools import AgentTools
 from opendirector.domain.creation.commands import parse_command
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
@@ -127,6 +129,37 @@ async def test_cancelling_downstream_admission_keeps_completed_output_and_cost(p
         assert final.spendCalls[0].calculated == Decimal('0.60')
     finally:
         resume.set()
+        await pipelines.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('confirm', [False, True])
+async def test_agent_pipeline_costs_keep_the_original_turn_after_approval_and_replay(project, confirm):
+    store, pid, session = project
+    runner, pipelines, calls, start, model = image_pipeline(project)
+    turn = uuid4()
+    agent = AgentTools(store, runner, runner.configs)
+    arguments = dict(type='pipeline.start', payload=start.payload.model_dump(mode='json'))
+    try:
+        if confirm:
+            await runner.execute(policy(store, pid, threshold='1'), session=session)
+        receipt = await agent.execute(pid, turn, session, 'pipeline', 'execute_command', arguments, [], None)
+        state = await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'],
+            targets=('awaiting_confirmation', 'succeeded', 'failed'))
+        request = store.snapshot(pid).spendRequests[-1]
+        assert request.agentRunId == turn and request.agentCallId == 'pipeline'
+        if confirm:
+            assert state['status'] == 'awaiting_confirmation' and not calls
+            await runner.execute(review(pid, request), session=session)
+        assert (await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId']))['status'] == 'succeeded'
+        final = store.snapshot(pid)
+        assert all(job.agentRunId == turn and job.agentCallId == 'pipeline' for job in final.jobs)
+        assert review_status(final, turn)['turn']['settled'] == Decimal('1.20')
+        assert review_status(final, uuid4())['turn']['callCount'] == 0
+        await agent.execute(pid, turn, session, 'pipeline', 'execute_command', arguments, [], None)
+        assert store.snapshot(pid).spendCalls == final.spendCalls and len(calls) == 2
+    finally:
         await pipelines.close()
         await runner.close()
 

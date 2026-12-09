@@ -163,6 +163,10 @@ UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象
 
 Execution persists `SpendCall.state = submitted` before dispatch to prevent duplicate calls after interruption. `GenerationFailure.submissionOutcome` records only a pre-send connection failure (`not_sent`) or an explicit refusal before generation acceptance (`rejected`). Polling, downloads, output moderation, and unknown outcomes provide no release evidence. For calls without a remote task identity, the application can release the reservation and persist that evidence as `SpendCall.releaseReason`. A late release cannot overwrite completed usage. Older records omit the optional fields and retain their original serialization.
 
+助手发起流水线和付费工具时，执行入口将原始 `agentRunId`、`agentCallId` 传入接受服务。人工确认沿用已保存的来源；手动任务不使用当前聊天轮次作为来源。`spend.status` 从该轮的生成任务及已接受的工具申请找到调用所有者，并对同一份 `SpendCall` 记录求和，避免重复累计。
+
+Assistant pipeline and paid-tool entry points pass the original `agentRunId` and `agentCallId` into admission. Human approval retains that saved origin; manual tasks never borrow the active chat turn. `spend.status` selects call owners from the turn's generation jobs and accepted tool requests, then sums the same `SpendCall` records once.
+
 模型接入使用能力契约和协议适配器，参数依次贯穿表单、生成配置、实际执行和历史依据。无法支持的参数明确限制，不静默忽略或降级。
 
 生成结果保留服务端返回的原始文件，不自动裁剪、丢帧、重编码或替换音轨。请求时长与帧数属于执行输入，输出媒体事实依据实际文件记录；模型对齐产生的差异如实保留。片段范围通过时间线显式编辑，转码和音轨调整产生独立派生素材，保留原始结果及来源关系。首次下载、失败恢复及各操作入口遵循同一规则。
