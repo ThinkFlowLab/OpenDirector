@@ -49,9 +49,14 @@ export function ModelCapabilityCard({
     saved?.videoAdapter ??
     connection.videoAdapter ??
     "auto";
-  const official = ["minimax_video_v2", "happywan_video", "kling_video", "bigmodel_video", "higgsfield_open"].includes(
-    connection.protocol,
-  );
+  const official = [
+    "minimax_video_v2",
+    "happywan_video",
+    "kling_video",
+    "bigmodel_video",
+    "higgsfield_open",
+    "opendev_magi",
+  ].includes(connection.protocol);
   const nativeKey = `${connection.protocol}:${modelId}`;
   const [native, setNative] = useState<{
     key: string;
@@ -124,8 +129,8 @@ export function ModelCapabilityCard({
     }
   };
   if (connection.kind !== "agent" && !video) return null;
-  const inputModalities =
-    options.inputModalities ?? saved?.inputModalities ?? ["text"];
+  const inputModalities = options.inputModalities ??
+    saved?.inputModalities ?? ["text"];
   const agentInputs = connection.kind === "agent" && (
     <>
       <div className="cw-model-modalities">
@@ -156,9 +161,7 @@ export function ModelCapabilityCard({
         ))}
       </div>
       {!compact && (
-        <p className="cw-model-note">
-          {t("models.service.mediaInputNote")}
-        </p>
+        <p className="cw-model-note">{t("models.service.mediaInputNote")}</p>
       )}
     </>
   );
@@ -168,7 +171,9 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoSummary"
-            : connection.protocol === "higgsfield_open"
+            : connection.protocol === "opendev_magi"
+              ? "models.service.opendevMagiSummary"
+              : connection.protocol === "higgsfield_open"
               ? "models.service.higgsfieldSummary"
               : connection.protocol === "happywan_video"
                 ? "models.service.happywanSummary"
@@ -200,7 +205,9 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoReferences"
-            : connection.protocol === "higgsfield_open"
+            : connection.protocol === "opendev_magi"
+              ? "models.service.opendevMagiReferences"
+              : connection.protocol === "higgsfield_open"
               ? "models.service.higgsfieldReferences"
               : connection.protocol === "happywan_video"
                 ? "models.service.happywanReferences"

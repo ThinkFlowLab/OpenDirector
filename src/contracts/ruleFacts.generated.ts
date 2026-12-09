@@ -67,7 +67,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || input.videoMode === "first-last" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video") return ["auto"];
+    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;
@@ -305,6 +305,26 @@ export const RULE_DERIVATION_VECTORS = [
     },
     "expected": [
       "auto"
+    ]
+  },
+  {
+    "name": "video-first-last-comfyui-keeps-ratios",
+    "fn": "aspectRatioChoices",
+    "input": {
+      "kind": "video",
+      "videoMode": "first-last",
+      "publishedRatios": [
+        "16:9",
+        "9:16"
+      ],
+      "protocol": "comfyui",
+      "dimensioned": true,
+      "imageOutputRatios": []
+    },
+    "expected": [
+      "auto",
+      "16:9",
+      "9:16"
     ]
   },
   {

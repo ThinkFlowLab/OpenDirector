@@ -29,6 +29,7 @@ MARKER = re.compile(r"\[\[OD_REF_[1-9][0-9]*\]\]")
 SKILLS = {
     'fasth3-omni': 'h3-official-prompt-optimization',
     'vllm-omni-h3': 'h3-official-prompt-optimization',
+    'comfyui-h3': 'h3-official-prompt-optimization',
     'minimax-h3-official': 'h3-official-prompt-optimization',
     'seedance-2.0': 'seedance-prompt-optimization',
 }

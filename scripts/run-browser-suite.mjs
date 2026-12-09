@@ -40,6 +40,10 @@ const firstShard = [
   { name: "capability discovery", script: "tests/browser/capability_discovery.mjs" },
   { name: "canvas composer placement", script: "tests/browser/canvas_composer_placement.mjs" },
   { name: "created node focus", script: "tests/browser/created_node_focus.mjs" },
+  {
+    name: "assistant reference dedupe",
+    script: "tests/browser/assistant_reference_dedupe.mjs",
+  },
   { name: "cross canvas paste", script: "tests/browser/cross_canvas_paste.mjs" },
   { name: "system clipboard", script: "tests/browser/canvas_system_clipboard.mjs" },
   { name: "reference reconnect", script: "tests/browser/reference_reconnect.mjs" },

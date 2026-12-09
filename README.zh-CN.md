@@ -47,7 +47,7 @@
 
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
-  <a href="#motion-studio">Motion Studio</a> ·
+  <a href="#产品宣传片">产品宣传片</a> ·
   <a href="#核心能力">核心能力</a> ·
   <a href="#短片示例我们还能赢">短片示例</a> ·
   <a href="#文档">文档</a> ·
@@ -69,15 +69,15 @@ OpenDirector 是一个本地优先的 AI 视频创作工作台，支持桌面端
 - **[2026/11/21] [v0.1.5](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.5)** — 发布 macOS（Apple 芯片）与 Windows（x64）桌面端安装包，以及可一键导入的官方示例画布。
 - **[2026/11/06] [v0.1.0](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.0)** — 首个版本发布，将 AI 辅助生成、画布素材管理、媒体编辑与时间线导出整合在一个本地工作台中。
 
-## Motion Studio
+## 产品宣传片
 
-https://github.com/user-attachments/assets/ba7e2e00-6fd0-4af9-ba8a-e1fbc6dfa11d
+https://github.com/user-attachments/assets/2a22030b-fb9b-4043-95cc-1ba88c377fb0
 
-*Motion Studio 演示 · 50 秒 · 1920 × 1080 · 30 fps*
+*OpenDirector 产品宣传片 · 58 秒 · 1920 × 1080 · 30 fps · [在官网观看](https://thinkflowlab.github.io/OpenDirector/zh-cn/#promo)*
 
-- 通过对话创建和修改动效。
-- 逐帧预览，在时间线上编辑片段和音频。
-- 在 Motion Studio 或通过 `opendirector motion` 命令渲染 MP4 并发布到画布。
+- 对话与画布两种模式自由切换，共用同一个工程。
+- 按需接入云端 API 或自部署的文字、图片、语音与视频模型。
+- 在 Motion Studio 中创作声明式动效，在时间线上编排片段并本地导出 MP4。
 
 ## 核心能力
 
@@ -132,6 +132,10 @@ opendirector serve
 #### 安装 DeepSeek Harness 插件
 
 先按上一步启动 OpenDirector。在 DeepSeek Harness 桌面版中打开**插件**，点击**添加插件**。输入 `dsh-opendirector`，安装源选择 **npm 官方源**，再点击**安装**。
+
+<img src="docs/guides/assets/dsh-plugin-install.jpg" alt="DeepSeek Harness 桌面版的添加插件对话框，已输入 dsh-opendirector" width="900" />
+
+*添加插件对话框。安装源请选择 **npm 官方源**。*
 
 #### 从源码安装
 

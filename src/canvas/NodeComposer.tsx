@@ -1,5 +1,6 @@
 import { availabilitySummary } from "./availabilityPresentation.ts";
 import { VoiceLibrary } from "./VoiceLibrary";
+import { MagiReferenceLinks } from "./MagiReferenceLinks";
 import { modelDescription } from "./modelDescriptions";
 import { SearchableSelect } from "./SearchableSelect";
 import { providerLabel } from "./providerPresets";
@@ -395,11 +396,15 @@ export function NodeComposer({
     ...settings,
     prompt: promptWithPreset(settings.prompt, presetPromptText),
   };
+  const localStopped =
+    config?.protocol === "comfyui" && config.localRuntimeRunning === false;
   const blocker = unconfigured
     ? t("generation.model.unconfigured")
-    : backend
-      ? backendBlocker(checkedSettings, incomingNodes, backendModels, pinnedPrecheck)
-      : generationBlocker(checkedSettings, incomingNodes, t);
+    : localStopped
+      ? t("generation.model.localStopped")
+      : backend
+        ? backendBlocker(checkedSettings, incomingNodes, backendModels, pinnedPrecheck)
+        : generationBlocker(checkedSettings, incomingNodes, t);
   const canRun = !blocker;
   // A blank prompt falls back to connected text references.
   const implicitTextPrompt = Boolean(
@@ -415,6 +420,7 @@ export function NodeComposer({
     ? backendResolutions(settings, config, incomingNodes)
     : (model?.resolutions ?? []);
   const firstLast = mode === "video" && settings.videoMode === "first-last";
+  const opendevMagi = mode === "video" && config?.protocol === "opendev_magi";
   // Service speech models only read text aloud.
   const music =
     mode === "audio" &&
@@ -571,6 +577,13 @@ export function NodeComposer({
         : next,
     });
   };
+  useEffect(() => {
+    if (mode !== "video" || !config) return;
+    const modes = config.inputRules.videoModes;
+    const current = settings.videoMode ?? "reference";
+    if (current === "reference" && !modes.includes("reference") && modes.includes("first_frame"))
+      updateSettings({ videoMode: "first-last" });
+  }, [config?.id, settings.videoMode, mode]);
   const presetHelp = activePreset ? PRESET_HELP[activePreset.value] : undefined;
   const availableRatios = config ? backendAspectRatios(settings, config) : undefined;
   const recommendedRatio = availableRatios
@@ -1011,6 +1024,13 @@ export function NodeComposer({
             </span>
           </p>
         )}
+        {opendevMagi && (
+          <MagiReferenceLinks
+            links={settings.referenceMediaUrls ?? []}
+            disabled={running || optimizing}
+            onChange={(referenceMediaUrls) => updateSettings({ referenceMediaUrls })}
+          />
+        )}
         {backend && music && (
           <textarea
             className="cw-prompt-input cw-lyrics-input"
@@ -1091,9 +1111,13 @@ export function NodeComposer({
                   id: `config:${item.id}`,
                   name: modelLabel(item),
                   modelId: item.modelId,
+                  disabled: item.protocol === "comfyui" && item.localRuntimeRunning === false,
                   description:
                     [
                       modelDescription(item),
+                      item.protocol === "comfyui" && item.localRuntimeRunning === false
+                        ? t("generation.model.localStopped")
+                        : undefined,
                       availabilitySummary(item.availability),
                     ]
                       .filter(Boolean)
@@ -1172,7 +1196,7 @@ export function NodeComposer({
               </select>
               </span>
             )}
-            {mode === "video" && (
+            {mode === "video" && !opendevMagi && (
               <select
                 aria-label={t("generation.videoMode")}
                 value={settings.videoMode ?? "reference"}
@@ -1824,7 +1848,8 @@ export function NodeComposer({
           {mode === "video" &&
             (!backend ||
               config?.protocol === "volcengine" ||
-              config?.protocol === "higgsfield_open") && (
+              config?.protocol === "higgsfield_open" ||
+              config?.protocol === "opendev_magi") && (
               <label className="cw-audio-toggle">
                 <span>
                   <CanvasIcon name="volume" size={16} />

@@ -14,7 +14,8 @@ from opendirector.integrations.providers import GeneratedArtifact
 
 def _self_hosted_video(task):
     profile = (task.get('referenceInputs') or {}).get('profile', '')
-    return task['kind'] == 'video' and (task.get('protocol') == 'vllm_omni' or profile.startswith('vllm-omni-h3'))
+    return task['kind'] == 'video' and (task.get('protocol') in {'vllm_omni', 'comfyui'}
+                                        or profile.startswith('vllm-omni-h3') or profile == 'comfyui-h3')
 
 
 def _execution_timeout(task):
@@ -106,7 +107,7 @@ class GenerationRuntime(ABC):
         if hasattr(self.provider, 'generate_all'):
             return tuple(await self.provider.generate_all(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache))
-        if task.get('protocol') == 'higgsfield_open':
+        if task.get('protocol') in {'higgsfield_open', 'opendev_magi'}:
             suffix, data = await self.provider.generate(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache)
         elif hasattr(self.provider, 'resume_result'):

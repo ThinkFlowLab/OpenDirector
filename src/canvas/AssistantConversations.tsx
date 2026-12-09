@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConversationSummary } from "../backend/chat";
 import { CanvasIcon } from "./CanvasIcon";
+import { maskSecrets } from "./secretText.ts";
 import { TooltipButton } from "./TooltipButton";
 import { useT } from "../i18n/I18nProvider.tsx";
 import type { AssistantLayout } from "./useAssistantLayout";
@@ -67,7 +68,7 @@ export function AssistantConversations({
     ? dockControls[placement.side]
     : { icon: "floatPanel", label: "assistant.panel.float" } as const;
   const titleText = (item?: ConversationSummary) =>
-    item?.title ??
+    (item?.title && maskSecrets(item.title)) ??
     t(
       item?.messageCount
         ? "assistant.sessions.media"
@@ -80,7 +81,7 @@ export function AssistantConversations({
   );
   const activeItem = items.find((item) => item.id === activeId);
   const title =
-    activeItem?.title ??
+    (activeItem?.title && maskSecrets(activeItem.title)) ??
     (messageCount ? titleText(activeItem) : t("assistant.sessions.new"));
   const closeHistory = (focus = false) => {
     setOpen(false);

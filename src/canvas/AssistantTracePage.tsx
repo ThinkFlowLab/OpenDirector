@@ -12,6 +12,7 @@ import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
 import TraceTimingOverview from "./TraceTimingOverview.tsx";
 import { downloadFile } from "./assets.ts";
 import { conversationTraceArchive, TraceExportError } from "./traceExport.ts";
+import { maskSecrets } from "./secretText.ts";
 
 import "./assistant-trace.css";
 
@@ -53,13 +54,15 @@ const TraceRow = memo(function TraceRow({ kind, summary, value }: {
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const shownSummary = kind === "user" ? maskSecrets(summary) : summary;
+  const shownValue = kind === "user" && typeof value === "string" ? maskSecrets(value) : value;
   return (
     <details className="cw-trace-row" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <span className={`cw-trace-badge is-${kind}`}>{t(labels[kind] ?? "trace.role.event")}</span>
-        <span className="cw-trace-preview">{summary.slice(0, 512)}</span>
+        <span className="cw-trace-preview">{shownSummary.slice(0, 512)}</span>
       </summary>
-      {open && <pre>{typeof value === "string" ? value : JSON.stringify(readableTraceValue(value), null, 2)}</pre>}
+      {open && <pre>{typeof shownValue === "string" ? shownValue : JSON.stringify(readableTraceValue(shownValue), null, 2)}</pre>}
     </details>
   );
 });
@@ -401,7 +404,7 @@ function ConversationTrace({ project, conversationId, target, turns }: {
       <nav className="cw-trace-turnnav" aria-label={t("trace.turns.nav")}>
         {turns.map((item) => (
           <button key={item.id} type="button" aria-pressed={open.has(item.id)}
-            title={item.text} onClick={() => reveal(item.id)}>{item.number}</button>
+            title={maskSecrets(item.text)} onClick={() => reveal(item.id)}>{item.number}</button>
         ))}
       </nav>
       {turns.length === 0 && <p role="status">{t("trace.turns.empty")}</p>}
@@ -410,7 +413,7 @@ function ConversationTrace({ project, conversationId, target, turns }: {
           open={open.has(item.id)} onToggle={(event) => toggle(item.id, event.currentTarget.open)}>
           <summary>
             <span className="cw-trace-turn-number">{t("trace.turn.number", { number: item.number })}</span>
-            <span className="cw-trace-preview">{item.text}</span>
+            <span className="cw-trace-preview">{maskSecrets(item.text)}</span>
             <span className="cw-trace-turn-meta">
               <span>{runtimeName(item.runtime)}</span>
               <span className={`cw-trace-badge is-turn-${item.status}`}>{t(TURN_STATUS_KEYS[item.status])}</span>

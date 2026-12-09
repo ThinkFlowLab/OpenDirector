@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import Field, JsonValue, model_validator
 
 from opendirector.domain.minimax_models import MINIMAX_MODELS
+from opendirector.domain import opendev_magi
 from opendirector.domain.image_presets import PRESETS
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationFailure, ResultCheck
@@ -41,6 +42,12 @@ class ImageParameters(Contract):
     outputFormat: Literal['png'] = Field(default='png', description='Generated image encoding.')
 
 
+class VideoReferenceUrl(Contract):
+    kind: Literal['image', 'video', 'audio'] = Field(description='Media type of the remote reference.')
+    url: str = Field(min_length=9, max_length=4096, pattern=r'^https://',
+        description='Public HTTPS media URL readable without signing in.')
+
+
 class VideoParameters(Contract):
     generateAudio: bool = Field(default=True, description='Include audio; value must be allowed by model inputRules.generateAudioOptions.')
     videoMode: VideoMode = Field(default='first_frame', description='Video generation input mode.')
@@ -50,6 +57,9 @@ class VideoParameters(Contract):
     durationSeconds: Annotated[float, Field(strict=True, ge=1, le=60)] | None = Field(default=None, description='Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model.')
     aspectRatio: str | None = Field(default=None, pattern=r'^[1-9]\d?:[1-9]\d?$', description='Output width-to-height ratio.')
     resolution: str = Field(default='auto', pattern=r'^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$', description='Requested output resolution.')
+    referenceMediaUrls: tuple[VideoReferenceUrl, ...] = Field(
+        default=(), max_length=sum(opendev_magi.REFERENCE_LIMITS.values()), exclude_if=lambda value: not value,
+        description='OpenDev MAGI-2 remote references, in the order supplied.')
 
 
 # Music models count audio frames at 25 per second, between 200 and 9000 frames.
@@ -449,7 +459,8 @@ def execution_spec(spec, references, rules):
     mode = effective_video_mode({
         'mode': spec.parameters.videoMode,
         'allowedModes': rules.videoModes,
-        'hasNonTextMedia': any(ref.transmission != 'context_only' and ref.asset.kind != 'text' for ref in references),
+        'hasNonTextMedia': bool(spec.parameters.referenceMediaUrls) or any(
+            ref.transmission != 'context_only' and ref.asset.kind != 'text' for ref in references),
         'configured': True,
     })
     if mode == spec.parameters.videoMode:
@@ -517,6 +528,17 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     if not written and not has_preset and not implicit_text_prompt(spec, references) and not optional_prompt:
         raise ValueError('请填写生成提示词。')
     rules = model.inputRules
+    if spec.kind == 'video':
+        links = spec.parameters.referenceMediaUrls
+        if rules.profile == opendev_magi.PROFILE:
+            if any(ref.asset.kind in {'video', 'audio'} or ref.asset.kind == 'image' and not rules.maxImages for ref in references):
+                raise ProjectError('本地图片需在模型服务中配置 NextLabs 上传令牌；视频和音频参考请使用公网链接。', 422,
+                                   code='opendev_magi_local_reference')
+            opendev_magi.validate_reference_urls([link.model_dump() for link in links])
+            if len({ref.asset.assetId for ref in references if ref.asset.kind == 'image'}) + sum(link.kind == 'image' for link in links) > 10:
+                raise ProjectError('图片参考（本地图片与链接合计）最多 10 张。', 422, code='opendev_magi_reference_count')
+        elif links:
+            raise ProjectError('此视频模型不支持通过链接添加素材。', 422, code='opendev_magi_reference_model')
     if rules.referencesAllowed is False and references:
         raise ValueError('当前模型不支持参考素材，请移除参考后重试。')
     if rules.profile in {'moss-speech', 'minimax-speech'}:
