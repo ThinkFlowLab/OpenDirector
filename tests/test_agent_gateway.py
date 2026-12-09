@@ -835,6 +835,34 @@ async def test_invalid_tool_arguments_allow_corrected_input_with_same_call_id(ga
 
 
 @pytest.mark.anyio
+async def test_malformed_asset_uri_allows_same_id_retry_before_open(gateway, monkeypatch):
+    from unittest.mock import Mock
+
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Read asset retry'})))
+    projects.open(run.project_id, run.session)
+    written = await gateway.call('write', 'execute_command', {
+        'type': 'asset.writeText', 'payload': {'name': 'review.txt', 'text': 'saved text'},
+    })
+    assert written.value['status'] == 'applied'
+    asset_id = projects.snapshot(run.project_id).assets[0].id
+    open_media = Mock(wraps=gateway.business.assets.open_media)
+    monkeypatch.setattr(gateway.business.assets, 'open_media', open_media)
+
+    for path in ('asset:invalid', 'asset:'):
+        rejected = await gateway.call('read', 'read', {'path': path})
+        assert rejected.error and rejected.release_id
+        open_media.assert_not_called()
+    corrected = {'path': f'asset:{asset_id}'}
+    result = await gateway.call('read', 'read', corrected)
+    assert result.error is None and result.value == 'saved text'
+    assert (await gateway.call('read', 'read', corrected)).value == result.value
+    open_media.assert_called_once_with(run.project_id, asset_id)
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_invalid_project_view_allows_corrected_input_with_same_call_id(gateway):
     from opendirector.domain.creation.commands import parse_command
 
@@ -977,12 +1005,12 @@ async def test_task_tool_input_failure_releases_id_before_service_dispatch(gatew
 
     gateway.business.generation = SimpleNamespace(tool_tasks=SimpleNamespace(submit=submit, get=get))
     arguments = {'taskId': str(uuid4()), **parameters}
-    invalid_arguments = [{'taskId': 'invalid-uuid'}]
+    invalid_arguments = [{'taskId': value} for value in ('invalid-uuid', [], {}, None)]
     if name.startswith('video_'):
         arguments['sourceAssetId'] = str(uuid4())
-        invalid_arguments.append({'sourceAssetId': 'invalid-uuid'})
+        invalid_arguments.extend({'sourceAssetId': value} for value in ('invalid-uuid', None, []))
     else:
-        invalid_arguments.extend([{'action': []}, {'action': {}}])
+        invalid_arguments.extend({'action': value} for value in ('canel', [], {}))
     for invalid_fields in invalid_arguments:
         invalid = await gateway.call('task', name, {**arguments, **invalid_fields})
         assert invalid.error and invalid.release_id
@@ -1029,11 +1057,16 @@ async def test_task_service_failure_keeps_id_bound(gateway, failure_kind):
     ('motion_inspect', {'editorId': str(uuid4()), 'range': ['invalid', 1]}),
     ('motion_inspect', {'editorId': str(uuid4()), 'count': 'invalid'}),
     ('motion_inspect', {'editorId': str(uuid4()), 'seamAt': 'invalid'}),
+    ('motion_inspect', {'editorId': str(uuid4()), 'times': [None]}),
+    ('motion_inspect', {'editorId': str(uuid4()), 'frameIndices': 4}),
+    ('motion_inspect', {'editorId': str(uuid4()), 'count': {}}),
+    ('motion_inspect', {'editorId': str(uuid4()), 'targets': 1}),
     ('motion_render', {'editorId': 'invalid-uuid', 'path': 'render.mp4'}),
     ('motion_render', {'publishItemId': 'invalid-uuid'}),
     ('motion_render', {'operationId': 'invalid-uuid', 'publishItemId': str(uuid4())}),
     ('motion_render', {'editorId': str(uuid4())}),
     ('motion_render', {'path': 'render.mp4'}),
+    ('motion_render', {'editorId': str(uuid4()), 'path': 'render.mp4', 'timeout': {}}),
     ('asset_download', {'assetId': 'invalid-uuid', 'revision': 1, 'path': 'original.png'}),
     ('read_project', {'view': 'invalid'}),
     ('read_project', {'itemIds': 'invalid'}),
@@ -1065,6 +1098,8 @@ async def test_motion_skill_input_allows_corrected_retry(gateway, arguments):
 
 @pytest.mark.anyio
 async def test_motion_input_retry_preserves_committed_document_and_tracking(gateway, tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from opendirector.application.creation_canvas import CreationCanvas
     from opendirector.domain.creation.commands import parse_command
 
     run, projects = gateway.run, gateway.business.projects
@@ -1104,11 +1139,16 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
     assert [str(doc.id) for doc in projects.snapshot(run.project_id).editorDocuments] == [editor_id]
 
     renewals_before_reads = len(renewed)
-    for invalid_args in ({'editorId': 'invalid'}, {'revision': 'invalid'}, {'revision': 0},
-                         {'scriptOffset': 'invalid'}, {'scriptLimit': 'invalid'}):
-        invalid = await gateway.call('scene', 'motion_scene', {'editorId': editor_id, **invalid_args})
-        assert invalid.error and invalid.release_id
-        assert 'scene' not in gateway.calls
+    with monkeypatch.context() as before_query:
+        query = AsyncMock(side_effect=AssertionError('invalid input reached the scene query'))
+        before_query.setattr(CreationCanvas, 'query', query)
+        for invalid_args in ({'editorId': 'invalid'}, {'revision': 'invalid'}, {'revision': 0}, {'revision': {}},
+                             {'scriptOffset': 'invalid'}, {'scriptLimit': 'invalid'}, {'scriptOffset': []},
+                             {'sections': 1}):
+            invalid = await gateway.call('scene', 'motion_scene', {'editorId': editor_id, **invalid_args})
+            assert invalid.error and invalid.release_id
+            assert 'scene' not in gateway.calls
+        query.assert_not_called()
     scene = await gateway.call('scene', 'motion_scene', {'editorId': editor_id})
     assert scene.error is None and scene.value['editorId'] == editor_id
     assert scene.value['revision'] == 1

@@ -11,7 +11,7 @@ from uuid import UUID
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
 from opendirector.agent.context import AgentEvent, RunContext
-from opendirector.agent.tools import AgentTools, parse_query, tools
+from opendirector.agent.tools import TASK_ACTION, TASK_TOOLS, AgentTools, parse_query, tools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS, CanvasStatusQuery, JobStatusQuery
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
@@ -151,7 +151,6 @@ _LEASE_MUTATION_TOOLS = frozenset({
     'video_structure_reference',
     'video_blockout',
 })
-_LEASE_TASK_TOOLS = frozenset({'compression_task', 'structure_reference_task', 'blockout_task'})
 
 
 def _requires_edit_lease(name: str, arguments: object) -> bool:
@@ -159,8 +158,8 @@ def _requires_edit_lease(name: str, arguments: object) -> bool:
         return True
     if name == 'motion_render':
         return isinstance(arguments, dict) and bool(arguments.get('publishItemId'))
-    if name in _LEASE_TASK_TOOLS and isinstance(arguments, dict):
-        action = TypeAdapter(str).validate_python(arguments.get('action'), strict=True)
+    if name in TASK_TOOLS and isinstance(arguments, dict):
+        action = TASK_ACTION.validate_python(arguments.get('action'))
         return action in {'cancel', 'publish'}
     return False
 

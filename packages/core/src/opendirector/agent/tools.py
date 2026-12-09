@@ -7,7 +7,7 @@ from hashlib import sha256
 import os
 import shutil
 from pathlib import Path
-from typing import get_args
+from typing import Literal, get_args
 from uuid import UUID, uuid5
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
@@ -36,6 +36,8 @@ from opendirector.installation import SOURCE_ROOT, BUNDLED
 
 ROOT = SOURCE_ROOT or BUNDLED
 
+TOOL_UUID = TypeAdapter(UUID)
+TASK_ACTION = TypeAdapter(Literal['get', 'cancel', 'publish'])
 QUERY_MODELS = get_args(get_args(Query)[0])
 #: The legal `type` values, read from the union itself. A new query type cannot
 #: leave the tool description or the error guidance behind.
@@ -200,7 +202,7 @@ def tools() -> list[dict]:
     result.append(tool_schema('compression_task',
         'Inspect, request cancellation, or publish a successful compression result as a new canvas node. Reuse the original task ID.',
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
-         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'action': TASK_ACTION.json_schema()},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('video_structure_reference',
         'Start a structure reference of a video (gray relief scene and one solid color per tracked subject, frame-aligned and silent) '
@@ -214,7 +216,7 @@ def tools() -> list[dict]:
     result.append(tool_schema('structure_reference_task',
         'Inspect, request cancellation, or publish a successful structure reference as a new canvas node. Reuse the original task ID.',
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
-         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'action': TASK_ACTION.json_schema()},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('video_blockout',
         'Start a 3D blockout of a video (gray scene and one colored body model per person, rendered from the source camera, '
@@ -227,7 +229,7 @@ def tools() -> list[dict]:
         'Inspect, request cancellation, or publish a successful video blockout (its video and layout file) as new canvas nodes. '
         'Reuse the original task ID.',
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
-         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'action': TASK_ACTION.json_schema()},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('prompt_optimize',
         'Rewrite an image or video draft with its saved references and the configured text model. '
@@ -330,20 +332,20 @@ class AgentTools:
                       motion_inspect_session=None) -> JsonValue:
         if name in {'video_compress', 'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             try:
-                task_id = str(UUID(arguments['taskId']))
+                task_id = str(TOOL_UUID.validate_python(arguments['taskId']))
                 if name == 'video_compress':
                     request = dict(id=task_id, tool='video-compress',
-                        sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
+                        sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],
                         parameters={'preset': arguments['preset']})
                 elif name == 'video_structure_reference':
                     request = dict(id=task_id, tool='video-structure-reference',
-                        sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
+                        sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],
                         parameters={'resolution': arguments['resolution'], 'prompt': arguments.get('subjects', '')})
                 elif name == 'video_blockout':
                     request = dict(id=task_id, tool='video-blockout',
-                        sourceAssetIds=[str(UUID(arguments['sourceAssetId']))], parameters={})
+                        sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))], parameters={})
                 else:
-                    action = arguments['action']
+                    action = TASK_ACTION.validate_python(arguments['action'])
             except (KeyError, ValueError) as err:
                 err._invalid_tool_input = True
                 raise
@@ -427,18 +429,18 @@ class AgentTools:
             if name == 'motion_scene':
                 try:
                     editor_id = UUID(str(arguments['editorId']))
-                    rev_arg = int(arguments['revision']) if arguments.get('revision') is not None else None
                     obj_query = TypeAdapter(Query).validate_python(
                         {
                             'type': 'object.get',
                             'projectId': project_id,
                             'queryId': uuid5(turn_id, call_id),
                             'objectId': editor_id,
-                            **({'revision': rev_arg} if rev_arg is not None else {}),
+                            'revision': arguments.get('revision'),
                         }
                     )
-                    script_offset = int(arguments.get('scriptOffset') or 0)
-                    script_limit = int(arguments.get('scriptLimit') or 65536)
+                    script_offset = TypeAdapter(int).validate_python(arguments.get('scriptOffset', 0), strict=True)
+                    script_limit = TypeAdapter(int).validate_python(arguments.get('scriptLimit', 65536), strict=True)
+                    sections = TypeAdapter(list[str] | None).validate_python(arguments.get('sections'), strict=True)
                 except (KeyError, ValueError) as err:
                     err._invalid_tool_input = True
                     raise
@@ -447,7 +449,7 @@ class AgentTools:
                     doc_dict,
                     include_source=bool(arguments.get('includeSource', False)),
                     clip_id=str(arguments['clipId']) if arguments.get('clipId') is not None else None,
-                    sections=list(arguments['sections']) if arguments.get('sections') is not None else None,
+                    sections=sections,
                     script_offset=script_offset,
                     script_limit=script_limit,
                 )
@@ -489,11 +491,12 @@ class AgentTools:
             if name == 'motion_inspect':
                 try:
                     editor_id = UUID(str(arguments['editorId']))
-                    times = [float(x) for x in arguments['times']] if arguments.get('times') is not None else None
-                    frame_indices = [int(x) for x in arguments['frameIndices']] if arguments.get('frameIndices') is not None else None
-                    time_range = [float(x) for x in arguments['range']] if arguments.get('range') is not None else None
-                    count = int(arguments['count']) if arguments.get('count') is not None else None
-                    seam_at = float(arguments['seamAt']) if arguments.get('seamAt') is not None else None
+                    targets = TypeAdapter(list[str] | None).validate_python(arguments.get('targets'), strict=True)
+                    times = TypeAdapter(list[float] | None).validate_python(arguments.get('times'), strict=True)
+                    frame_indices = TypeAdapter(list[int] | None).validate_python(arguments.get('frameIndices'), strict=True)
+                    time_range = TypeAdapter(list[float] | None).validate_python(arguments.get('range'), strict=True)
+                    count = TypeAdapter(int | None).validate_python(arguments.get('count'), strict=True)
+                    seam_at = TypeAdapter(float | None).validate_python(arguments.get('seamAt'), strict=True)
                 except (KeyError, ValueError) as err:
                     err._invalid_tool_input = True
                     raise
@@ -532,7 +535,7 @@ class AgentTools:
                     fps=int(doc.data.fps),
                     duration=float(doc.data.duration),
                     clip_id=str(arguments['clipId']) if arguments.get('clipId') is not None else None,
-                    targets=list(arguments['targets']) if arguments.get('targets') is not None else None,
+                    targets=targets,
                     times=times,
                     frame_indices=frame_indices,
                     time_range=time_range,
@@ -582,6 +585,7 @@ class AgentTools:
                     raise ProjectError('请提供导出路径 path 或发布目标 publishItemId。', 422, code='invalid_input')
                 if editor_id is None and publish_item_id is None:
                     raise ProjectError('请提供动效文档 editorId 或发布目标 publishItemId。', 422, code='invalid_input')
+                timeout = TypeAdapter(float).validate_python(arguments.get('timeout', 300.0), strict=True)
             except (ProjectError, ValueError) as err:
                 err._invalid_tool_input = True
                 raise
@@ -662,11 +666,7 @@ class AgentTools:
                 for item in doc.data.inputs
                 if item.asset.kind in {'image', 'video', 'audio'}
             ]
-            try:
-                timeout_sec = max(5.0, min(600.0, float(arguments.get('timeout') or 300.0)))
-            except ValueError as err:
-                err._invalid_tool_input = True
-                raise
+            timeout_sec = max(5.0, min(600.0, timeout))
             visual_bindings = [b for b in bindings if b['kind'] in {'image', 'video'}]
             audio_sources = [b for b in bindings if b['kind'] in {'audio', 'video'}]
             started = await asyncio.to_thread(
@@ -851,11 +851,12 @@ class AgentTools:
         if name == 'read':
             try:
                 path = TypeAdapter(str).validate_python(arguments['path'], strict=True)
-            except ValidationError as err:
+                asset_id = UUID(path[6:]) if path.startswith('asset:') else None
+            except ValueError as err:
                 err._invalid_tool_input = True
                 raise
-            if path.startswith('asset:'):
-                stream, asset = await asyncio.to_thread(self.assets.open_media, project_id, UUID(path[6:]))
+            if asset_id is not None:
+                stream, asset = await asyncio.to_thread(self.assets.open_media, project_id, asset_id)
                 with stream:
                     if asset.kind != 'text' or asset.metadata.size > 65536:
                         raise ProjectError('只能读取不超过 64 KB 的文本素材。')
