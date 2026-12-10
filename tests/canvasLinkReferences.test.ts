@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { prepareCanvasReferences, renderCanvasReferences } from "../src/canvas/canvasReferences.ts";
-import { applyCanvasLinkClick } from "../src/canvas/assistantCanvasLink.ts";
+import { canvasLinkAction } from "../src/canvas/assistantCanvasLink.ts";
 import type { ChatCanvasLink } from "../src/backend/chat.ts";
 
 type HastText = { type: "text"; value: string };
@@ -30,7 +30,6 @@ function link(overrides: Partial<ChatCanvasLink>): ChatCanvasLink {
   };
 }
 
-/** What Streamdown's Markdown renderer hands to the rehype chain. */
 function anchorTree(href: string, label = "Finished note"): HastRoot {
   return {
     type: "root",
@@ -53,22 +52,17 @@ function anchor(tree: HastRoot): HastElement {
 }
 
 function chain(tree: HastRoot, targets: string[]): void {
-  // Mirrors the production plugin order in AssistantReply: prepare, then the
-  // third-party sanitize/harden passes (which see only the https placeholder
-  // asserted below), then render.
   prepareCanvasReferences({ targets })(tree as never);
   renderCanvasReferences({ targets })(tree as never);
 }
 
 test("a persisted markdown reference becomes a clickable canvas-reference", () => {
   const persisted = link({});
-  // Use the real message.canvasLinks map the component builds.
   const links = new Map([[persisted.target, persisted]]);
   const targets = Array.from(links.keys());
   const tree = anchorTree(persisted.target);
 
   prepareCanvasReferences({ targets })(tree as never);
-  // The placeholder must be an ordinary https URL so the sanitizer keeps it.
   assert.equal(anchor(tree).tagName, "a");
   assert.match(String(anchor(tree).properties.href),
     /^https:\/\/opendirector\.invalid\/canvas-reference\/0$/);
@@ -79,18 +73,13 @@ test("a persisted markdown reference becomes a clickable canvas-reference", () =
   assert.equal(reference.properties.href, persisted.target);
   assert.deepEqual(reference.children, [{ type: "text", value: "Finished note" }]);
 
-  // The component looks the rendered href back up in the persisted links and
-  // applies the click action; a focused link must reach the canvas callback.
-  const focused: string[] = [];
-  const hint = applyCanvasLinkClick(links.get(String(reference.properties.href))!, (id) => focused.push(id));
-  assert.equal(hint, null);
-  assert.deepEqual(focused, [nodeId]);
+  assert.deepEqual(canvasLinkAction(links.get(String(reference.properties.href))!), {
+    kind: "focus",
+    nodeId,
+  });
 });
 
 test("a reference target that is not persisted stays an ordinary anchor", () => {
-  // The component only passes targets it has resolved links for; an anchor
-  // whose destination is not in message.canvasLinks must not become a
-  // canvas-reference with a guessed identity.
   const links = new Map<string, ChatCanvasLink>();
   const targets = Array.from(links.keys());
   const href = `canvas:${nodeId}`;
@@ -115,8 +104,8 @@ test("a materialize reference renders but reports a declarative hint", () => {
   const reference = anchor(tree);
   assert.equal(reference.tagName, "canvas-reference");
 
-  const focused: string[] = [];
-  const hint = applyCanvasLinkClick(links.get(String(reference.properties.href))!, (id) => focused.push(id));
-  assert.deepEqual(focused, []);
-  assert.deepEqual(hint, { hintKey: "assistant.reply.canvasLink.materialize" });
+  assert.deepEqual(canvasLinkAction(links.get(String(reference.properties.href))!), {
+    kind: "materialize",
+    assetId: "22222222-2222-4222-8222-222222222222",
+  });
 });

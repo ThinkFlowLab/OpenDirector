@@ -1,4 +1,3 @@
-"""Canvas link resolution and persistence for assistant replies (#333, backend slice)."""
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -46,8 +45,7 @@ def test_relative_link_uses_the_turn_provenance_and_never_picks_an_unrelated_dup
     assert resolved == {'target': 'notes.md', 'status': 'focused',
                         'nodeId': str(item.id), 'kind': 'text'}
 
-    # Without the turn context, the duplicate filename is ambiguous instead of
-    # silently selecting one of the two unrelated objects.
+
     assert resolve_canvas_link('notes.md', project)['status'] == 'ambiguous'
 
 
@@ -59,26 +57,23 @@ def test_directory_qualified_link_focuses_its_directory_and_never_a_basename_dup
     second = node(uuid4(), title='Folder 2 note', asset_id=second_asset.id)
     project = snapshot(assets=[first_asset, second_asset], nodes=[first, second])
 
-    # The link names its directory, so it resolves folder1's asset even though
-    # folder2's same-basename asset belongs to the current turn.
+
     resolved = resolve_canvas_link('folder1/notes.md', project, turn)
     assert resolved['nodeId'] == str(first.id)
 
-    # A directory with no such asset must not silently fall back to a
-    # same-basename file elsewhere.
+
     assert resolve_canvas_link('folder3/notes.md', project, turn)['status'] == 'missing'
 
 
 def test_unique_asset_resolves_by_name_regardless_of_turn_provenance():
     turn = uuid4()
-    # A user-imported asset has no agentRunId, yet it is the only notes.md.
+
     imported = asset(uuid4(), 'notes.md')
     imported_item = node(uuid4(), title='Imported note', asset_id=imported.id)
     project = snapshot(assets=[imported], nodes=[imported_item])
     assert resolve_canvas_link('notes.md', project, turn)['nodeId'] == str(imported_item.id)
 
-    # A previous turn's output is equally unique and must not be reported as
-    # "not in this project" only because its run id differs.
+
     earlier = asset(uuid4(), 'notes.md', run=uuid4())
     earlier_item = node(uuid4(), title='Earlier note', asset_id=earlier.id)
     project = snapshot(assets=[earlier], nodes=[earlier_item])
@@ -134,7 +129,7 @@ def test_cross_project_targets_report_the_destination_project():
     assert resolved['status'] == 'cross-project'
     assert resolved['projectId'] == str(foreign_project)
     assert resolved['nodeId'] == str(item.id)
-    # A fully qualified link to this project resolves normally after reload.
+
     own = format_canvas_link(str(item.id), str(project.project.id))
     assert resolve_canvas_link(own, project)['status'] == 'focused'
 
@@ -239,8 +234,8 @@ def test_unique_other_turn_filename_resolves_and_explicit_history_identity_works
     data['assets'][0]['provenance']['agentRunId'] = str(uuid4())
     data['canvasItems'][0]['title'] = 'notes.md'
     project = ProjectSnapshot.model_validate(data)
-    # A unique asset keeps resolving by filename even when it belongs to an
-    # earlier turn; the turn preference only disambiguates duplicate names.
+
+
     assert resolve_canvas_link('notes.md', project, uuid4())['nodeId'] == str(project.canvasItems[0].id)
     assert resolve_canvas_link(f'canvas:{project.canvasItems[0].id}', project, uuid4())['nodeId'] == str(project.canvasItems[0].id)
 
@@ -255,7 +250,7 @@ def test_material_override_links_only_to_the_displayed_asset():
     data['assets'][1]['provenance'] = dict(source='imported', importedFrom='generated')
     initial = ProjectSnapshot.model_validate(data)
     data['canvasItems'][-3]['binding']['materialOverride'] = asset_ref(initial.assets[1]).model_dump(mode='json')
-    # Avoid an unrelated material representation of replacement.png.
+
     data['canvasItems'][1]['binding'] = dict(role='empty')
     project = ProjectSnapshot.model_validate(data)
     item = project.canvasItems[-3]
@@ -348,9 +343,8 @@ def test_mentions_keep_internal_punctuation_and_strip_only_trailing():
 def test_nonexistent_multiword_title_never_falls_back_to_a_shorter_node():
     shorter = node(uuid4(), title='Scene')
     project = snapshot(nodes=[shorter])
-    # "99 does not exist" is not running prose that may be stripped off a
-    # title; resolving it to the unrelated node "Scene" references the wrong
-    # object. Only an ordinary trailing word may be dropped.
+
+
     for text in ('@Scene 99', '@Scene 99 does not exist'):
         link, = canvas_links_for_text(text, project, uuid4())
         assert link['status'] == 'missing'
@@ -376,8 +370,8 @@ def test_ascii_word_glued_to_a_cjk_mention_stays_prose():
 
 
 def test_exact_title_wins_before_sentence_punctuation_is_trimmed():
-    # "@Dr. Smith" must resolve the full title even when the shorter "Dr"
-    # exists; trimming first would persist the wrong node id.
+
+
     short = node(uuid4(), title='Dr')
     full = node(uuid4(), title='Dr. Smith')
     note = node(uuid4(), title='Note')
@@ -396,8 +390,8 @@ def test_exact_title_wins_before_sentence_punctuation_is_trimmed():
 
 
 def test_glued_cjk_prose_after_a_full_title_resolves_the_full_title():
-    # The CJK prefix fallback must prefer the longer known title even though
-    # the shorter one is also a prefix.
+
+
     short = node(uuid4(), title='Dr')
     full = node(uuid4(), title='Dr. Smith')
     link, = canvas_links_for_text('（@Dr. Smith后续',
@@ -407,9 +401,8 @@ def test_glued_cjk_prose_after_a_full_title_resolves_the_full_title():
 
 
 def test_a_longer_known_title_with_an_unusable_boundary_shadows_shorter_nodes():
-    # The longer title exists, but the mention continues with a number that
-    # may belong to a longer title. Resolving "Dr" / "标题" would reference a
-    # different object, so the mention stays missing.
+
+
     nodes = [node(uuid4(), title='Dr'), node(uuid4(), title='Dr. Smith'),
              node(uuid4(), title='标题'), node(uuid4(), title='标题生成')]
     project = snapshot(nodes=nodes)
@@ -420,9 +413,8 @@ def test_a_longer_known_title_with_an_unusable_boundary_shadows_shorter_nodes():
 
 
 def test_a_rejected_longer_title_does_not_alias_a_shorter_mention():
-    # The missing receipt for "@Dr. Smith 99" must keep a distinct target;
-    # collapsing it to "@Dr" would overwrite the genuine focused receipt in
-    # the renderer's target map and make the real "@Dr" link show "missing".
+
+
     dr = node(uuid4(), title='Dr')
     full = node(uuid4(), title='Dr. Smith')
     project = snapshot(nodes=[dr, full])
@@ -442,8 +434,8 @@ def test_a_rejected_longer_title_does_not_alias_a_shorter_mention():
     ('@Finished note says hello. Next step', 'Finished note', '@Finished note'),
 ])
 def test_terminal_sentence_punctuation_after_trailing_prose(text, title, target):
-    # The sentence-final period closes the trailing prose, then the prose can
-    # be dropped; it must not be treated as part of the last prose word.
+
+
     item = node(uuid4(), title=title)
     link, = canvas_links_for_text(text, snapshot(nodes=[item]), uuid4())
     assert link['status'] == 'focused'
@@ -452,8 +444,8 @@ def test_terminal_sentence_punctuation_after_trailing_prose(text, title, target)
 
 
 def test_markdown_title_links_keep_the_anchor_href_as_target():
-    # The renderer keys a Markdown anchor by its exact href. Resolving
-    # "@Title." to the title "Title" must not rewrite the persisted key.
+
+
     item = node(uuid4(), title='Title')
     project = snapshot(nodes=[item])
     focused, = canvas_links_for_text('[Open](@Title.)', project)
@@ -464,8 +456,8 @@ def test_markdown_title_links_keep_the_anchor_href_as_target():
 
 
 def test_missing_mentions_keep_the_target_off_following_prose():
-    # A missing mention must not wrap the rest of the sentence into the
-    # clickable reference; the persisted target stops at the mention boundary.
+
+
     project = snapshot()
     for text, target in (
             ('@No such item. Next step', '@No such item'),
@@ -497,8 +489,8 @@ def test_fullwidth_punctuation_ends_a_mention_mid_sentence(text, title, expected
 
 @pytest.mark.parametrize('text', ['用@标题生成视频', '把@标题改一下'])
 def test_cjk_prose_after_a_mention_resolves_a_known_title_prefix(text):
-    # Chinese prose has no word separator, so the mention swallows the rest
-    # of the phrase; the longest known title prefix still resolves it.
+
+
     item = node(uuid4(), title='标题')
     link, = canvas_links_for_text(text, snapshot(nodes=[item]), uuid4())
     assert link['status'] == 'focused'
@@ -515,8 +507,8 @@ def test_cjk_prefix_fallback_uses_the_longest_known_title():
 
 
 def test_ascii_continuation_does_not_use_the_cjk_prefix_fallback():
-    # "Scene" is a prefix of "Scene2", but the continuation is not CJK prose;
-    # silently referencing "Scene" would be the wrong object.
+
+
     item = node(uuid4(), title='Scene')
     link, = canvas_links_for_text('@Scene2', snapshot(nodes=[item]), uuid4())
     assert link['status'] == 'missing'
@@ -526,9 +518,8 @@ def test_ascii_continuation_does_not_use_the_cjk_prefix_fallback():
 def test_bare_title_name_is_missing_and_only_mentions_resolve_titles():
     item = node(uuid4(), kind='group', title='Scene 1')
     project = snapshot(nodes=[item])
-    # A bare filename-like destination matches assets, never item titles; the
-    # production path (agent.py) always supplies a turn id, so this fallback
-    # used to be dead code.
+
+
     assert resolve_canvas_link('Scene 1', project, uuid4())['status'] == 'missing'
     assert resolve_canvas_link('@Scene 1', project, uuid4())['nodeId'] == str(item.id)
 
@@ -591,7 +582,7 @@ def test_agent_generation_submit_stamps_provenance_and_relative_link_hits_it(tmp
     spec = store.snapshot(pid).generationSpecs[-1]
     target = next(item for item in store.snapshot(pid).canvasItems if item.id == item_id)
 
-    # A same-named user import: only the stamped generation output carries the turn.
+
     assert send('asset.writeText', name='result.md', text='v1').status == 'applied'
 
     class Provider:
@@ -734,7 +725,7 @@ def test_finished_turn_persists_canvas_links_across_move_rename_and_reopen(tmp_p
         reread = client.get(assistant_path).json()
         assert reread['messages'][-1]['canvasLinks'] == saved['canvasLinks']
 
-    # A fresh application instance reads the same persisted identity.
+
     with TestClient(create_app(LocalProjects(tmp_path)), headers=headers) as reopened:
         restored = reopened.get(assistant_path).json()
         assert restored['messages'][-1]['canvasLinks'] == saved['canvasLinks']
@@ -745,3 +736,23 @@ def test_finished_turn_persists_canvas_links_across_move_rename_and_reopen(tmp_p
         assert restored_item['title'] == 'Renamed note'
         assert restored_item['position'] == {'x': 640, 'y': 480}
         assert restored_item['parentId'] == group_id
+
+def test_ambiguous_candidate_inside_a_hidden_group_asks_for_the_reveal():
+    group = node(uuid4(), kind='group', title='Group', visible=False)
+    first = node(uuid4(), title='Same', parent_id=group.id)
+    second = node(uuid4(), title='Same', parent_id=group.id)
+    project = snapshot(nodes=[group, first, second])
+
+    resolved = resolve_canvas_link('@Same', project)
+    assert resolved['status'] == 'ambiguous'
+    assert [candidate['hidden'] for candidate in resolved['candidates']] == [True, True]
+
+def test_duplicate_names_outside_the_turn_resolve_as_a_choice_not_missing():
+    turn, other_a, other_b = uuid4(), uuid4(), uuid4()
+    first = asset(uuid4(), 'clip.mp4', run=other_a)
+    second = asset(uuid4(), 'clip.mp4', run=other_b)
+    project = snapshot(assets=[first, second])
+
+    resolved = resolve_canvas_link('clip.mp4', project, turn)
+    assert resolved['status'] == 'ambiguous'
+    assert {candidate['assetId'] for candidate in resolved['candidates']} == {str(first.id), str(second.id)}

@@ -12,11 +12,12 @@ import type { ToolDisplayStatus } from "./assistantActivity.ts";
 import { assistantToolText } from "./assistantToolText.ts";
 import { assistantCitationFormatter } from "./assistantCitations.ts";
 import { assistantFailureText } from "./assistantFailure";
-import { applyCanvasLinkClick } from "./assistantCanvasLink";
+import { canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction } from "./assistantCanvasLink";
 import { prepareCanvasReferences, renderCanvasReferences } from "./canvasReferences.ts";
 import { renderCanvasMentions } from "./assistantCanvasMentions.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { chatTurnTiming } from "./turnTiming.ts";
+import { workspaceProjectPath } from "../backend/workspace.ts";
 import { hidePartialSuggestionMarker, parseSuggestedReplies } from "./suggestedReplies.ts";
 
 const STATUS: Record<ToolDisplayStatus, MessageKey> = {
@@ -75,18 +76,22 @@ export const AssistantReply = memo(function AssistantReply({
   message,
   thinking,
   onSuggestion,
-  onCanvasLink,
+  onFocusCanvasNode,
+  onRevealCanvasNode,
+  onMaterializeCanvasAsset,
   t = defaultTranslate,
 }: {
   message: ChatMessage;
   thinking: boolean;
   onSuggestion?: (text: string) => void;
-  onCanvasLink?: (nodeId: string) => void;
+  onFocusCanvasNode?: (nodeId: string) => boolean | void;
+  onRevealCanvasNode?: (nodeId: string) => void;
+  onMaterializeCanvasAsset?: (assetId: string) => void;
   /** Injected by the panel; standalone mounts fall back to the active locale. */
   t?: Translate;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  const [canvasHint, setCanvasHint] = useState<string | null>(null);
+  const [canvasAction, setCanvasAction] = useState<CanvasLinkAction | null>(null);
   const formatText = useMemo(() => assistantCitationFormatter(
     message.text, message.sources, message.status === "streaming", t,
   ), [message.text, message.sources, message.status, t]);
@@ -96,8 +101,6 @@ export const AssistantReply = memo(function AssistantReply({
   }), [t]);
   const projectLinks = useMemo(() => {
     const links = new Map(message.canvasLinks?.map((link) => [link.target, link]));
-    // Give persisted project references their own renderer. Ordinary anchors
-    // keep Streamdown's sanitize and link-safety behavior.
     const components: Components = {
       "canvas-reference": ({ href, children }: Record<string, unknown> & ExtraProps) => {
         const content = children as ReactNode;
@@ -105,20 +108,30 @@ export const AssistantReply = memo(function AssistantReply({
         if (!link) return <span>{content}</span>;
         return <a href="#" onClick={(event) => {
           event.preventDefault();
-          const hint = applyCanvasLinkClick(link, (nodeId) => onCanvasLink?.(nodeId));
-          setCanvasHint(hint
-            ? t(hint.hintKey) + (hint.projectId ? ` · ${hint.projectId}` : "")
-            : null);
+          const action = canvasLinkAction(link);
+          setCanvasAction(null);
+          if (action.kind === "focus") {
+            if (onFocusCanvasNode?.(action.nodeId) === false)
+              setCanvasAction({ kind: "reveal", nodeId: action.nodeId });
+            return;
+          }
+          setCanvasAction(action);
         }}>{content}</a>;
       },
     };
     const targets = Array.from(links.keys());
     const rehypePlugins: StreamdownProps["rehypePlugins"] = [defaultRehypePlugins.raw,
-      [prepareCanvasReferences, { targets }], defaultRehypePlugins.sanitize,
+      [prepareCanvasReferences, { targets, neutral: message.status === "streaming" }],
+      defaultRehypePlugins.sanitize,
       defaultRehypePlugins.harden, [renderCanvasReferences, { targets }],
       [renderCanvasMentions, { targets }]];
     return { components, rehypePlugins };
-  }, [message.canvasLinks, onCanvasLink, t]);
+  }, [message.canvasLinks, message.status, onFocusCanvasNode]);
+  const canvasChoice = (candidate: NonNullable<CanvasLinkAction & { kind: "choose" }>["candidates"][number]) => {
+    if (candidate.nodeId && !candidate.hidden) onFocusCanvasNode?.(candidate.nodeId);
+    else if (candidate.nodeId) onRevealCanvasNode?.(candidate.nodeId);
+    else if (candidate.assetId) onMaterializeCanvasAsset?.(candidate.assetId);
+  };
   const copyLabel =
     copyState === "copied"
       ? t("assistant.reply.copied")
@@ -175,7 +188,44 @@ export const AssistantReply = memo(function AssistantReply({
   const runningCall = runningTool !== undefined;
   return (
     <>
-      {canvasHint && <p role="status">{canvasHint}</p>}
+      {canvasAction && (
+        <div className="cw-chat-canvas-link" role="group" aria-label={t("assistant.reply.canvasLink.actions")}>
+          <p role="status">
+            {t(canvasLinkHintKey(canvasAction)!)}
+            {canvasAction.kind === "notice" && canvasAction.projectId ? ` · ${canvasAction.projectId}` : ""}
+          </p>
+          {canvasAction.kind === "reveal" && (
+            <button type="button" onClick={() => {
+              setCanvasAction(null);
+              onRevealCanvasNode?.(canvasAction.nodeId);
+            }}>{t("assistant.reply.canvasLink.reveal")}</button>
+          )}
+          {canvasAction.kind === "open-project" && (
+            <button type="button" onClick={() => {
+              setCanvasAction(null);
+              window.open(workspaceProjectPath(canvasAction.projectId), "_blank", "noopener,noreferrer");
+            }}>{t("assistant.reply.canvasLink.openProject")}</button>
+          )}
+          {canvasAction.kind === "materialize" && (
+            <button type="button" onClick={() => {
+              setCanvasAction(null);
+              onMaterializeCanvasAsset?.(canvasAction.assetId);
+            }}>{t("assistant.reply.canvasLink.showOnCanvas")}</button>
+          )}
+          {canvasAction.kind === "choose" && (
+            <ul>
+              {canvasAction.candidates.map((candidate, index) => (
+                <li key={`${candidate.nodeId ?? candidate.assetId}`}>
+                  <button type="button" onClick={() => {
+                    setCanvasAction(null);
+                    canvasChoice(candidate);
+                  }}>{canvasLabel(candidate, index, canvasAction.candidates, t("assistant.reply.canvasLink.hiddenCandidate"))}</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {!!message.plan?.length && <details className="cw-chat-plan cw-chat-activity">
         <summary>
           <CanvasIcon name="sparkle" size={15} />

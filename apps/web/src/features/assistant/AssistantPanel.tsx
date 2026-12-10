@@ -112,6 +112,8 @@ export function AssistantPanel({
   onViewResultOnCanvas,
   onEditResult,
   onFocusCanvasNode,
+  onRevealCanvasNode,
+  onMaterializeCanvasAsset,
 }: {
   documentId: string;
   readOnly?: boolean;
@@ -137,7 +139,9 @@ export function AssistantPanel({
   onPreviewResult: (asset: Asset) => void;
   onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
   onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
-  onFocusCanvasNode?: (nodeId: string) => void;
+  onFocusCanvasNode?: (nodeId: string) => boolean | void;
+  onRevealCanvasNode?: (nodeId: string) => void;
+  onMaterializeCanvasAsset?: (assetId: string) => void;
 }) {
   const t = useT();
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
@@ -640,7 +644,9 @@ export function AssistantPanel({
                   message={message}
                   thinking={!browsing && chat.thinkingNow}
                   t={t}
-                  onCanvasLink={onFocusCanvasNode}
+                  onFocusCanvasNode={onFocusCanvasNode}
+                  onRevealCanvasNode={onRevealCanvasNode}
+                  onMaterializeCanvasAsset={onMaterializeCanvasAsset}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
                     editor.current?.replaceText(text);

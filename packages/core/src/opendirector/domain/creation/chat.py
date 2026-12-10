@@ -1,4 +1,3 @@
-"""Typed navigation metadata persisted with assistant conversation replies."""
 from typing import Literal
 from uuid import UUID
 
