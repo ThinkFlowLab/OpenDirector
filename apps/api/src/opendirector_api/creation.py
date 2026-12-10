@@ -247,7 +247,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         if x_canvas_import is not None and imported_from is None:
             raise ProjectError('归档来源必须是 generated 或 edited。', 400)
         if value.type in {'spend.review', 'spend.policy'} and request.headers.get('sec-fetch-site') != 'same-origin':
-            raise ProjectError('Review spending in the local project window.', 403)
+            raise ProjectError('请在本机工程窗口中确认费用。', 403)
         if value.type in {'generation.submit', 'generation.group', 'spend.review', 'spend.policy', 'job.cancel', 'job.recover',
                           'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                           'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:

@@ -561,7 +561,7 @@ class PipelineExecutor:
         with self._project_lock(command.projectId):
             record = self._read(self._path(command.projectId, command.payload.executionId))
             if record.get('cancelRequested') or record['status'] in TERMINAL_EXECUTION_STATUSES:
-                raise ProjectError('The pipeline has ended.', 409, code='pipeline_invalid_state')
+                raise ProjectError('流水线已结束。', 409, code='pipeline_invalid_state')
             origin = record.get('agentOrigin')
             return pipeline_spend.prepare(self.generation, command, review=review, session=session,
                 agent_origin=(UUID(origin[0]), origin[1]) if origin else None)

@@ -15,11 +15,11 @@ def _member(snapshot, member, workflow, *, batch_id=None):
     spec = next((s for s in snapshot.generationSpecs if s.id == member.specId), None)
     item = next((i for i in snapshot.canvasItems if i.id == member.itemId), None)
     if item is None or spec is None:
-        raise ContractError('missing_object', 'A workflow member no longer exists.', member.itemId)
+        raise ContractError('missing_object', '工作流中的节点已不存在。', member.itemId)
     binding = item.binding
     spec_ref = binding.objectRef if binding.role == 'generation' else getattr(binding, 'draftSpec', None)
     if spec_ref is None or spec_ref.id != spec.id:
-        raise ContractError('invalid_input', 'Workflow member does not own this generation specification.', item.id)
+        raise ContractError('invalid_input', '该生成配置不属于当前工作流节点。', item.id)
     return parse_command(dict(type='generation.submit', projectId=snapshot.project.id, commandId=uuid5(workflow, str(item.id)),
         expectedVersions=[dict(objectType='generation_spec', id=spec.id, revision=spec.revision),
                           dict(objectType='canvas_item', id=item.id, revision=item.revision)],
@@ -66,7 +66,7 @@ def _price_members(runtime, before, workflow, members, deferred, skipped, *, che
         validate_command(member, before)
         data, job, config, task, records = runtime._propose_job(draft, member, agent_origin=origin, checks=checks.get(m.itemId) if checks is not None else None)
         if m.count > 1 and job.inputSnapshot.spec.kind not in {'image', 'video'}:
-            raise ContractError('invalid_input', 'Multiple candidates require an image or video model.', m.specId)
+            raise ContractError('invalid_input', '生成多个候选结果需要使用图片或视频模型。', m.specId)
         quote = runtime._quote_job(job, config, task, records, m.count)
         if checks is not None:
             draft = runtime._append_candidates(draft, data, member, job, config, quote)
@@ -110,10 +110,10 @@ def _prepare(runtime, command, plan, session, source, origin, review):
             if spec_ids.intersection(pending_specs):
                 raise ContractError('spend_quote_changed', 'Review the pending request for these workflow members first.')
         if not members:
-            raise ContractError('invalid_input', 'No workflow step has all its upstream results.')
+            raise ContractError('invalid_input', '当前没有步骤具备执行所需的全部上游结果。')
         ready_ids = tuple(m.itemId for m in members)
         if command.type == 'spend.advanceGroup' and set(ready_ids) != set(command.payload.items):
-            raise ContractError('revision_conflict', 'The runnable workflow steps have changed.')
+            raise ContractError('revision_conflict', '可执行的工作流步骤已变化，请重新查看。')
         draft, quote = _price_members(runtime, before, plan.commandId, members, deferred, skipped, checks=checks,
             origin=origin, from_upstream=command.type == 'spend.advanceGroup')
         decision = creation_spend.decide(before, command, quote, origin, review)

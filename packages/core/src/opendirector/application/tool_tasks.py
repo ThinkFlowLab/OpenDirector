@@ -125,7 +125,7 @@ class ToolTasks(ToolTaskLifecycle):
         self._directory(project_id, session)
         record = creation_spend.get_request(self.projects.snapshot(project_id), uuid5(UUID(task_id), 'tool-spend'))
         if (record.toolTask or {}).get('tool') != 'selection-preview':
-            raise ProjectError('Selection preview not found.', 404)
+            raise ProjectError('找不到选区预览。', 404)
         path = self.store.state_dir / 'selection-previews' / project_id / (task_id + '.json')
         cached = gateway().read_json(path) if path.is_file() else {'status': record.status}
         return self._cached_selection(path, cached)

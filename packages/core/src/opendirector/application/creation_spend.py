@@ -96,7 +96,7 @@ def save_policy(before, policy):
 def get_request(snapshot, request_id):
     request = next((r for r in snapshot.spendRequests if r.id == request_id), None)
     if request is None:
-        raise ContractError('missing_object', 'Spend request does not exist.', request_id)
+        raise ContractError('missing_object', '费用确认申请已不存在。', request_id)
     return request
 
 

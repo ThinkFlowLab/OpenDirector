@@ -220,7 +220,7 @@ class ModelConfigs:
             models = self._read()
             item = next((model for model in models if model['id'] == config_id), None)
             if item is None:
-                raise ProjectError('Model connection no longer exists.', 404)
+                raise ProjectError('模型连接已不存在。', 404)
             if price is None:
                 item.pop('price', None)
             else:

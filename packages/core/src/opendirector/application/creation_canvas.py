@@ -1247,12 +1247,12 @@ class CreationCanvas:
             return to_jsonable_python(await asyncio.to_thread(status))
         if query.type == 'generation.groupQuote':
             if generation is None:
-                raise ProjectError('Generation service unavailable.', 503)
+                raise ProjectError('生成服务不可用。', 503)
             from opendirector.application.creation_groups import preview
             return to_jsonable_python(await asyncio.to_thread(preview, generation, query))
         if query.type == 'generation.quote':
             if generation is None:
-                raise ProjectError('Generation service unavailable.', 503)
+                raise ProjectError('生成服务不可用。', 503)
             quote = await asyncio.to_thread(generation.quote, query.projectId, query.specId, query.count, query.originItemId)
             from opendirector.application.creation_spend import quote_view
             return to_jsonable_python(quote_view(await asyncio.to_thread(self.projects.snapshot, query.projectId), quote))

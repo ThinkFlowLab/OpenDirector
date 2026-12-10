@@ -774,12 +774,12 @@ class CreationGeneration(GenerationRuntime):
         before = self.projects.snapshot(project_id)
         spec = next((s for s in before.generationSpecs if s.id == spec_id), None)
         if not spec:
-            raise ProjectError('Generation configuration not found.', 404)
+            raise ProjectError('找不到生成配置。', 404)
         versions = [version('generation_spec', spec)]
         if origin is not None:
             item = next((i for i in before.canvasItems if i.id == origin), None)
             if not item:
-                raise ProjectError('Canvas item not found.', 404)
+                raise ProjectError('找不到画布节点。', 404)
             versions.append(version('canvas_item', item))
         command = parse_command(dict(type='generation.submit', commandId=uuid4(), projectId=project_id, expectedVersions=versions,
             payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=origin, count=count)))
@@ -845,7 +845,7 @@ class CreationGeneration(GenerationRuntime):
                 raise ContractError('spend_quote_changed', 'Review or cancel the pending batch before submitting one of its members.')
             data, job, config, task, records = self._propose_job(before, command, agent_origin=agent_origin, checks=checks)
             if command.payload.count > 1 and job.inputSnapshot.spec.kind not in {'image', 'video'}:
-                raise ContractError('invalid_input', 'Multiple candidates require an image or video model.')
+                raise ContractError('invalid_input', '生成多个候选结果需要使用图片或视频模型。')
             quote = self._quote_job(job, config, task, records, command.payload.count)
             decision = creation_spend.decide(before, command, quote, agent_origin, review)
             if review is None and decision is not before:

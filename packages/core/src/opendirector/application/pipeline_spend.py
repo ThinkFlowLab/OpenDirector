@@ -14,7 +14,7 @@ def command_for(snapshot, execution_id, steps, ready):
         item = next(item for item in snapshot.canvasItems if str(item.id) == step['itemId'])
         ref = item.binding.objectRef if item.binding.role == 'generation' else getattr(item.binding, 'draftSpec', None)
         if ref is None:
-            raise ContractError('invalid_input', 'The pipeline item no longer owns a generation specification.', item.id)
+            raise ContractError('invalid_input', '流水线节点已没有可执行的生成配置。', item.id)
         spec = next(spec for spec in snapshot.generationSpecs if spec.id == ref.id)
         members.append(dict(itemId=item.id, specId=spec.id))
         versions.extend(dict(objectType=kind, id=obj.id, revision=obj.revision)
