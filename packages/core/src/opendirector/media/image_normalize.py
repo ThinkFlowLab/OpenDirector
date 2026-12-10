@@ -1,11 +1,4 @@
-"""Fit a reference image into the edge and byte limits a service accepts.
-
-The Ark H3 gateway queues a job first and validates later: an image whose edge
-falls outside its range fails the task after submission with "reference image
-dimensions must be in [256, 5760] pixels". Scaling the transmitted copy keeps
-the request valid while the stored asset keeps its original bytes; the caller
-records the adjustment so the change stays visible.
-"""
+"""Scale a reference image into the edge range a service accepts."""
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
@@ -14,10 +7,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from opendirector.domain.projects import ProjectError
 
-# Re-encoding a multi-megapixel reference costs a decode plus a LANCZOS resize,
-# and a retried job sends the very same asset again.
 CACHE_SIZE = 8
-# Trade quality before pixels, then pixels only as far as the floor allows.
 JPEG_QUALITIES = (90, 82)
 SHRINK = 0.8
 MAX_SHRINK_STEPS = 4
@@ -26,7 +16,7 @@ RESIZABLE_MIME = frozenset({'image/png', 'image/jpeg', 'image/webp'})
 
 @dataclass(frozen=True)
 class NormalizedReference:
-    """The bytes to transmit in place of the stored asset."""
+    """Reference bytes ready to send."""
     data: bytes
     mime: str
     width: int
@@ -34,15 +24,15 @@ class NormalizedReference:
 
 
 def _even(value):
-    """Nearest even pixel count; video encoders prefer it and it never drifts far."""
+    """Nearest even pixel count."""
     return max(2, 2 * round(value / 2))
 
 
 def plan_resize(width, height, edges):
-    """Return the scaled size for an image outside `edges`, or None when it fits.
+    """Target size for an image outside `edges`, or None when it already fits.
 
-    Only ever scales down: enlarging cannot add detail and would report a
-    resolution the provider never received.
+    Only scales down: enlarging cannot add detail and would report a resolution
+    the provider never received.
     """
     low, high = int(edges['min']), int(edges['max'])
     if min(width, height) < low:
@@ -63,16 +53,12 @@ def plan_resize(width, height, edges):
 
 def normalize_reference_image(data, mime, width, height, edges, *, max_bytes):
     """Return a normalised copy, or None when the stored bytes can be sent as is."""
-    if len(data) <= max_bytes and (edges is None or not width or not height):
+    if edges is None or mime not in RESIZABLE_MIME or not width or not height:
         return None
-    if mime not in RESIZABLE_MIME or not width or not height:
-        raise ProjectError(f'参考图超过当前接口的大小限制（{max_bytes // (1024 * 1024)} MB），请更换更小的图片。',
-                           413, code='reference_image_bytes')
-    target = plan_resize(width, height, edges) if edges else None
+    target = plan_resize(width, height, edges)
     if target is None and len(data) <= max_bytes:
         return None
-    floor = int(edges['min']) if edges else 1
-    encoded_mime, encoded, size = _transmit(data, mime, target, max_bytes, floor)
+    encoded_mime, encoded, size = _transmit(data, mime, target, max_bytes, int(edges['min']))
     return NormalizedReference(data=encoded, mime=encoded_mime, width=size[0], height=size[1])
 
 
@@ -80,8 +66,6 @@ def normalize_reference_image(data, mime, width, height, edges, *, max_bytes):
 def _transmit(data, mime, target, max_bytes, floor):
     try:
         with Image.open(BytesIO(data)) as opened:
-            # Phone photos carry their orientation in EXIF; scale the pixels the
-            # provider would otherwise see rotated.
             image = ImageOps.exif_transpose(opened)
             size = target or image.size
             for _ in range(MAX_SHRINK_STEPS):
@@ -89,8 +73,6 @@ def _transmit(data, mime, target, max_bytes, floor):
                 encoded = _encode(scaled, mime, max_bytes)
                 if encoded is not None:
                     return encoded[0], encoded[1], size
-                # Quality could not meet the byte budget: shrink while the
-                # shortest edge stays above the service floor.
                 smaller = (_even(size[0] * SHRINK), _even(size[1] * SHRINK))
                 if min(smaller) < floor or smaller == size:
                     break
@@ -103,11 +85,7 @@ def _transmit(data, mime, target, max_bytes, floor):
 
 
 def _encode(image, source_mime, max_bytes):
-    """Return the smallest encoding within the budget, keeping alpha when present.
-
-    PNG wins for flat graphics, JPEG for photographs, so both are tried and the
-    smaller result is sent.
-    """
+    """Smallest encoding within the budget, preferring alpha-preserving PNG."""
     transparent = image.mode in {'RGBA', 'LA'} or (image.mode == 'P' and 'transparency' in image.info)
     candidates = []
     if transparent or source_mime == 'image/png':

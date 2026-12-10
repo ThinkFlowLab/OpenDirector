@@ -322,9 +322,6 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             if mime is None:
                 raise ProjectError(f'“{meta["name"]}”不是已支持的参考图片格式。')
             width, height = meta.get('width'), meta.get('height')
-            # A service that declares an edge range queues first and validates
-            # later, so an oversized picture fails after submission. Scale the
-            # transmitted copy and keep the adjustment visible on the job.
             normalised = normalize_reference_image(
                 data, mime, width, height, rules.get('referenceImageEdges'), max_bytes=rules['imageBytes'])
             if normalised is not None:
