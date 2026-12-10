@@ -164,6 +164,8 @@ if args.assistant_fixture:
 
     async def fixture_agent(self, run):
         assistant_contexts.append(run.messages)
+        if run.runtime == 'codex' and not run.runtime_model:
+            yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
         if prompt in {'Spend review: pipeline', 'Spend review: tool'}:
             snapshot = self.business.projects.snapshot(run.project_id)
