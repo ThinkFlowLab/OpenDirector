@@ -111,6 +111,7 @@ export function AssistantPanel({
   onPreviewResult,
   onViewResultOnCanvas,
   onEditResult,
+  onFocusCanvasNode,
 }: {
   documentId: string;
   readOnly?: boolean;
@@ -136,6 +137,7 @@ export function AssistantPanel({
   onPreviewResult: (asset: Asset) => void;
   onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
   onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
+  onFocusCanvasNode?: (nodeId: string) => void;
 }) {
   const t = useT();
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
@@ -638,6 +640,7 @@ export function AssistantPanel({
                   message={message}
                   thinking={!browsing && chat.thinkingNow}
                   t={t}
+                  onCanvasLink={onFocusCanvasNode}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
                     editor.current?.replaceText(text);

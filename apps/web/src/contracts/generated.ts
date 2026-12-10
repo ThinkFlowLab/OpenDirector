@@ -534,6 +534,25 @@ export interface CharacterWorkshopDocumentInput extends EditorDocumentBaseInput 
   readonly data?: CharacterWorkshopDataInput;
 }
 
+export interface ChatCanvasLinkInput extends ContractInput {
+  readonly target: string;
+  readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
+  readonly nodeId?: string | null;
+  readonly assetId?: string | null;
+  readonly projectId?: string | null;
+  readonly kind?: string | null;
+  readonly action?: "reveal" | "materialize" | null;
+  readonly candidates?: ReadonlyArray<ChatCanvasLinkCandidateInput> | null;
+}
+
+export interface ChatCanvasLinkCandidateInput extends ContractInput {
+  readonly nodeId?: string | null;
+  readonly assetId?: string | null;
+  readonly kind?: string | null;
+  readonly title?: string | null;
+  readonly hidden?: boolean | null;
+}
+
 export interface CommandBaseInput extends ContractInput {
   readonly commandId: string;
   readonly projectId: string;
@@ -768,6 +787,7 @@ export interface GenerationSubmitInput extends ContractInput {
   readonly adoptionPolicy?: "if_current" | "candidate_only";
   readonly batchId?: string | null;
   readonly showAdditionalResult?: boolean;
+  readonly agentRunId?: string | null;
 }
 
 export interface GenerationSubmitCommandInput extends CommandBaseInput {
@@ -2904,6 +2924,25 @@ export interface CharacterWorkshopDocument extends EditorDocumentBase {
   readonly data: CharacterWorkshopData;
 }
 
+export interface ChatCanvasLink extends Contract {
+  readonly target: string;
+  readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
+  readonly nodeId: string | null;
+  readonly assetId: string | null;
+  readonly projectId: string | null;
+  readonly kind: string | null;
+  readonly action: "reveal" | "materialize" | null;
+  readonly candidates: ReadonlyArray<ChatCanvasLinkCandidate> | null;
+}
+
+export interface ChatCanvasLinkCandidate extends Contract {
+  readonly nodeId: string | null;
+  readonly assetId: string | null;
+  readonly kind: string | null;
+  readonly title: string | null;
+  readonly hidden: boolean | null;
+}
+
 export interface CommandBase extends Contract {
   readonly commandId: string;
   readonly projectId: string;
@@ -3138,6 +3177,7 @@ export interface GenerationSubmit extends Contract {
   readonly adoptionPolicy: "if_current" | "candidate_only";
   readonly batchId: string | null;
   readonly showAdditionalResult: boolean;
+  readonly agentRunId: string | null;
 }
 
 export interface GenerationSubmitCommand extends CommandBase {
