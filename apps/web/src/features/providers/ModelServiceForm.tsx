@@ -32,6 +32,7 @@ import {
   presetProtocol,
   presetStages,
   providerPresetFor,
+  type ProviderPreset,
 } from "./providerPresets";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
@@ -108,6 +109,7 @@ export function ModelServiceForm({
       initialDefaults?.connectionType ??
       "self_hosted",
     capabilityAutoCheck: existing?.capabilityAutoCheck,
+    presetId: initialPresetId === "custom" ? null : initialPresetId,
     protocol:
       existing && isSegmentationModel(existing)
         ? "vllm_omni_segmentation"
@@ -220,6 +222,13 @@ export function ModelServiceForm({
       setLoaded(false);
       setDiscoveryError("");
     }
+    if (patch.protocol !== undefined && patch.protocol !== value.protocol) {
+      setSelectedModels([]);
+      setModelIds([]);
+      setSelectionEdited(false);
+      setModelOptions({});
+      setModelErrors({});
+    }
     setResults({});
     setError("");
   };
@@ -309,6 +318,12 @@ export function ModelServiceForm({
       setBusy(false);
     }
   };
+  const stageAllowed = (protocol: ModelConfigInput["protocol"]) =>
+    !capability || firstRunModelKind({ kind, protocol }, capability);
+  const preferredProtocol = (preset: ProviderPreset | undefined) =>
+    presetStages(preset, kind).find((stage) => stageAllowed(stage.protocol))?.protocol ??
+    presetProtocol(preset, kind) ??
+    PROTOCOLS[kind][0][0];
   const chooseProvider = (id: string) => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
@@ -332,7 +347,8 @@ export function ModelServiceForm({
       apiKey: "",
       videoAdapter: "auto",
       url: preset?.url ?? "",
-      protocol: presetProtocol(preset, kind) ?? initialProtocol,
+      presetId: id === "custom" ? null : id,
+      protocol: preferredProtocol(preset),
       connectionType: preset?.connectionType ?? "self_hosted",
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
@@ -350,6 +366,7 @@ export function ModelServiceForm({
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
       protocol: model.protocol ?? initialProtocol,
+      presetId: model.presetId ?? null,
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",
@@ -425,7 +442,7 @@ export function ModelServiceForm({
           disabled={locked}
           onChange={chooseProvider}
         />
-        {stages.length > 1 && (
+        {stages.filter((stage) => stageAllowed(stage.protocol)).length > 1 && (
           <fieldset
             className="cw-model-connection cw-provider-stage"
             disabled={locked}
@@ -443,7 +460,7 @@ export function ModelServiceForm({
                     })
                   }
                 >
-                  {stages.map((stage) => (
+                  {stages.filter((stage) => stageAllowed(stage.protocol)).map((stage) => (
                     <option key={stage.protocol} value={stage.protocol}>
                       {t(protocolLabel(kind, stage.protocol))}
                     </option>

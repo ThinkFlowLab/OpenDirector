@@ -397,7 +397,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       vision: [
         {
           paths: ["/images/segmentations", "/videos/segmentations"],
-          protocol: "vllm_omni_segmentation",
+          protocol: "vllm_omni",
         },
       ],
     },
@@ -437,6 +437,8 @@ export function presetProtocol(
 }
 
 export function providerPresetFor(model: ModelConfig): string {
+  const saved = PROVIDER_PRESETS.find((preset) => preset.id === model.presetId);
+  if (saved && saved.kinds.includes(model.kind)) return saved.id;
   const url = model.url.replace(/\/+$/, "");
   const candidates = PROVIDER_PRESETS.filter(
     (preset) =>
@@ -485,7 +487,8 @@ export function providerOptions(
   "id" | "name" | "logoOrganization" | "group" | "optionLabel"
 >[] {
   return PROVIDER_PRESETS.filter((preset) => preset.kinds.includes(kind) &&
-    (!allowProtocol || allowProtocol(preset.protocol))).map(
+    (!allowProtocol || allowProtocol(preset.protocol) ||
+      presetStages(preset, kind).some((stage) => allowProtocol(stage.protocol)))).map(
     (preset) => ({
       ...preset,
       name: providerName(preset.name),
