@@ -1458,16 +1458,21 @@ async def test_motion_failure_after_write_keeps_call_id_bound(gateway, monkeypat
 
 
 @pytest.fixture
-async def motion_inspect_args(gateway, tmp_path):
+async def saved_motion(gateway, tmp_path):
     run, projects = gateway.run, gateway.business.projects
     projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
-        commandId=uuid4(), payload={'name': 'Motion inspection'})))
+        commandId=uuid4(), payload={'name': 'Motion output'})))
     projects.open(run.project_id, run.session)
     gateway.execution_directory = tmp_path
     created = await gateway.call('edit', 'motion_edit', {
-        'action': 'save_files', 'html': '<div data-clip-id="hero" data-track="text">Hello</div>'})
+        'action': 'save_files', 'x': 0, 'y': 0, 'html': '<div data-clip-id="hero" data-track="text">Hello</div>'})
     assert created.error is None
-    return {'editorId': created.value['editorId'], 'outputDir': 'sheets'}
+    return created.value
+
+
+@pytest.fixture
+def motion_inspect_args(saved_motion):
+    return {'editorId': saved_motion['editorId'], 'outputDir': 'sheets'}
 
 
 @pytest.mark.anyio
@@ -1517,4 +1522,78 @@ async def test_motion_inspect_keeps_post_dispatch_input_failure_bound(gateway, m
     changed = {**motion_inspect_args, 'outputDir': 'other'}
     assert (await gateway.call('inspect', 'motion_inspect', changed)).value['code'] == 'command_conflict'
     inspect.assert_called_once()
+    await gateway.close()
+
+
+@pytest.fixture
+def motion_renderer(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from opendirector.application import motion_web_render
+
+    rendered = tmp_path / 'renderer-output.mp4'
+    rendered.write_bytes(b'rendered output')
+    manager = Mock()
+    manager.start_job.return_value = {'jobId': 'render-job', 'status': 'done'}
+    manager.get_video_path.return_value = rendered
+    monkeypatch.setattr(motion_web_render, 'motion_web_render_manager', manager)
+    return manager
+
+
+@pytest.mark.anyio
+async def test_motion_render_retries_occupied_export_path(gateway, saved_motion, motion_renderer, tmp_path):
+    original = tmp_path / 'occupied.mp4'
+    original.write_bytes(b'original file')
+    arguments = {'editorId': saved_motion['editorId'], 'path': original.name}
+    failed = await gateway.call('export', 'motion_render', arguments)
+    assert failed.error and original.read_bytes() == b'original file'
+    motion_renderer.start_job.assert_not_called()
+
+    corrected = {**arguments, 'path': 'ready.mp4'}
+    result = await gateway.call('export', 'motion_render', corrected)
+    assert result.error is None, result.value
+    assert result.value['path'] == str(tmp_path / 'ready.mp4')
+    assert (tmp_path / 'ready.mp4').read_bytes() == b'rendered output'
+    assert original.read_bytes() == b'original file'
+    assert (await gateway.call('export', 'motion_render', corrected)).value == result.value
+    conflict = await gateway.call('export', 'motion_render', arguments)
+    assert conflict.value['code'] == 'command_conflict'
+    motion_renderer.start_job.assert_called_once()
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_motion_render_keeps_export_collision_after_start_bound(gateway, saved_motion, motion_renderer, tmp_path):
+    output = tmp_path / 'racing.mp4'
+
+    def start_job(**kwargs):
+        output.write_bytes(b'other writer')
+        return {'jobId': 'render-job', 'status': 'done'}
+
+    motion_renderer.start_job.side_effect = start_job
+    arguments = {'editorId': saved_motion['editorId'], 'path': output.name}
+    failed = await gateway.call('export', 'motion_render', arguments)
+    assert failed.error and not failed.release_id
+    assert output.read_bytes() == b'other writer'
+    assert (await gateway.call('export', 'motion_render', arguments)).value == failed.value
+    corrected = {**arguments, 'path': 'ready.mp4'}
+    conflict = await gateway.call('export', 'motion_render', corrected)
+    assert conflict.value['code'] == 'command_conflict'
+    assert not (tmp_path / 'ready.mp4').exists()
+    motion_renderer.start_job.assert_called_once()
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_motion_render_keeps_publication_with_occupied_path_bound(gateway, saved_motion, motion_renderer, tmp_path):
+    output = tmp_path / 'occupied.mp4'
+    output.write_bytes(b'original')
+    arguments = {'editorId': saved_motion['editorId'], 'publishItemId': saved_motion['itemId'], 'path': output.name}
+    failed = await gateway.call('publish', 'motion_render', arguments)
+    assert failed.error and str(output) in failed.error and not failed.release_id
+    assert (await gateway.call('publish', 'motion_render', arguments)).value == failed.value
+    changed = {**arguments, 'path': 'other.mp4'}
+    conflict = await gateway.call('publish', 'motion_render', changed)
+    assert conflict.value['code'] == 'command_conflict'
+    assert output.read_bytes() == b'original'
+    motion_renderer.start_job.assert_not_called()
     await gateway.close()

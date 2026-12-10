@@ -673,7 +673,9 @@ class AgentTools:
             if not isinstance(web_dump, dict) or not str(web_dump.get('html') or '').strip():
                 raise ProjectError('动效编辑文档尚未包含可渲染的 Web 画面内容。', 422, code='invalid_input')
             if resolved_out is not None and os.path.lexists(resolved_out):
-                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(resolved_out))
+                err = FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(resolved_out))
+                err._invalid_tool_input = publish_item_id is None
+                raise err
             bindings = [
                 {
                     'id': str(item.id),
