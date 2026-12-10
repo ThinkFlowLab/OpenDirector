@@ -134,7 +134,7 @@ export function ToolEstimate({ projectId, itemId, tool, priceRevision }: {
   const item = snapshot?.canvasItems.find(i => i.id === itemId);
   const ref = item && "editors" in item ? item.editors.find(e => e.kind === "media_edit") : undefined;
   const editor = snapshot?.editorDocuments.find(e => e.id === ref?.id);
-  const key = JSON.stringify([projectId, itemId, item?.revision, editor?.id, editor?.revision, tool, priceRevision, snapshot?.project.revision]);
+  const key = JSON.stringify([projectId, itemId, item?.revision, editor?.id, editor?.revision, tool, priceRevision, snapshot?.eventCursor]);
   const [saved, setSaved] = useState<{ key: string; value: QuoteView }>();
   useEffect(() => {
     if (!item || editor?.kind !== "media_edit" || editor.data.tool !== tool || !editor.data.sources.length) return;

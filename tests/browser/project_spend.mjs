@@ -39,12 +39,118 @@ const service = createServer(async (req, res) => {
 service.listen(0, "127.0.0.1");
 await once(service, "listening");
 const browser = await launchBrowser();
-let model, translator;
+let model, translator, video;
+async function checkToolEstimate(page, locale, evidence) {
+  const en = locale === "en-US", pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
+  page.setDefaultTimeout(20000);
+  await page.addInitScript(locale => {
+    localStorage.setItem("opendirector.locale.v1", locale);
+    localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+  }, locale);
+  await call(path + "/commands", {type: "project.create", commandId: crypto.randomUUID(), projectId: pid,
+    payload: {name: "Tool estimate " + pid.slice(0, 8)}});
+  await page.goto(`${web}/ai-tool/ai-canvas/${pid}`);
+  await page.getByLabel(en ? "Choose local asset files" : "选择本地素材文件", {exact: true})
+    .setInputFiles({name: "source.png", mimeType: "image/png", buffer: picture.stdout});
+  const uploaded = await until(() => call(path), s => s.canvasItems.length === 1);
+  const sourceId = uploaded.canvasItems[0].id;
+  const other = await page.evaluate(async ({pid, modelId}) => {
+    const {creationClient} = await import("/src/backend/creationClient.ts");
+    const specId = crypto.randomUUID(), itemId = crypto.randomUUID();
+    await creationClient(pid).command("canvas.createGeneration", {
+      spec: {id: specId, projectId: pid, kind: "image", purpose: "generation", modelConfigId: modelId,
+        prompt: "Blue", parameters: {size: "1024x1024"}},
+      item: {id: itemId, projectId: pid, kind: "image", position: {x: 700, y: 500},
+        binding: {role: "generation", objectRef: {id: specId}}},
+    });
+    return itemId;
+  }, {pid, modelId: model.id});
+  await page.locator(".cw-workspace").focus();
+  await page.keyboard.press("Shift+Digit1");
+  await page.locator(`.react-flow__node[data-id="${sourceId}"]`).click();
+  await page.getByRole("button", {name: en ? "Marketing tools" : "营销工具", exact: true}).click();
+  await page.getByRole("menuitem", {name: en ? "Motion poster" : "动态海报", exact: true}).click();
+  const panel = page.locator(".cw-node-task-panel"), estimate = page.locator(".cw-node-action-dock .cw-spend-estimate");
+  const save = async prompt => {
+    await panel.locator("textarea").fill(prompt);
+    await panel.locator(".cw-node-task-more").click();
+    await page.getByRole("menuitem", {name: en ? "Save parameters" : "保存参数", exact: true}).click();
+  };
+  await save("Animate the light");
+  await estimate.getByText(en ? /Project total.*0\.20/ : /工程预计合计.*0\.20/).waitFor();
+  const before = await call(path), callsBefore = posts.length;
+  const submit = async count => {
+    const receipt = await page.evaluate(async ({pid, other}) => {
+      const {creationClient} = await import("/src/backend/creationClient.ts");
+      return creationClient(pid).submit(other, "if_current");
+    }, {pid, other});
+    assert.equal(receipt.status, "accepted");
+    return until(() => call(path), s => s.jobs.length === count && s.jobs.every(j => j.status === "succeeded"));
+  };
+  const first = await submit(1);
+  await estimate.getByText(en ? /Project total.*0\.60/ : /工程预计合计.*0\.60/).waitFor();
+  assert.equal(first.project.revision, before.project.revision);
+  assert.ok(first.eventCursor > before.eventCursor);
+  assert.equal(first.canvasItems.find(i => i.id === sourceId).revision, before.canvasItems.find(i => i.id === sourceId).revision);
+  let release, delayed, delayedStatus, delivered = false, captureNext = true;
+  const gate = new Promise(resolve => { release = resolve; });
+  const quotePath = "**" + path + "/tool-tasks/quote";
+  await page.route(quotePath, async route => {
+    if (!captureNext || route.request().postDataJSON().parameters.prompt !== "Animate the stars") return route.continue();
+    captureNext = false;
+    const response = await route.fetch();
+    delayedStatus = response.status();
+    delayed = await response.json();
+    await gate;
+    await route.fulfill({response});
+    delivered = true;
+  });
+  try {
+    await save("Animate the stars");
+    await until(async () => ({delayed}), value => Boolean(value.delayed));
+    assert.equal(delayedStatus, 200, JSON.stringify(delayed));
+    assert.equal(Number(delayed.projectAfter), 0.6);
+    const selections = await panel.locator("select").evaluateAll(nodes => nodes.map(node => node.value));
+    const saved = await until(() => call(path), s => s.editorDocuments.some(e => e.data?.parameters?.prompt === "Animate the stars"));
+    const final = await submit(2);
+    await estimate.getByText(en ? /Project total.*1\.00/ : /工程预计合计.*1\.00/).waitFor();
+    release();
+    await until(async () => ({delivered}), value => value.delivered);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.match(await estimate.innerText(), en ? /Project total.*1\.00/ : /工程预计合计.*1\.00/);
+    assert.equal(await panel.locator("textarea").inputValue(), "Animate the stars");
+    assert.deepEqual(await panel.locator("select").evaluateAll(nodes => nodes.map(node => node.value)), selections);
+    assert.deepEqual(final.editorDocuments, saved.editorDocuments);
+    assert.deepEqual(final.canvasItems.find(i => i.id === sourceId).binding, saved.canvasItems.find(i => i.id === sourceId).binding);
+    for (const job of final.jobs) {
+      const asset = final.assets.find(asset => asset.id === job.asset.assetId);
+      assert.equal(asset.kind, "image");
+      assert.deepEqual([asset.metadata.width, asset.metadata.height], [1024, 1024]);
+    }
+    assert.equal(final.spendCalls.length, 2);
+    assert.ok(final.spendCalls.every(c => c.state === "completed" && Number(c.calculated) === 0.4));
+    assert.equal(posts.length - callsBefore, 2);
+    assert.ok(posts.slice(callsBefore).every(p => p.prompt === "Blue" && p.n === 1));
+    if (evidence) await page.screenshot({path: `${evidence}/tool-estimate-refresh-${locale}.png`});
+    console.log(locale, "tool project total 0.20 -> 0.60 -> 1.00; late 0.60 ignored; saved prompt, sources and two USD 0.40 calls retained");
+    console.log(JSON.stringify({case: "tool-estimate-refresh", locale, projectId: pid,
+      eventCursors: [before.eventCursor, first.eventCursor, final.eventCursor], projectRevision: final.project.revision,
+      displayed: await estimate.innerText(), delayedTotal: delayed.projectAfter, selections,
+      editor: final.editorDocuments[0], calls: final.spendCalls.map(c => ({id: c.id, ownerId: c.ownerId, state: c.state, amount: c.calculated})),
+      outputs: final.jobs.map(j => ({jobId: j.id, asset: j.asset, prompt: j.inputSnapshot.spec.prompt}))}));
+  } finally {
+    release();
+    await page.unroute(quotePath);
+  }
+}
 try {
   model = await call("/api/model-configs", { kind: "image", modelId: "review-image", url: `http://127.0.0.1:${service.address().port}/v1`,
     authMode: "none", connectionType: "api", protocol: "openai", capabilityAutoCheck: false });
   translator = await call("/api/model-configs", { kind: "agent", modelId: "review-translation", url: `http://127.0.0.1:${service.address().port}/v1`,
     authMode: "none", connectionType: "api", protocol: "openai", capabilityAutoCheck: false });
+  video = await call("/api/model-configs", {kind: "video", modelId: "MiniMaxAI/MiniMax-H3", url: `http://127.0.0.1:${service.address().port}/v1`,
+    authMode: "none", connectionType: "self_hosted", protocol: "vllm_omni", capabilityAutoCheck: false});
+  await call(`/api/model-configs/${video.id}/price`, {unit: "request", rate: "0.20", currency: "USD"}, "PUT");
   for (const locale of ["zh-CN", "en-US"]) {
     const en = locale === "en-US", pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
     await call(path + "/commands", { type: "project.create", commandId: crypto.randomUUID(), projectId: pid, payload: { name: "Spend " + pid.slice(0, 8) } });
@@ -368,6 +474,15 @@ try {
       assert.equal(posts.length - before, 6);
       console.log("Standalone CLI over HTTP: USD 1.20, replayed request, browser cancellation and zero calls");
     }
+    const toolPage = await browser.newPage({locale, viewport: {width: 1480, height: 940},
+      ...(evidence ? {recordVideo: {dir: evidence, size: {width: 1480, height: 940}}} : {})});
+    try {
+      await checkToolEstimate(toolPage, locale, evidence);
+    } finally {
+      const toolRecording = toolPage.video();
+      await toolPage.close();
+      if (evidence) await toolRecording.saveAs(`${evidence}/tool-estimate-refresh-${locale}.webm`);
+    }
     await page.addInitScript(() => {
       window.opendirectorDesktop = {registerSession() {}, setLocale() {}, setExporting() {}};
       const mark = () => {
@@ -402,7 +517,7 @@ try {
 } finally {
   await browser.close();
   service.close();
-  for (const connection of [model, translator]) {
+  for (const connection of [model, translator, video]) {
     if (connection) await call(`/api/model-configs/${connection.id}`, null, "DELETE");
   }
 }
