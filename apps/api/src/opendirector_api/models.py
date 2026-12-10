@@ -84,7 +84,6 @@ class ConnectionDiscoveryKind(Model):
 
 
 class ConnectionDiscoveryRequest(Model):
-    """Discover models for several modalities of one address and credential."""
     url: str = Field(max_length=2048)
     apiKey: SecretStr = SecretStr("")
     connectionType: Literal['api', 'self_hosted'] = 'api'
@@ -94,7 +93,6 @@ class ConnectionDiscoveryRequest(Model):
 
 
 class ConnectionEntry(Model):
-    """One modality saved as part of a connection."""
     kind: MODEL_KIND
     protocol: "Protocol" = None
     modelIds: list[str] = Field(min_length=1, max_length=200)

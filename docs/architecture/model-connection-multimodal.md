@@ -42,7 +42,7 @@ The storage layer already models the missing concept: `providerId` groups config
 4. Partial success is explicit: the user sees which kinds saved, which were rejected and why, and can retry only the failed part.
 5. UI, CLI and agent tools keep using the same application service; no entry point gets a private shortcut.
 
-Non-goals: automatic protocol guessing for self-hosted servers, cross-kind capability inference from model names, credential storage changes, migration of existing configurations.
+Non-goals: automatic protocol guessing for self-hosted servers, cross-kind capability inference from model names, rewriting stored configurations. Voice connection ids derived from credentials change to a key-derived comparison key; keyless legacy selections remain readable through a verifiable pre-change id, while keyed ones must be selected again instead of being silently migrated.
 
 ## Object model
 
@@ -127,6 +127,7 @@ Existing single-kind editing stays available for configurations that are not par
 
 ## Compatibility and rollout
 
-- Existing per-kind endpoints and configurations keep working; no migration, no rewriting of stored `providerId` values.
+- Existing per-kind endpoints and configurations keep working; no stored `providerId` is rewritten and no project content is migrated.
+- Voice connection ids are now key-derived. The previous id is exposed as `legacyConnectionId` only when it can be recomputed without the API key; frozen jobs and stored selections carrying it are still accepted. Old keyed selections cannot be verified and must be made again.
 - The connection entry point is wired to the application service (`ModelCatalog`); the per-kind CLI and agent tools keep their existing entry points.
 - Open question: whether `audio` and `vision` kinds should appear in the default multi-kind discovery, or only after the user picks a task that needs them.

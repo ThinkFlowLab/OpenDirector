@@ -156,12 +156,7 @@ def test_explicit_connection_identity_separates_identical_services():
 
 
 def legacy_selection_id(value, provider='vllm_omni'):
-    """Rebuild the id released before the KDF change for a keyless connection.
-
-    The account part of that id was SHA-256 over the API key; without a key it
-    is the public digest of the empty string, so the rest of the identity can
-    be hashed exactly as the old release did.
-    """
+    """Rebuild the pre-KDF id for a keyless connection."""
     assert value.get('authMode', 'none') == 'none' or not value.get('apiKey')
     parsed = urlsplit(value['url'])
     host = parsed.hostname.lower()

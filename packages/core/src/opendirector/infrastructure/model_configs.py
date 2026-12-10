@@ -351,12 +351,7 @@ class ModelConfigs:
 
     def save_connection(self, url: str, api_key: str, entries: list[dict], *, connection_type='api', auth_mode=None,
                          proxy_mode=None, capability_auto_check=None, provider_id=None) -> dict:
-        """Save several modalities of one address and credential as one connection.
-
-        Entries commit independently: a rejected modality does not roll back the
-        ones that were saved, and the receipt reports both sets so callers can
-        retry only the failures.
-        """
+        """Commit modalities independently and report saved and rejected entries together."""
         if not 1 <= len(entries) <= len(MODEL_KINDS):
             raise ProjectError('请选择 1—5 个模态。')
         if len({entry['kind'] for entry in entries}) != len(entries):
