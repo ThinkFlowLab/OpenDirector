@@ -1,5 +1,21 @@
 # Project spending review evidence
 
+## Pipeline restart concurrency
+
+The application and regressions are in `73a52222`. These checks use the actual API startup/shutdown sequence, saved project records and HTTP transport fixtures. Each restart creates a fresh API instance. The tests hold responses to observe dispatch at concurrency limits 1 and 2, including interruption after batch acceptance and before step-to-job links are saved.
+
+| Flow | Saved evidence | Observed result |
+| --- | --- | --- |
+| Limit 1, acceptance saved before step links | [Receipt and outputs](restart-limit-1/receipt.json) | Three image calls execute one at a time. Original job and call IDs, inputs and prices survive restart; USD 1.80 is recorded once. |
+| Limit 2, acceptance saved before step links | [Receipt and outputs](restart-limit-2/receipt.json) | Two requests enter together; the third enters after a response is released. The same three jobs complete with USD 1.80. |
+| Completed image and known remote video | [Receipt and outputs](restart-existing-results/receipt.json) | The image is reused. The video is queried by its original remote ID and downloaded. Across both restarts there are only two generation POSTs, two outputs and USD 1.80. |
+
+`test_pipeline_spend.py` also checks pause finishing the accepted batch before stopping the dependent step, cancellation sending no new requests and releasing reservations, ordinary batch recovery, and an unreadable pipeline retaining ownership of its jobs. The adjacent pipeline, generation-recovery and spending-failure suites were run. Windows checks also encountered denied pipeline-state reads; those failures remain recorded and the storage path is unchanged. No new hosted CI result or real-provider billing claim is made here.
+
+To reproduce the artifacts, use the existing capture command below with `test_api_restart_keeps_admitted_pipeline_requests_under_its_limit` or `test_pipeline_restart_reuses_completed_image_and_known_remote_video`. The receipts link actual saved media and include HTTP request fields, frozen inputs and costs; concurrent entry and release order are asserted by the test's events.
+
+中文：重启使用新的 API 实例。并发上限为 1 时逐个发送，为 2 时允许两个请求同时执行、第三个等待。整批费用已接受而步骤关联未保存时，也沿用原任务、输入和价格。三个图片请求各记 0.60 美元，重启不重复创建费用记录。另一个流程复用已完成图片，并使用原远端任务编号查询、下载视频，总共仅发送两次生成请求。暂停完成已接受批次再停止后续步骤；取消释放未发送调用；普通批次继续恢复。Windows 状态读取错误仍保留记录，本轮没有修改该读取实现。
+
 ## Cancellation, access and assistant costs
 
 The follow-up application code is `3d38b420`. These workflows use the actual API, project storage and browser with loopback model responses. The desktop-sidebar check supplies the desktop bridge in the browser; it does not test a packaged desktop application.
