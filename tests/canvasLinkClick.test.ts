@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canvasLinkClickAction } from "../src/canvas/assistantCanvasLink.ts";
+import { canvasLinkAction, canvasLinkHintKey } from "../src/canvas/assistantCanvasLink.ts";
+import { canvasLabel } from "../src/canvas/assistantCanvasLink.ts";
+import type { ChatCanvasLinkCandidate } from "../src/backend/chat.ts";
 import type { ChatCanvasLink } from "../src/backend/chat.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
+const other = "22222222-2222-4222-8222-222222222222";
 
 function link(overrides: Partial<ChatCanvasLink>): ChatCanvasLink {
   return {
@@ -19,33 +22,66 @@ function link(overrides: Partial<ChatCanvasLink>): ChatCanvasLink {
   };
 }
 
-test("focused and hidden links focus their node id on click", () => {
-  assert.deepEqual(canvasLinkClickAction(link({ status: "focused", nodeId: id })), { focus: id });
-  assert.deepEqual(canvasLinkClickAction(link({ status: "hidden", nodeId: id, action: "reveal" })), { focus: id });
+test("a visible target navigates without asking for a reveal", () => {
+  assert.deepEqual(canvasLinkAction(link({ status: "focused", nodeId: id })), {
+    kind: "focus",
+    nodeId: id,
+  });
+  assert.equal(canvasLinkHintKey(canvasLinkAction(link({ status: "focused", nodeId: id }))), null);
 });
 
-test("a focused link without a node id never focuses", () => {
-  assert.deepEqual(canvasLinkClickAction(link({ status: "focused", nodeId: null })), {
-    hintKey: "assistant.reply.canvasLink.missing",
+test("a hidden target asks for an explicit reveal instead of navigating", () => {
+  const action = canvasLinkAction(link({ status: "hidden", nodeId: id, action: "reveal" }));
+  assert.deepEqual(action, { kind: "reveal", nodeId: id });
+  assert.equal(canvasLinkHintKey(action), "assistant.reply.canvasLink.hiddenHint");
+});
+
+test("an unplaced asset asks for an explicit materialize", () => {
+  const action = canvasLinkAction(link({ status: "materialize", assetId: id, action: "materialize" }));
+  assert.deepEqual(action, { kind: "materialize", assetId: id });
+});
+
+test("ambiguous links offer every candidate instead of a bare hint", () => {
+  const candidates = [
+    { nodeId: id, assetId: null, kind: "text", title: "Scene 1", hidden: false },
+    { nodeId: other, assetId: null, kind: "text", title: "Scene 2", hidden: true },
+  ];
+  assert.deepEqual(canvasLinkAction(link({ status: "ambiguous", candidates })), {
+    kind: "choose",
+    candidates,
   });
 });
 
-test("non-focusable outcomes show a translated hint and never focus a colliding id", () => {
-  const projectId = "22222222-2222-4222-8222-222222222222";
-  assert.deepEqual(canvasLinkClickAction(link({ status: "cross-project", nodeId: id, projectId })), {
-    hintKey: "assistant.reply.canvasLink.crossProject",
+test("a link without a usable identity reports a translated notice", () => {
+  const projectId = "33333333-3333-4333-8333-333333333333";
+  assert.deepEqual(canvasLinkAction(link({ status: "cross-project", nodeId: id, projectId })), {
+    kind: "open-project",
     projectId,
   });
-  assert.deepEqual(canvasLinkClickAction(link({ status: "materialize", assetId: id })), {
-    hintKey: "assistant.reply.canvasLink.materialize",
+  assert.deepEqual(canvasLinkAction(link({ status: "focused", nodeId: null })), {
+    kind: "notice",
+    hintKey: "assistant.reply.canvasLink.missing",
   });
-  assert.deepEqual(canvasLinkClickAction(link({ status: "ambiguous" })), {
+  assert.deepEqual(canvasLinkAction(link({ status: "ambiguous", candidates: [] })), {
+    kind: "notice",
     hintKey: "assistant.reply.canvasLink.ambiguous",
   });
-  assert.deepEqual(canvasLinkClickAction(link({ status: "missing" })), {
-    hintKey: "assistant.reply.canvasLink.missing",
-  });
-  assert.deepEqual(canvasLinkClickAction(link({ status: "external" })), {
-    hintKey: "assistant.reply.canvasLink.missing",
-  });
+  for (const status of ["missing", "external"] as const) {
+    assert.deepEqual(canvasLinkAction(link({ status })), {
+      kind: "notice",
+      hintKey: "assistant.reply.canvasLink.missing",
+    });
+  }
+});
+
+test("duplicate and hidden candidates stay distinguishable", () => {
+  const candidates = [
+    { nodeId: "a", kind: "text", title: "Same title" },
+    { nodeId: "b", kind: "text", title: "Same title", hidden: true },
+    { nodeId: "c", kind: "text", title: "Unique" },
+  ] as ChatCanvasLinkCandidate[];
+  assert.deepEqual(
+    candidates.map((candidate, index) => canvasLabel(candidate, index, candidates, "hidden")),
+    ["Same title · #1", "Same title · #2 · hidden", "Unique"],
+  );
 });

@@ -17,7 +17,7 @@ import { NodeVersionHistory } from "../NodeVersionHistory";
 import openDirectorLogoAnimation from "../../../assets/open_director_logo_anim.gif";
 import { request as apiRequest, errorMessage, json as apiJson } from "../../../backend/api.ts";
 import { projectAssetMetadata } from "../../../backend/creationProjection.ts";
-import { creationClient, objectVersion } from "../../../backend/creationClient.ts";
+import { creationClient, objectVersion, visibleItems } from "../../../backend/creationClient.ts";
 import { showExistingItem } from "../canvasAssetPlacement.ts";
 
 import { previewImageSelection } from "../../../backend/imageSelections";
@@ -378,6 +378,51 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     return new Promise(resolve => { canvasEntry.current = resolve; });
   }
   const viewChatResult = useChatResultLocation(rt, requestCanvasEntry);
+
+  const revealCanvasItem = (id: string) =>
+    void (async () => {
+      if (!(await persist(historyRef.current.present))) return;
+      const client = creationClient(doc.id);
+      await client.refresh();
+      const item = client.snapshot.canvasItems.find(
+        (candidate) => candidate.id === id,
+      );
+      if (!item) {
+        notify(t("assistant.reply.canvasLink.missing"));
+        return;
+      }
+      if (visibleItems(client.snapshot).has(item.id)) {
+        const shown = doc.nodes.find((candidate) => candidate.id === id);
+        if (shown) selectAndFocus(shown);
+        return;
+      }
+      await showExistingItem(client, item);
+      await client.refresh();
+      const projection = workspaceProjection(doc.id),
+        snapshot = client.snapshot,
+        next = await projection.read(snapshot);
+      const current = historyRef.current.present;
+      if (
+        current.id !== doc.id ||
+        client.snapshot.eventCursor !== snapshot.eventCursor ||
+        JSON.stringify([current.nodes, current.edges]) !==
+          JSON.stringify([projection.baseline.nodes, projection.baseline.edges])
+      )
+        return;
+      projection.baseline = next;
+      projection.basis = snapshot;
+      setHistory((history) => ({ ...history, present: next }));
+      setSelected([id]);
+      requestAnimationFrame(
+        () =>
+          void flow.fitView({
+            nodes: [{ id }],
+            padding: 0.7,
+            maxZoom: 1,
+            duration: 200,
+          }),
+      );
+    })().catch((error) => notify(errorMessage(error)));
 
   const [exampleEntries, setExampleEntries] = useState<ExampleEntry[] | null>(null);
   const [welcomeExampleId, setWelcomeExampleId] = useState<string | null>(null);
@@ -2575,49 +2620,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     }
                   : undefined
               }
-              onLocate={(id) => {
-                void (async () => {
-                  if (!(await persist(historyRef.current.present))) return;
-                  const client = creationClient(doc.id);
-                  await client.refresh();
-                  const item = client.snapshot.canvasItems.find(
-                    (item) => item.id === id,
-                  );
-                  if (!item) {
-                    notify(t("canvas.workspace.toast.configNotVisible"));
-                    return;
-                  }
-                  await showExistingItem(client, item);
-                  const projection = workspaceProjection(doc.id),
-                    snapshot = client.snapshot,
-                    next = await projection.read(snapshot);
-                  const current = historyRef.current.present;
-                  if (
-                    current.id !== doc.id ||
-                    client.snapshot.eventCursor !== snapshot.eventCursor ||
-                    JSON.stringify([current.nodes, current.edges]) !==
-                      JSON.stringify([
-                        projection.baseline.nodes,
-                        projection.baseline.edges,
-                      ])
-                  )
-                    return;
-                  projection.baseline = next;
-                  projection.basis = snapshot;
-                  setHistory((history) => ({ ...history, present: next }));
-                  setSelected([id]);
-                  requestAnimationFrame(
-                    () =>
-                      void flow.fitView({
-                        nodes: [{ id }],
-                        padding: 0.7,
-                        maxZoom: 1,
-                        duration: 200,
-                      }),
-                  );
-                })().catch((error) => notify(errorMessage(error)));
-                return;
-              }}
+              onLocate={(id) => revealCanvasItem(id)}
               onRestore={(entries, requests = false) => {
                 if (readOnly) return;
                 void (async () => {
@@ -2771,28 +2774,23 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onViewResultOnCanvas={viewChatResult}
           onEditResult={rt.openProjectEditor}
           onFocusCanvasNode={(id) => {
+            const node = doc.nodes.find((candidate) => candidate.id === id);
+            if (!node) return false;
+            selectAndFocus(node);
+            return true;
+          }}
+          onRevealCanvasNode={(id) => revealCanvasItem(id)}
+          onMaterializeCanvasAsset={(assetId) => {
             void (async () => {
-              if ((doc.hiddenNodes ?? []).some((node) => node.id === id)) {
-                const client = creationClient(doc.id);
-                const item = client.snapshot.canvasItems.find((node) => node.id === id);
-                if (!item) return;
-                const versions = [objectVersion("canvas_item", item)];
-                let parentId = item.parentId;
-                while (parentId) {
-                  const parent = client.snapshot.canvasItems.find(
-                    (item) => item.id === parentId,
-                  )!;
-                  versions.push(objectVersion("canvas_item", parent));
-                  parentId = parent.parentId;
-                }
-                await client.command("canvas.show", { item }, versions);
-                await client.refresh();
-                await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-              } else if (!doc.nodes.some((node) => node.id === id)) {
+              const client = creationClient(doc.id);
+              const asset = client.snapshot.assets.find(
+                (candidate) => candidate.id === assetId,
+              );
+              if (!asset) {
+                notify(t("canvasNodes.assets.versionChanged"));
                 return;
               }
-              setSelected([id]);
-              void flow.fitView({ nodes: [{ id }], padding: 0.35, duration: 250, maxZoom: 1.2 });
+              await viewChatResult(asset);
             })().catch((error) => notify(errorMessage(error)));
           }}
           onModelSelections={setAssistantModels}

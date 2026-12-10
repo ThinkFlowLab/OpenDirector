@@ -75,14 +75,13 @@ export interface ChatSource {
   url: string;
   title: string;
 }
-/** A resolved canvas reference persisted with an assistant reply. */
-export type { ChatCanvasLink, ChatCanvasLinkCandidate };
 export interface InheritedJob {
   commandId: string;
   callId: string;
   name: string;
   jobId: string | null;
 }
+export type { ChatCanvasLink, ChatCanvasLinkCandidate };
 export interface ChatMessage {
   canvasLinks?: ChatCanvasLink[];
   revisionOf?: string;

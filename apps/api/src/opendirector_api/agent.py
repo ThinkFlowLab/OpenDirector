@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from opendirector.agent.catalog import model_choices
-from opendirector.agent.canvas_links import canvas_links_for_text
+from opendirector.agent.canvas_links import with_canvas_links
 from opendirector.agent.context import RunContext, RuntimeId
 from opendirector.domain.creation.chat import ChatCanvasLink
 from opendirector.agent.references import TurnReference, resolve_turn_references
@@ -1141,8 +1141,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 canvas_links = []
                 try:
                     final_snapshot = await asyncio.to_thread(projects.snapshot, project_id)
+                    resolved = with_canvas_links(
+                        {'role': 'assistant', 'text': text}, final_snapshot, turn_id,
+                    ).get('canvasLinks', [])
                     canvas_links = [ChatCanvasLink.model_validate(link).model_dump(mode='json')
-                                    for link in canvas_links_for_text(text, final_snapshot, turn_id)]
+                                    for link in resolved]
                 except Exception:
                     logger.exception('agent.canvas_links.failed project_id=%s turn_id=%s',
                                      project_id, turn_id)

@@ -716,7 +716,6 @@ export interface GenerationSubmitInput extends ContractInput {
   readonly adoptionPolicy?: "if_current" | "candidate_only";
   readonly batchId?: string | null;
   readonly showAdditionalResult?: boolean;
-  readonly agentRunId?: string | null;
 }
 
 export interface GenerationSubmitCommandInput extends CommandBaseInput {
@@ -2858,7 +2857,6 @@ export interface GenerationSubmit extends Contract {
   readonly adoptionPolicy: "if_current" | "candidate_only";
   readonly batchId: string | null;
   readonly showAdditionalResult: boolean;
-  readonly agentRunId: string | null;
 }
 
 export interface GenerationSubmitCommand extends CommandBase {

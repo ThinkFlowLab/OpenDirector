@@ -7252,20 +7252,6 @@
             "description": "Whether to display an additional result item.",
             "title": "Showadditionalresult",
             "type": "boolean"
-          },
-          "agentRunId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Trusted Agent turn that initiated this execution.",
-            "title": "Agentrunid"
           }
         },
         "required": [
@@ -28383,20 +28369,6 @@
             "description": "Whether to display an additional result item.",
             "title": "Showadditionalresult",
             "type": "boolean"
-          },
-          "agentRunId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Trusted Agent turn that initiated this execution.",
-            "title": "Agentrunid"
           }
         },
         "required": [
@@ -28406,8 +28378,7 @@
           "previousJobId",
           "adoptionPolicy",
           "batchId",
-          "showAdditionalResult",
-          "agentRunId"
+          "showAdditionalResult"
         ],
         "title": "GenerationSubmit",
         "type": "object"

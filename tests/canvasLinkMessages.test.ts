@@ -50,10 +50,6 @@ test("canvas link messages resolve in both locales without leaking the other lan
 });
 
 test("canvas link outcome copy states the condition without promising an action", () => {
-  // Hidden links focus their node (which the workspace reveals); only
-  // outcomes that cannot focus have a hint, so there is no hidden hint key.
-  // Clicking does not materialize an item or open a candidate picker, so the
-  // copy must not instruct the user to "show" or "choose".
   assert.equal(translate("en-US", "assistant.reply.canvasLink.materialize"),
     "This item is not on the canvas yet.");
   assert.equal(translate("zh-CN", "assistant.reply.canvasLink.materialize"),
@@ -77,8 +73,6 @@ test("a mention glued to a word character stays plain prose", () => {
 });
 
 test("CJK prose directly before a mention is a boundary, like the backend", () => {
-  // JavaScript \w is ASCII-only, so the Chinese character before @ is prose,
-  // not part of the mention; the backend now uses the same boundary.
   assert.deepEqual(rendered("看这个@Title", ["@Title"]), [
     text("看这个"),
     element("canvas-reference", [text("@Title")], { href: "@Title" }),

@@ -1,17 +1,3 @@
-"""Resolve assistant Markdown links to stable canvas item identities.
-
-An assistant reply may link to canvas content with a relative destination such
-as ``[Finished video](output.mp4)``. The file name is matched against project
-assets and their recorded provenance, then mapped to the canvas items that
-display the asset. The result stores only stable object identities and typed
-status codes; current geometry is deliberately not stored, so moving, renaming
-or regrouping an item never invalidates a saved link.
-
-Markdown links (including reference-style links) and plain @title mentions are
-considered. Code, images and ordinary external URLs are left untouched. Item
-titles resolve only through @title mentions; a bare link destination matches
-asset names, not item titles.
-"""
 from __future__ import annotations
 
 from typing import Any, Mapping
@@ -20,11 +6,8 @@ from urllib.parse import unquote, urlsplit
 from uuid import UUID
 from markdown_it import MarkdownIt
 
-LINK_STATUSES = ('focused', 'hidden', 'materialize', 'ambiguous', 'missing',
-                 'cross-project', 'external')
 
 def link_targets(text: str) -> list[str]:
-    """Extract renderer-compatible link destinations, excluding images/code."""
     targets: list[str] = []
     for token in MarkdownIt().parse(text):
         if token.type != 'inline' or not token.children:
@@ -37,16 +20,11 @@ def link_targets(text: str) -> list[str]:
     return targets
 
 
-# Full-width punctuation that always ends a mention, even mid-sentence:
-# "\u53c2\u89c1@\u6807\u9898\u3001\u7136\u540e\u7ee7\u7eed", "\u201c@\u6807\u9898\u201d\u6548\u679c\u4e0d\u9519", "\uff08@\u6807\u9898\uff09\u8bf7\u7ee7\u7eed".
 _MENTION_END_ANY = '\u3001\u201d\u2026\u2014\uff09\u300d\u300f\u3011\u300b\u3009'
-# ASCII sentence punctuation only ends a mention at the end of the text or
-# before whitespace, so a title such as ``Chapter 2.1`` keeps its punctuation.
 _MENTION_END_AFTER_SPACE = '.:"\'\uff1a'
 
 
 def _boundary_indexes(value: str) -> list[int]:
-    """Indexes where sentence punctuation ends a mention."""
     indexes = []
     for index, char in enumerate(value):
         if char in _MENTION_END_ANY:
@@ -58,14 +36,6 @@ def _boundary_indexes(value: str) -> list[int]:
 
 
 def _mention_base(value: str) -> str:
-    """Trim a mention at the first sentence punctuation that ends it.
-
-    A period or colon followed by whitespace (or the end of the text) ends the
-    mention, so ``@Finished note. Next step`` resolves ``Finished note``. An
-    internal period such as ``Chapter 2.1`` stays part of the title because it
-    is not followed by whitespace. Full-width closing punctuation ends the
-    mention wherever it appears.
-    """
     value = value.strip()
     indexes = _boundary_indexes(value)
     return value[:indexes[0]].rstrip() if indexes else value.rstrip()
@@ -83,12 +53,12 @@ def _mention_targets(text: str) -> list[str]:
             elif child.type == 'link_close':
                 in_link = False
             elif child.type == 'text' and not in_link:
-                # The word boundary is ASCII-only, matching JavaScript's \w:
-                # CJK prose directly before a mention is not glued to it.
-                # Hard sentence punctuation ends the run here; softer trailing
-                # punctuation (period/colon/full-width closers) is kept in the
-                # raw mention so an exact title such as "@Dr. Smith" can win
-                # before the resolver trims it.
+
+
+
+
+
+
                 for match in re.finditer(
                         r"(?<![A-Za-z0-9_])@([^@\n,;!?()[\]{}<>`\u3002\uff1b\uff0c\uff01\uff1f\uff1a]+)",
                         child.content):
@@ -104,12 +74,11 @@ def _uuid(value: str) -> str | None:
 
 
 def _identity(target: str) -> tuple[str, Any]:
-    """Classify a destination without touching project state or raising."""
     raw = target.strip()
     if raw.startswith('<') and raw.endswith('>'):
         raw = raw[1:-1].strip()
     if raw.startswith(('#', '?')):
-        # In-page anchors and query-only destinations are not project objects.
+
         return 'external', raw
     if raw.startswith('@'):
         return 'title', raw[1:].strip()
@@ -134,8 +103,8 @@ def _identity(target: str) -> tuple[str, Any]:
     except ValueError:
         return 'missing', raw
     if parsed.scheme or parsed.netloc:
-        # http(s) links keep the existing external-link policy; unsafe schemes
-        # (javascript:, data:, file:) are never treated as project links.
+
+
         return 'external', raw
     path = unquote(parsed.path).replace('\\', '/')
     while path.startswith('./'):
@@ -149,8 +118,16 @@ def _identity(target: str) -> tuple[str, Any]:
     return 'name', name
 
 
+def canvas_link_rule() -> str:
+    sample = '00000000-0000-4000-8000-000000000000'
+    item = format_canvas_link(sample)
+    cross = format_canvas_link(sample, sample)
+    return ('Link content the user should open from the chat: a file you delivered as [name](name), '
+            f'a canvas item in this project as [title]({item}), or an item in another project as '
+            f'[title]({cross}). Use the real canvas item id, and the target project id for another project.')
+
+
 def format_canvas_link(node_id: str, project_id: str | None = None) -> str:
-    """Canonical forms consumed by the resolver and future tool guidance."""
     node = _uuid(node_id)
     if node is None:
         raise ValueError('Canvas item id must be a UUID')
@@ -181,8 +158,8 @@ def _base_name(value: str) -> str:
 
 def _asset_matches(name: str, asset: Any) -> bool:
     if '/' in name:
-        # A directory-qualified destination must match the full name/path; a
-        # same-basename file in another directory is a different object.
+
+
         return name in {str(getattr(asset, 'name', '') or '').replace('\\', '/'),
                         str(getattr(asset, 'path', '') or '').replace('\\', '/')}
     return name in {_base_name(getattr(asset, 'name', '')),
@@ -221,8 +198,8 @@ def _node_result(item: Any, result: dict) -> dict:
             **({} if visible else {'action': 'reveal'})}
 
 
-def _node_candidate(item: Any) -> dict:
-    visible = bool(getattr(item, 'visible', True))
+def _node_candidate(item: Any, items: tuple[Any, ...]) -> dict:
+    visible = _effective_visibility(item, items)
     return {'nodeId': str(getattr(item, 'id', '')),
             'kind': str(getattr(item, 'kind', '')),
             'title': str(getattr(item, 'title', '')),
@@ -271,14 +248,12 @@ def _unique(items: list[Any]) -> list[Any]:
     return result
 
 
-def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -> dict:
-    assets = [asset for asset in _assets(snapshot) if _asset_matches(name, asset)]
-    # An adopted generation node displays the asset selected by its current
-    # result even though its binding remains a generation spec.
-    results = {str(getattr(result_version, 'id', '')): result_version
-               for result_version in (getattr(snapshot, 'results', ()) or ())}
-    specs = {str(getattr(spec, 'id', '')): spec
-             for spec in (getattr(snapshot, 'generationSpecs', ()) or ())}
+def _generation_links(snapshot: Any) -> list[tuple[str, str, Any]]:
+    results = {str(getattr(value, 'id', '')): value
+               for value in (getattr(snapshot, 'results', ()) or ())}
+    specs = {str(getattr(value, 'id', '')): value
+             for value in (getattr(snapshot, 'generationSpecs', ()) or ())}
+    links: list[tuple[str, str, Any]] = []
     for item in _items(snapshot):
         binding = getattr(item, 'binding', None)
         if getattr(binding, 'role', None) != 'generation' or getattr(binding, 'materialOverride', None) is not None:
@@ -289,35 +264,26 @@ def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -
         selected = results.get(str(getattr(spec, 'currentResultId', '')))
         asset_ref = getattr(selected, 'asset', None)
         asset_id = getattr(asset_ref, 'assetId', None)
+        if asset_id is None:
+            continue
         asset = next((value for value in _assets(snapshot) if str(getattr(value, 'id', '')) == str(asset_id)), None)
-        if asset is not None and _asset_matches(name, asset) and asset not in assets:
-            assets.append(asset)
+        if asset is not None:
+            links.append((str(getattr(item, 'id', '')), str(asset_id), asset))
+    return links
+
+
+def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -> dict:
+    assets = [asset for asset in _assets(snapshot) if _asset_matches(name, asset)]
+    for _item_id, _asset_id, linked in _generation_links(snapshot):
+        if _asset_matches(name, linked) and linked not in assets:
+            assets.append(linked)
     if turn_id is not None and len(assets) > 1:
-        # A filename shared by several assets in a turn identifies only that
-        # turn's output; a single asset (a user import or an earlier turn's
-        # result) still resolves by name.
-        assets = [asset for asset in assets if _run_id(asset, snapshot) == str(turn_id)]
-        if not assets:
-            return {**result, 'status': 'missing'}
+        preferred = [asset for asset in assets if _run_id(asset, snapshot) == str(turn_id)]
+        if preferred:
+            assets = preferred
     if assets:
         asset_ids = {str(getattr(asset, 'id', '')) for asset in assets}
-        result_assets: dict[str, str] = {}
-        results = {str(getattr(value, 'id', '')): value
-                   for value in (getattr(snapshot, 'results', ()) or ())}
-        specs = {str(getattr(value, 'id', '')): value
-                 for value in (getattr(snapshot, 'generationSpecs', ()) or ())}
-        for item in _items(snapshot):
-            binding = getattr(item, 'binding', None)
-            if getattr(binding, 'role', None) != 'generation' or getattr(binding, 'materialOverride', None) is not None:
-                continue
-            spec_ref = (getattr(binding, 'spec', None) or getattr(binding, 'generationSpec', None)
-                        or getattr(binding, 'objectRef', None))
-            spec = specs.get(str(getattr(spec_ref, 'id', '')))
-            selected = results.get(str(getattr(spec, 'currentResultId', '')))
-            asset_ref = getattr(selected, 'asset', None)
-            selected_id = getattr(asset_ref, 'assetId', None)
-            if selected_id is not None:
-                result_assets[str(getattr(item, 'id', ''))] = str(selected_id)
+        result_assets = {item_id: asset_id for item_id, asset_id, _asset in _generation_links(snapshot)}
         nodes = _unique([item for item in _items(snapshot)
                          if asset_ids.intersection(_binding_asset_ids(item)) or
                          result_assets.get(str(getattr(item, 'id', ''))) in asset_ids])
@@ -330,7 +296,8 @@ def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -
                     'kind': str(getattr(asset, 'kind', '')),
                     'action': 'materialize'}
         return {**result, 'status': 'ambiguous',
-                'candidates': [*map(_asset_candidate, assets), *map(_node_candidate, nodes)]}
+                'candidates': [*map(_asset_candidate, assets),
+                               *(_node_candidate(node, _items(snapshot)) for node in nodes)]}
     return {**result, 'status': 'missing'}
 
 
@@ -349,16 +316,6 @@ def _known_titles(snapshot: Any) -> list[str]:
 
 
 def _title_prefix_accepts(remainder: str) -> bool:
-    """Whether the text after a known title still lets the mention end there.
-
-    An exact match has no remainder. Sentence punctuation ends the mention;
-    an ASCII period/colon must be followed by whitespace or the end, so the
-    internal period of ``Chapter 2.1`` is not a boundary. Trailing prose words
-    ("Dr. Smith says hello") are allowed, but a number or label is not
-    ("@Scene 99" may be part of a longer title, so it must not reference the
-    unrelated shorter node "Scene"). Glued CJK prose ("@标题生成视频") is
-    allowed because Chinese has no word separator.
-    """
     if not remainder:
         return True
     first = remainder[0]
@@ -367,8 +324,8 @@ def _title_prefix_accepts(remainder: str) -> bool:
     if first in _MENTION_END_AFTER_SPACE:
         return len(remainder) == 1 or remainder[1].isspace()
     if first.isspace():
-        # Sentence punctuation may close the trailing prose ("@Finished note
-        # here."); trim it before deciding whether the words are ordinary.
+
+
         rest = _mention_base(remainder.strip())
         return bool(rest) and all(
             _PROSE_WORD.fullmatch(word) for word in rest.split())
@@ -376,10 +333,10 @@ def _title_prefix_accepts(remainder: str) -> bool:
 
 
 def _resolve_title(name: str, snapshot: Any, result: dict) -> dict:
-    # Choose the longest known title that prefixes the mention, then require a
-    # clean mention boundary after it. A longer unusable prefix shadows every
-    # shorter one: resolving "Dr" for "@Dr. Smith 99" would reference a
-    # different object, so the safer outcome is "missing".
+
+
+
+
     titles = _known_titles(snapshot)
     prefixes = [title for title in titles if name.startswith(title)]
     if prefixes:
@@ -391,13 +348,13 @@ def _resolve_title(name: str, snapshot: Any, result: dict) -> dict:
                 return _resolved_node(nodes[0], snapshot, {**result, 'target': '@' + title})
             if len(nodes) > 1:
                 return {**result, 'target': '@' + title, 'status': 'ambiguous',
-                        'candidates': [_node_candidate(item) for item in nodes]}
-    # Keep the persisted target on the mention itself so the renderer never
-    # turns the rest of the sentence ("@No such item. Next step") into one
-    # clickable reference. A raw mention with no boundary keeps its full text.
-    # If the boundary prefix is itself a known title, keeping it would alias a
-    # different mention's receipt ("@Dr. Smith 99" must not become "@Dr"), so
-    # the full raw mention is preserved instead.
+                        'candidates': [_node_candidate(item, _items(snapshot)) for item in nodes]}
+
+
+
+
+
+
     base = _mention_base(name)
     if not base or base in titles:
         return {**result, 'status': 'missing'}
@@ -405,7 +362,6 @@ def _resolve_title(name: str, snapshot: Any, result: dict) -> dict:
 
 
 def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None) -> dict:
-    """Resolve one destination to a typed, JSON-serializable outcome."""
     raw = str(target)
     result = {'target': raw}
     try:
@@ -430,13 +386,12 @@ def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None) 
             return _resolved_node(item, snapshot, result) if item is not None else {**result, 'status': 'missing'}
         return _resolve_name(value, snapshot, turn_id, result)
     except Exception:
-        # A malformed project fact or an unexpected snapshot shape must not
-        # break an assistant reply; the link simply stays unresolved.
+
+
         return {**result, 'status': 'missing'}
 
 
 def canvas_links_for_text(text: str, snapshot: Any, turn_id: str | None = None) -> list[dict]:
-    """Resolve each unique inline link, omitting ordinary external URLs."""
     result: list[dict] = []
     seen: set[str] = set()
 
@@ -448,9 +403,9 @@ def canvas_links_for_text(text: str, snapshot: Any, turn_id: str | None = None) 
         if resolved['status'] == 'external':
             return
         if preserve_target:
-            # A Markdown anchor is keyed by its exact href when the reply is
-            # rendered. Resolving "@Title." must not rewrite the key to
-            # "@Title", or the anchor can no longer find its receipt.
+
+
+
             resolved['target'] = target
         result.append(resolved)
 
@@ -463,7 +418,6 @@ def canvas_links_for_text(text: str, snapshot: Any, turn_id: str | None = None) 
 
 def with_canvas_links(message: Mapping[str, Any], snapshot: Any,
                       turn_id: str | None = None) -> dict:
-    """Attach resolved references to an assistant message before persistence."""
     value = dict(message)
     if value.get('role') != 'assistant':
         return value
