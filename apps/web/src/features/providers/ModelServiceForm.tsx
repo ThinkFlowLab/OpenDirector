@@ -13,6 +13,7 @@ import {
   readModelStorage,
   testAgentModel,
   type BackendModels,
+  type ModelConfigInput,
   type ModelOptions,
   type ModelStorageInput,
 } from "../../backend/models.ts";
@@ -24,10 +25,13 @@ import {
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
 import { ModelRowDetails } from "./ModelRowDetails";
 import {
+  LOCAL_OMNI_PRESET_ID,
   PROVIDER_PRESETS,
   discoveredModelSelection,
   matchingConnections,
   needsObjectStorage,
+  presetProtocol,
+  presetStages,
   providerPresetFor,
 } from "./providerPresets";
 import { CanvasIcon } from "../canvas/CanvasIcon";
@@ -38,6 +42,7 @@ import {
   ConnectionFields,
   connectionRequirements,
   loadServiceModels,
+  protocolLabel,
   useConnectionDraft,
   type ConnectionPatch,
 } from "./ConnectionFields";
@@ -83,14 +88,21 @@ export function ModelServiceForm({
 }) {
   const t = useT();
   const connectionFieldId = useId();
-  const defaultPresetId = kind === "agent" ? "custom"
-    : capability === "lyrics_to_music" ? "vllm-omni-music"
-      : kind === "audio" ? "vllm-omni-speech" : "vllm-omni-" + kind;
-  const defaultProtocol = PROVIDER_PRESETS.find((item) => item.id === defaultPresetId)?.protocol ?? "openai";
+  const initialProtocol = capability === "lyrics_to_music" ? "vllm_omni_music" : "openai";
   const [connection, setConnection] = useState(existing);
-  const [presetId, setPresetId] = useState(
-    existing ? providerPresetFor(existing) : defaultPresetId,
+  const initialPresetId = existing
+    ? providerPresetFor(existing)
+    : kind === "video" || kind === "image" || kind === "audio"
+      ? LOCAL_OMNI_PRESET_ID
+      : "custom";
+  const initialPreset = PROVIDER_PRESETS.find(
+    (item) => item.id === initialPresetId,
   );
+  // The custom preset shows a sample hosted endpoint; leave it empty so the
+  // user enters their own service. Self-hosted presets carry real defaults.
+  const initialDefaults =
+    initialPreset?.connectionType === "self_hosted" ? initialPreset : undefined;
+  const [presetId, setPresetId] = useState(initialPresetId);
   const appendOnly = mode === "setup" && !existing;
   const reuseOnly = appendOnly && !!connection;
   const [modelOptions, setModelOptions] = useState<
@@ -99,16 +111,23 @@ export function ModelServiceForm({
   const [modelErrors, setModelErrors] = useState<Record<string, string>>({});
   const { value, inputUrl, workspace, patchConnection, resetConnection } = useConnectionDraft({
     kind,
-    url: existing?.url ?? "",
+    url: existing?.url ?? initialDefaults?.url ?? "",
     modelId: existing?.modelId ?? "",
     apiKey: "",
-    connectionType: existing?.connectionType ?? "self_hosted",
+    connectionType:
+      existing?.connectionType ??
+      initialDefaults?.connectionType ??
+      "self_hosted",
     capabilityAutoCheck: existing?.capabilityAutoCheck,
     protocol:
       existing && isSegmentationModel(existing)
         ? "vllm_omni_segmentation"
-        : (existing?.protocol ?? defaultProtocol),
-    authMode: existing?.authMode ?? "none",
+        : (existing?.protocol ??
+          (capability === "lyrics_to_music"
+            ? "vllm_omni_music"
+            : presetProtocol(initialDefaults, kind)) ??
+          initialProtocol),
+    authMode: existing?.authMode ?? initialDefaults?.authMode ?? "none",
     proxyMode: existing ? (existing.proxyMode ?? "system") : "direct",
     videoAdapter: existing?.videoAdapter ?? "auto",
     inputModalities:
@@ -188,6 +207,10 @@ export function ModelServiceForm({
       ? undefined
       : preset?.modelsByKind?.[kind];
   const bailian = value.protocol === "happywan_video";
+  const stages = presetStages(preset, kind);
+  const activeStage = stages.find(
+    (stage) => stage.protocol === value.protocol,
+  );
   const fetchPrerequisite = bailian && !workspace
     ? "models.service.bailianWorkspaceRequired"
     : connectionRequirements(value, connection).prerequisite;
@@ -367,7 +390,7 @@ export function ModelServiceForm({
       apiKey: "",
       videoAdapter: "auto",
       url: preset?.url ?? "",
-      protocol: preset?.protocol ?? defaultProtocol,
+      protocol: presetProtocol(preset, kind) ?? initialProtocol,
       connectionType: preset?.connectionType ?? "self_hosted",
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
@@ -386,7 +409,7 @@ export function ModelServiceForm({
       inputModalities: model.inputModalities,
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
-      protocol: model.protocol ?? defaultProtocol,
+      protocol: model.protocol ?? initialProtocol,
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",
@@ -505,6 +528,41 @@ export function ModelServiceForm({
           disabled={locked}
           onChange={chooseProvider}
         />
+        {stages.length > 1 && (
+          <fieldset
+            className="cw-model-connection cw-provider-stage"
+            disabled={locked}
+            aria-label={t("models.service.stage")}
+          >
+            <div className="cw-model-connection-field">
+              <label>
+                {t("models.service.stage")}
+                <select
+                  value={value.protocol}
+                  onChange={(event) =>
+                    update({
+                      protocol: event.target
+                        .value as ModelConfigInput["protocol"],
+                    })
+                  }
+                >
+                  {stages.map((stage) => (
+                    <option key={stage.protocol} value={stage.protocol}>
+                      {t(protocolLabel(kind, stage.protocol))}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {activeStage && (
+                <p className="cw-model-note">
+                  {t("models.service.stageEndpoints", {
+                    paths: activeStage.paths.join(", "),
+                  })}
+                </p>
+              )}
+            </div>
+          </fieldset>
+        )}
         {!connection && connections.length > 0 && (
           <div className="cw-provider-reuse">
             <span>{t("models.service.existingConnections")}</span>
