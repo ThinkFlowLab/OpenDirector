@@ -14,10 +14,13 @@ export const PROTOCOL_OPTIONS: Record<ConnectionKind, readonly ProtocolOption[]>
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
   ],
   video: [
+    ["comfyui", "models.protocolOption.comfyuiLocal"],
     ["vllm_omni", "models.protocolOption.videos"],
     ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
+    ["happywan_video", "models.protocolOption.happywanVideo"],
     ["kling_video", "models.protocolOption.klingVideo"],
     ["higgsfield_open", "models.protocolOption.higgsfieldOpen"],
+    ["opendev_magi", "models.protocolOption.opendevMagi"],
     ["bigmodel_video", "models.protocolOption.bigmodelVideo"],
     ["volcengine", "models.protocolOption.volcengine"],
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],

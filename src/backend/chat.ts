@@ -2,7 +2,7 @@ import { assistant as chineseAssistant } from "../i18n/messages/zh-CN/assistant.
 import type { ReferenceContent } from "../canvas/chatReferenceContent.ts";
 import { defaultTranslate } from "../canvas/assistantTranslate.ts";
 import type { Translate } from "../i18n/I18nProvider.tsx";
-import { headers, json, request, responseError } from "./api.ts";
+import { headers, json, request, responseError, storageRequest } from "./api.ts";
 
 export type AgentRuntime =
   | "default"
@@ -61,6 +61,7 @@ export interface ChatTool {
 export interface ConversationSummary {
   id: string;
   title: string | null;
+  titleCustom?: boolean;
   messageCount: number;
   hasDraft: boolean;
 }
@@ -107,6 +108,7 @@ export interface ChatMessage {
   skills?: string[];
   model?: string | null;
   modelIsCliDefault?: boolean;
+  reportedModel?: string;
   runtimeModel?: string | null;
   thinking?: Thinking;
   source?: "preview" | "model";
@@ -236,6 +238,17 @@ export const activateConversation = (
       (create ? "/conversations" : `/conversations/${id}/activate`),
     create ? json("POST", { id }) : json("POST", {}),
   ).then(normalizeConversation);
+export const renameConversation = (projectId: string, id: string, title: string) =>
+  request<ConversationSummary>(
+    path(projectId) + `/conversations/${id}/title`,
+    json("PUT", { title }),
+  );
+export const deleteConversation = (projectId: string, id: string) =>
+  request<{
+    activeId: string;
+    items: ConversationSummary[];
+    cleanupPending: string[];
+  }>(path(projectId) + `/conversations/${id}`, { method: "DELETE" });
 const runtimeStatuses = new Map<AgentRuntime, { value: RuntimeInfo; expires: number }>();
 const discoveryTtlMs = 30_000;
 
@@ -264,7 +277,7 @@ export async function conversation(
   return { conversation: normalizeConversation(saved), activeTurnId: activeTurnId ?? null };
 }
 export const saveChatDraft = (id: string, draft: ChatDraft) =>
-  request(path(id) + "/draft", json("PUT", draft));
+  storageRequest(path(id) + "/draft", json("PUT", draft));
 export const chatSkills = (id: string, signal?: AbortSignal) =>
   request<ChatSkill[]>(path(id) + "/skills", { signal });
 export const stopChat = (id: string, turn: string) =>

@@ -8,12 +8,13 @@ from uuid import UUID
 from pydantic import Field, JsonValue, model_validator
 
 from opendirector.domain.minimax_models import MINIMAX_MODELS
+from opendirector.domain import opendev_magi
 from opendirector.domain.image_presets import PRESETS
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationFailure, ResultCheck
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (
-    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LYRICS_MAX_LENGTH, MAX_REFERENCES,
+    CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LYRICS_MAX_LENGTH,
     MUSIC_SECONDS_INITIAL, MUSIC_SECONDS_MAX, MUSIC_SECONDS_MIN, PROMPT_MAX_LENGTH,
     REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS,
     duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
@@ -41,12 +42,24 @@ class ImageParameters(Contract):
     outputFormat: Literal['png'] = Field(default='png', description='Generated image encoding.')
 
 
+class VideoReferenceUrl(Contract):
+    kind: Literal['image', 'video', 'audio'] = Field(description='Media type of the remote reference.')
+    url: str = Field(min_length=9, max_length=4096, pattern=r'^https://',
+        description='Public HTTPS media URL readable without signing in.')
+
+
 class VideoParameters(Contract):
     generateAudio: bool = Field(default=True, description='Include audio; value must be allowed by model inputRules.generateAudioOptions.')
     videoMode: VideoMode = Field(default='first_frame', description='Video generation input mode.')
+    autoDuration: bool = Field(default=False, exclude_if=lambda value: not value, description='Let the video model select the duration.')
+    outputFormat: Literal['mp4', 'mov'] | None = Field(default=None, exclude_if=lambda value: value is None, description='Requested video container.')
+    returnLastFrame: bool = Field(default=False, exclude_if=lambda value: not value, description='Save the returned final frame as a separate image.')
     durationSeconds: Annotated[float, Field(strict=True, ge=1, le=60)] | None = Field(default=None, description='Duration in seconds; fractional values require model inputRules.fractionalDuration. Generated frames may be aligned by the model.')
     aspectRatio: str | None = Field(default=None, pattern=r'^[1-9]\d?:[1-9]\d?$', description='Output width-to-height ratio.')
     resolution: str = Field(default='auto', pattern=r'^(?:auto|[A-Z0-9][A-Z0-9_.-]{0,23})$', description='Requested output resolution.')
+    referenceMediaUrls: tuple[VideoReferenceUrl, ...] = Field(
+        default=(), max_length=sum(opendev_magi.REFERENCE_LIMITS.values()), exclude_if=lambda value: not value,
+        description='OpenDev MAGI-2 remote references, in the order supplied.')
 
 
 # Music models count audio frames at 25 per second, between 200 and 9000 frames.
@@ -372,6 +385,8 @@ class Job(ProjectEntity):
     status: Literal['queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted'] = Field(default='queued', description='Current operation lifecycle state.')
     phase: Literal['queued', 'prepare', 'submit', 'poll', 'download', 'check', 'save', 'adopt', 'complete'] = Field(default='queued', description='Current execution phase.')
     externalTaskId: str | None = Field(default=None, min_length=1, max_length=200, description='Provider task ID for polling or recovery.')
+    providerRequestId: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None,
+        description='Provider request ID reported when the generation was accepted.')
     asset: AssetRef | None = Field(default=None, description='Immutable asset version.')
     errorDetails: GenerationFailure | None = Field(default=None, description='Structured execution failure, if any.')
     recovery: Literal['submit', 'remote', 'download', 'local', 'review', 'retry', 'done'] = Field(default='submit', description='Available recovery strategy for this execution.')
@@ -425,7 +440,7 @@ class ResultVersion(ProjectEntity):
     jobId: UUID = Field(description='Generation job ID.')
     asset: AssetRef = Field(description='Immutable asset version.')
     inputFingerprint: Digest = Field(description='Fingerprint of the fixed execution input.')
-    role: Literal['primary', 'dubbed_video', 'audio_track', 'subtitle'] = Field(default='primary',
+    role: Literal['primary', 'dubbed_video', 'audio_track', 'subtitle', 'last_frame'] = Field(default='primary',
         description='File this version is; only the primary one is the adopted job output.')
     variant: str | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Same-role distinction, such as a target and a source subtitle.')
@@ -444,7 +459,8 @@ def execution_spec(spec, references, rules):
     mode = effective_video_mode({
         'mode': spec.parameters.videoMode,
         'allowedModes': rules.videoModes,
-        'hasNonTextMedia': any(ref.transmission != 'context_only' and ref.asset.kind != 'text' for ref in references),
+        'hasNonTextMedia': bool(spec.parameters.referenceMediaUrls) or any(
+            ref.transmission != 'context_only' and ref.asset.kind != 'text' for ref in references),
         'configured': True,
     })
     if mode == spec.parameters.videoMode:
@@ -505,12 +521,24 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
                if spec.promptContent is not None else bool(spec.prompt.strip()))
     optional_prompt = prompt_optional_with_media({
         'profile': model.inputRules.profile,
+        'mode': spec.parameters.videoMode if spec.kind == 'video' else None,
         'hasMedia': any(ref.transmission != 'context_only' and ref.asset.kind in {'image', 'video', 'audio'} for ref in references),
     })
     has_preset = spec.kind == 'image' and spec.parameters.preset in PRESETS
     if not written and not has_preset and not implicit_text_prompt(spec, references) and not optional_prompt:
         raise ValueError('请填写生成提示词。')
     rules = model.inputRules
+    if spec.kind == 'video':
+        links = spec.parameters.referenceMediaUrls
+        if rules.profile == opendev_magi.PROFILE:
+            if any(ref.asset.kind in {'video', 'audio'} or ref.asset.kind == 'image' and not rules.maxImages for ref in references):
+                raise ProjectError('本地图片需在模型服务中配置 NextLabs 上传令牌；视频和音频参考请使用公网链接。', 422,
+                                   code='opendev_magi_local_reference')
+            opendev_magi.validate_reference_urls([link.model_dump() for link in links])
+            if len({ref.asset.assetId for ref in references if ref.asset.kind == 'image'}) + sum(link.kind == 'image' for link in links) > 10:
+                raise ProjectError('图片参考（本地图片与链接合计）最多 10 张。', 422, code='opendev_magi_reference_count')
+        elif links:
+            raise ProjectError('此视频模型不支持通过链接添加素材。', 422, code='opendev_magi_reference_model')
     if rules.referencesAllowed is False and references:
         raise ValueError('当前模型不支持参考素材，请移除参考后重试。')
     if rules.profile in {'moss-speech', 'minimax-speech'}:
@@ -525,8 +553,6 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         validate_zhipu_speech_input(text, spec.parameters.voice)
     elif spec.kind == 'audio' and rules.voiceRequired and not spec.parameters.voice:
         raise ValueError('请填写服务音色 ID。')
-    if len(references) > MAX_REFERENCES:
-        raise ValueError('参考素材数量超过上限。')
     unique([(ref.referenceId, ref.asset.assetId) for ref in references], 'resolved reference assets')
     if spec.promptContent and any(isinstance(part, PromptReference) and part.referenceId not in {ref.referenceId for ref in references} for part in spec.promptContent):
         raise ValueError('提示词引用了未解析的参考素材。')
@@ -587,6 +613,11 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     if keyframes:
         validate_keyframes(spec, rules, keyframes, has_reference=any(ref.asset.kind in {'image', 'video'} for ref in transmitted))
     params = spec.parameters
+    if rules.profile == 'happywan':
+        from opendirector.domain.happywan import validate_intent
+        validate_intent(params.model_dump(), [ref.asset.kind for ref in transmitted], submitting=submitting)
+    elif params.autoDuration or params.outputFormat is not None or params.returnLastFrame:
+        raise ProjectError('当前模型不支持所选的智能时长或产物选项。', 422, code='happywan_options')
     if rules.profile == 'minimax-h3-official':
         if model.modelId not in MINIMAX_MODELS:
             raise ValueError('当前官方协议不支持所选型号。')
@@ -652,6 +683,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         maximum = rules.referenceMediaSeconds if rules.referenceMediaSeconds is not None else REFERENCE_MEDIA_SECONDS
         if any(value is None or value < minimum or value <= 0 for value in seconds) or sum(seconds) > maximum:
             label = '视频' if kind == 'video' else '音频'
+            if rules.profile == 'happywan':
+                raise ProjectError('HappyWan 参考视频和音频每段须为 2–45 秒，同类素材总时长最多 45 秒。', 422, code='happywan_duration')
             if rules.referenceMediaSeconds is not None:
                 raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
             raise ValueError(f'{label}参考的时长必须已知，且总时长不能超过 {REFERENCE_MEDIA_SECONDS} 秒。')

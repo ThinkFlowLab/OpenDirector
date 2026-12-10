@@ -10,6 +10,7 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax（国际站）": "MiniMax (Global)",
   "MiniMax 官方视频": "MiniMax official video",
   "智谱 BigModel": "Zhipu BigModel",
+  "阿里云百炼": "Alibaba Cloud Model Studio",
   "阿里云百炼（北京）": "Alibaba Cloud Model Studio (Beijing)",
   "月之暗面 Kimi 开放平台": "Moonshot Kimi Open Platform",
   "月之暗面 Kimi Code 订阅": "Moonshot Kimi Code subscription",
@@ -18,6 +19,7 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax 官方语音": "MiniMax Official Speech",
   "MOSS 开放平台": "MOSS Open Platform",
   "火山方舟 / Agent Plan": "Volcano Ark / Agent Plan",
+  "OpenDev 视频": "OpenDev video",
   "火山方舟 / 内容生成": "Volcano Ark / Content Generation",
   "vLLM-Omni 图片接口": "vLLM-Omni image API",
   "vLLM-Omni 语音合成接口": "vLLM-Omni speech synthesis API",
@@ -41,6 +43,7 @@ const EN_OPTION_LABELS: Record<string, string> = {
 };
 
 const EN_GROUPS: Record<string, string> = {
+  "OpenDev 视频": "OpenDev video",
   "vLLM-Omni 兼容": "vLLM-Omni compatible",
   "自定义 API": "Custom API",
 };
@@ -177,6 +180,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: "bailian-video",
+    name: "阿里云百炼",
+    logoOrganization: "Wan-AI",
+    kinds: ["video"],
+    url: "",
+    protocol: "happywan_video",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["happywan", "happywan-prime"] },
+  },
+  {
     id: "kling-video",
     logoOrganization: "KlingAI",
     name: "可灵官方视频",
@@ -305,6 +319,30 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: "opendev-magi-2",
+    name: "OpenDev 视频",
+    group: "OpenDev 视频",
+    optionLabel: "MAGI-2",
+    kinds: ["video"],
+    url: "https://api.openai-next.com",
+    protocol: "opendev_magi",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["magi-2"] },
+  },
+  {
+    id: "opendev-seedance",
+    name: "OpenDev 视频",
+    group: "OpenDev 视频",
+    optionLabel: "Seedance",
+    kinds: ["video"],
+    url: "https://api.openai-next.com/seedance/api/v3",
+    protocol: "volcengine",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["doubao-seedance-2-0-260128"] },
+  },
+  {
     id: "ark-content",
     logoOrganization: "ByteDance-Seed",
     name: "火山方舟 / 内容生成",
@@ -353,10 +391,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 export function needsObjectStorage(
   protocol: ModelConfig["protocol"],
   modelIds: readonly string[],
+  kind?: ModelConfig["kind"],
 ): boolean {
   return (
     protocol === "volcengine" &&
-    modelIds.includes("doubao-seed-audio-1-5-261128")
+    (modelIds.includes("doubao-seed-audio-1-5-261128") ||
+      (kind === "video" && modelIds.length > 0))
   );
 }
 
@@ -407,13 +447,16 @@ export function providerOptions(
         ? optionLabel(preset.optionLabel)
         : preset.optionLabel,
       group: groupLabel(
-        preset.group === "vLLM-Omni" ? "vLLM-Omni 兼容" : "自定义 API",
+        preset.group === "vLLM-Omni" ? "vLLM-Omni 兼容" : (preset.group ?? "自定义 API"),
       ),
     }),
   );
 }
 
 export function providerLabel(model: ModelConfig) {
+  if (model.protocol === "comfyui") {
+    return getActiveLocale() === "en-US" ? "Local model" : "本地模型";
+  }
   return (
     providerOptions(model.kind).find(
       (item) => item.id === providerPresetFor(model),

@@ -99,6 +99,9 @@ class VolcengineGeneration:
 
     def prepare_inputs(self, project_id, node, config, *, complete=True):
         prepared = generation_references(self.store, {**node, 'projectId': project_id}, config, complete=complete)
+        if (config.get('protocol') in {None, 'volcengine'}
+                and node['kind'] == 'video' and prepared.get('videos')):
+            self._require_storage(config)
         return {'profile': prepared['rules']['profile'], 'references': prepared['manifest']}
 
     async def _text(self, config, task):
@@ -182,6 +185,10 @@ class VolcengineGeneration:
     async def _download_artifacts(self, config, records):
         from opendirector.integrations.providers import GeneratedArtifact
 
+        if config.get('protocol') == 'happywan_video':
+            return [GeneratedArtifact(suffix, data, role=record['role'])
+                    for record in records for suffix, data in
+                    [await self.resume_result(config, record['suffix'], record['url'])]]
         produced = []
         try:
             async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
@@ -245,6 +252,16 @@ class VolcengineGeneration:
                             for image, role in zip(refs, prepared['imageRoles']):
                                 content.append({'type': 'image_url', 'image_url': {'url': image}, 'role': role})
                         content.extend({'type': 'audio_url', 'audio_url': {'url': audio}, 'role': 'reference_audio'} for audio in prepared['audios'])
+                        video_urls = {}
+                        for video in prepared.get('videos', []):
+                            if video not in video_urls:
+                                header, encoded = video.split(';base64,', 1)
+                                mime = header.removeprefix('data:')
+                                suffix = {'video/mp4': 'mp4', 'video/quicktime': 'mov'}[mime]
+                                video_urls[video] = await self._publish_media(config, task['id'],
+                                    base64.b64decode(encoded, validate=True), suffix, mime, noun='视频')
+                            content.append({'type': 'video_url', 'video_url': {'url': video_urls[video]},
+                                            'role': 'reference_video'})
                         parameters = normalize_ark_parameters(task['parameters'])
                         payload = {'model': config['modelId'], 'content': content, **parameters}
                         request_size(payload, prepared['rules']['requestBytes'])
@@ -370,10 +387,13 @@ class VolcengineGeneration:
         storage = config.get("storage") or {}
         return all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region"))
 
-    async def _publish_media(self, config, task_id, data, suffix, content_type, *, noun="素材"):
+    def _require_storage(self, config):
         if not self._storage_ready(config):
             raise ProjectError("该任务需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
                                code="seed_audio_storage")
+
+    async def _publish_media(self, config, task_id, data, suffix, content_type, *, noun="素材"):
+        self._require_storage(config)
         storage = config["storage"]
         key = f"od/{task_id}/{uuid4()}.{suffix}"
         path = os.path.join(tempfile.gettempdir(), f"{uuid4()}.{suffix}")
@@ -381,7 +401,8 @@ class VolcengineGeneration:
             handle.write(data)
         try:
             await asyncio.to_thread(tos_transfer.put, config, storage["bucket"], storage["region"], key, path,
-                                    storage["accessKey"], storage["secretKey"], content_type=content_type)
+                                    storage["accessKey"], storage["secretKey"], content_type=content_type,
+                                    transport=self.transport)
         except tos_transfer.TransferError as error:
             raise ProjectError(f"{noun}上传失败，请检查对象存储配置后重试。", 502,
                                code=f"seed_audio_{error.code}") from error

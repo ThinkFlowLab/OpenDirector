@@ -492,6 +492,25 @@ test("structure control sends exactly one video as the control and keeps it out 
   );
 });
 
+test("OpenDev local images require upload credentials and share the linked-image budget", () => {
+  const model = { ...config("video", {
+    profile: "opendev-magi-2", allowedKinds: ["text", "image"], maxImages: 10,
+    maxVideos: 0, maxAudios: 0, videoModes: ["first_frame", "reference"], frameRoles: [],
+  }), protocol: "opendev_magi" as const };
+  const settings = { ...video({ videoMode: "reference" }), modelConfigId: model.id };
+  for (const locale of ["zh-CN", "en-US"] as const) {
+    setActiveLocale(locale);
+    const image = media("image");
+    assert.equal(backendBlocker(settings, [image], [model]), null);
+    assert.match(backendBlocker(settings, [media("video")], [model])!, /NextLabs/);
+    const disabled = { ...model, inputRules: { ...model.inputRules, maxImages: 0, allowedKinds: ["text"] as const } };
+    assert.match(backendBlocker(settings, [image], [disabled as unknown as ModelConfig])!, /NextLabs/);
+    const links = Array.from({ length: 10 }, () => ({ kind: "image" as const, url: "https://assets.example.org/image.png" }));
+    assert.match(backendBlocker({ ...settings, referenceMediaUrls: links }, [image], [model])!, /10/);
+  }
+  setActiveLocale("zh-CN");
+});
+
 test("a unified speech model defaults to the unified mode and keeps it", () => {
   const unified = {
     ...config("audio", {
@@ -570,4 +589,20 @@ test("Seed Audio keeps a reusable voice and clears fields that do not apply", ()
   );
   assert.equal(separated.voiceName, undefined);
   assert.equal(separated.outputVideo, undefined);
+});
+
+
+test("first-frame local model maps a single image to first-last mode", () => {
+  const local = config("video", {
+    profile: "comfyui-h3", allowedKinds: ["text", "image"], maxImages: 2,
+    videoModes: ["first_frame"], frameRoles: ["first_frame", "last_frame"],
+  });
+  local.protocol = "comfyui";
+  local.modelId = "minimax-h3-lite";
+  local.localCapabilities = ["t2v", "i2v", "flf2v"];
+  const settings = serviceGenerationSettings({
+    ...generationDefaults("video"), modelConfigId: local.id, videoMode: "reference", prompt: "fox",
+  }, local);
+  assert.equal(settings.videoMode, "first-last");
+  assert.equal(backendBlocker(settings, [media("image")], [local]), null);
 });

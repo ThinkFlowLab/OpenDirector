@@ -52,6 +52,7 @@ export type ModelOptions = Pick<
 >;
 
 export interface ModelConfigInput {
+  nextLabsToken?: string;
   capabilityAutoCheck?: boolean | null;
   kind: ModelKind;
   url: string;

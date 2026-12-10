@@ -22,7 +22,7 @@ def test_ark_catalogue_maps_the_configured_task_route_without_claiming_remote_su
         model = availability.model(config())
         assert model['status'] == 'unknown'
         assert model['reasonCode'] == 'not_checked'
-        assert {item['profile'] for item in model['operations']} == {'text_to_video', 'image_to_video'}
+        assert {item['profile'] for item in model['operations']} == {'text_to_video', 'image_to_video', 'video_to_video'}
         assert all(item['path'] == '/doubao/api/v3/contents/generations/tasks'
                    and item['method'] == 'POST' for item in model['operations'])
         for request in requests_for(config()):

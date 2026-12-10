@@ -32,6 +32,12 @@ import {
   providerPresetFor,
 } from "./providerPresets";
 import { CanvasIcon } from "./CanvasIcon";
+import {
+  BAILIAN_REGIONS,
+  BAILIAN_WORKSPACE_ID_PATTERN,
+  bailianWorkspace,
+  bailianWorkspaceUrl,
+} from "./bailianWorkspace";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
 import { useT } from "../i18n/I18nProvider";
@@ -103,6 +109,7 @@ export function ModelServiceForm({
     inputModalities:
       kind === "agent" ? (existing ? existing.inputModalities ?? ["text"] : ["text", "image"]) : undefined,
   });
+  const [workspace, setWorkspace] = useState(() => bailianWorkspace(existing?.url ?? ""));
   const [selectedModels, setSelectedModels] = useState<string[]>(() =>
     existing
       ? catalog.models
@@ -166,18 +173,21 @@ export function ModelServiceForm({
   const bodies = value.protocol === "vllm_omni_bodies";
   const preset = PROVIDER_PRESETS.find((item) => item.id === presetId);
   const mediaPresetModels = kind === "agent" ? undefined : preset?.modelsByKind?.[kind];
+  const bailian = value.protocol === "happywan_video";
   const hasSavedKey = Boolean(
     connection &&
     connection.authMode === "bearer" &&
     connection.url === value.url.trim(),
   );
-  const fetchPrerequisite = !value.url.trim()
-    ? "generation.picker.addressRequired"
-    : value.authMode === "bearer" && !value.apiKey.trim() && !hasSavedKey
-      ? "generation.picker.keyRequired"
-      : null;
+  const fetchPrerequisite = bailian && !bailianWorkspaceUrl(workspace)
+    ? "models.service.bailianWorkspaceRequired"
+    : !value.url.trim()
+      ? "generation.picker.addressRequired"
+      : value.authMode === "bearer" && !value.apiKey.trim() && !hasSavedKey
+        ? "generation.picker.keyRequired"
+        : null;
   const canFetch = fetchPrerequisite === null;
-  const storageNeeded = needsObjectStorage(value.protocol, selectedModels);
+  const storageNeeded = needsObjectStorage(value.protocol, selectedModels, kind);
   const storageEntered = [
     storage.accessKey,
     storage.secretKey,
@@ -200,7 +210,7 @@ export function ModelServiceForm({
     setValue((current) => ({
       ...current,
       ...patch,
-      ...(["minimax_video_v2", "kling_video", "bigmodel_video", "higgsfield_open"].includes(patch.protocol ?? "")
+      ...(["minimax_video_v2", "happywan_video", "kling_video", "bigmodel_video", "higgsfield_open", "opendev_magi"].includes(patch.protocol ?? "")
         ? ({
             connectionType: "api",
             authMode: "bearer",
@@ -236,6 +246,10 @@ export function ModelServiceForm({
       setModelErrors({});
     }
     setError("");
+  };
+  const updateWorkspace = (next: typeof workspace) => {
+    setWorkspace(next);
+    update({ url: bailianWorkspaceUrl(next) });
   };
   const loadModels = async () => {
     if (fetchPrerequisite) {
@@ -325,6 +339,7 @@ export function ModelServiceForm({
   const chooseProvider = (id: string) => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
+    setWorkspace(bailianWorkspace(preset?.url ?? ""));
     setConnection(undefined);
     const presetModels = [...(preset?.modelsByKind?.[kind] ?? [])];
     setSelectedModels(presetModels);
@@ -353,6 +368,7 @@ export function ModelServiceForm({
   };
   const reuseConnection = (model: ModelConfig) => {
     setConnection(model);
+    setWorkspace(bailianWorkspace(model.url));
     setValue({
       kind,
       url: model.url,
@@ -456,6 +472,41 @@ export function ModelServiceForm({
             <small>{t("models.service.reuseHint")}</small>
           </div>
         )}
+        {bailian && (
+          <fieldset className="cw-model-connection" aria-label={t("models.service.connectionInfo")} disabled={locked}>
+            <div className="cw-model-connection-field">
+              <label>
+                {t("models.service.bailianWorkspaceId")}
+                <input
+                  required
+                  maxLength={63}
+                  pattern={BAILIAN_WORKSPACE_ID_PATTERN}
+                  value={workspace.id}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby={`${connectionFieldId}-workspace-note`}
+                  onChange={(event) => updateWorkspace({ ...workspace, id: event.target.value })}
+                />
+              </label>
+              <p className="cw-model-note" id={`${connectionFieldId}-workspace-note`}>
+                {t("models.service.bailianWorkspaceNote")}
+              </p>
+            </div>
+            <div className="cw-model-connection-field">
+              <label>
+                {t("models.service.bailianRegion")}
+                <select value={workspace.region} onChange={(event) => {
+                  const region = BAILIAN_REGIONS.find((option) => option === event.target.value);
+                  if (region) updateWorkspace({ ...workspace, region });
+                }}>
+                  {BAILIAN_REGIONS.map((region) => (
+                    <option key={region} value={region}>{t(`models.service.bailianRegion.${region}`)}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </fieldset>
+        )}
         <details
           className="cw-model-connection-details"
           open={connectionOpen}
@@ -475,7 +526,7 @@ export function ModelServiceForm({
             aria-label={t("models.service.connectionInfo")}
             disabled={locked}
           >
-            <div className="cw-model-connection-field">
+            {!bailian && <div className="cw-model-connection-field">
               <label>
                 {t("models.service.url")}
                 <input
@@ -493,7 +544,7 @@ export function ModelServiceForm({
                   ? "models.service.beijingWorkspaceUrl"
                   : "models.service.urlNote")}
               </p>
-            </div>
+            </div>}
             <div className="cw-model-connection-field">
               <label>
                 {t("models.service.proxyMode")}
@@ -524,13 +575,30 @@ export function ModelServiceForm({
             </div>
           </fieldset>
         </details>
+        {value.protocol === "opendev_magi" && (
+          <fieldset className="cw-model-connection" disabled={locked}>
+            <label>
+              {t("models.service.nextLabsToken")}
+              <input type="password" autoComplete="off" spellCheck={false} maxLength={8192}
+                value={value.nextLabsToken ?? ""}
+                placeholder={connection?.inputRules.maxImages ? t("models.service.savedKeyPlaceholder") : "nlab_…"}
+                onChange={(event) => update({ nextLabsToken: event.target.value || undefined })} />
+            </label>
+            <p className="cw-model-note">{t("models.service.nextLabsNote")}</p>
+            {connection?.inputRules.maxImages ? (
+              <label><input type="checkbox" checked={value.nextLabsToken === ""}
+                onChange={(event) => update({ nextLabsToken: event.target.checked ? "" : undefined })} />
+                {t("models.service.nextLabsRemove")}</label>
+            ) : null}
+          </fieldset>
+        )}
         <fieldset
           className="cw-model-connection cw-provider-key"
           disabled={locked}
         >
           <div className="cw-model-key-heading">
             <label htmlFor={`${connectionFieldId}-key`}>API Key</label>
-            <label className="cw-model-no-auth">
+            {!bailian && <label className="cw-model-no-auth">
               <input
                 type="checkbox"
                 checked={value.authMode === "none"}
@@ -541,7 +609,7 @@ export function ModelServiceForm({
                 }
               />
               {t("models.service.noKey")}
-            </label>
+            </label>}
           </div>
           <div className="cw-model-key-input">
             <input
@@ -601,7 +669,9 @@ export function ModelServiceForm({
                 {t(
                   storageConfigured
                     ? "models.service.storageConfiguredNote"
-                    : "models.service.storageNote",
+                    : kind === "video"
+                      ? "models.service.videoStorageNote"
+                      : "models.service.storageNote",
                 )}
               </p>
               <div className="cw-model-connection-grid">
@@ -732,6 +802,7 @@ export function ModelServiceForm({
       <footer className="cw-model-editor-footer">
         <div className="cw-model-save-status" role={error || selectedTestFailed ? "alert" : "status"}>
           {error ||
+            (bailian && fetchPrerequisite ? t(fetchPrerequisite) : "") ||
             (storageInvalid ? t("models.service.storageIncomplete") : "") ||
             selectedModels.map((id) => modelErrors[id]).find(Boolean) ||
             (selectedTestFailed ? t("firstRun.modelTestFailed") : "") ||
