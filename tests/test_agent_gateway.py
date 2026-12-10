@@ -337,6 +337,61 @@ async def test_skill_read_resolves_directory_alias_and_preserves_boundary(gatewa
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('kind', ['missing', 'directory', 'too-large'])
+async def test_skill_read_retries_rejected_file_with_original_id(gateway, tmp_path, kind):
+    gateway.roots = [tmp_path]
+    invalid = tmp_path / kind
+    if kind == 'directory':
+        invalid.mkdir()
+    elif kind == 'too-large':
+        invalid.write_bytes(b'a' * 65537)
+    valid = tmp_path / 'SKILL.md'
+    valid.write_text('skill content', encoding='utf-8')
+
+    rejected = await gateway.call('read', 'read', {'path': str(invalid)})
+    assert rejected.value['code'] == 'invalid_input'
+    corrected = {'path': str(valid)}
+    accepted = await gateway.call('read', 'read', corrected)
+    assert accepted.value == 'skill content'
+    valid.write_text('new skill content', encoding='utf-8')
+    assert (await gateway.call('read', 'read', corrected)).value == accepted.value
+    assert (await gateway.call('read', 'read', {'path': str(invalid)})).value['code'] == 'command_conflict'
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('kind', ['outside', 'invalid-utf8', 'asset'])
+async def test_skill_read_keeps_access_and_read_failures_bound(gateway, tmp_path, monkeypatch, kind):
+    from unittest.mock import Mock
+
+    skill = tmp_path / 'skill'
+    skill.mkdir()
+    gateway.roots = [skill]
+    valid = skill / 'SKILL.md'
+    valid.write_text('skill content', encoding='utf-8')
+    if kind == 'asset':
+        path = f'asset:{uuid4()}'
+        open_media = Mock(side_effect=ProjectError('asset read failed'))
+        monkeypatch.setattr(gateway.business.assets, 'open_media', open_media)
+    else:
+        target = tmp_path / 'outside.md' if kind == 'outside' else skill / 'invalid.md'
+        target.write_bytes(b'\xff')
+        path = str(target)
+
+    failed = await gateway.call('read', 'read', {'path': path})
+    assert failed.error and not failed.release_id
+    if kind == 'outside':
+        assert failed.value['code'] == 'operation_rejected'
+    elif kind == 'invalid-utf8':
+        target.write_text('now readable', encoding='utf-8')
+    assert (await gateway.call('read', 'read', {'path': path})).value == failed.value
+    assert (await gateway.call('read', 'read', {'path': str(valid)})).value['code'] == 'command_conflict'
+    if kind == 'asset':
+        open_media.assert_called_once()
+    await gateway.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('name,arguments,invalid', [
     ('voice_list', {}, {'modelConfigId': 'invalid'}),
     ('voice_delete', {'voiceId': 'voice', 'connectionId': 'scope'}, {'modelConfigId': []}),
@@ -467,7 +522,9 @@ async def test_command_schema_validates_present_model_id_before_config_lookup(ga
     configs = Mock(return_value=[{'id': model_id, 'kind': 'agent'}])
     monkeypatch.setattr(gateway.business.configs, 'list', configs)
     args = {'type': 'canvas.hide'}
-    assert not (await gateway.call('unfiltered', 'command_schema', args)).error
+    root = await gateway.call('unfiltered', 'command_schema', args)
+    assert root.error is None and root.value['command'] == 'canvas.hide'
+    assert (await gateway.call('empty', 'command_schema', {**args, 'path': ''})).value == root.value
     for bad_id in (None, '', [], 'malformed'):
         rejected = await gateway.call('schema', 'command_schema', {**args, 'modelConfigId': bad_id})
         assert rejected.error and rejected.release_id
@@ -483,6 +540,57 @@ async def test_command_schema_validates_present_model_id_before_config_lookup(ga
     unknown = await gateway.call('lookup', 'command_schema', {**args, 'modelConfigId': str(uuid4())})
     assert unknown.error and not unknown.release_id
     assert (await gateway.call('lookup', 'command_schema', valid)).value['code'] == 'command_conflict'
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('path', [None, [], 0, False, {}, ['payload']])
+async def test_command_schema_retries_wrong_path_type_before_config_lookup(gateway, monkeypatch, path):
+    from unittest.mock import Mock
+
+    model_id = str(uuid4())
+    configs = Mock(return_value=[{'id': model_id, 'kind': 'agent'}])
+    monkeypatch.setattr(gateway.business.configs, 'list', configs)
+    args = {'type': 'canvas.hide', 'modelConfigId': model_id}
+    rejected = await gateway.call('schema', 'command_schema', {**args, 'path': path})
+    assert rejected.error and rejected.release_id
+    configs.assert_not_called()
+    corrected = {**args, 'path': 'payload'}
+    accepted = await gateway.call('schema', 'command_schema', corrected)
+    assert accepted.error is None and accepted.value['path'] == 'payload'
+    assert (await gateway.call('schema', 'command_schema', corrected)).value == accepted.value
+    assert (await gateway.call('schema', 'command_schema', args)).value['code'] == 'command_conflict'
+    configs.assert_called_once()
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('path', ['paylod', 'payload.'])
+async def test_command_schema_retries_invalid_field_path(gateway, path):
+    args = {'type': 'canvas.hide'}
+    rejected = await gateway.call('schema', 'command_schema', {**args, 'path': path})
+    assert rejected.value['code'] == 'help_field_invalid' and rejected.release_id
+    corrected = {**args, 'path': 'payload'}
+    accepted = await gateway.call('schema', 'command_schema', corrected)
+    assert accepted.error is None and accepted.value['path'] == 'payload'
+    assert (await gateway.call('fresh', 'command_schema', corrected)).value == accepted.value
+    assert (await gateway.call('schema', 'command_schema', corrected)).value == accepted.value
+    assert (await gateway.call('schema', 'command_schema', args)).value['code'] == 'command_conflict'
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_command_schema_config_failure_keeps_field_lookup_bound(gateway, monkeypatch):
+    from unittest.mock import Mock
+
+    configs = Mock(side_effect=ProjectError('lookup failed', code='help_field_invalid'))
+    monkeypatch.setattr(gateway.business.configs, 'list', configs)
+    args = {'type': 'canvas.hide', 'path': 'payload', 'modelConfigId': str(uuid4())}
+    failed = await gateway.call('schema', 'command_schema', args)
+    assert failed.value['code'] == 'help_field_invalid' and not failed.release_id
+    assert (await gateway.call('schema', 'command_schema', args)).value == failed.value
+    assert (await gateway.call('schema', 'command_schema', {**args, 'path': ''})).value['code'] == 'command_conflict'
+    configs.assert_called_once()
     await gateway.close()
 
 
@@ -1346,4 +1454,67 @@ async def test_motion_failure_after_write_keeps_call_id_bound(gateway, monkeypat
     conflict = await gateway.call('edit', 'motion_edit', {**arguments, 'duration': 10})
     assert conflict.value['code'] == 'command_conflict'
     assert len(attempts) == 1
+    await gateway.close()
+
+
+@pytest.fixture
+async def motion_inspect_args(gateway, tmp_path):
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Motion inspection'})))
+    projects.open(run.project_id, run.session)
+    gateway.execution_directory = tmp_path
+    created = await gateway.call('edit', 'motion_edit', {
+        'action': 'save_files', 'html': '<div data-clip-id="hero" data-track="text">Hello</div>'})
+    assert created.error is None
+    return {'editorId': created.value['editorId'], 'outputDir': 'sheets'}
+
+
+@pytest.mark.anyio
+async def test_motion_inspect_retries_rejected_output_directory(gateway, motion_inspect_args, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from opendirector.application import motion_web_render
+
+    inspect = Mock(return_value={'ok': True})
+    monkeypatch.setattr(motion_web_render, 'inspect_web_motion_frames', inspect)
+    outside = {**motion_inspect_args, 'outputDir': '../outside'}
+    denied = await gateway.call('outside', 'motion_inspect', outside)
+    assert denied.value['code'] == 'operation_rejected' and not denied.release_id
+    conflict = await gateway.call('outside', 'motion_inspect', motion_inspect_args)
+    assert conflict.value['code'] == 'command_conflict'
+
+    (tmp_path / 'file').touch()
+    invalid = {**motion_inspect_args, 'outputDir': 'file'}
+    rejected = await gateway.call('inspect', 'motion_inspect', invalid)
+    assert rejected.value['code'] == 'invalid_input'
+    inspect.assert_not_called()
+    corrected = await gateway.call('inspect', 'motion_inspect', motion_inspect_args)
+    assert corrected.value == {'ok': True}
+    assert (tmp_path / 'sheets').is_dir()
+    assert (await gateway.call('inspect', 'motion_inspect', motion_inspect_args)).value == corrected.value
+    assert (await gateway.call('inspect', 'motion_inspect', invalid)).value['code'] == 'command_conflict'
+    inspect.assert_called_once()
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('failure_at', ['render', 'output'])
+async def test_motion_inspect_keeps_post_dispatch_input_failure_bound(gateway, motion_inspect_args, tmp_path, monkeypatch, failure_at):
+    from unittest.mock import Mock
+    from opendirector.application import motion_web_render
+
+    def inspect_frames(**kwargs):
+        if failure_at == 'render':
+            raise ProjectError('Inspection failed', code='invalid_input')
+        (tmp_path / 'sheets').touch()
+        return {'ok': True}
+
+    inspect = Mock(side_effect=inspect_frames)
+    monkeypatch.setattr(motion_web_render, 'inspect_web_motion_frames', inspect)
+    failure = await gateway.call('inspect', 'motion_inspect', motion_inspect_args)
+    assert failure.value['code'] == 'invalid_input' and not failure.release_id
+    assert (await gateway.call('inspect', 'motion_inspect', motion_inspect_args)).value == failure.value
+    changed = {**motion_inspect_args, 'outputDir': 'other'}
+    assert (await gateway.call('inspect', 'motion_inspect', changed)).value['code'] == 'command_conflict'
+    inspect.assert_called_once()
     await gateway.close()

@@ -530,7 +530,12 @@ class AgentTools:
                 target_dir = None
                 if out_dir_str is not None:
                     work_dir = await asyncio.to_thread(_resolve_work_dir)
-                    target_dir = await asyncio.to_thread(validate_execution_subdir, work_dir, out_dir_str, create=False)
+                    try:
+                        target_dir = await asyncio.to_thread(validate_execution_subdir, work_dir, out_dir_str, create=False)
+                    except ProjectError as err:
+                        if err.code == 'invalid_input':
+                            err._invalid_tool_input = True
+                        raise
                 want_inline_image = bool(arguments.get('includeImage', False))
                 visual_bindings = [
                     {
@@ -888,7 +893,9 @@ class AgentTools:
             if not any(resolved.is_relative_to(root.resolve()) for root in roots):
                 raise ProjectError('只能读取已发现技能目录内的文本资源。', 403)
             if not resolved.is_file() or resolved.stat().st_size > 65536:
-                raise ProjectError('技能资源必须是不超过 64 KB 的文本文件。')
+                err = ProjectError('技能资源必须是不超过 64 KB 的文本文件。')
+                err._invalid_tool_input = True
+                raise err
             return await asyncio.to_thread(resolved.read_text, encoding='utf-8')
         try:
             command_type = TypeAdapter(str).validate_python(arguments['type'], strict=True)
@@ -897,6 +904,11 @@ class AgentTools:
             err._invalid_tool_input = True
             raise
         if name == 'command_schema':
+            try:
+                path = TypeAdapter(str).validate_python(arguments.get('path', ''), strict=True)
+            except ValidationError as err:
+                err._invalid_tool_input = True
+                raise
             schema = model.model_json_schema()
             if command_type == 'creation.batch':
                 restrict_batch_schema(schema['$defs'])
@@ -938,7 +950,12 @@ class AgentTools:
                             spec = schema['$defs']['VideoGenerationSpec']
                             if 'parameters' not in spec.get('required', []):
                                 spec.setdefault('required', []).append('parameters')
-            return command_help(schema, arguments.get('path', ''), project_id)
+            try:
+                return command_help(schema, path, project_id)
+            except ProjectError as err:
+                if err.code == 'help_field_invalid':
+                    err._invalid_tool_input = True
+                raise
         if name != 'execute_command':
             raise ProjectError('未知业务工具。')
         try:
