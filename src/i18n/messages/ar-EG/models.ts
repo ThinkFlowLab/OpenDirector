@@ -1,0 +1,318 @@
+/** Arabic (Egypt) model connection and service forms. Keys must match `en-US/models.ts`. */
+export const models = {
+  "models.service.nextLabsToken": "رمز رفع NextLabs",
+  "models.service.nextLabsNote":
+    "أضف رمز NextLabs شخصيًا بصلاحية works:write لاستخدام الصور المحلية المتصلة. يرفع التوليد الصور إلى NextLabs بروابط مؤقتة متاحة للعامة. هذا منفصل عن مفتاح API للنموذج؛ اتركه فارغًا للاحتفاظ بالرمز المحفوظ.",
+  "models.service.nextLabsRemove": "إزالة رمز الرفع المحفوظ",
+
+  "models.localH3.title": "بيئة تشغيل H3 المحلية",
+  "models.localH3.hint":
+    "شغّل MiniMax H3 على هذا الجهاز: محرك ComfyUI بأوزان ModelScope، دون اتصال بعد التثبيت.",
+  "models.localH3.gpu":
+    "يتطلب Windows x64 وبطاقة رسوميات NVIDIA؛ 8 GB من VRAM تشغّل المستوى الخفيف",
+  "models.localH3.size": "نحو {size} من الأوزان",
+  "models.localH3.license":
+    "أفهم وأقبل تراخيص ComfyUI (GPL-3.0) ومجتمع MiniMax H3",
+  "models.localH3.installed": "مثبّت",
+  "models.localH3.install": "تثبيت",
+  "models.localH3.installing": "جارٍ التثبيت…",
+  "models.localH3.start": "بدء",
+  "models.localH3.stop": "إيقاف",
+  "models.localH3.connect": "استخدام النموذج المحلي",
+  "models.localH3.connected": "أُضيف كنموذج فيديو",
+  "models.localH3.running": "يعمل على المنفذ {port}",
+  "models.localH3.stopped": "مثبّت، متوقف",
+  "models.localH3.notInstalled": "غير مثبّت",
+  "models.localH3.progress": "تقدّم التنزيل {percent}%",
+  "models.localH3.tabServices": "خدمات API",
+  "models.localH3.tabLocal": "النماذج المحلية",
+  "models.localH3.heading": "النماذج المحلية",
+  "models.localH3.filterAll": "الكل",
+  "models.localH3.filterVideo": "نماذج الفيديو",
+  "models.localH3.filterText": "النماذج النصية",
+  "models.localH3.filterImage": "نماذج الصور",
+  "models.localH3.filterAudio": "نماذج الصوت",
+  "models.localH3.emptyFilter": "لا توجد نماذج محلية في هذه الفئة.",
+  "models.localH3.kindVideo": "توليد فيديو",
+  "models.localH3.kindText": "توليد نص",
+  "models.localH3.kindImage": "توليد صور",
+  "models.localH3.kindAudio": "توليد صوت",
+  "models.localH3.tierLite": "خفيف",
+  "models.localH3.liteName": "MiniMax H3",
+  "models.localH3.liteModelName": "MiniMax H3 Lite",
+  "models.localH3.statusUndeployed": "غير منشور",
+  "models.localH3.statusInstalled": "مثبّت، متوقف",
+  "models.localH3.statusRunning": "يعمل على المنفذ {port}",
+  "models.localH3.deploy": "نشر النموذج",
+  "models.localH3.stopModel": "إيقاف النموذج",
+  "models.localH3.details": "التفاصيل",
+  "models.localH3.remove": "إزالة",
+  "models.localH3.footer":
+    "يمكنك تنزيل عدة نماذج محلية وتشغيلها؛ يستخدم كل منها ذاكرته الخاصة ويمكن إيقافه عند الخمول.",
+  "models.localH3.storageLogs": "التخزين والسجلات",
+  "models.localH3.loading": "جارٍ قراءة النماذج المحلية…",
+  "models.localH3.dialogTitle": "إمكانيات النموذج",
+  "models.localH3.dialogHint":
+    "اختر الإمكانيات التي تحتاجها وتحقّق من هذا الجهاز. شغّل البيئة بعد انتهاء التنزيل.",
+  "models.localH3.stepAbility": "الإمكانيات",
+  "models.localH3.stepConfirm": "التأكيد",
+  "models.localH3.stepInstall": "التثبيت",
+  "models.localH3.abilityT2v": "نص إلى فيديو",
+  "models.localH3.abilityI2v": "صورة إلى فيديو",
+  "models.localH3.abilityFlf2v": "الإطاران الأول والأخير",
+  "models.localH3.abilityR2v": "مرجع كامل",
+  "models.localH3.abilityDescT2v": "موجّه نصي فقط، مع صوت مولّد",
+  "models.localH3.abilityDescI2v": "صورة واحدة تصبح الإطار الأول",
+  "models.localH3.abilityDescFlf2v": "مقيّد بالإطارين الأول والأخير معًا",
+  "models.localH3.abilityDescR2v": "حتى تسع صور مرجعية في كل خطوة",
+  "models.localH3.recommendTable": "الإعداد الموصى به",
+  "models.localH3.checkItem": "العنصر",
+  "models.localH3.detected": "المكتشف",
+  "models.localH3.need": "المطلوب",
+  "models.localH3.checkOs": "نظام التشغيل",
+  "models.localH3.checkGpu": "بطاقة الرسوميات",
+  "models.localH3.checkVram": "VRAM",
+  "models.localH3.checkRam": "RAM",
+  "models.localH3.checkDisk": "القرص",
+  "models.localH3.checkDriver": "برنامج التشغيل",
+  "models.localH3.installPath": "موقع التثبيت",
+  "models.localH3.installPathHint":
+    "تغييره ينقل إطار العمل والأوزان إلى المجلد الجديد؛ وتُوقف الخدمة العاملة أولًا.",
+  "models.localH3.applyPath": "تطبيق المسار",
+  "models.localH3.browsePath": "استعراض…",
+  "models.localH3.movingPath": "جارٍ النقل…",
+  "models.localH3.installSelected": "تنزيل المحدد",
+  "models.localH3.installRest": "تثبيت الباقي",
+  "models.localH3.startEnvironment": "بدء البيئة",
+  "models.localH3.starting": "جارٍ البدء…",
+  "models.localH3.useModel": "إضافة إلى قائمة النماذج",
+  "models.localH3.backgroundInstall": "التثبيت في الخلفية",
+  "models.localH3.uninstallSelected": "إلغاء تثبيت المحدد",
+  "models.localH3.uninstalling": "جارٍ إلغاء التثبيت…",
+  "models.localH3.uninstallHint":
+    "حدّد إمكانية مثبّتة لإزالة حزمتها؛ تظل الأوزان المشتركة للبقية.",
+  "models.localH3.removeTitle": "إزالة النموذج المحلي",
+  "models.localH3.removeDescription":
+    "اختر ما تريد حذفه. يمكنك النشر مرة أخرى لاحقًا.",
+  "models.localH3.removeFramework":
+    "إلغاء تثبيت إطار الاستدلال (ComfyUI + virtualenv)",
+  "models.localH3.removeFrameworkHint":
+    "يوقف الخدمة ويحذف بيئة التشغيل؛ وتُحفظ أوزان النموذج.",
+  "models.localH3.removeModels": "إزالة كل أوزان النموذج (4 إمكانيات)",
+  "models.localH3.removeModelsHint":
+    "يحذف نحو {size} من الأوزان ويزيل النموذج المحلي من عقد الفيديو.",
+  "models.localH3.removeConfirm": "إزالة",
+  "models.localH3.removing": "جارٍ الإزالة…",
+  "models.localH3.removeNothing": "حدّد عنصرًا واحدًا على الأقل.",
+  "models.localH3.close": "إغلاق",
+  "models.localH3.provider": "نموذج محلي",
+  "models.protocolOption.comfyuiLocal": "H3 المحلي (ComfyUI)",
+  "models.service.urlPlaceholder": "أدخل رابط API الأساسي لخدمتك",
+  "models.service.modelPlaceholder": "أدخل معرّف النموذج من خدمتك",
+  "models.protocolOption.bigmodelVideo":
+    "واجهة فيديو Zhipu BigModel (CogVideoX-3)",
+  "models.service.bigmodelVideoSummary":
+    "نص إلى فيديو / صورة واحدة / الإطاران الأول والأخير",
+  "models.service.bigmodelVideoReferences":
+    "PNG أو JPEG، حتى 5 MB لكل منها. تسمح الموجّهات بـ 512 حرفًا. اختر حجم بكسل ومدة 5 أو 10 ثوانٍ.",
+
+  "models.service.proxyMode": "وضع اتصال الشبكة",
+  "models.service.proxySystem": "استخدام وكيل النظام",
+  "models.service.proxyDirect": "مباشر (بدون وكيل)",
+  "models.service.proxyNote":
+    "ينطبق على طلبات خدمة النموذج هذه وتنزيلات النتائج. استخدم اتصالًا مباشرًا إذا تسبب وكيل في انتهاء المهلة أو انقطاع الاتصال.",
+  "models.readFailed": "تعذّرت قراءة إعدادات النموذج.",
+  "models.reload": "إعادة التحميل",
+  "models.categories": "فئات النماذج",
+  "models.category.agent": "وكيل محادثة",
+  "models.category.agentShort": "محادثة",
+  "models.category.image": "توليد صور",
+  "models.category.imageShort": "صورة",
+  "models.category.video": "توليد فيديو",
+  "models.category.videoShort": "فيديو",
+  "models.category.audio": "توليد صوت",
+  "models.category.audioShort": "صوت",
+
+  "models.services.heading": "اتصالات الخدمة",
+  "models.services.hint": "إدارة روابط الخدمة والمصادقة والنماذج المفعّلة.",
+  "models.services.add": "إضافة خدمة",
+  "models.services.empty": "لا توجد خدمات مُعدّة",
+  "models.services.support":
+    "يدعم واجهات المزوّدين وخدمات vLLM / vLLM-Omni المستضافة ذاتيًا.",
+  "models.services.manage": "إدارة",
+  "models.services.count": {
+    one: "{count} نموذج",
+    other: "{count} نموذج",
+  },
+  "models.services.remove": "إزالة الخدمة",
+  "models.services.removeConfirm": {
+    one: "إزالة هذه الخدمة وإعداد {count} نموذج؟ ستُحفظ أصول المشروع.",
+    other: "إزالة هذه الخدمة وإعدادات {count} نموذج؟ ستُحفظ أصول المشروع.",
+  },
+  "models.services.removing": "جارٍ الإزالة…",
+  "models.services.confirmRemove": "تأكيد الإزالة",
+  "models.cancel": "إلغاء",
+
+  "models.protocolName.volcengine": "Volcengine",
+  "models.protocolName.segmentation": "التجزئة البصرية",
+  "models.protocolName.depth": "عمق الفيديو",
+  "models.protocolName.score": "تدوين الموسيقى",
+  "models.protocolName.music": "توليد موسيقى",
+  "models.protocolName.vllmOmni": "واجهة فيديو",
+  "models.protocolName.openai": "متوافق مع OpenAI",
+
+  "models.service.add": "إضافة خدمة",
+  "models.service.edit": "تحرير الخدمة",
+  "models.service.back": "الرجوع إلى قائمة الخدمات",
+  "models.service.connection": "إعدادات الاتصال",
+  "models.service.addressAndAuth": "الرابط والمصادقة",
+  "models.service.notConfigured": "غير مُعدّ",
+  "models.service.connectionInfo": "تفاصيل الاتصال",
+  "models.service.protocol": "بروتوكول API",
+  "models.service.connectionType": "نوع الاتصال",
+  "models.service.selfHosted": "مستضاف ذاتيًا (vLLM / vLLM-Omni)",
+  "models.service.providerApi": "واجهة المزوّد",
+  "models.service.provider": "المزوّد",
+  "models.service.url": "رابط الخدمة (Base URL)",
+  "models.service.noKey": "لا يلزم مفتاح",
+  "models.service.keyConfigured": "تم إعداد المفتاح",
+  "models.service.noAuthPlaceholder": "هذه الخدمة لا تتطلب مصادقة",
+  "models.service.savedKeyPlaceholder":
+    "يوجد مفتاح محفوظ؛ اتركه فارغًا للاحتفاظ به",
+  "models.service.apiKeyPlaceholder": "أدخل مفتاح API الذي توفره الخدمة",
+  "models.service.hideKey": "إخفاء المفتاح",
+  "models.service.showKey": "إظهار المفتاح",
+  "models.service.hide": "إخفاء",
+  "models.service.show": "إظهار",
+  "models.service.storage": "تخزين الكائنات",
+  "models.service.videoStorageNote":
+    "تحتاج مراجع الفيديو إلى تخزين Volcengine TOS الخاص بهذا الاتصال حتى يتمكن النموذج من تنزيل المصدر. املأ الحقول الأربعة كلها. لا تحتاج مهام النص فقط والصورة إلى فيديو إليه.",
+  "models.service.storageNote":
+    "ترفع مراجع الفيديو والدبلجة والترجمة المصدر إلى تخزين كائنات يمكن لحسابك قراءته؛ املأ الحقول الأربعة كلها أو اتركها كلها فارغة. توليد الكلام فقط لا يحتاج إلى شيء منها.",
+  "models.service.storageOptionalHint": "اختياري · لمراجع الفيديو والدبلجة فقط",
+  "models.service.storageConfiguredStatus": "مُعدّ",
+  "models.service.storageConfiguredNote":
+    "تم حفظ تخزين الكائنات. اترك Access Key / Secret Key فارغين للاحتفاظ بالقيم المخزّنة؛ ويمكن تغيير Bucket وRegion منفصلين.",
+  "models.service.storageAccessKey": "Access Key",
+  "models.service.storageSecretKey": "Secret Key",
+  "models.service.storageBucket": "Bucket",
+  "models.service.storageRegion": "Region",
+  "models.service.storageIncomplete":
+    "املأ مفتاح الوصول والمفتاح السري والحاوية والمنطقة معًا، أو اترك الحقول الأربعة كلها فارغة.",
+  "models.service.urlNote": "أدخل رابط API الأساسي الذي توفره خدمتك.",
+  "models.service.beijingWorkspaceUrl":
+    "استخدم مفتاح API لبكين. لاستخدام نقطة نهاية مساحة العمل، أدخل https://<workspace-id>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 مع معرّف مساحة العمل.",
+  "models.service.capabilities": "إمكانيات الخدمة",
+  "models.service.referenceOutput": "المراجع والإخراج",
+  "models.service.textInput": "نص",
+  "models.service.imageInput": "فهم الصور",
+  "models.service.videoInput": "فهم الفيديو",
+  "models.service.audioInput": "فهم الصوت",
+  "models.service.mediaInputNote":
+    "فعّل أنواع الإدخال التي يدعمها هذا النموذج وواجهته.",
+  "models.service.officialSummary":
+    "نص إلى فيديو / الإطاران الأول والأخير / مراجع متعددة الوسائط",
+  "models.service.klingSummary":
+    "نص إلى فيديو / الإطاران الأول والأخير / مراجع صور",
+  "models.service.klingFlashSummary": "نص إلى فيديو / الإطار الأول / مراجع صور",
+  "models.service.klingReferences":
+    "المراجع: صور PNG أو JPEG. الصوت الأصلي مضمّن. مدخلات الإطارات تحدد نسبة العرض إلى الارتفاع للإخراج.",
+  "models.service.loadingNative": "جارٍ تحميل مواصفات الإخراج المدعومة…",
+  "models.service.officialReferences":
+    "المراجع: صورة وفيديو وصوت. يتضمن الإخراج صوتًا.",
+  "models.service.noCapabilityOutput":
+    "لا توجد مواصفات إخراج متاحة. املأها يدويًا.",
+  "models.service.secondsRange": "{min}–{max} ث",
+  "models.service.modalitiesNote":
+    "ينطبق على النماذج المحددة هنا. فعّله فقط عندما يدعم النموذج والواجهة فهم الصور.",
+  "models.service.segmentationNote":
+    "تُستخدم نماذج التجزئة للتحديد وفصل الطبقات والقصّ؛ ولا تولّد صورًا أو فيديوهات.",
+  "models.service.depthNote":
+    "تُستخدم نماذج العمق لالتقاط الحركة المعتمد على العمق؛ ولا تولّد فيديو. ويقدّر Depth Anything 3 الكاميرا أيضًا، لتخطيط الفيديو ثلاثي الأبعاد.",
+  "models.service.bodiesNote":
+    "تعيد نماذج الأجسام ثلاثية الأبعاد بناء أوضاع الأشخاص ومواضعهم لتخطيط الفيديو ثلاثي الأبعاد؛ ولا تولّد فيديو.",
+  "models.service.scoreNote":
+    "تحوّل نماذج التدوين الموسيقى المرجعية إلى نوتة لتوليد مرجع YuE2؛ ولا تولّد صوتًا بنفسها.",
+  "models.service.videoAdapter": "محوّل الفيديو",
+  "models.service.adapterAuto":
+    "اكتشاف النماذج المعروفة تلقائيًا؛ واستخدام واجهة الإطار الأول العامة لغيرها",
+  "models.service.adapterFastH3": "FastH3-Omni (8 خطوات، مرجع متعدد الأصول)",
+  "models.service.adapterFastH3Dual":
+    "FastH3-Omni (مراسي إطارات مفتاحية أولى/أخيرة)",
+  "models.service.adapterMiniMaxH3":
+    "MiniMax-H3 الأصلي (إطار أول، مراجع أصول، استكمال)",
+  "models.service.adapterStandard": "عام /videos (نص، إطار أول واحد)",
+  "models.service.loadPreset": "تحميل إعداد المحوّل الجاهز",
+  "models.service.readService": "قراءة إعلان الخدمة",
+  "models.service.capabilityHelp":
+    "يجب أن تُرجع الخدمة امتداد videoCapabilities لهذا النموذج في /models؛ وإذا أرجعت أسماء النماذج فقط، فأعدّه يدويًا.",
+  "models.service.tooManyModels": "يمكن لكل خدمة تفعيل 200 نموذج كحد أقصى",
+  "models.service.willEnable": {
+    one: "سيتم تفعيل {count} نموذج",
+    other: "سيتم تفعيل {count} نموذج",
+  },
+  "models.service.selectAtLeastOne": "حدّد نموذجًا واحدًا على الأقل",
+  "models.service.saving": "جارٍ الحفظ…",
+  "models.service.cancel": "إلغاء",
+  "models.service.advancedConnection": "إعدادات اتصال متقدمة",
+  "models.service.existingConnections": "اتصالات بالعنوان نفسه",
+  "models.service.reuseConnection": "إعادة استخدام الاتصال المحفوظ · {model}",
+  "models.service.reuseHint": "وإلا فسيُحفظ كاتصال منفصل.",
+  "models.service.loadSupportedModels": "تحميل النماذج المدعومة",
+  "models.service.minimaxNote":
+    "تأتي قائمة النماذج من الإعلان المدمج. تحميلها لا يتحقق من المفتاح ولا ينشئ مهمة فيديو.",
+  "models.service.save": "حفظ الخدمة",
+  "models.service.saveAndContinue": "حفظ ومتابعة",
+  "models.service.testing": "جارٍ الاختبار…",
+  "models.service.testPassed": "نجح في {seconds} ث",
+  "models.service.noOutputPreset":
+    "لم يُكتشف إعداد إخراج جاهز. فعّل مواصفات إخراج مخصصة واملأها.",
+
+  "models.protocolOption.openaiAgent": "واجهة متوافقة مع OpenAI (تشمل vLLM)",
+  "models.protocolOption.openaiImage":
+    "واجهة متوافقة مع OpenAI (تشمل gpt-image وvLLM-Omni Z-Image-Turbo)",
+  "models.protocolOption.volcengine": "Volcengine Ark / Agent Plan",
+  "models.protocolOption.segmentation": "واجهة تجزئة vLLM-Omni (SAM 3)",
+  "models.protocolOption.videos":
+    "واجهة /videos غير المتزامنة (تشمل vLLM-Omni)",
+  "models.protocolOption.minimaxVideo": "فيديو MiniMax الرسمي V2",
+  "models.protocolOption.klingVideo": "واجهة فيديو Kling الرسمية",
+  "models.protocolOption.higgsfieldOpen": "Higgsfield Open API",
+  "models.protocolOption.opendevMagi": "OpenDev MAGI-2 API",
+  "models.service.opendevMagiSummary": "نص ووسائط مرتبطة إلى فيديو",
+  "models.service.opendevMagiReferences":
+    "استخدم روابط HTTPS عامة لمراجع الصور والفيديو والصوت.",
+  "models.service.higgsfieldNote": "أدخل KEY_ID:KEY_SECRET من Higgsfield Open.",
+  "models.service.higgsfieldSummary":
+    "نص إلى فيديو / الإطاران الأول والأخير / مراجع صور وفيديو وصوت",
+  "models.service.higgsfieldReferences":
+    "المراجع: حتى 10 صور JPEG/PNG/WebP/GIF و5 فيديوهات MP4 و5 مقاطع صوت WAV. يجب أن يكون كل مقطع من ثانيتين إلى 30 ثانية؛ ويسمح الفيديو والصوت كلٌّ منهما بـ 30 ثانية إجمالًا. حوّل MOV إلى MP4 وMP3 إلى WAV قبل الرفع.",
+  "models.protocolOption.depth":
+    "واجهة عمق vLLM-Omni (Video Depth Anything وDepth Anything 3)",
+  "models.protocolOption.bodies":
+    "واجهة أجسام ثلاثية الأبعاد vLLM-Omni (SAM 3D Body)",
+  "models.protocolOption.tts":
+    "تركيب كلام متوافق مع OpenAI (يشمل vLLM-Omni TTS)",
+  "models.protocolOption.volcengineAudio": "Volcengine Speech / Agent Plan",
+  "models.protocolOption.music":
+    "توليد موسيقى vLLM-Omni (MiniMax Music 3 وYuE2)",
+  "models.protocolOption.score": "واجهة تدوين vLLM-Omni (SheetSage2)",
+  "models.protocolOption.happywanVideo":
+    "واجهة فيديو Alibaba Cloud Model Studio",
+  "models.service.bailianWorkspaceId": "معرّف مساحة العمل",
+  "models.service.bailianWorkspaceNote":
+    "انسخ معرّف مساحة العمل من وحدة تحكم Model Studio واستخدم مفتاح API من المنطقة نفسها.",
+  "models.service.bailianWorkspaceRequired":
+    "أدخل معرّف مساحة عمل يبدأ بـ llm- أو ws-.",
+  "models.service.bailianRegion": "المنطقة",
+  "models.service.bailianRegion.cn-beijing": "بكين",
+  "models.service.bailianRegion.ap-southeast-1": "سنغافورة",
+  "models.service.bailianRegion.ap-northeast-1": "طوكيو",
+  "models.service.bailianRegion.eu-central-1": "فرانكفورت",
+  "models.service.bailianRegion.us-east-1": "فرجينيا",
+  "models.service.bailianRegion.cn-hongkong": "هونغ كونغ (الصين)",
+  "models.service.happywanSummary":
+    "نص وإطارات مفتاحية ومراجع متعددة الوسائط وتحرير فيديو وتمديده.",
+  "models.service.happywanReferences":
+    "حتى 50 صورة و10 مقاطع فيديو و10 مقاطع صوت. يمكنك حفظ الإطار الأخير.",
+} satisfies Record<string, string | { one: string; other: string }>;

@@ -1,0 +1,43 @@
+export const canvas = {
+  "canvas.kind.text": "نص",
+  "canvas.kind.image": "صورة",
+  "canvas.kind.video": "فيديو",
+  "canvas.kind.audio": "صوت",
+  "canvas.kind.file": "ملف",
+  "canvas.kind.group": "مجموعة",
+  "canvas.kind.timeline": "الخط الزمني",
+  "canvas.kind.subject": "الشخصية",
+  "canvas.kind.stack": "مكدّس",
+  "canvas.kind.tool": "أداة",
+  "canvas.kind.external": "منصّة الإخراج",
+  "canvas.kind.directorToolbox": "صندوق أدوات الإخراج",
+  "canvas.preview.timelineFirstFrame": "أول إطار في الخط الزمني",
+
+  "canvas.menu.newNode": "عقدة جديدة",
+  "canvas.menu.canvasActions": "إجراءات اللوحة",
+  "canvas.menu.unavailable": "غير متاح بعد",
+  "canvas.menu.downstreamUnavailable":
+    "هذا النوع التابع غير مدعوم، أو مصدر المرجع غير متاح",
+  "canvas.menu.addFromAssets": "إضافة من مكتبة الأصول",
+  "canvas.menu.localUpload": "رفع من الكمبيوتر",
+  "canvas.menu.importFromLink": "استيراد فيديو من رابط",
+  "canvas.linkImport.title": "استيراد فيديو من رابط",
+  "canvas.linkImport.label": "رابط صفحة الفيديو",
+  "canvas.linkImport.hint":
+    "استخدم صفحة فيديو واحد على موقع فيديو معروف، بحد أقصى 15 دقيقة و512 MB؛ قوائم التشغيل والبث المباشر غير مدعومة. استورد فقط الفيديوهات التي لديك حق استخدامها. بعض المواقع تمنع التنزيل من الخادم؛ نزّل الملف وارفعه بدلًا من ذلك.",
+  "canvas.linkImport.downloading":
+    "جارٍ تنزيل الفيديو وتسجيله. قد تستغرق الفيديوهات الأطول بضع دقائق.",
+  "canvas.linkImport.importing": "جارٍ الاستيراد…",
+  "canvas.linkImport.submit": "استيراد",
+  "canvas.linkImport.done": "تم استيراد «{title}».",
+  "canvas.linkImport.cancelledRegistered":
+    "أُلغي الإدراج: سُجّل «{title}» قبل أن تلغي. هو موجود في مكتبة الأصول ولم يُضف إلى اللوحة.",
+  "canvas.menu.paste": "لصق",
+  "canvas.menu.redo": "إعادة",
+  "canvas.menu.undo": "تراجع",
+  "canvas.rail.tools": "أدوات الإنشاء على اللوحة",
+  "canvas.rail.add": "إضافة {label}",
+  "canvas.rail.assets": "مكتبة الأصول",
+  "canvas.rail.upload": "رفع",
+  "canvas.rail.uploadLocal": "رفع أصل محلي",
+} satisfies Record<string, string | { one: string; other: string }>;

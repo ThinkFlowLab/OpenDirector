@@ -63,6 +63,23 @@ const EXAMPLE_COPY: Record<Locale, ExampleCopy> = {
     subjectDescription:
       "Distant mountains, mist, and a small boat. The example media is original vector art drawn for this project.",
   },
+  "ar-EG": {
+    projectTitle: "النور والجبل · دراسة لقطة",
+    imageTitles: ["بين النور والجبل", "قبل الغسق"],
+    noteTitle: "اتجاه الإنشاء",
+    noteText:
+      "بين النور والجبل\n\nضباب الصباح وقمم بعيدة وقارب صغير.\nألوان هادئة ومساحة فارغة.\n\n① البيئة والمزاج\n② دخول الشخصية إلى الإطار\n③ اقتراب الكاميرا ببطء",
+    sceneTitle: "مشهد · الصباح",
+    scenePrompt: "صباح وجبال بعيدة وبحيرة وضباب ولون مخضر هادئ ولقطة سينمائية واسعة",
+    paletteTitle: "الألوان · دافئة",
+    palettePrompt: "حافظ على بنية المشهد وحوّله إلى درجات غسق دافئة مع الحفاظ على الهدوء",
+    videoTitle: "لقطة 01 · اقتراب بطيء",
+    videoPrompt: "استخدم الصورة المرجعية إطارًا أول؛ تقترب الكاميرا ببطء بينما ينزلق القارب على البحيرة.",
+    timelineTitle: "فصلان · خط زمني",
+    trackTitle: "مسار الفيديو",
+    subjectTitle: "مرجع المشهد · الجبل والبحيرة",
+    subjectDescription: "جبال بعيدة وضباب وقارب صغير. وسائط المثال رسوم متجهة أصلية لهذا المشروع.",
+  },
 };
 
 export const EXAMPLE_PROJECT_TITLE = EXAMPLE_COPY["zh-CN"].projectTitle;
