@@ -460,6 +460,8 @@ class PipelineExecutor:
                 record = await asyncio.to_thread(self._read, path)
                 if path != self._path(UUID(record['projectId']), UUID(record['executionId'])):
                     continue
+                if record.get('cancelRequested'):
+                    await self._cancel_jobs(record)
                 self._launch(record)
             except (OSError, ValueError, KeyError, ProjectError, Timeout):
                 logger.warning('Could not recover pipeline execution %s', path.name)

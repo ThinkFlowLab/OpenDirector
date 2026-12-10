@@ -297,8 +297,9 @@ async def test_restart_reconciles_accepted_jobs_before_pipeline_control(project,
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('action', ['cancel', 'resume'])
-async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_restart(project, action):
+@pytest.mark.parametrize('action, interrupted', [('cancel', False), ('resume', False), ('cancel', True)],
+                         ids=['cancel', 'resume', 'interrupted-cancel'])
+async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_restart(project, monkeypatch, action, interrupted):
     store, pid, session = project
     runner, pipelines, calls, start, _ = image_pipeline(project)
     try:
@@ -318,21 +319,30 @@ async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_re
         assert (await pipelines.status(pid, start.commandId))['status'] == 'paused'
         control = parse_command(dict(type='pipeline.' + action, projectId=pid, commandId=uuid4(),
             payload=dict(executionId=start.commandId)))
-        receipt = await runner.execute(control, session=session)
-        assert receipt.status == 'applied'
+        if interrupted:
+            async def interrupted_cancel(record):
+                raise asyncio.CancelledError
+            with monkeypatch.context() as stopping:
+                stopping.setattr(pipelines, '_cancel_jobs', interrupted_cancel)
+                with pytest.raises(asyncio.CancelledError):
+                    await runner.execute(control, session=session)
+        else:
+            receipt = await runner.execute(control, session=session)
+            assert receipt.status == 'applied'
         state = await _wait_pipeline(pipelines, pid, start.commandId)
         expected = 'cancelled' if action == 'cancel' else 'succeeded'
         assert state['status'] == expected
         final = store.snapshot(pid)
         assert {job.id: job.inputSnapshot for job in final.jobs} == {job.id: job.inputSnapshot for job in accepted.jobs}
         assert {call.id: call.line for call in final.spendCalls} == {call.id: call.line for call in accepted.spendCalls}
-        assert all(job.status == expected for job in final.jobs)
+        assert all(job.status == ('queued' if interrupted else expected) for job in final.jobs)
         assert len(calls) == (0 if action == 'cancel' else 2)
         if action == 'cancel':
-            assert all(call.state == 'released' for call in final.spendCalls)
+            assert all(call.state == ('reserved' if interrupted else 'released') for call in final.spendCalls)
         else:
             assert sum(call.calculated for call in final.spendCalls) == Decimal('1.20')
-        assert await runner.execute(control, session=session) == receipt
+        if not interrupted:
+            assert await runner.execute(control, session=session) == receipt
     finally:
         await pipelines.close()
         await runner.close()
@@ -343,8 +353,17 @@ async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_re
         await restarted.start()
         await recovered.start()
         assert not restarted.jobs and not recovered.workers
-        assert store.snapshot(pid).jobs == final.jobs
-        assert store.snapshot(pid).spendCalls == final.spendCalls
+        restored = store.snapshot(pid)
+        assert {job.id: job.inputSnapshot for job in restored.jobs} == {job.id: job.inputSnapshot for job in accepted.jobs}
+        assert {call.id: call.line for call in restored.spendCalls} == {call.id: call.line for call in accepted.spendCalls}
+        assert all(job.status == expected for job in restored.jobs)
+        if action == 'cancel':
+            assert all(call.state == 'released' for call in restored.spendCalls)
+        else:
+            assert restored.jobs == final.jobs and restored.spendCalls == final.spendCalls
+        assert (await restarted.execute(control, session=session)).status == 'applied'
+        assert store.snapshot(pid).jobs == restored.jobs
+        assert store.snapshot(pid).spendCalls == restored.spendCalls
         assert len(calls) == (0 if action == 'cancel' else 2)
     finally:
         await recovered.close()
