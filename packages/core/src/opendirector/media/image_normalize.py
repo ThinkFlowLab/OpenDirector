@@ -29,25 +29,19 @@ def _even(value):
 
 
 def plan_resize(width, height, edges):
-    """Target size for an image outside `edges`, or None when it already fits.
+    """Target size for an image whose longest edge is over `edges['max']`.
 
-    Only scales down: enlarging cannot add detail and would report a resolution
-    the provider never received.
+    Only scales down, and only while the shortest edge stays above the floor.
+    Images that already fit, or that cannot be scaled into the range, are left
+    to the service's own validation.
     """
-    low, high = int(edges['min']), int(edges['max'])
-    if min(width, height) < low:
-        raise ProjectError(
-            f'参考图尺寸 {width}×{height} 小于服务要求的 {low} 像素下限，请更换更清晰的图片。',
-            422, code='reference_image_too_small')
+    low, high = int(edges.get('min', 1)), int(edges['max'])
     if max(width, height) <= high:
         return None
     scale = high / max(width, height)
     target = (min(_even(width * scale), high), min(_even(height * scale), high))
     if min(target) < low:
-        raise ProjectError(
-            f'参考图比例过于狭长（{width}×{height}），缩放到 {high} 像素后短边只有 {min(target)} 像素，'
-            f'低于 {low} 像素下限；请先裁切再使用。',
-            422, code='reference_image_ratio')
+        return None
     return target
 
 
