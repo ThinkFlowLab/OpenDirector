@@ -37,13 +37,30 @@ test('Proxy forwards only the owned Host and streams media range responses', asy
   assert.equal(calls, 1);
 });
 
-test('Native dialogs have matching bilingual keys', () => {
-  assert.deepEqual(Object.keys(messages['en-US']).sort(), Object.keys(messages['zh-CN']).sort());
-  for (const key of ['reasons', 'statuses']) {
-    assert.deepEqual(Object.keys(migrationMessages['en-US'][key]).sort(), Object.keys(migrationMessages['zh-CN'][key]).sort());
+const placeholders = value => typeof value === 'string'
+  ? [...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
+  : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, placeholders(entry)]));
+
+test('Native dialogs have matching keys and placeholders in every locale', () => {
+  for (const locale of ['zh-CN', 'ar-EG']) {
+    assert.deepEqual(Object.keys(messages[locale]).sort(), Object.keys(messages['en-US']).sort());
+    assert.deepEqual(placeholders(messages[locale]), placeholders(messages['en-US']));
+    assert.deepEqual(Object.keys(migrationMessages[locale]).sort(), Object.keys(migrationMessages['en-US']).sort());
+    for (const key of ['reasons', 'statuses']) {
+      assert.deepEqual(Object.keys(migrationMessages[locale][key]).sort(),
+        Object.keys(migrationMessages['en-US'][key]).sort(), `${locale} ${key}`);
+    }
   }
-  assert.deepEqual(Object.keys(migrationMessages['en-US']).sort(), Object.keys(migrationMessages['zh-CN']).sort());
+  // Arabic mirrors the English plural shapes and placeholders exactly;
+  // Chinese intentionally has a single plural form.
+  for (const key of ['found', 'remaining']) {
+    assert.deepEqual(Object.keys(migrationMessages['ar-EG'][key]).sort(),
+      Object.keys(migrationMessages['en-US'][key]).sort(), `ar-EG ${key}`);
+  }
+  assert.deepEqual(placeholders(migrationMessages['ar-EG']), placeholders(migrationMessages['en-US']));
 });
+
+
 
 test('Command registration preserves existing files and supports repeated installation', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'od-command-'));
