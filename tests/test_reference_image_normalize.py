@@ -1,13 +1,20 @@
 """Reference images outside a service's edge range are scaled, not rejected."""
+import asyncio
+from email.parser import BytesParser
+from email.policy import default
 from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 from PIL import Image
 import pytest
 
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.integrations.providers import GenerationProviders
 from opendirector.integrations.reference_inputs import generation_references
 from opendirector.media.image_normalize import NormalizedReference, normalize_reference_image, plan_resize
 
@@ -22,6 +29,12 @@ OMNI = {'kind': 'video', 'protocol': 'vllm_omni', 'url': 'http://localhost:8096/
 def picture(width, height, color=(90, 120, 160), mode='RGB'):
     buffer = BytesIO()
     Image.new(mode, (width, height), color).save(buffer, 'PNG')
+    return buffer.getvalue()
+
+
+def gif(width, height, color=(90, 120, 160)):
+    buffer = BytesIO()
+    Image.new('RGB', (width, height), color).save(buffer, 'GIF')
     return buffer.getvalue()
 
 
@@ -144,3 +157,93 @@ def test_a_reference_inside_the_range_is_sent_verbatim():
     assert prepared['adjustments'] == []
     assert 'adjustment' not in prepared['manifest'][0]
     assert prepared['images'][0].endswith(__import__('base64').b64encode(data).decode())
+
+
+def test_a_gif_inside_the_range_is_sent_untouched():
+    data = gif(1664, 2496)
+    assert normalize_reference_image(data, 'image/gif', 1664, 2496, EDGES, max_bytes=30 << 20) is None
+
+
+def test_an_oversized_gif_is_refused_before_it_is_sent():
+    with pytest.raises(ProjectError) as error:
+        normalize_reference_image(gif(6336, 2688), 'image/gif', 6336, 2688, EDGES, max_bytes=30 << 20)
+    assert (error.value.code, error.value.status) == ('reference_image_format', 422)
+    assert 'GIF' in str(error.value)
+
+
+def noise(width, height):
+    from random import Random
+    image = Image.frombytes('RGB', (width, height), Random(7).randbytes(width * height * 3))
+    buffer = BytesIO()
+    image.save(buffer, 'PNG')
+    return buffer.getvalue()
+
+
+def multipart(request):
+    prefix = 'Content-Type: ' + request.headers['content-type'] + '\r\n\r\n'
+    message = BytesParser(policy=default).parsebytes(prefix.encode() + request.content)
+    parts = {}
+    for part in message.iter_parts():
+        parts.setdefault(part.get_param('name', header='content-disposition'), []).append(part)
+    return parts
+
+
+def uploaded_image(part):
+    with Image.open(BytesIO(part.get_payload(decode=True))) as image:
+        return part.get_content_type(), image.format, image.size
+
+
+def submit_and_capture(tmp_path, model_name, task, assets):
+    store = LocalProjects(tmp_path)
+    configs = ModelConfigs(store.repository)
+    public = configs.save('video', 'http://localhost:18091/v1', model_name, '', connection_type='self_hosted',
+                          video_adapter='minimax_h3' if model_name.startswith('MiniMax') else 'fasth3')
+    config = configs.resolve(public['id'], 'video')
+    store.asset = lambda owner, key: assets[key]
+    seen = {}
+
+    def handle(request):
+        if request.method == 'POST':
+            seen.update(multipart(request))
+            return httpx.Response(200, json={'id': 'wire-job'})
+        if request.url.path.endswith('/content'):
+            return httpx.Response(200, content=b'generated-video')
+        return httpx.Response(200, json={'id': 'wire-job', 'status': 'completed'})
+
+    provider = GenerationProviders(store, httpx.MockTransport(handle), poll_interval=0)
+
+    async def run():
+        async def submitted(value):
+            assert value == 'wire-job'
+        return await provider.generate(config, task, submitted)
+
+    assert asyncio.run(run()) == ('mp4', b'generated-video')
+    return seen
+
+
+@pytest.mark.parametrize('model_name', ['MiniMax-H3-Ref2VA-BF16-Turbo8', 'FastH3-Omni'])
+def test_the_multipart_carries_the_scaled_bytes_and_their_mime(tmp_path, model_name):
+    data = noise(6336, 300)
+    meta = meta_for(6336, 300)
+    task = {**task_for(meta['id']), 'parameters': {'duration': 5, 'size': '832x480'}}
+    seen = submit_and_capture(tmp_path, model_name, task, {meta['id']: (data, meta)})
+
+    parts = seen.get('input_reference', []) + seen.get('input_references', [])
+    assert len(parts) == 1
+    mime, encoded, size = uploaded_image(parts[0])
+    assert size == (5760, 272)
+    assert (mime, encoded) == ('image/jpeg', 'JPEG')
+
+
+@pytest.mark.parametrize('model_name', ['MiniMax-H3-Ref2VA-BF16-Turbo8', 'FastH3-Omni'])
+def test_a_timed_keyframe_is_scaled_before_it_reaches_the_wire(tmp_path, model_name):
+    data = picture(6336, 2688)
+    meta = meta_for(6336, 2688, name='pose.png')
+    task = {**task_for(meta['id']), 'parameters': {'duration': 5, 'size': '832x480'},
+            'referenceRoles': [{'assetId': meta['id'], 'role': 'keyframe', 'frameTimeMs': 1000}]}
+    seen = submit_and_capture(tmp_path, model_name, task, {meta['id']: (data, meta)})
+
+    assert not seen.get('input_reference') and not seen.get('input_references')
+    assert len(seen['guide_files']) == 1
+    mime, encoded, size = uploaded_image(seen['guide_files'][0])
+    assert (size, mime, encoded) == ((5760, 2444), 'image/png', 'PNG')

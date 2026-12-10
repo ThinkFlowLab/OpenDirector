@@ -12,7 +12,6 @@ JPEG_QUALITIES = (90, 82)
 SHRINK = 0.8
 MAX_SHRINK_STEPS = 4
 RESIZABLE_MIME = frozenset({'image/png', 'image/jpeg', 'image/webp'})
-# EXIF orientation values that swap the stored axes once applied.
 SWAPPED_ORIENTATIONS = frozenset({5, 6, 7, 8})
 
 
@@ -66,12 +65,17 @@ def _oriented_size(data, width, height):
 
 def normalize_reference_image(data, mime, width, height, edges, *, max_bytes):
     """Return a normalised copy, or None when the stored bytes can be sent as is."""
-    if edges is None or mime not in RESIZABLE_MIME or not width or not height:
+    if edges is None or not width or not height:
         return None
     oriented_width, oriented_height = _oriented_size(data, width, height)
     target = plan_resize(oriented_width, oriented_height, edges)
     if target is None and len(data) <= max_bytes:
         return None
+    if mime not in RESIZABLE_MIME:
+        raise ProjectError(
+            f'参考图 {oriented_width}×{oriented_height} 需要缩放后才能发送，但 {mime.rsplit("/", 1)[-1].upper()} '
+            f'格式无法缩放；请转换为 PNG、JPEG 或 WEBP 后重新添加。',
+            422, code='reference_image_format')
     encoded_mime, encoded, size = _transmit(data, mime, target, max_bytes, int(edges['min']))
     return NormalizedReference(data=encoded, mime=encoded_mime, width=size[0], height=size[1])
 
