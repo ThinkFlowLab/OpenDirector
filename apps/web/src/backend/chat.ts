@@ -3,6 +3,7 @@ import type { ReferenceContent } from "../features/assistant/chatReferenceConten
 import { defaultTranslate } from "../features/assistant/assistantTranslate.ts";
 import type { Translate } from "../i18n/I18nProvider.tsx";
 import { headers, json, request, responseError, storageRequest } from "./api.ts";
+import type { ChatCanvasLink, ChatCanvasLinkCandidate } from "../contracts/generated.ts";
 
 export type AgentRuntime =
   | "default"
@@ -74,6 +75,8 @@ export interface ChatSource {
   url: string;
   title: string;
 }
+/** A resolved canvas reference persisted with an assistant reply. */
+export type { ChatCanvasLink, ChatCanvasLinkCandidate };
 export interface InheritedJob {
   commandId: string;
   callId: string;
@@ -81,6 +84,7 @@ export interface InheritedJob {
   jobId: string | null;
 }
 export interface ChatMessage {
+  canvasLinks?: ChatCanvasLink[];
   revisionOf?: string;
   inheritedJobs?: InheritedJob[];
   publishedTimelines?: {

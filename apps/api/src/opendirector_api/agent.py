@@ -20,7 +20,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from opendirector.agent.catalog import model_choices
+from opendirector.agent.canvas_links import canvas_links_for_text
 from opendirector.agent.context import RunContext, RuntimeId
+from opendirector.domain.creation.chat import ChatCanvasLink
 from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status
@@ -1136,6 +1138,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 if activity['status'] == 'running':
                     activity['status'] = 'interrupted'
             try:
+                canvas_links = []
+                try:
+                    final_snapshot = await asyncio.to_thread(projects.snapshot, project_id)
+                    canvas_links = [ChatCanvasLink.model_validate(link).model_dump(mode='json')
+                                    for link in canvas_links_for_text(text, final_snapshot, turn_id)]
+                except Exception:
+                    logger.exception('agent.canvas_links.failed project_id=%s turn_id=%s',
+                                     project_id, turn_id)
                 saved = await asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'model': plan['model'], 'modelIsCliDefault': plan.get('model_is_cli_default', False),
@@ -1144,6 +1154,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     'runtime': message['runtime'], 'thinking': plan['thinking'], 'tools': activities,
                     'sources': list(sources.values()),
                     **({'plan': steps} if steps is not None else {}),
+                    **({'canvasLinks': canvas_links} if canvas_links else {}),
                     **({'error': error, 'errorCode': error_code} if error else {})},
                     conversation_id=chain.conversation_id,
                     finish_turn_id=turn_id, edited_documents=edited_documents)
