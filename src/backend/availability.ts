@@ -248,7 +248,6 @@ export function availabilityBlocker(
     : null;
 }
 
-/** The availability endpoint accepts up to 200 config ids per request. */
 export const AVAILABILITY_BATCH_SIZE = 200;
 
 export function availabilityBatches(
