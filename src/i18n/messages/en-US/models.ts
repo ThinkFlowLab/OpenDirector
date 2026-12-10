@@ -121,7 +121,8 @@ export const models = {
   "models.services.hint":
     "Manage service URLs, authentication, and enabled models.",
   "models.services.add": "Add service",
-  "models.connection.add": "Add a connection (multi-modal)",
+  "models.connection.configureOthers": "Configure other modalities too",
+  "models.connection.back": "Back to the service form",
   "models.connection.title": "Add a connection",
   "models.connection.subtitle": "One address and key for several modalities",
   "models.connection.hint": "Enter the address and key, choose the modalities to configure, then fetch models. Each modality saves on its own, and a failing one is reported separately. Video adapters and capabilities can be refined afterwards in the service list.",

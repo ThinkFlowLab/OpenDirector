@@ -15,14 +15,14 @@ Implemented in this repository:
   and `ModelConfigs.save_connection` (`packages/core/src/opendirector/infrastructure/model_configs.py`).
 - Per-kind saving now replaces only rows of that kind, so a connection can grow kind by kind without
   dropping its peers (`save_many` filters `previous` by kind).
-- `src/canvas/ModelConnectionForm.tsx`, reachable from Settings → model connections →
-  “Add a connection (multi-modal)” and from the per-kind service list.
+- `src/canvas/ModelConnectionForm.tsx`, opened from the per-kind `Add service` form through
+  `Configure other modalities too`; there is no separate multi-modal entry.
 - Tests: `tests/test_model_catalog.py` (discovery isolation), `tests/test_model_configs.py`
   (one providerId across kinds, partial failure, retry reusing the connection, rejected input) and the
   browser workflow `tests/browser/model_connection.mjs`.
 
-Not delivered yet: first-run wizard entry, CLI/agent tool parity, reusing an existing connection to add
-only a missing kind from the settings list, and translating the panel into the per-kind forms.
+Not delivered yet: first-run wizard entry, CLI/agent tool parity, and reusing an existing connection
+to add only a missing kind from the settings list.
 
 ## Problem
 
@@ -100,16 +100,21 @@ Replay: the request carries no operation id. Replaying a save without `providerI
 
 ## UI flow
 
-1. `Add a connection (multi-modal)` opens the form with address, authentication, proxy mode, the
-   capability-check policy, and one section per kind.
-2. Each enabled kind picks its protocol and `Fetch models` runs one discovery request for all enabled
-   kinds. A section shows its own models, selection count and error.
-3. Selecting models across sections enables one `Save connection` action; the footer reports
+1. The per-kind `Add service` form remains the only entry. It covers address, provider, key and
+   the current modality's models, as before.
+2. `Configure other modalities too` carries the address, key, connection type and the current
+   modality's protocol and model selection into the multi-modal step. Nothing has to be re-entered.
+3. Each enabled kind in that step picks its protocol and `Fetch models` runs one discovery request
+   for all enabled kinds. A section shows its own models, selection count and error.
+4. Selecting models across sections enables one `Save connection` action; the footer reports
    `Will enable N models` (pluralized) for the current selection.
-4. The save receipt lists the saved kinds and, for rejected kinds, a localized reason with a
+5. The save receipt lists the saved kinds and, for rejected kinds, a localized reason with a
    `Retry failed modalities` action that reuses the returned `providerId`.
+6. `Back to the service form` returns to the single-kind form with its input intact.
 
-Existing single-kind editing stays available for configurations that are not part of a connection and for self-hosted servers.
+Saving one modality without opening the multi-modal step keeps the existing `saveMany` path.
+Existing single-kind editing stays available for configurations that are not part of a connection
+and for self-hosted servers.
 
 ## Bilingual and accessibility
 

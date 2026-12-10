@@ -63,10 +63,32 @@ try {
 
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?setup=models`);
   const dialog = page.locator("dialog");
-  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
-  const form = dialog.getByRole("form", { name: "Add a connection" });
-  await form.getByLabel("Service URL (Base URL)").fill(connectionUrl);
-  await form.getByRole("checkbox", { name: "No key required" }).check();
+  async function openConnectionForm(url, { connectionType } = {}) {
+    const service = dialog.getByRole("form", { name: "Add service" });
+    const add = dialog.getByRole("button", { name: "Add service", exact: true });
+    const row = dialog.locator(".cw-model-setup-row").filter({ hasText: "Text model" });
+    if (!(await service.count())) {
+      await row.or(add).first().waitFor({ state: "visible" });
+      if (await row.count()) await row.getByRole("button").first().click();
+      await service.or(add).first().waitFor({ state: "visible" });
+      if (!(await service.count())) await add.click();
+    }
+    const form = dialog.getByRole("form", { name: "Add service" });
+    await form.getByLabel("Service URL (Base URL)").fill(url);
+    await form.getByRole("checkbox", { name: "No key required" }).check();
+    await form.getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+    const multi = dialog.getByRole("form", { name: "Add a connection" });
+    if (connectionType)
+      await multi.getByRole("combobox", { name: "Connection type" }).selectOption(connectionType);
+    return multi;
+  }
+  async function backToServiceList() {
+    await dialog.getByRole("form", { name: "Add a connection" })
+      .getByRole("button", { name: "Back to the service form", exact: true }).click();
+    await dialog.getByRole("form", { name: "Add service" })
+      .getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  const form = await openConnectionForm(connectionUrl);
   await form.getByRole("checkbox", { name: "Image generation", exact: true }).check();
   await form.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   const protocolLabels = (name) => form.getByRole("region", { name })
@@ -141,10 +163,7 @@ try {
   assert.deepEqual([...new Set(connection.map((item) => item.kind))].sort(), ["agent", "image", "video"]);
   createdIds.push(...connection.map((item) => item.id));
 
-  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
-  const rejectedForm = dialog.getByRole("form", { name: "Add a connection" });
-  await rejectedForm.getByLabel("Service URL (Base URL)").fill(higgsfieldUrl);
-  await rejectedForm.getByRole("checkbox", { name: "No key required" }).check();
+  const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
   await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   const rejectedVideoRegion = rejectedForm.getByRole("region", { name: "Video generation" });
   await rejectedVideoRegion.getByRole("combobox", { name: "Protocol" })
@@ -161,12 +180,9 @@ try {
   const higgsfieldRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
     .filter((item) => item.url === higgsfieldUrl);
   createdIds.push(...higgsfieldRows.map((item) => item.id));
-  await rejectedForm.getByRole("button", { name: "Back to service list", exact: true }).click();
+  await backToServiceList();
 
-  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
-  const speechForm = dialog.getByRole("form", { name: "Add a connection" });
-  await speechForm.getByLabel("Service URL (Base URL)").fill(minimaxUrl);
-  await speechForm.getByRole("checkbox", { name: "No key required" }).check();
+  const speechForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
   await speechForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await speechForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await speechForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
@@ -184,12 +200,9 @@ try {
     await receipt.scrollIntoViewIfNeeded();
     await receipt.screenshot({ path: `${output}/mapped-rejection-en.png` });
   }
-  await speechForm.getByRole("button", { name: "Back to service list", exact: true }).click();
+  await backToServiceList();
 
-  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
-  const genericForm = dialog.getByRole("form", { name: "Add a connection" });
-  await genericForm.getByLabel("Service URL (Base URL)").fill(minimaxUrl);
-  await genericForm.getByRole("checkbox", { name: "No key required" }).check();
+  const genericForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
   await genericForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await genericForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await genericForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
@@ -212,14 +225,9 @@ try {
     await receipt.screenshot({ path: `${output}/unmapped-rejection-en.png` });
   }
   await page.unroute("**/api/model-configs/connections");
-  await genericForm.getByRole("button", { name: "Back to service list", exact: true }).click();
+  await backToServiceList();
 
-  await dialog.getByRole("button", { name: "Add a connection (multi-modal)", exact: true }).click();
-  const ttsForm = dialog.getByRole("form", { name: "Add a connection" });
-  await ttsForm.getByLabel("Service URL (Base URL)").fill(ttsUrl);
-  await ttsForm.getByRole("checkbox", { name: "No key required" }).check();
-  await ttsForm.getByRole("combobox", { name: "Connection type" })
-    .selectOption("self_hosted");
+  const ttsForm = await openConnectionForm(ttsUrl, { connectionType: "self_hosted" });
   await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await ttsForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
@@ -241,6 +249,7 @@ try {
 
   assert.deepEqual(errors, []);
 
+  await dialog.getByRole("button", { name: "Overview", exact: true }).click();
   const videoRow = dialog.locator(".cw-model-setup-row").filter({ hasText: "Video model" });
   await videoRow.getByRole("button").first().click();
   const service = dialog.locator(".cw-model-service").filter({ hasText: connectionUrl });

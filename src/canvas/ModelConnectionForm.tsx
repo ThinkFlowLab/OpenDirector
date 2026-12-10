@@ -22,6 +22,20 @@ type KindState = {
   error: string;
   fetched: boolean;
 };
+export type ConnectionKindDraft = {
+  enabled: boolean;
+  protocol?: Protocol;
+  models?: string[];
+  selected?: string[];
+};
+export type ConnectionDraft = {
+  url?: string;
+  apiKey?: string;
+  connectionType?: "api" | "self_hosted";
+  authMode?: "none" | "bearer";
+  proxyMode?: "system" | "direct";
+  capabilityAutoCheck?: boolean;
+};
 
 const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
@@ -48,16 +62,17 @@ const DISCOVERY_REASONS: Record<string, MessageKey> = {
   model_list_http_error: "models.connection.discoveryRejected",
 };
 
-function initialKinds(): Record<ConnectionKind, KindState> {
+function initialKindStates(draft?: Partial<Record<ConnectionKind, ConnectionKindDraft>>): Record<ConnectionKind, KindState> {
   const state = {} as Record<ConnectionKind, KindState>;
   for (const { id } of MODEL_KINDS) {
+    const value = draft?.[id];
     state[id] = {
-      enabled: id === "agent",
-      protocol: PROTOCOL_OPTIONS[id][0][0],
-      models: [],
-      selected: [],
+      enabled: value?.enabled ?? (!draft && id === "agent"),
+      protocol: value?.protocol ?? PROTOCOL_OPTIONS[id][0][0],
+      models: value?.models ?? [],
+      selected: value?.selected ?? [],
       error: "",
-      fetched: false,
+      fetched: Boolean(value?.models?.length),
     };
   }
   return state;
@@ -67,21 +82,25 @@ export function ModelConnectionForm({
   catalog,
   onClose,
   onSaved,
+  initial,
+  initialKinds,
 }: {
   catalog: BackendModels;
   onClose: () => void;
   onSaved?: (receipt: ConnectionSaveReceipt) => void;
+  initial?: ConnectionDraft;
+  initialKinds?: Partial<Record<ConnectionKind, ConnectionKindDraft>>;
 }) {
   const t = useT();
   const fieldId = useId();
-  const [url, setUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const [url, setUrl] = useState(initial?.url ?? "");
+  const [apiKey, setApiKey] = useState(initial?.apiKey ?? "");
   const [showKey, setShowKey] = useState(false);
-  const [authMode, setAuthMode] = useState<"none" | "bearer">("bearer");
-  const [connectionType, setConnectionType] = useState<"api" | "self_hosted">("api");
-  const [proxyMode, setProxyMode] = useState<"system" | "direct">("direct");
-  const [capabilityAutoCheck, setCapabilityAutoCheck] = useState(true);
-  const [kinds, setKinds] = useState(initialKinds);
+  const [authMode, setAuthMode] = useState<"none" | "bearer">(initial?.authMode ?? "bearer");
+  const [connectionType, setConnectionType] = useState<"api" | "self_hosted">(initial?.connectionType ?? "api");
+  const [proxyMode, setProxyMode] = useState<"system" | "direct">(initial?.proxyMode ?? "direct");
+  const [capabilityAutoCheck, setCapabilityAutoCheck] = useState(initial?.capabilityAutoCheck ?? true);
+  const [kinds, setKinds] = useState(() => initialKindStates(initialKinds));
   const [discovering, setDiscovering] = useState(false);
   const [discoveryError, setDiscoveryError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -195,7 +214,7 @@ export function ModelConnectionForm({
     >
       <header className="cw-model-editor-header">
         <button type="button" className="cw-settings-button cw-settings-button-icon"
-          aria-label={t("models.service.back")} onClick={onClose} disabled={locked}>
+          aria-label={t("models.connection.back")} onClick={onClose} disabled={locked}>
           <CanvasIcon name="back" size={18} />
         </button>
         <div>
