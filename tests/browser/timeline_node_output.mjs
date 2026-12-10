@@ -7,10 +7,22 @@ const headers = { "X-OpenDirector-Request": "1" };
 const health = await fetch(api + "/api/creation-test-health", { headers }).then((r) => r.json());
 assert.equal(health.isolated, true);
 const browser = await launchBrowser();
+const publicationRequests = [];
+const versionChecks = [];
+let releaseCancelledRead;
 try {
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
   page.setDefaultTimeout(20000);
   const errors = [];
+  page.on("request", (request) => {
+    if (request.method() !== "POST" || !request.url().endsWith("/commands")) return;
+    const command = request.postDataJSON();
+    if (command.type === "timeline.publishRender") publicationRequests.push({
+      commandId: command.commandId,
+      assetId: command.payload.asset.assetId,
+      outputId: command.payload.outputId,
+    });
+  });
   page.on("pageerror", (error) => { errors.push(error.message); console.error(error.message); });
   await page.addInitScript(() => {
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
@@ -65,6 +77,16 @@ try {
   const pending = page.locator('.react-flow__node-video').filter({ has: page.locator('.cw-node-generating') });
   await pending.waitFor();
   const pendingId = await pending.getAttribute("data-id");
+  const checkVersions = async (stage, count) => {
+    const response = await fetch(`${api}/api/creation/projects/${fixture.id}/queries`, {
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ queryId: crypto.randomUUID(), type: "canvas.versions", projectId: fixture.id, objectId: pendingId }),
+    });
+    assert.equal(response.status, 200);
+    const listing = await response.json();
+    versionChecks.push({ stage, assets: listing.versions.map((version) => version.asset.id) });
+    assert.equal(listing.versions.length, count, JSON.stringify({ stage, versionChecks, publicationRequests }));
+  };
   assert.equal(await pending.locator('.cw-generating').count(), 1);
   await page.locator(`.react-flow__edge[data-id="timeline-pending:${pendingId}"]`).waitFor();
   assert.equal(await panel.locator('progress').count(), 0);
@@ -88,15 +110,34 @@ try {
   assert.ok(Math.abs(asset.metadata.durationSeconds - 0.5) < 0.1);
   assert.ok(videos[0].position.y > saved.canvasItems.find((item) => item.id === fixture.item).position.y);
   assert.equal(await page.locator(".cw-timeline-dialog").count(), 0);
+  await checkVersions("first output", 1);
   await page.getByRole("button", { name: "中文", exact: true }).click();
   await select();
   const chinese = page.locator(".cw-selection-toolbar");
   await chinese.waitFor();
-  // Cancel before rendering completes; no output should be published.
+  const beforeCancel = await snapshot();
+  const requestsBeforeCancel = publicationRequests.length;
+  let capturedRead;
+  const readCaptured = new Promise((resolve) => { capturedRead = resolve; });
+  const cancelledRead = new Promise((resolve) => { releaseCancelledRead = resolve; });
+  const canvasUrl = `${api}/api/creation/projects/${fixture.id}/canvas`;
+  const canvasRead = (url) => url.pathname === new URL(canvasUrl).pathname;
+  await page.route(canvasRead, async (route) => {
+    const response = await route.fetch();
+    capturedRead();
+    await cancelledRead;
+    await route.fulfill({ response });
+  }, { times: 1 });
   await chinese.getByRole("button", { name: "输出视频", exact: true }).click();
+  await readCaptured;
   await page.locator(".cw-timeline-pending").getByRole("button", { name: "取消合成", exact: true }).click();
+  releaseCancelledRead();
   await page.locator(".cw-timeline-pending").waitFor({ state: "hidden" });
-  assert.equal((await snapshot()).canvasItems.filter((item) => item.kind === "video").length, 1);
+  const afterCancel = await snapshot();
+  assert.equal(afterCancel.canvasItems.filter((item) => item.kind === "video").length, 1);
+  assert.deepEqual(afterCancel.assets.map((asset) => asset.id), beforeCancel.assets.map((asset) => asset.id));
+  assert.equal(publicationRequests.length, requestsBeforeCancel);
+  await checkVersions("cancel before render completes", 1);
   const publicationIds = [];
   let loseReply = true;
   await page.route("**/commands", async (route) => {
@@ -113,6 +154,7 @@ try {
   await page.keyboard.press("Meta+Enter");
   await page.locator(".cw-timeline-pending").getByRole("alert").waitFor().catch(async (error) => { console.error(await page.locator("body").innerText()); throw error; });
   const assetsBeforeRetry = (await snapshot()).assets.length;
+  await checkVersions("failed publication", 1);
   const retryId = await page.locator('.react-flow__node-video').filter({ has: page.locator('.cw-timeline-pending') }).getAttribute('data-id');
   await page.getByRole("button", { name: "重试输出", exact: true }).click();
   await page.locator(`.react-flow__node[data-id="${retryId}"] video`).waitFor();
@@ -122,6 +164,7 @@ try {
   assert.equal(saved.assets.length, assetsBeforeRetry, "retry reuses the rendered asset");
   assert.ok(publicationIds.length >= 2);
   assert.equal(new Set(publicationIds).size, 1, "retry replays the same publication");
+  await checkVersions("publication retry", 2);
   assert.equal(await page.locator(".cw-timeline-dialog").count(), 0);
   await select();
   // The focused output control must support the Windows/Linux modifier too.
@@ -135,9 +178,10 @@ try {
   await page.keyboard.press("Shift+1");
   assert.equal((await snapshot()).canvasItems.filter((item) => item.kind === "video").length, 1);
   await page.locator(`.react-flow__node[data-id="${pendingId}"] video`).waitFor();
+  await checkVersions("keyboard output", 3);
   await page.locator(`.react-flow__node[data-id="${pendingId}"] .cw-node-version-button`).click();
   await page.getByRole("radio").nth(2).waitFor();
-  assert.equal(await page.getByRole("radio").count(), 3);
+  assert.equal(await page.locator(".cw-version-list").getByRole("radio").count(), 3);
   await page.locator(`[data-version-asset-id="${asset.id}"]`).click();
   const applied = page.waitForResponse((response) => response.request().method() === "POST" && response.request().url().endsWith("/commands") && response.request().postDataJSON().type === "canvas.applyVersion");
   await page.getByRole("button", { name: "应用到当前节点", exact: true }).click();
@@ -242,7 +286,11 @@ try {
   assert.equal(identicalOutputs[0].fingerprint, identicalOutputs[1].fingerprint);
   assert.equal((await snapshot()).canvasItems.filter((item) => item.kind === "video").length, 2);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ isolated: true, realMp4: true, button: true, shortcut: true, bilingual: true, oneOutputThreeVersions: true, provenanceEdge: true, versionRestored: true, removedSourceCleared: true, identicalRenderVersions: true, editorOpened: false }));
+  console.log(JSON.stringify({ isolated: true, realMp4: true, button: true, shortcut: true, bilingual: true, oneOutputThreeVersions: true, provenanceEdge: true, versionRestored: true, removedSourceCleared: true, identicalRenderVersions: true, editorOpened: false, versionChecks }));
+} catch (error) {
+  console.error(JSON.stringify({ publicationRequests, versionChecks }));
+  throw error;
 } finally {
+  releaseCancelledRead?.();
   await browser.close();
 }
