@@ -106,7 +106,7 @@ async def test_restart_retains_queued_budget_until_execution_or_cancellation(pro
         status = review_status(final)
         assert len(calls) == (2 if cancel_queued else 3)
         assert len(final.jobs) == len(final.spendCalls) == 3
-        assert status['held'] == Decimal('0.80')  # Submitted calls still require provider reconciliation.
+        assert status['held'] == Decimal('0.80')
         assert status['settled'] == (0 if cancel_queued else Decimal('0.40'))
         assert status['available'] == (Decimal('0.40') if cancel_queued else 0)
         call = next(c for c in final.spendCalls if c.ownerId == queued.id)

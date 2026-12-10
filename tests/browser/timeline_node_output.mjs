@@ -117,19 +117,17 @@ try {
   await chinese.waitFor();
   const beforeCancel = await snapshot();
   const requestsBeforeCancel = publicationRequests.length;
-  let capturedRead;
-  const readCaptured = new Promise((resolve) => { capturedRead = resolve; });
   const cancelledRead = new Promise((resolve) => { releaseCancelledRead = resolve; });
   const canvasUrl = `${api}/api/creation/projects/${fixture.id}/canvas`;
   const canvasRead = (url) => url.pathname === new URL(canvasUrl).pathname;
   await page.route(canvasRead, async (route) => {
     const response = await route.fetch();
-    capturedRead();
     await cancelledRead;
     await route.fulfill({ response });
   }, { times: 1 });
+  const canvasRequested = page.waitForRequest((request) => canvasRead(new URL(request.url())));
   await chinese.getByRole("button", { name: "输出视频", exact: true }).click();
-  await readCaptured;
+  await canvasRequested;
   await page.locator(".cw-timeline-pending").getByRole("button", { name: "取消合成", exact: true }).click();
   releaseCancelledRead();
   await page.locator(".cw-timeline-pending").waitFor({ state: "hidden" });
