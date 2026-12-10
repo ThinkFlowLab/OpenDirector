@@ -273,8 +273,6 @@ try {
   throw error;
 } finally {
   await browser.close();
-  // Leave the shared fixture catalogue as this workflow found it so later
-  // browser workflows do not inherit its saved services.
   for (const model of await call("/api/model-configs").catch(() => [])) {
     if (!initialModelIds.has(model.id))
       await call(`/api/model-configs/${model.id}`, undefined, "DELETE").catch(

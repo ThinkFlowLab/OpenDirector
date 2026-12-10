@@ -529,11 +529,8 @@ test("vLLM-Omni is one local service with an endpoint per stage", () => {
   for (const kind of ["agent", "image", "video", "audio", "vision"] as const) {
     assert.equal(presetProtocol(preset, kind), preset.stages![kind]![0]!.protocol);
   }
-  // A saved specialized stage keeps its protocol; only an unknown one falls
-  // back to the kind's first stage.
   assert.equal(presetProtocol(preset, "audio", "vllm_omni_music"), "vllm_omni_music");
   assert.equal(presetProtocol(preset, "audio", "vllm_omni_depth"), "openai");
-  // The retired per-stage presets leave exactly one entry per kind behind.
   for (const kind of ["agent", "image", "video", "audio", "vision"] as const) {
     const omni = providerOptions(kind).filter((item) => item.id.startsWith("vllm-omni"));
     assert.deepEqual(omni.map((item) => item.id), [LOCAL_OMNI_PRESET_ID]);
@@ -547,7 +544,6 @@ test("saved self-hosted vLLM-Omni connections resolve to the local service", () 
     ...preset, id: `saved-${protocol}`, kind, protocol, modelId: "m",
     inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
   });
-  // Every protocol the retired per-stage presets wrote must keep its name.
   for (const [protocol, kind] of [
     ["vllm_omni", "video"],
     ["vllm_omni_music", "audio"],
@@ -559,18 +555,50 @@ test("saved self-hosted vLLM-Omni connections resolve to the local service", () 
   ] as const) {
     assert.equal(providerPresetFor(saved(protocol, kind)), LOCAL_OMNI_PRESET_ID);
   }
-  // `openai` is shared with generic local services, so it only identifies the
-  // preset at a loopback address.
-  for (const kind of ["agent", "image", "audio"] as const) {
-    assert.equal(providerPresetFor(saved("openai", kind)), LOCAL_OMNI_PRESET_ID);
-  }
-  for (const url of ["http://192.168.1.5:8000/v1", "https://local.example/v1"]) {
-    assert.equal(providerPresetFor({ ...saved("openai", "audio"), url }), "custom");
-  }
-  // A hosted connection with another URL keeps reading as custom; the same
-  // localhost URL still resolves to the local service.
+  assert.equal(
+    providerPresetFor({ ...saved("vllm_omni", "video"), url: "http://127.0.0.1:8188/v1" }),
+    LOCAL_OMNI_PRESET_ID,
+  );
   assert.equal(providerPresetFor({ ...saved("vllm_omni", "video"), connectionType: "api", url: "https://elsewhere.test/v1" }), "custom");
   assert.equal(providerPresetFor({ ...saved("vllm_omni", "video"), connectionType: "api" }), LOCAL_OMNI_PRESET_ID);
+});
+
+test("a saved generic self-hosted OpenAI connection stays custom", () => {
+  const omni = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  for (const [kind, url] of [
+    ["agent", "http://127.0.0.1:8000/v1"],
+    ["image", "http://127.0.0.1:8000/v1"],
+    ["audio", "http://127.0.0.1:8000/v1"],
+    ["image", "http://127.0.0.1:8188/v1"],
+    ["audio", "http://127.0.0.1:8188/v1"],
+    ["audio", "http://localhost:8000/v1"],
+    ["audio", "http://192.168.1.5:8000/v1"],
+  ] as const) {
+    const model: ModelConfig = {
+      ...omni, id: "saved-openai", kind, protocol: "openai", url, modelId: "m",
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+    };
+    assert.equal(providerPresetFor(model), "custom");
+  }
+});
+
+test("reopening a saved vLLM-Omni stage keeps its protocol", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  for (const [kind, protocol] of [
+    ["video", "vllm_omni_depth"],
+    ["video", "vllm_omni_bodies"],
+    ["video", "vllm_omni_segmentation"],
+    ["audio", "vllm_omni_music"],
+    ["audio", "vllm_omni_score"],
+    ["vision", "vllm_omni_segmentation"],
+  ] as const) {
+    const model: ModelConfig = {
+      ...preset, id: "saved-stage", kind, protocol, modelId: "m",
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+    };
+    assert.equal(providerPresetFor(model), LOCAL_OMNI_PRESET_ID);
+    assert.equal(presetProtocol(preset, kind, model.protocol), protocol);
+  }
 });
 
 test("the local vLLM-Omni service reads in both languages", () => {

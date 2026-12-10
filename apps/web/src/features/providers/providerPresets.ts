@@ -49,9 +49,7 @@ function groupLabel(value: string | undefined): string | undefined {
   return getActiveLocale() === "en-US" ? (EN_GROUPS[value] ?? value) : value;
 }
 
-/** One stage of a multi-stage self-hosted service: the endpoints it serves. */
 export interface ProviderStage {
-  /** Endpoint paths appended to the connection URL, e.g. `/images/generations`. */
   paths: readonly string[];
   protocol: ModelConfigInput["protocol"];
 }
@@ -69,12 +67,6 @@ export interface ProviderPreset {
   connectionType: ModelConfigInput["connectionType"];
   authMode: ModelConfigInput["authMode"];
   modelsByKind?: Partial<Record<ModelKind, readonly string[]>>;
-  /**
-   * Per-kind stages of a service that serves several endpoints behind one
-   * connection. The first stage is the kind's default. Absent for
-   * single-purpose presets, where `url` + `protocol` describe the whole
-   * connection.
-   */
   stages?: Partial<Record<ModelKind, readonly ProviderStage[]>>;
 }
 
@@ -429,15 +421,6 @@ export function presetProtocol(
   return stages[0]?.protocol ?? preset?.protocol;
 }
 
-function isLoopbackUrl(value: string): boolean {
-  try {
-    const host = new URL(value).hostname.replace(/^\[|\]$/g, "");
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
-  } catch {
-    return false;
-  }
-}
-
 export function providerPresetFor(model: ModelConfig): string {
   const url = model.url.replace(/\/+$/, "");
   const candidates = PROVIDER_PRESETS.filter(
@@ -454,11 +437,11 @@ export function providerPresetFor(model: ModelConfig): string {
   const staged = PROVIDER_PRESETS.find(
     (preset) =>
       model.connectionType === "self_hosted" &&
+      model.protocol !== "openai" &&
       preset.kinds.includes(model.kind) &&
       presetStages(preset, model.kind).some(
         (stage) => stage.protocol === model.protocol,
-      ) &&
-      (model.protocol !== "openai" || isLoopbackUrl(model.url)),
+      ),
   );
   if (staged) return staged.id;
   const deployed = PROVIDER_PRESETS.find(

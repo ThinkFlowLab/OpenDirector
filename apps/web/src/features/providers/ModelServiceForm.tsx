@@ -118,8 +118,6 @@ export function ModelServiceForm({
   const initialPreset = PROVIDER_PRESETS.find(
     (item) => item.id === initialPresetId,
   );
-  // The custom preset shows a sample hosted endpoint; leave it empty so the
-  // user enters their own service. Self-hosted presets carry real defaults.
   const initialDefaults =
     initialPreset?.connectionType === "self_hosted" ? initialPreset : undefined;
   const [presetId, setPresetId] = useState(initialPresetId);
