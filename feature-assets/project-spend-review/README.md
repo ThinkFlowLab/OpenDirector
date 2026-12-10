@@ -1,5 +1,19 @@
 # Project spending review evidence
 
+## Open tool estimate refresh / 工具报价刷新
+
+The application and regression are in `66ca3d14`. `project_spend.mjs` keeps a Dynamic Poster panel open while two independent image requests complete at USD 0.40 each. The tool itself is not submitted: its estimate remains USD 0.20, while the projected project total changes from USD 0.20 to USD 0.60 and then USD 1.00. Previously the panel kept the first total because spending changes did not advance the project-configuration revision.
+
+The updated query follows project events. A completed USD 0.60 quote is deliberately held until the page displays USD 1.00; releasing it does not replace the current total. The saved prompt, model/resolution choices and source remain intact. Each locale has two completed image calls and two saved results; the four image references have the same verified bytes, provided as [the generated PNG](tool-estimate-generated.png). The application, HTTP adapters and project storage execute normally, with a loopback image response fixture.
+
+| Evidence | English | Chinese |
+| --- | --- | --- |
+| Panel entry, cost changes and late response | [Recording](tool-estimate-refresh-en-US.webm) | [录屏](tool-estimate-refresh-zh-CN.webm) |
+| Retained inputs and current total | [Screenshot](tool-estimate-refresh-en-US.png) | [截图](tool-estimate-refresh-zh-CN.png) |
+| Project events, saved input, calls and output references | [Verified record](tool-estimate-refresh-en-US.json) | [核对记录](tool-estimate-refresh-zh-CN.json) |
+
+中文：保持动态海报面板打开，让另一个节点完成两次各 0.40 美元的图片生成。海报本身没有提交，其预估仍为 0.20 美元；工程预计合计依次显示 0.20、0.60、1.00 美元，已发生的图片费用为 0.80 美元。测试延迟一条旧的 0.60 美元报价，确认它不会覆盖新的 1.00 美元；提示词、模型、清晰度、来源及两条费用记录保留。原版本不会因其他任务的费用变化刷新总价，新版本通过项目更新重新查询。录屏和截图来自同一实际流程，图片响应使用本机测试服务。
+
 ## Pipeline restart concurrency
 
 The application and regressions are in `73a52222`. These checks use the actual API startup/shutdown sequence, saved project records and HTTP transport fixtures. Each restart creates a fresh API instance. The tests hold responses to observe dispatch at concurrency limits 1 and 2, including interruption after batch acceptance and before step-to-job links are saved.
