@@ -92,6 +92,7 @@ export interface ModelConfig {
   availability?: ModelAvailability | null;
   storageReady?: boolean;
   providerId?: string | null;
+  presetId?: string | null;
   id: string;
   kind: ModelKind;
   url: string;
