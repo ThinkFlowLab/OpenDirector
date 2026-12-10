@@ -49,14 +49,14 @@ def test_an_odd_ceiling_is_never_exceeded():
     assert max(width, height) <= 5761
 
 
-def test_an_image_below_the_floor_is_sent_untouched():
-    assert plan_resize(64, 48, EDGES) is None
-    assert plan_resize(32, 64, EDGES) is None
+def test_images_below_the_floor_are_refused_instead_of_enlarged():
+    with pytest.raises(ProjectError, match='下限'):
+        plan_resize(64, 48, EDGES)
 
 
-def test_an_extreme_ratio_is_left_untouched_when_scaling_breaks_the_floor():
-    # Scaling the 20000 edge down to 5760 would leave 173, so keep the original.
-    assert plan_resize(20000, 600, EDGES) is None
+def test_extreme_ratios_are_refused_when_the_short_edge_cannot_survive():
+    with pytest.raises(ProjectError, match='狭长'):
+        plan_resize(20000, 600, EDGES)
 
 
 def test_normalizing_scales_the_picture_and_reports_the_new_size():
@@ -103,7 +103,7 @@ def test_an_image_over_the_byte_budget_is_shrunk_until_it_fits():
 
     tightened = normalize_reference_image(data, 'image/png', 1600, 1600, EDGES, max_bytes=budget)
     assert tightened is not None and len(tightened.data) <= budget
-    assert max(tightened.width, tightened.height) < 1600  # it had to shrink
+    assert max(tightened.width, tightened.height) < 1600
     assert min(tightened.width, tightened.height) >= EDGES['min']
 
 

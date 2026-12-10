@@ -30,7 +30,7 @@ from generation_helpers import prepared
 pytestmark = pytest.mark.cpu
 
 
-def png(size=(32, 24), color='blue'):
+def png(size=(640, 480), color='blue'):
     out = BytesIO()
     Image.new('RGB', size, color).save(out, 'PNG')
     return out.getvalue()

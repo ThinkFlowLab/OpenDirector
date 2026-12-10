@@ -12,6 +12,8 @@ JPEG_QUALITIES = (90, 82)
 SHRINK = 0.8
 MAX_SHRINK_STEPS = 4
 RESIZABLE_MIME = frozenset({'image/png', 'image/jpeg', 'image/webp'})
+# EXIF orientation values that swap the stored axes once applied.
+SWAPPED_ORIENTATIONS = frozenset({5, 6, 7, 8})
 
 
 @dataclass(frozen=True)
@@ -29,27 +31,45 @@ def _even(value):
 
 
 def plan_resize(width, height, edges):
-    """Target size for an image whose longest edge is over `edges['max']`.
+    """Target size for an image outside `edges`, or None when it already fits.
 
-    Only scales down, and only while the shortest edge stays above the floor.
-    Images that already fit, or that cannot be scaled into the range, are left
-    to the service's own validation.
+    Only scales down: enlarging cannot add detail and would report a resolution
+    the provider never received.
     """
-    low, high = int(edges.get('min', 1)), int(edges['max'])
+    low, high = int(edges['min']), int(edges['max'])
+    if min(width, height) < low:
+        raise ProjectError(
+            f'参考图尺寸 {width}×{height} 小于服务要求的 {low} 像素下限，请更换更清晰的图片。',
+            422, code='reference_image_too_small')
     if max(width, height) <= high:
         return None
     scale = high / max(width, height)
     target = (min(_even(width * scale), high), min(_even(height * scale), high))
     if min(target) < low:
-        return None
+        raise ProjectError(
+            f'参考图比例过于狭长（{width}×{height}），缩放到 {high} 像素后短边只有 {min(target)} 像素，'
+            f'低于 {low} 像素下限；请先裁切再使用。',
+            422, code='reference_image_ratio')
     return target
+
+
+def _oriented_size(data, width, height):
+    """Stored pixel size after EXIF rotation, read without decoding pixels."""
+    try:
+        with Image.open(BytesIO(data)) as image:
+            orientation = image.getexif().get(0x0112)
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise ProjectError('参考图无法读取，已停止缩放；请检查图片文件是否完整。',
+                           code='reference_image_unreadable') from None
+    return (height, width) if orientation in SWAPPED_ORIENTATIONS else (width, height)
 
 
 def normalize_reference_image(data, mime, width, height, edges, *, max_bytes):
     """Return a normalised copy, or None when the stored bytes can be sent as is."""
     if edges is None or mime not in RESIZABLE_MIME or not width or not height:
         return None
-    target = plan_resize(width, height, edges)
+    oriented_width, oriented_height = _oriented_size(data, width, height)
+    target = plan_resize(oriented_width, oriented_height, edges)
     if target is None and len(data) <= max_bytes:
         return None
     encoded_mime, encoded, size = _transmit(data, mime, target, max_bytes, int(edges['min']))

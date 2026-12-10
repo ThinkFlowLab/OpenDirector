@@ -17,8 +17,6 @@ from .zhipu_speech import ZHIPU_DEFAULT_VOICE, ZHIPU_SPEECH_CHARACTERS, is_zhipu
 
 VideoMode = Literal['first_frame', 'reference', 'continuation', 'edit', 'extend']
 H3_KEYFRAMES = 8
-# The H3 gateway rejects a queued job whose reference image has an edge outside
-# this range ("reference image dimensions must be in [256, 5760] pixels").
 H3_REFERENCE_IMAGE_EDGES = {'min': 256, 'max': 5760}
 
 
