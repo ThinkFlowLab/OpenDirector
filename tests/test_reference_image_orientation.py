@@ -44,6 +44,3 @@ def test_an_unrotated_image_keeps_its_orientation_in_the_plan():
     image.save(buffer, 'PNG')
     normalised = normalize_reference_image(buffer.getvalue(), 'image/png', 6336, 2688, EDGES, max_bytes=30 << 20)
     assert (normalised.width, normalised.height) == (5760, 2444)
-
-
-
