@@ -150,6 +150,7 @@ class ModelConnection(Contract):
     connectionType: Literal['api', 'self_hosted'] = Field(description='Hosted or local model connection type.')
     protocol: Protocol = Field(description='Provider wire protocol.')
     authMode: Literal['none', 'bearer'] = Field(description='Authentication mode for the provider connection.')
+    presetId: str | None = Field(default=None, max_length=64, exclude_if=lambda value: value is None, description='Provider preset the connection was created from.')
     proxyMode: Literal['system', 'direct'] = Field(default='system', description='Use the system proxy or connect directly to the model service.')
     inputModalities: tuple[AgentInputModality, ...] | None = Field(default=None, description='Supported model input media kinds.')
     videoAdapter: VideoAdapter = Field(default='auto', description='Provider-specific video adapter.')

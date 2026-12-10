@@ -3,6 +3,7 @@ import test from "node:test";
 import { LOCAL_OMNI_PRESET_ID, PROVIDER_PRESETS, matchingConnections, presetProtocol, providerLabel, providerOptions, providerPresetFor } from "../../../apps/web/src/features/providers/providerPresets.ts";
 import { bailianWorkspace, bailianWorkspaceUrl } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
 import type { ModelConfig } from "../../../apps/web/src/backend/rules.ts";
+import { firstRunModelKind } from "../../../apps/web/src/features/providers/firstRunModels.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 
@@ -522,7 +523,7 @@ test("vLLM-Omni is one local service with an endpoint per stage", () => {
     vision: [
       {
         paths: ["/images/segmentations", "/videos/segmentations"],
-        protocol: "vllm_omni_segmentation",
+        protocol: "vllm_omni",
       },
     ],
   });
@@ -551,7 +552,7 @@ test("saved self-hosted vLLM-Omni connections resolve to the local service", () 
     ["vllm_omni_depth", "video"],
     ["vllm_omni_segmentation", "image"],
     ["vllm_omni_segmentation", "video"],
-    ["vllm_omni_segmentation", "vision"],
+    ["vllm_omni", "vision"],
   ] as const) {
     assert.equal(providerPresetFor(saved(protocol, kind)), LOCAL_OMNI_PRESET_ID);
   }
@@ -582,6 +583,50 @@ test("a saved generic self-hosted OpenAI connection stays custom", () => {
   }
 });
 
+test("the music setup keeps the local service and its music stage", () => {
+  const options = providerOptions("audio", (protocol) =>
+    firstRunModelKind({ kind: "audio", protocol }, "lyrics_to_music"));
+  assert.deepEqual(options.map((option) => option.id), [LOCAL_OMNI_PRESET_ID]);
+});
+
+test("a connection saved from the local service reopens on it at every stage", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const rules = { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  for (const [kind, protocol] of [
+    ["agent", "openai"],
+    ["image", "openai"],
+    ["audio", "openai"],
+    ["video", "vllm_omni"],
+    ["audio", "vllm_omni_music"],
+  ] as const) {
+    const model: ModelConfig = {
+      ...preset, id: `saved-${kind}-${protocol}`, kind, protocol, presetId: LOCAL_OMNI_PRESET_ID,
+      modelId: "m", inputRules: rules,
+    };
+    assert.equal(providerPresetFor(model), LOCAL_OMNI_PRESET_ID);
+    assert.equal(presetProtocol(preset, kind, model.protocol), protocol);
+    const previous = getActiveLocale();
+    try {
+      setActiveLocale("en-US");
+      assert.equal(providerLabel(model), "vLLM-Omni local service");
+    } finally {
+      setActiveLocale(previous);
+    }
+  }
+  const foreign: ModelConfig = {
+    ...preset, id: "saved-foreign", kind: "image", protocol: "openai", presetId: "zhipu",
+    modelId: "m", inputRules: rules,
+  };
+  assert.equal(providerPresetFor(foreign), "custom");
+});
+
+test("the local service stays selectable for the music first-run capability", () => {
+  const options = providerOptions("audio", (protocol) => protocol === "vllm_omni_music");
+  assert.ok(options.some((option) => option.id === LOCAL_OMNI_PRESET_ID));
+  const speech = providerOptions("audio", (protocol) => protocol === "openai");
+  assert.ok(speech.some((option) => option.id === LOCAL_OMNI_PRESET_ID));
+});
+
 test("reopening a saved vLLM-Omni stage keeps its protocol", () => {
   const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
   for (const [kind, protocol] of [
@@ -590,7 +635,7 @@ test("reopening a saved vLLM-Omni stage keeps its protocol", () => {
     ["video", "vllm_omni_segmentation"],
     ["audio", "vllm_omni_music"],
     ["audio", "vllm_omni_score"],
-    ["vision", "vllm_omni_segmentation"],
+    ["vision", "vllm_omni"],
   ] as const) {
     const model: ModelConfig = {
       ...preset, id: "saved-stage", kind, protocol, modelId: "m",

@@ -7,10 +7,10 @@ const headers = {
   "X-OpenDirector-Request": "1",
   "Content-Type": "application/json",
 };
-async function call(path, body) {
+async function call(path, body, method = "POST") {
   const response = await fetch(api + path, {
     headers,
-    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    ...(body || method === "DELETE" ? { method: body ? "POST" : method, ...(body ? { body: JSON.stringify(body) } : {}) } : {}),
   });
   assert.ok(response.ok, await response.clone().text());
   return response.json();

@@ -76,6 +76,7 @@ export interface ModelConfig {
   capabilityAutoCheck?: boolean | null;
   availability?: ModelAvailability | null;
   providerId?: string | null;
+  presetId?: string | null;
   id: string;
   kind: ModelKind;
   url: string;
