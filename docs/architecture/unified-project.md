@@ -171,6 +171,10 @@ Assistant pipeline and paid-tool entry points pass the original `agentRunId` and
 
 Pipeline batch admission saves queued jobs before dispatch; the execution's `maxConcurrency` still limits actual requests (default 4, range 1–16). At API startup, generation recovery uses each job's `projectId`, `batchId`, and matching execution file to leave pipeline jobs to their executor. Ordinary multi-result batches still recover automatically. Under its execution lock, the executor uses an accepted `SpendRequest` to restore any missing step-to-job links, retaining the original jobs, inputs and prices. Pause finishes the accepted batch before stopping later steps. Cancellation releases unsent calls and retains completed outputs and costs. An unreadable execution file records a recovery failure and does not release its jobs to generic startup dispatch.
 
+等待确认时先暂停，再批准费用，不会自动恢复执行；用户可以继续或取消。取消既检查已关联的执行步骤，也检查该流水线保存的排队任务，因此尚未写回步骤关联的任务仍会取消并释放未调用费用。历史已完成或失败的任务不因这次补查而改变。
+
+Approving a request while its pipeline is already paused does not resume execution. The user can resume or cancel. Cancellation checks both linked running steps and the pipeline's persisted queued jobs, so unlinked accepted jobs are still cancelled and their uncalled reservations released. This additional lookup leaves historical completed and failed jobs unchanged.
+
 模型接入使用能力契约和协议适配器，参数依次贯穿表单、生成配置、实际执行和历史依据。无法支持的参数明确限制，不静默忽略或降级。
 
 生成结果保留服务端返回的原始文件，不自动裁剪、丢帧、重编码或替换音轨。请求时长与帧数属于执行输入，输出媒体事实依据实际文件记录；模型对齐产生的差异如实保留。片段范围通过时间线显式编辑，转码和音轨调整产生独立派生素材，保留原始结果及来源关系。首次下载、失败恢复及各操作入口遵循同一规则。

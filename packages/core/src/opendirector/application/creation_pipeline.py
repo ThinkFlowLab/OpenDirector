@@ -387,22 +387,25 @@ class PipelineExecutor:
         return result
 
     async def _cancel_jobs(self, record):
-        for step in record['steps']:
-            if step['status'] == 'running' and step.get('jobId'):
-                for attempt in range(16):
-                    job = await asyncio.to_thread(self.generation.get_job, record['projectId'], step['jobId'])
-                    if job is None or job.cancelRequested or job.status in {'succeeded', 'cancelled'}:
-                        break
-                    command = parse_command(dict(type='job.cancel', projectId=record['projectId'],
-                        commandId=uuid5(UUID(record['executionId']), f'cancel:{job.id}:{job.revision}'),
-                        expectedVersions=[_version('job', job)], payload=dict(jobId=job.id)))
-                    receipt = await self.generation.execute(command, source='background')
-                    if receipt.status != 'rejected':
-                        break
-                    issue = receipt.issues[0]
-                    if issue.code == 'revision_conflict' and attempt < 15:
-                        continue
-                    raise ProjectError(issue.message, 409, code=issue.code)
+        snapshot = await asyncio.to_thread(self.projects.snapshot, record['projectId'])
+        job_ids = {str(job.id) for job in snapshot.jobs
+                   if job.batchId == UUID(record['executionId']) and job.status == 'queued'}
+        job_ids.update(step['jobId'] for step in record['steps'] if step['status'] == 'running' and step.get('jobId'))
+        for job_id in job_ids:
+            for attempt in range(16):
+                job = await asyncio.to_thread(self.generation.get_job, record['projectId'], job_id)
+                if job is None or job.cancelRequested or job.status in {'succeeded', 'cancelled'}:
+                    break
+                command = parse_command(dict(type='job.cancel', projectId=record['projectId'],
+                    commandId=uuid5(UUID(record['executionId']), f'cancel:{job.id}:{job.revision}'),
+                    expectedVersions=[_version('job', job)], payload=dict(jobId=job.id)))
+                receipt = await self.generation.execute(command, source='background')
+                if receipt.status != 'rejected':
+                    break
+                issue = receipt.issues[0]
+                if issue.code == 'revision_conflict' and attempt < 15:
+                    continue
+                raise ProjectError(issue.message, 409, code=issue.code)
 
     async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint):
         return await self._accept_and_launch(

@@ -297,6 +297,61 @@ async def test_restart_reconciles_accepted_jobs_before_pipeline_control(project,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('action', ['cancel', 'resume'])
+async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_restart(project, action):
+    store, pid, session = project
+    runner, pipelines, calls, start, _ = image_pipeline(project)
+    try:
+        await runner.execute(policy(store, pid, threshold='1'), session=session)
+        await runner.execute(start, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId,
+            targets=('awaiting_confirmation',)))['status'] == 'awaiting_confirmation'
+        request = store.snapshot(pid).spendRequests[-1]
+        pause = parse_command(dict(type='pipeline.pause', projectId=pid, commandId=uuid4(),
+            payload=dict(executionId=start.commandId)))
+        await runner.execute(pause, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'paused'
+        assert (await runner.execute(review(pid, request), session=session)).status == 'accepted'
+        accepted = store.snapshot(pid)
+        assert len(accepted.jobs) == 2 and all(job.status == 'queued' for job in accepted.jobs)
+        assert not calls
+        assert (await pipelines.status(pid, start.commandId))['status'] == 'paused'
+        control = parse_command(dict(type='pipeline.' + action, projectId=pid, commandId=uuid4(),
+            payload=dict(executionId=start.commandId)))
+        receipt = await runner.execute(control, session=session)
+        assert receipt.status == 'applied'
+        state = await _wait_pipeline(pipelines, pid, start.commandId)
+        expected = 'cancelled' if action == 'cancel' else 'succeeded'
+        assert state['status'] == expected
+        final = store.snapshot(pid)
+        assert {job.id: job.inputSnapshot for job in final.jobs} == {job.id: job.inputSnapshot for job in accepted.jobs}
+        assert {call.id: call.line for call in final.spendCalls} == {call.id: call.line for call in accepted.spendCalls}
+        assert all(job.status == expected for job in final.jobs)
+        assert len(calls) == (0 if action == 'cancel' else 2)
+        if action == 'cancel':
+            assert all(call.state == 'released' for call in final.spendCalls)
+        else:
+            assert sum(call.calculated for call in final.spendCalls) == Decimal('1.20')
+        assert await runner.execute(control, session=session) == receipt
+    finally:
+        await pipelines.close()
+        await runner.close()
+    restarted = CreationGeneration(store, runner.configs, runner.provider)
+    recovered = PipelineExecutor(store, restarted, runner.configs)
+    restarted.pipelines = recovered
+    try:
+        await restarted.start()
+        await recovered.start()
+        assert not restarted.jobs and not recovered.workers
+        assert store.snapshot(pid).jobs == final.jobs
+        assert store.snapshot(pid).spendCalls == final.spendCalls
+        assert len(calls) == (0 if action == 'cancel' else 2)
+    finally:
+        await recovered.close()
+        await restarted.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('boundary', ['before_acceptance', 'after_acceptance'])
 async def test_cancel_during_pipeline_admission_releases_only_uncalled_jobs(project, monkeypatch, boundary):
     store, pid, session = project
