@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 from decimal import Decimal
 from threading import Event
 from uuid import UUID, uuid4
@@ -7,7 +8,8 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from generation_helpers import policy, review
+from generation_helpers import command, policy, review, settled
+from opendirector.application import pipeline_spend
 from opendirector.application.creation_generation import CreationGeneration
 from opendirector.application.creation_pipeline import PipelineExecutor
 from opendirector.application.creation_spend import review_status
@@ -15,21 +17,24 @@ from opendirector.agent.tools import AgentTools
 from opendirector.domain.creation.commands import parse_command
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.volcengine import VolcengineGeneration
+from opendirector_api.main import create_app
 from test_creation_canvas_service import media, project, send, ver
 from test_creation_parameters import png
+from test_generation_recovery import video
 from test_pipeline import anyio_backend, _wait_pipeline, _link
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 
 
-def image_pipeline(project):
+def image_pipeline(project, *, prompts=('first', 'second')):
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
     model = configs.save('image', 'http://fixture.invalid/v1', 'image', '', connection_type='self_hosted', auth_mode='none')
     configs.set_price(model['id'], dict(unit='request', rate='0.60', currency='USD'))
     group = uuid4()
     send(store, pid, 'canvas.show', session=session, item=dict(id=group, projectId=pid, kind='group', title='Budget'))
-    for prompt in ('first', 'second'):
+    for prompt in prompts:
         item, spec = media(project, 'image', purpose='generation')
         send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', item)], itemId=item.id, parentId=group)
         edited = spec.model_copy(update={'modelConfigId': UUID(model['id']), 'prompt': prompt})
@@ -45,6 +50,250 @@ def image_pipeline(project):
     start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
                               payload=dict(scope=dict(kind='group', groupId=group))))
     return runner, pipelines, calls, start, model
+
+
+async def stage_pipeline(project, runner, pipelines, start, monkeypatch, *, linked):
+    store, pid, session = project
+    with monkeypatch.context() as setup:
+        setup.setattr(pipelines, '_launch', lambda record: None)
+        await runner.execute(start, session=session)
+    record = pipelines._read(pipelines._path(pid, start.commandId))
+    ready = [step for step in record['steps'] if step['status'] == 'pending' and not step['upstreamItemIds']]
+    if linked:
+        assert await pipelines._admit_ready(record, ready)
+    else:
+        command = pipeline_spend.command_for(store.snapshot(pid), start.commandId, record['steps'], ready)
+        record['spendCommand'] = command.model_dump(mode='json')
+        await pipelines._persist(record)
+        assert pipelines._prepare_spend(command).status == 'accepted'
+    await pipelines.close()
+    await runner.close()
+    return store.snapshot(pid)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('maximum', [1, 2])
+@pytest.mark.parametrize('linked', [False, True])
+async def test_api_restart_keeps_admitted_pipeline_requests_under_its_limit(project, monkeypatch, maximum, linked):
+    store, pid, session = project
+    runner, pipelines, _, start, _ = image_pipeline(project, prompts=('first', 'second', 'third'))
+    start = start.model_copy(update={'payload': start.payload.model_copy(update={'maxConcurrency': maximum})})
+    before = await stage_pipeline(project, runner, pipelines, start, monkeypatch, linked=linked)
+    assert len(before.jobs) == 3 and all(job.status == 'queued' for job in before.jobs)
+    requests = []
+    entered = [asyncio.Event() for _ in before.jobs]
+    released = [asyncio.Event() for _ in before.jobs]
+    active = peak = 0
+    response = dict(data=[dict(b64_json=base64.b64encode(png((1024, 1024))).decode())])
+
+    async def provider(request):
+        nonlocal active, peak
+        index = len(requests)
+        requests.append(json.loads(request.content))
+        active += 1
+        peak = max(peak, active)
+        entered[index].set()
+        try:
+            await released[index].wait()
+            return httpx.Response(200, json=response)
+        finally:
+            active -= 1
+
+    startup = PipelineExecutor.start
+
+    async def check_owner(executor):
+        assert not executor.generation.jobs, 'Pipeline jobs started before their executor recovered them.'
+        await startup(executor)
+
+    monkeypatch.setattr(PipelineExecutor, 'start', check_owner)
+    api = create_app(store.local, generation_provider=GenerationProviders(runner.store, transport=httpx.MockTransport(provider)))
+    async with api.router.lifespan_context(api):
+        try:
+            await asyncio.wait_for(entered[maximum - 1].wait(), 10)
+            assert len(requests) == maximum
+            released[0].set()
+            await asyncio.wait_for(entered[maximum].wait(), 10)
+            for gate in released:
+                gate.set()
+            assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+            final = store.snapshot(pid)
+            assert peak == maximum
+            assert sorted(r['prompt'] for r in requests) == ['first', 'second', 'third']
+            assert {job.id: job.inputSnapshot for job in final.jobs} == {job.id: job.inputSnapshot for job in before.jobs}
+            assert {call.id: call.line for call in final.spendCalls} == {call.id: call.line for call in before.spendCalls}
+            assert all(job.status == 'succeeded' for job in final.jobs)
+            assert len(final.assets) == len(final.results) == len(final.spendCalls) == 3
+            assert sum(call.calculated for call in final.spendCalls) == Decimal('1.80')
+        finally:
+            for gate in released:
+                gate.set()
+    api = create_app(store.local, generation_provider=GenerationProviders(runner.store, transport=httpx.MockTransport(provider)))
+    async with api.router.lifespan_context(api):
+        assert store.snapshot(pid).jobs == final.jobs
+        assert store.snapshot(pid).spendCalls == final.spendCalls
+        assert len(requests) == 3
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('count', [1, 2])
+async def test_startup_recovers_ordinary_jobs_and_batches(project, count):
+    store, pid, session = project
+    runner, pipelines, calls, _, model = image_pipeline(project)
+    request = command(project, model)
+    request = request.model_copy(update={'payload': request.payload.model_copy(update={'count': count})})
+    assert runner.prepare(request, session=session).status == 'accepted'
+    before = store.snapshot(pid)
+    assert len(before.jobs) == count and all(job.status == 'queued' for job in before.jobs)
+    if count > 1:
+        assert all(job.batchId is not None for job in before.jobs)
+    await pipelines.close()
+    await runner.close()
+    restarted = CreationGeneration(store, runner.configs, runner.provider)
+    recovered = PipelineExecutor(store, restarted, runner.configs)
+    restarted.pipelines = recovered
+    try:
+        await restarted.start()
+        await recovered.start()
+        await settled(restarted)
+        final = store.snapshot(pid)
+        assert {j.id for j in final.jobs} == {j.id for j in before.jobs}
+        assert all(j.status == 'succeeded' for j in final.jobs)
+        assert len(calls) == len(final.results) == count
+        assert sum(c.calculated for c in final.spendCalls) == Decimal('0.60') * count
+    finally:
+        await recovered.close()
+        await restarted.close()
+
+
+@pytest.mark.anyio
+async def test_unreadable_pipeline_does_not_release_its_jobs_to_generic_startup(project, monkeypatch, caplog):
+    store, pid, _ = project
+    runner, pipelines, calls, start, _ = image_pipeline(project)
+    before = await stage_pipeline(project, runner, pipelines, start, monkeypatch, linked=True)
+    restarted = CreationGeneration(store, runner.configs, runner.provider)
+    recovered = PipelineExecutor(store, restarted, runner.configs)
+    restarted.pipelines = recovered
+
+    def unreadable(path):
+        raise PermissionError(path)
+
+    try:
+        with monkeypatch.context() as reading:
+            reading.setattr(recovered, '_read', unreadable)
+            await restarted.start()
+            await recovered.start()
+            assert not restarted.jobs and not recovered.workers and not calls
+            assert 'Could not recover pipeline execution' in caplog.text
+            assert store.snapshot(pid).jobs == before.jobs
+            assert store.snapshot(pid).spendCalls == before.spendCalls
+        await recovered.start()
+        assert (await _wait_pipeline(recovered, pid, start.commandId))['status'] == 'succeeded'
+        assert len(calls) == len(before.jobs)
+    finally:
+        await recovered.close()
+        await restarted.close()
+
+
+@pytest.mark.anyio
+async def test_pipeline_restart_reuses_completed_image_and_known_remote_video(project, monkeypatch, video, public_cdn):
+    store, pid, session = project
+    runner, pipelines, _, start, _ = image_pipeline(project, prompts=('first',))
+    model = runner.configs.save('video', 'https://ark.test', 'video', 'private')
+    runner.configs.set_price(model['id'], dict(unit='request', rate='1.20', currency='USD'))
+    item, spec = media(project, 'video', purpose='generation')
+    edited = spec.model_copy(update={'modelConfigId': UUID(model['id']), 'prompt': 'video'})
+    send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)], spec=edited)
+    send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', item)], itemId=item.id,
+         parentId=start.payload.scope.groupId)
+    before = await stage_pipeline(project, runner, pipelines, start, monkeypatch, linked=True)
+    calls, healthy = [], False
+
+    def provider(request):
+        calls.append(request)
+        if request.method == 'POST':
+            if request.url.path.endswith('/images/generations'):
+                return httpx.Response(200, json={'data': [dict(b64_json=base64.b64encode(png((1024, 1024))).decode())]})
+            return httpx.Response(200, json={'id': 'known-pipeline-video'})
+        if request.url.host == 'cdn.test':
+            return httpx.Response(200, content=video)
+        assert request.url.path.endswith('/known-pipeline-video')
+        if not healthy:
+            return httpx.Response(503, json={'error': {'code': 'InternalError'}})
+        return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': 'https://cdn.test/result'}})
+
+    transport = VolcengineGeneration(store, httpx.MockTransport(provider), poll_interval=0, retry_delays=(0, 0))
+    interrupted = CreationGeneration(store, runner.configs, transport)
+    try:
+        for job in before.jobs:
+            await interrupted.recover(pid, str(job.id))
+        await settled(interrupted)
+        saved = store.snapshot(pid)
+        assert next(j for j in saved.jobs if j.execution.kind == 'image').status == 'succeeded'
+        remote = next(j for j in saved.jobs if j.execution.kind == 'video')
+        assert remote.externalTaskId == 'known-pipeline-video' and remote.recovery == 'remote'
+    finally:
+        await interrupted.close()
+    healthy = True
+    api = create_app(store.local, generation_provider=transport)
+    async with api.router.lifespan_context(api):
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+        final = store.snapshot(pid)
+        assert {j.id: j.inputSnapshot for j in final.jobs} == {j.id: j.inputSnapshot for j in before.jobs}
+        assert {c.id for c in final.spendCalls} == {c.id for c in before.spendCalls}
+        assert len(final.results) == len(final.assets) == 2
+        assert sum(c.calculated for c in final.spendCalls) == Decimal('1.80')
+        assert sum(r.method == 'POST' for r in calls) == 2
+        assert len(calls) == 7
+    api = create_app(store.local, generation_provider=transport)
+    async with api.router.lifespan_context(api):
+        assert store.snapshot(pid).results == final.results
+        assert len(calls) == 7
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('action', ['pause', 'cancel'])
+async def test_restart_reconciles_accepted_jobs_before_pipeline_control(project, monkeypatch, action):
+    store, pid, session = project
+    runner, pipelines, calls, start, model = image_pipeline(project)
+    parent = next(i for i in store.snapshot(pid).canvasItems if i.kind == 'image')
+    child, spec = media(project, 'image', purpose='generation')
+    edited = spec.model_copy(update={'modelConfigId': UUID(model['id']), 'prompt': 'downstream'})
+    send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)], spec=edited)
+    send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', child)], itemId=child.id,
+         parentId=start.payload.scope.groupId)
+    _link(project, parent, child, edited)
+    before = await stage_pipeline(project, runner, pipelines, start, monkeypatch, linked=False)
+    record = pipelines._read(pipelines._path(pid, start.commandId))
+    assert len(before.jobs) == 2 and all(step['jobId'] is None for step in record['steps'])
+    record[action + 'Requested'] = True
+    pipelines._save(record)
+    restarted = CreationGeneration(store, runner.configs, runner.provider)
+    recovered = PipelineExecutor(store, restarted, runner.configs)
+    restarted.pipelines = recovered
+    try:
+        await restarted.start()
+        await recovered.start()
+        state = await _wait_pipeline(recovered, pid, start.commandId, targets=('paused', 'cancelled', 'succeeded', 'failed'))
+        assert state['status'] == ('paused' if action == 'pause' else 'cancelled'), state
+        snapshot = store.snapshot(pid)
+        assert {j.id for j in snapshot.jobs} == {j.id for j in before.jobs}
+        assert {c.id for c in snapshot.spendCalls} == {c.id for c in before.spendCalls}
+        if action == 'cancel':
+            assert not calls
+            assert all(j.status == 'cancelled' for j in snapshot.jobs)
+            assert all(c.state == 'released' for c in snapshot.spendCalls)
+        else:
+            assert len(calls) == 2 and all(j.status == 'succeeded' for j in snapshot.jobs)
+            assert next(s for s in state['steps'] if s['itemId'] == str(child.id))['status'] == 'pending'
+            assert sum(c.calculated for c in snapshot.spendCalls) == Decimal('1.20')
+            command = parse_command(dict(type='pipeline.resume', projectId=pid, commandId=uuid4(),
+                payload=dict(executionId=start.commandId)))
+            await restarted.execute(command, session=session)
+            assert (await _wait_pipeline(recovered, pid, start.commandId))['status'] == 'succeeded'
+            assert len(calls) == len(store.snapshot(pid).jobs) == 3
+    finally:
+        await recovered.close()
+        await restarted.close()
 
 
 @pytest.mark.anyio

@@ -447,6 +447,9 @@ class PipelineExecutor:
         if not future.cancelled() and (error := future.exception()) is not None:
             logger.error('Pipeline %s in project %s exited unexpectedly', key[1], key[0], exc_info=error)
 
+    def owns_job(self, job):
+        return job.batchId is not None and self._path(job.projectId, job.batchId).is_file()
+
     async def start(self):
         self.closed = False
         for path in self.directory.glob('*.json'):
@@ -586,6 +589,10 @@ class PipelineExecutor:
             record['cancelRequested'] = True
             await self._persist(record)
             return False
+        await self._record_admission(record, command)
+        return True
+
+    async def _record_admission(self, record, command):
         ids = {str(member.itemId): str(uuid5(uuid5(command.commandId, str(member.itemId)), 'job'))
                for member in command.payload.members}
         for step in record['steps']:
@@ -595,7 +602,6 @@ class PipelineExecutor:
         record.pop('spendCommand', None)
         record['status'] = 'running'
         await self._persist(record)
-        return True
 
     async def _run(self, project_id_str: str, execution_id_str: str):
         lock = FileLock(self._path(project_id_str, execution_id_str, 'lock'), timeout=0)
@@ -607,6 +613,12 @@ class PipelineExecutor:
             record = await asyncio.to_thread(self._read, self._path(project_id_str, execution_id_str))
             if record['status'] not in ACTIVE_EXECUTION_STATUSES:
                 return
+            if record.get('spendCommand'):
+                command = parse_command(record['spendCommand'])
+                snapshot = await asyncio.to_thread(self.projects.snapshot, command.projectId)
+                request = next((r for r in snapshot.spendRequests if r.id == command.commandId), None)
+                if request is not None and request.status == 'accepted':
+                    await self._record_admission(record, command)
             if can_transition_execution(record['status'], 'running'):
                 record['status'] = 'running'
                 record['updatedAt'] = time_ns()
@@ -625,13 +637,6 @@ class PipelineExecutor:
                     for step in record['steps']:
                         if step['status'] in {'pending', 'ready'}:
                             step['status'] = 'cancelled'
-                        elif step['status'] == 'running' and step.get('jobId') and step['itemId'] not in in_flight:
-                            in_flight[step['itemId']] = asyncio.create_task(self._execute_step(record, step, semaphore))
-                    if not in_flight:
-                        record['status'] = 'cancelled'
-                        record['updatedAt'] = time_ns()
-                        await self._persist(record)
-                        return
                 elif not record.get('pauseRequested') and not (record.get('stopOnFailure') and failed_any):
                     ready = [step for step in record['steps'] if step['status'] == 'pending' and
                              all(steps_by_id[up]['status'] in {'succeeded', 'cached'} for up in step['upstreamItemIds'])]
@@ -657,13 +662,11 @@ class PipelineExecutor:
                     await asyncio.to_thread(self._reload_flags, record)
                     if record.get('cancelRequested'):
                         continue
-                    for step in record['steps']:
-                        item_id = step['itemId']
-                        if item_id in in_flight:
-                            continue
-                        if step['status'] == 'running' and step.get('jobId'):
-                            in_flight[item_id] = asyncio.create_task(self._execute_step(record, step, semaphore))
-                            continue
+
+                for step in record['steps']:
+                    item_id = step['itemId']
+                    if item_id not in in_flight and step['status'] == 'running' and step.get('jobId'):
+                        in_flight[item_id] = asyncio.create_task(self._execute_step(record, step, semaphore))
 
                 if not in_flight:
                     if record.get('cancelRequested'):

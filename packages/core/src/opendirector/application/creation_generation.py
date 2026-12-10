@@ -1232,13 +1232,14 @@ class CreationGeneration(GenerationRuntime):
         self.cancelled.discard(job_id)
 
     async def start(self):
+        pipelines = getattr(self, 'pipelines', None)
         for project in self.projects.list_projects()['projects']:
             snapshot = self.projects.snapshot(project['id'])
             for job in snapshot.jobs:
                 if job.status in {'queued', 'running', 'interrupted'} or job.status == 'failed' and job.resumeAllowed:
                     if job.cancelRequested:
                         await self.cancel(project['id'], str(job.id), None)
-                    else:
+                    elif pipelines is None or not pipelines.owns_job(job):
                         await self.recover(project['id'], str(job.id))
 
             for workflow in {r.workflowId for r in snapshot.spendRequests if r.workflowId == r.id}:
