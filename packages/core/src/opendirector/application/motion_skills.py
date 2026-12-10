@@ -5,6 +5,8 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
+from opendirector.domain.creation.contract_messages import contract_text
+from opendirector.domain.projects import ProjectError
 from opendirector.installation import SOURCE_ROOT, builtin_skills, data_root
 
 logger = logging.getLogger(__name__)
@@ -144,10 +146,21 @@ def public_motion_skills() -> list[dict[str, Any]]:
     ]
 
 
-def read_motion_skill(name: str, relative_file: str | None = None) -> dict[str, Any]:
+class MotionSkillInputError(ProjectError):
+    pass
+
+
+def _read_motion_skill(name: str, relative_file: str | None, *, raise_errors: bool) -> dict[str, Any]:
+    def reject(detail: str, error_type: type[ProjectError] = MotionSkillInputError) -> dict[str, Any]:
+        if not raise_errors:
+            return {"ok": False, "error": detail}
+        code = "motion_skill_not_found" if "not found" in detail.lower() else "motion_skill_invalid"
+        raise error_type(contract_text(code, name=name, file=relative_file or "SKILL.md"),
+                         404 if code == "motion_skill_not_found" else 422, code=code)
+
     target_name = (name or "").strip()
     if not target_name:
-        return {"ok": False, "error": "Skill name is required."}
+        return reject("Skill name is required.")
 
     catalog = discover_motion_skills()
     matched = next((item for item in catalog if item["name"] == target_name), None)
@@ -155,39 +168,33 @@ def read_motion_skill(name: str, relative_file: str | None = None) -> dict[str, 
         matched = next((item for item in catalog if item["name"].lower() == target_name.lower()), None)
     if matched is None:
         available = [item["name"] for item in catalog]
-        return {
-            "ok": False,
-            "error": f"Skill '{target_name}' not found. Available skills: {', '.join(available) or 'none'}.",
-        }
+        return reject(f"Skill '{target_name}' not found. Available skills: {', '.join(available) or 'none'}.")
 
     skill_dir = Path(matched["dirPath"]).resolve()
     rel = (relative_file or "SKILL.md").strip().replace("\\", "/")
     if not rel:
         rel = "SKILL.md"
     if "\x00" in rel or PurePosixPath(rel).is_absolute() or ".." in PurePosixPath(rel).parts or ":" in rel:
-        return {"ok": False, "error": "Invalid skill file path (use a relative path inside the skill directory)."}
+        return reject("Invalid skill file path (use a relative path inside the skill directory).")
     target_path = (skill_dir / rel).resolve()
     if not target_path.is_relative_to(skill_dir):
-        return {"ok": False, "error": "Invalid skill file path (outside skill directory)."}
+        return reject("Invalid skill file path (outside skill directory).")
     if not target_path.is_file():
-        return {
-            "ok": False,
-            "error": f"File '{rel}' not found in skill '{matched['name']}'. Available files: {', '.join(['SKILL.md', *matched['files']])}.",
-        }
+        return reject(f"File '{rel}' not found in skill '{matched['name']}'. Available files: {', '.join(['SKILL.md', *matched['files']])}.")
     if target_path.suffix.lower() not in _ALLOWED_EXTS:
-        return {"ok": False, "error": f"Unsupported file extension '{target_path.suffix}'."}
+        return reject(f"Unsupported file extension '{target_path.suffix}'.")
     try:
         size = target_path.stat().st_size
         if size > MAX_SKILL_FILE_BYTES:
-            return {"ok": False, "error": f"Skill file '{rel}' exceeds {MAX_SKILL_FILE_BYTES} bytes."}
+            return reject(f"Skill file '{rel}' exceeds {MAX_SKILL_FILE_BYTES} bytes.")
         with target_path.open("rb") as stream:
             raw = stream.read(MAX_SKILL_FILE_BYTES + 1)
         if len(raw) > MAX_SKILL_FILE_BYTES:
-            return {"ok": False, "error": f"Skill file '{rel}' exceeds {MAX_SKILL_FILE_BYTES} bytes."}
+            return reject(f"Skill file '{rel}' exceeds {MAX_SKILL_FILE_BYTES} bytes.")
         content = raw.decode("utf-8-sig", errors="replace")
     except OSError as exc:
         logger.warning("motion_skills.read_failed: %s", exc)
-        return {"ok": False, "error": "Failed to read skill file."}
+        return reject("Failed to read skill file.", ProjectError)
 
     return {
         "ok": True,
@@ -199,14 +206,9 @@ def read_motion_skill(name: str, relative_file: str | None = None) -> dict[str, 
     }
 
 
-def get_motion_skill_or_raise(name: str, relative_file: str | None = None) -> dict[str, Any]:
-    from opendirector.domain.projects import ProjectError
-    from opendirector.domain.creation.contract_messages import contract_text
+def read_motion_skill(name: str, relative_file: str | None = None) -> dict[str, Any]:
+    return _read_motion_skill(name, relative_file, raise_errors=False)
 
-    result = read_motion_skill(name, relative_file)
-    if result.get("ok"):
-        return result
-    detail = str(result.get("error") or "Motion skill read failed.")
-    code = "motion_skill_not_found" if "not found" in detail.lower() else "motion_skill_invalid"
-    raise ProjectError(contract_text(code, name=name, file=relative_file or "SKILL.md"),
-                       404 if code == "motion_skill_not_found" else 422, code=code)
+
+def get_motion_skill_or_raise(name: str, relative_file: str | None = None) -> dict[str, Any]:
+    return _read_motion_skill(name, relative_file, raise_errors=True)

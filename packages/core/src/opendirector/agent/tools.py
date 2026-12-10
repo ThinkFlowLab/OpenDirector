@@ -410,7 +410,9 @@ class AgentTools:
                 inspect_motion_document_scene,
                 write_motion_inspect_sheets,
             )
-            from opendirector.application.motion_skills import get_motion_skill_or_raise, motion_skills_catalog
+            from opendirector.application.motion_skills import (
+                MotionSkillInputError, get_motion_skill_or_raise, motion_skills_catalog,
+            )
             from opendirector.application.motion_web_render import inspect_web_motion_frames, motion_web_render_manager
 
             def _resolve_work_dir() -> Path:
@@ -440,9 +442,8 @@ class AgentTools:
                         str(arguments['name']),
                         str(arguments['file']) if arguments.get('file') is not None else None,
                     )
-                except ProjectError as err:
-                    if err.code in {'motion_skill_not_found', 'motion_skill_invalid'}:
-                        err._invalid_tool_input = True
+                except MotionSkillInputError as err:
+                    err._invalid_tool_input = True
                     raise
             if name == 'motion_scene':
                 try:

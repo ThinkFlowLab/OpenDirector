@@ -1360,6 +1360,49 @@ async def test_motion_skill_input_allows_corrected_retry(gateway, arguments):
 
 
 @pytest.mark.anyio
+async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monkeypatch):
+    from pathlib import Path
+    from opendirector.application import motion_skills
+    from opendirector.domain.creation.contract_messages import contract_text
+
+    skill = tmp_path / 'director'
+    skill.mkdir()
+    (skill / 'SKILL.md').write_text('Director', encoding='utf-8')
+    resource = skill / 'guide.md'
+    resource.write_text('Guide', encoding='utf-8')
+    monkeypatch.setattr(motion_skills, 'motion_skills_roots', lambda: [('user', tmp_path)])
+
+    original_open = Path.open
+    attempts = []
+
+    def fail_open(path, *args, **kwargs):
+        if path == resource:
+            attempts.append(path)
+            raise OSError('read failed')
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', fail_open)
+    args = {'name': 'director', 'file': 'guide.md'}
+    assert motion_skills.read_motion_skill('director', 'guide.md') == {'ok': False, 'error': 'Failed to read skill file.'}
+    message = contract_text('motion_skill_invalid', **args)
+    with pytest.raises(ProjectError) as failure:
+        motion_skills.get_motion_skill_or_raise('director', 'guide.md')
+    assert (failure.value.status, failure.value.code, str(failure.value)) == (422, 'motion_skill_invalid', message)
+    first = await gateway.call('skill', 'motion_skill_read', args)
+    assert first.value == {'error': message, 'code': 'motion_skill_invalid'}
+    assert attempts == [resource] * 3
+
+    monkeypatch.setattr(Path, 'open', original_open)
+    replay = await gateway.call('skill', 'motion_skill_read', args)
+    assert replay.value == first.value
+    conflict = await gateway.call('skill', 'motion_skill_read', {'name': 'director'})
+    assert conflict.value['code'] == 'command_conflict'
+    fresh = await gateway.call('fresh', 'motion_skill_read', args)
+    assert fresh.value['content'] == 'Guide'
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_motion_input_retry_preserves_committed_document_and_tracking(gateway, tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
     from opendirector.application.creation_canvas import CreationCanvas
