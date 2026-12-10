@@ -66,6 +66,7 @@ export function ModelServiceForm({
   onSaved,
   cancelButtonRef,
   onLockChange,
+  multiModal,
 }: {
   kind: SettingsModelKind;
   existing?: ModelConfig;
@@ -75,6 +76,7 @@ export function ModelServiceForm({
   onSaved?: (models: ModelConfig[]) => void;
   cancelButtonRef?: Ref<HTMLButtonElement>;
   onLockChange?: (capability: FirstRunCapability, locked: boolean) => void;
+  multiModal?: boolean;
 }) {
   const t = useT();
   const connectionFieldId = useId();
@@ -423,7 +425,7 @@ export function ModelServiceForm({
       ...modelOptions[id],
     };
   }
-  if (!existing && multi) {
+  if (!existing && multiModal && multi) {
     const draft: Partial<Record<SettingsModelKind, ConnectionKindDraft>> = {
       [kind]: {
         enabled: true,
@@ -850,7 +852,7 @@ export function ModelServiceForm({
                   })
                 : t("models.service.selectAtLeastOne"))}
         </div>
-        {!existing && (
+        {!existing && multiModal && (
           <button
             type="button"
             className="cw-settings-button"

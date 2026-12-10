@@ -82,11 +82,13 @@ try {
       await multi.getByRole("combobox", { name: "Connection type" }).selectOption(connectionType);
     return multi;
   }
-  async function backToServiceList() {
+  async function backToServiceList(url) {
     await dialog.getByRole("form", { name: "Add a connection" })
       .getByRole("button", { name: "Back to the service form", exact: true }).click();
-    await dialog.getByRole("form", { name: "Add service" })
-      .getByRole("button", { name: "Cancel", exact: true }).click();
+    const service = dialog.getByRole("form", { name: "Add service" });
+    assert.equal(await service.getByLabel("Service URL (Base URL)").inputValue(), url,
+      "going back keeps the address entered for the service");
+    await service.getByRole("button", { name: "Cancel", exact: true }).click();
   }
   const form = await openConnectionForm(connectionUrl);
   await form.getByRole("checkbox", { name: "Image generation", exact: true }).check();
@@ -180,7 +182,7 @@ try {
   const higgsfieldRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
     .filter((item) => item.url === higgsfieldUrl);
   createdIds.push(...higgsfieldRows.map((item) => item.id));
-  await backToServiceList();
+  await backToServiceList(higgsfieldUrl);
 
   const speechForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
   await speechForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
@@ -200,7 +202,7 @@ try {
     await receipt.scrollIntoViewIfNeeded();
     await receipt.screenshot({ path: `${output}/mapped-rejection-en.png` });
   }
-  await backToServiceList();
+  await backToServiceList(minimaxUrl);
 
   const genericForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
   await genericForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
@@ -225,7 +227,7 @@ try {
     await receipt.screenshot({ path: `${output}/unmapped-rejection-en.png` });
   }
   await page.unroute("**/api/model-configs/connections");
-  await backToServiceList();
+  await backToServiceList(minimaxUrl);
 
   const ttsForm = await openConnectionForm(ttsUrl, { connectionType: "self_hosted" });
   await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
@@ -260,6 +262,32 @@ try {
     const row = await service.first().innerText();
     assert.ok(row.includes(modelId), row);
   }
+  const wizardProjectId = crypto.randomUUID();
+  const wizardCreate = await fetch(`${base}/api/creation/projects/${wizardProjectId}/commands`, {
+    method: "POST", headers,
+    body: JSON.stringify({
+      projectId: wizardProjectId, commandId: crypto.randomUUID(), type: "project.create",
+      payload: { name: `Wizard journey ${wizardProjectId.slice(0, 8)}` },
+    }),
+  });
+  assert.ok(wizardCreate.ok, await wizardCreate.text());
+  const firstRun = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  try {
+    const wizard = firstRun.locator("dialog");
+    await firstRun.goto(`${base}/ai-tool/ai-canvas/${wizardProjectId}`);
+    await wizard.getByRole("button", { name: "Get started", exact: true }).click();
+    await wizard.getByRole("button", { name: "Set up a language model", exact: true }).click();
+    await wizard.getByRole("button", { name: "Add a language model", exact: true }).click();
+    await wizard.getByRole("button", { name: "Save and continue", exact: true }).waitFor();
+    assert.equal(
+      await wizard.getByRole("button", { name: "Configure other modalities too", exact: true }).count(),
+      0,
+      "the first-run wizard keeps its single-kind form",
+    );
+  } finally {
+    await firstRun.close();
+  }
+
   console.log("Multimodal connection saved two modalities, then retried only the rejected one");
 } finally {
   await browser.close();

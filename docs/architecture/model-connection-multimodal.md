@@ -15,8 +15,9 @@ Implemented in this repository:
   and `ModelConfigs.save_connection` (`packages/core/src/opendirector/infrastructure/model_configs.py`).
 - Per-kind saving now replaces only rows of that kind, so a connection can grow kind by kind without
   dropping its peers (`save_many` filters `previous` by kind).
-- `src/canvas/ModelConnectionForm.tsx`, opened from the per-kind `Add service` form through
-  `Configure other modalities too`; there is no separate multi-modal entry.
+- `src/canvas/ModelConnectionForm.tsx`, opened from Settings' per-kind `Add service` form through
+  `Configure other modalities too`; there is no separate multi-modal entry, and the first-run
+  wizard keeps its single-kind form without that step.
 - Tests: `tests/test_model_catalog.py` (discovery isolation), `tests/test_model_configs.py`
   (one providerId across kinds, partial failure, retry reusing the connection, rejected input) and the
   browser workflow `tests/browser/model_connection.mjs`.
@@ -100,8 +101,9 @@ Replay: the request carries no operation id. Replaying a save without `providerI
 
 ## UI flow
 
-1. The per-kind `Add service` form remains the only entry. It covers address, provider, key and
-   the current modality's models, as before.
+1. Settings' per-kind `Add service` form remains the only entry. It covers address, provider, key
+   and the current modality's models, as before. The first-run wizard keeps the single-kind form
+   and does not offer the multi-modal step.
 2. `Configure other modalities too` carries the address, key, connection type and the current
    modality's protocol and model selection into the multi-modal step. Nothing has to be re-entered.
 3. Each enabled kind in that step picks its protocol and `Fetch models` runs one discovery request
