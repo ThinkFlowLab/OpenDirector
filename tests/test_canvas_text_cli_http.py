@@ -182,3 +182,156 @@ def test_empty_http_failure_has_status_and_url(body, monkeypatch, capsys):
         assert '502' in payload['error'] and 'http://api.test/' in payload['error']
         if body.startswith(b'{'):
             assert payload['code'] == 'proxy_error'
+
+
+@pytest.mark.parametrize('title,file,previous_name,expected', [
+    ('开场', 'opening.md', None, '开场.md'),
+    ('  结尾  ', 'ending.md', None, '结尾.md'),
+    ('notes.md', 'x.md', None, 'notes.md'),
+    ('notes.TXT', 'x.md', None, 'notes.md'),
+    (None, '/tmp/drafts/opening.md', None, 'opening.md'),
+    ('', 'opening.txt', None, 'opening.md'),
+    (None, '-', None, 'text.md'),
+    ('   ', '-', None, 'text.md'),
+    ('.md', 'opening.md', None, 'opening.md'),
+    ('a/b\\c\x01', 'x.md', None, 'a_b_c_.md'),
+    (None, 'revised.md', '开场.md', '开场.md'),
+    (None, 'revised.md', 'notes.txt', 'notes.txt'),
+    ('ignored', 'revised.md', 'Notes.MD', 'Notes.MD'),
+    ('ignored', 'revised.md', 'text.md', 'text.md'),
+    ('x' * 300, 'x.md', None, 'x' * 252 + '.md'),
+    (None, '-', 'text.md', 'text.md'),
+], ids=['title', 'title-trimmed', 'title-md', 'title-txt', 'file-name', 'file-txt', 'stdin',
+        'blank-stdin', 'title-only-suffix', 'invalid-characters', 'update-keeps-previous',
+        'update-keeps-txt-name', 'update-keeps-uppercase-suffix', 'update-keeps-legacy-name',
+        'long-title', 'legacy-stdin'])
+def test_text_asset_name_prefers_previous_then_title_then_file(title, file, previous_name, expected):
+    from pathlib import Path
+    assert cli.text_asset_name(title, Path(file), previous_name) == expected
+
+
+def test_cli_text_asset_names_follow_titles_and_survive_updates(tmp_path, monkeypatch):
+    for key in ('OPENDIRECTOR_AGENT_SOCKET', 'OPENDIRECTOR_AGENT_HOST', 'OPENDIRECTOR_AGENT_PORT'):
+        monkeypatch.delenv(key, raising=False)
+
+    async def check():
+        local = LocalProjects(tmp_path)
+        projects = CreationProjects(local)
+        pid, session = uuid4(), str(uuid4())
+        projects.execute(parse_command(dict(type='project.create', projectId=pid,
+            commandId=uuid4(), payload=dict(name='Text asset names'))))
+        projects.open(pid, session)
+        with local.transaction() as db:
+            directory, _, _ = projects._load(db, pid)
+        run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+            directory=directory, config=None, messages=[], selected_skills=[])
+        gateway = ToolGateway(AgentTools(projects, None, ModelConfigs(tmp_path)), run)
+
+        def names():
+            return sorted(asset.name for asset in projects.snapshot(pid).assets if asset.kind == 'text')
+
+        with tempfile.TemporaryDirectory() as temporary:
+            async with cli_transport.turn_environment(tmp_path, gateway, asyncio.Queue(), temporary) as env:
+                env.pop('OPENDIRECTOR_SESSION', None)
+
+                async def invoke(*args):
+                    projects.heartbeat(session, pid)
+                    process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'opendirector.cli',
+                        '--project', str(pid), 'canvas', 'text', *args, env=env,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                    stdout, stderr = await asyncio.wait_for(process.communicate(), 20)
+                    assert process.returncode == 0, (stdout, stderr)
+                    return json.loads(stdout)
+
+                opening, ending = tmp_path / 'opening.md', tmp_path / 'ending.md'
+                opening.write_text('# 开场', encoding='utf-8')
+                ending.write_text('# 结尾', encoding='utf-8')
+                created = await invoke('create', '--file', str(opening), '--title', '开场', '--x', '120', '--y', '380')
+                await invoke('create', '--file', str(ending), '--x', '520', '--y', '380')
+                assert names() == sorted(['ending.md', '开场.md'])
+
+                item_id = created['itemId']
+                item, = [item for item in projects.snapshot(pid).canvasItems if str(item.id) == item_id]
+                revised = tmp_path / 'revised.md'
+                revised.write_text('# 开场（改）', encoding='utf-8')
+                updated = await invoke('update', '--id', item_id, '--file', str(revised),
+                    '--expected-version', f'canvas_item:{item_id}:{item.revision}')
+                assert updated['status'] == 'applied'
+                assert names() == sorted(['ending.md', '开场.md', '开场.md'])
+                bound = [item for item in projects.snapshot(pid).canvasItems if str(item.id) == item_id][0]
+                current = bound.binding.objectRef.assetId
+                current_asset = next(asset for asset in projects.snapshot(pid).assets if asset.id == current)
+                assert current_asset.name == '开场.md'
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize('saved_name', ['notes.txt', 'Notes.MD'])
+def test_cli_text_update_keeps_noncanonical_previous_asset_name(tmp_path, monkeypatch, saved_name):
+    for key in ('OPENDIRECTOR_AGENT_SOCKET', 'OPENDIRECTOR_AGENT_HOST', 'OPENDIRECTOR_AGENT_PORT'):
+        monkeypatch.delenv(key, raising=False)
+
+    async def check():
+        local = LocalProjects(tmp_path)
+        projects = CreationProjects(local)
+        pid, session = uuid4(), str(uuid4())
+        projects.execute(parse_command(dict(type='project.create', projectId=pid,
+            commandId=uuid4(), payload=dict(name='Noncanonical text asset names'))))
+        projects.open(pid, session)
+        with local.transaction() as db:
+            directory, _, _ = projects._load(db, pid)
+        run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+            directory=directory, config=None, messages=[], selected_skills=[])
+        gateway = ToolGateway(AgentTools(projects, None, ModelConfigs(tmp_path)), run)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            async with cli_transport.turn_environment(tmp_path, gateway, asyncio.Queue(), temporary) as env:
+                env.pop('OPENDIRECTOR_SESSION', None)
+
+                async def invoke(*args):
+                    projects.heartbeat(session, pid)
+                    process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'opendirector.cli',
+                        '--project', str(pid), 'canvas', 'text', *args, env=env,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                    stdout, stderr = await asyncio.wait_for(process.communicate(), 20)
+                    assert process.returncode == 0, (stdout, stderr)
+                    return json.loads(stdout)
+
+                source = tmp_path / 'notes.md'
+                source.write_text('# Notes', encoding='utf-8')
+                created = await invoke('create', '--file', str(source), '--x', '20', '--y', '40')
+                item_id = created['itemId']
+
+                def bound_asset():
+                    item = next(item for item in projects.snapshot(pid).canvasItems if str(item.id) == item_id)
+                    asset_id = item.binding.objectRef.assetId
+                    return item, next(asset for asset in projects.snapshot(pid).assets if asset.id == asset_id)
+
+                item, asset = bound_asset()
+                projects.heartbeat(session, pid)
+                renamed = projects.execute(parse_command(dict(type='asset.updateMetadata', projectId=pid,
+                    commandId=uuid4(), payload=dict(assetId=str(asset.id), name=saved_name),
+                    expectedVersions=[dict(objectType='asset', id=str(asset.id), revision=asset.revision)])),
+                    session=session)
+                assert renamed.status == 'applied', renamed
+                assert bound_asset()[1].name == saved_name
+                item, old_asset = bound_asset()
+                projects.heartbeat(session, pid)
+                rebound = projects.execute(parse_command(dict(type='canvas.materialize', projectId=pid,
+                    commandId=uuid4(), payload=dict(itemId=item_id, asset=dict(assetId=str(old_asset.id),
+                        kind=old_asset.kind, fingerprint=old_asset.fingerprint, revision=old_asset.revision)),
+                    expectedVersions=[dict(objectType='canvas_item', id=item_id, revision=item.revision)])),
+                    session=session)
+                assert rebound.status == 'applied', rebound
+
+                revised = tmp_path / 'revised.md'
+                revised.write_text('# Notes, revised', encoding='utf-8')
+                item, _ = bound_asset()
+                updated = await invoke('update', '--id', item_id, '--file', str(revised),
+                    '--expected-version', f'canvas_item:{item_id}:{item.revision}')
+                assert updated['status'] == 'applied', updated
+                _, current = bound_asset()
+                assert current.name == saved_name
+                assert [a.name for a in projects.snapshot(pid).assets if a.kind == 'text'] == [saved_name, saved_name]
+
+    asyncio.run(check())

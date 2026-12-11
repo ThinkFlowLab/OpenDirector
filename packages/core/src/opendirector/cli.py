@@ -1878,8 +1878,33 @@ def text_asset(client, item):
     return None
 
 
-def write_markdown(client, text, operation, *, previous=None, versions=()):
-    receipt = client.execute("asset.writeText", {"name": "text.md", "text": text,
+def text_asset_name(title=None, file=None, previous_name=None):
+    """Previous version's name, else `--title`, else the `--file` name, else `text.md`."""
+    if isinstance(previous_name, str) and previous_name.strip():
+        return previous_name
+    file_name = Path(file).name if file is not None and str(file) != "-" else None
+    for candidate in (title, file_name):
+        source = (candidate or "").strip()
+        source = "".join("_" if ord(char) < 32 or char in "/\\" else char for char in source).strip()
+        for suffix in (".md", ".txt"):
+            if source.lower().endswith(suffix):
+                source = source[:-len(suffix)].strip()
+                break
+        if source:
+            return source[:252] + ".md"
+    return "text.md"
+
+
+def previous_text_asset_name(client, previous):
+    if not previous:
+        return None
+    asset = client.query("object.get", objectId=previous["assetId"])
+    name = asset.get("name") if isinstance(asset, dict) else None
+    return name if isinstance(name, str) and name.strip() else None
+
+
+def write_markdown(client, text, operation, *, previous=None, versions=(), name="text.md"):
+    receipt = client.execute("asset.writeText", {"name": name, "text": text,
         "previousAsset": previous}, [*versions, *([dict(objectType="asset", id=previous["assetId"],
             revision=previous["revision"])] if previous else [])], identity=uuid5(operation, "text-asset"))
     asset_version = next(item for item in receipt["changed"] if item["objectType"] == "asset")
@@ -1902,7 +1927,7 @@ def text_create(ctx: typer.Context, file: MarkdownFile,
     item = TextCanvasItem.model_validate(dict(id=str(item_id or uuid5(operation, "text-item")),
         projectId=client.project, kind="text", title=title or "", position=dict(x=x, y=y),
         width=width, height=height, binding=dict(role="empty"))).model_dump(mode="json")
-    asset = write_markdown(client, markdown_file(file), operation)
+    asset = write_markdown(client, markdown_file(file), operation, name=text_asset_name(title, file))
     item["binding"] = dict(role="material", objectRef=asset)
     emit(client.execute("canvas.show", {"item": item}, identity=operation))
 
@@ -1933,7 +1958,8 @@ def text_update(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Text 
     operation = client.operation_id or uuid4()
     previous = text_asset(client, item)
     # shortcut: asset registration is a separate commit, use a shared atomic command if rollback across publication becomes required.
-    asset = write_markdown(client, markdown_file(file), operation, previous=previous, versions=[version])
+    asset = write_markdown(client, markdown_file(file), operation, previous=previous, versions=[version],
+                           name=text_asset_name(file=file, previous_name=previous_text_asset_name(client, previous)))
     emit(client.execute("canvas.materialize", dict(itemId=str(id), asset=asset,
         discardGenerationDraft=True), [version], identity=operation))
 
