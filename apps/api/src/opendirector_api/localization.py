@@ -20,6 +20,7 @@ from opendirector.domain.capability_messages import english_capability_message, 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
     'local_h3_not_running': 'The local H3 runtime is not running. Start it before generating.',
     'local_h3_installing': 'The local H3 runtime is already being installed.',

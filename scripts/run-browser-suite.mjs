@@ -61,6 +61,7 @@ const firstShard = [
 ];
 
 const secondShard = [
+  { name: "grouped coordinate space", script: "tests/browser/canvas_group_position_space.mjs" },
   { name: "canvas crop", script: "tests/browser/canvas_crop.mjs" },
   { name: "canvas text Markdown", script: "tests/browser/canvas_text_markdown.mjs" },
   {

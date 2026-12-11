@@ -1,0 +1,312 @@
+[
+  {
+    "locale": "zh-CN",
+    "projectId": "c7343d02-0a5f-4182-8eeb-d8e9c5e05cbc",
+    "creationReceipts": [
+      {
+        "commandId": "ea2cead4-b2f5-4c6f-8f19-8713da2fddaa",
+        "status": "rejected",
+        "issues": [
+          {
+            "code": "canvas_position_space_required",
+            "message": "新建分组子节点时，请显式指定 positionSpace 为 canvas 或 parent。"
+          }
+        ],
+        "canvasPlacements": []
+      },
+      {
+        "commandId": "446021c8-fa86-4ea9-841e-f564a9fbd97d",
+        "status": "applied",
+        "issues": [],
+        "canvasPlacements": [
+          {
+            "itemId": "27d5d4d8-4f5d-4493-aedf-997a2f10d8a7",
+            "parentId": "98079212-40fc-4378-b161-1714296ae6cc",
+            "position": {
+              "x": 50,
+              "y": 50
+            },
+            "canvasPosition": {
+              "x": 450,
+              "y": 350
+            }
+          }
+        ]
+      },
+      {
+        "commandId": "73896115-14cf-45cc-8c2f-59c9cff8094f",
+        "status": "applied",
+        "issues": [],
+        "canvasPlacements": [
+          {
+            "itemId": "b700e928-af71-4aa1-b3dd-403e54f1d662",
+            "parentId": "98079212-40fc-4378-b161-1714296ae6cc",
+            "position": {
+              "x": 430,
+              "y": 50
+            },
+            "canvasPosition": {
+              "x": 830,
+              "y": 350
+            }
+          }
+        ]
+      }
+    ],
+    "uiCreationOperations": [
+      {
+        "commandId": "33dfb176-0b84-4437-95e0-a6f8c0deafe1",
+        "type": "canvas.show",
+        "positionSpace": null,
+        "item": {
+          "id": "09427962-c265-47b1-94c6-61fbdd1cf6e4",
+          "kind": "group",
+          "parentId": null,
+          "position": {
+            "x": 440,
+            "y": 340
+          }
+        }
+      },
+      {
+        "commandId": "33dfb176-0b84-4437-95e0-a6f8c0deafe1",
+        "type": "canvas.show",
+        "positionSpace": "parent",
+        "item": {
+          "id": "2ce69ad7-6756-4652-94d2-666250ad1856",
+          "kind": "image",
+          "parentId": "09427962-c265-47b1-94c6-61fbdd1cf6e4",
+          "position": {
+            "x": 50,
+            "y": 50
+          }
+        }
+      },
+      {
+        "commandId": "33dfb176-0b84-4437-95e0-a6f8c0deafe1",
+        "type": "canvas.show",
+        "positionSpace": "parent",
+        "item": {
+          "id": "7ba6d76d-ed1f-4beb-bcef-941846ffc284",
+          "kind": "video",
+          "parentId": "09427962-c265-47b1-94c6-61fbdd1cf6e4",
+          "position": {
+            "x": 430,
+            "y": 50
+          }
+        }
+      }
+    ],
+    "reopenedItems": [
+      {
+        "id": "98079212-40fc-4378-b161-1714296ae6cc",
+        "kind": "group",
+        "parentId": null,
+        "position": {
+          "x": 400,
+          "y": 300
+        }
+      },
+      {
+        "id": "27d5d4d8-4f5d-4493-aedf-997a2f10d8a7",
+        "kind": "image",
+        "parentId": "98079212-40fc-4378-b161-1714296ae6cc",
+        "position": {
+          "x": 50,
+          "y": 50
+        }
+      },
+      {
+        "id": "b700e928-af71-4aa1-b3dd-403e54f1d662",
+        "kind": "video",
+        "parentId": "98079212-40fc-4378-b161-1714296ae6cc",
+        "position": {
+          "x": 430,
+          "y": 50
+        }
+      },
+      {
+        "id": "09427962-c265-47b1-94c6-61fbdd1cf6e4",
+        "kind": "group",
+        "parentId": null,
+        "position": {
+          "x": 440,
+          "y": 340
+        }
+      },
+      {
+        "id": "2ce69ad7-6756-4652-94d2-666250ad1856",
+        "kind": "image",
+        "parentId": "09427962-c265-47b1-94c6-61fbdd1cf6e4",
+        "position": {
+          "x": 50,
+          "y": 50
+        }
+      },
+      {
+        "id": "7ba6d76d-ed1f-4beb-bcef-941846ffc284",
+        "kind": "video",
+        "parentId": "09427962-c265-47b1-94c6-61fbdd1cf6e4",
+        "position": {
+          "x": 430,
+          "y": 50
+        }
+      }
+    ]
+  },
+  {
+    "locale": "en-US",
+    "projectId": "e4367874-5589-43a8-894b-8f70351abb68",
+    "creationReceipts": [
+      {
+        "commandId": "3c829cd2-1759-4ce1-b4b5-9c9d0ae46321",
+        "status": "rejected",
+        "issues": [
+          {
+            "code": "canvas_position_space_required",
+            "message": "Specify canvas or parent positionSpace when creating an item inside a group."
+          }
+        ],
+        "canvasPlacements": []
+      },
+      {
+        "commandId": "351689e6-c860-4133-a836-91e658eabfbe",
+        "status": "applied",
+        "issues": [],
+        "canvasPlacements": [
+          {
+            "itemId": "8da19913-6974-4e52-9e69-55ef9ce1b99e",
+            "parentId": "5d372991-b839-4d96-81e9-002637f08d37",
+            "position": {
+              "x": 50,
+              "y": 50
+            },
+            "canvasPosition": {
+              "x": 450,
+              "y": 350
+            }
+          }
+        ]
+      },
+      {
+        "commandId": "7263e80e-1250-4926-b83d-ac30628bb7bd",
+        "status": "applied",
+        "issues": [],
+        "canvasPlacements": [
+          {
+            "itemId": "8f020a27-aa7c-4503-884b-c750920f280a",
+            "parentId": "5d372991-b839-4d96-81e9-002637f08d37",
+            "position": {
+              "x": 430,
+              "y": 50
+            },
+            "canvasPosition": {
+              "x": 830,
+              "y": 350
+            }
+          }
+        ]
+      }
+    ],
+    "uiCreationOperations": [
+      {
+        "commandId": "d670fecb-f40c-4a5d-8930-7ff24d67fc7b",
+        "type": "canvas.show",
+        "positionSpace": null,
+        "item": {
+          "id": "13c6acba-0e21-424f-9273-9453a3ca8142",
+          "kind": "group",
+          "parentId": null,
+          "position": {
+            "x": 440,
+            "y": 340
+          }
+        }
+      },
+      {
+        "commandId": "d670fecb-f40c-4a5d-8930-7ff24d67fc7b",
+        "type": "canvas.show",
+        "positionSpace": "parent",
+        "item": {
+          "id": "6de4487c-234b-4986-8fae-3992bd26dffe",
+          "kind": "image",
+          "parentId": "13c6acba-0e21-424f-9273-9453a3ca8142",
+          "position": {
+            "x": 50,
+            "y": 50
+          }
+        }
+      },
+      {
+        "commandId": "d670fecb-f40c-4a5d-8930-7ff24d67fc7b",
+        "type": "canvas.show",
+        "positionSpace": "parent",
+        "item": {
+          "id": "4645cdef-fa84-419e-8d06-134fdb9009b9",
+          "kind": "video",
+          "parentId": "13c6acba-0e21-424f-9273-9453a3ca8142",
+          "position": {
+            "x": 430,
+            "y": 50
+          }
+        }
+      }
+    ],
+    "reopenedItems": [
+      {
+        "id": "5d372991-b839-4d96-81e9-002637f08d37",
+        "kind": "group",
+        "parentId": null,
+        "position": {
+          "x": 400,
+          "y": 300
+        }
+      },
+      {
+        "id": "8da19913-6974-4e52-9e69-55ef9ce1b99e",
+        "kind": "image",
+        "parentId": "5d372991-b839-4d96-81e9-002637f08d37",
+        "position": {
+          "x": 50,
+          "y": 50
+        }
+      },
+      {
+        "id": "8f020a27-aa7c-4503-884b-c750920f280a",
+        "kind": "video",
+        "parentId": "5d372991-b839-4d96-81e9-002637f08d37",
+        "position": {
+          "x": 430,
+          "y": 50
+        }
+      },
+      {
+        "id": "13c6acba-0e21-424f-9273-9453a3ca8142",
+        "kind": "group",
+        "parentId": null,
+        "position": {
+          "x": 440,
+          "y": 340
+        }
+      },
+      {
+        "id": "6de4487c-234b-4986-8fae-3992bd26dffe",
+        "kind": "image",
+        "parentId": "13c6acba-0e21-424f-9273-9453a3ca8142",
+        "position": {
+          "x": 50,
+          "y": 50
+        }
+      },
+      {
+        "id": "4645cdef-fa84-419e-8d06-134fdb9009b9",
+        "kind": "video",
+        "parentId": "13c6acba-0e21-424f-9273-9453a3ca8142",
+        "position": {
+          "x": 430,
+          "y": 50
+        }
+      }
+    ]
+  }
+]
