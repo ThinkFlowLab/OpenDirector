@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../backend/api.ts";
 import {
   MODEL_KINDS,
@@ -12,17 +12,19 @@ import { useT } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/types";
 import { CanvasIcon } from "./CanvasIcon";
 import { PROTOCOL_OPTIONS, protocolLabel } from "./modelProtocols";
-import { serviceProtocol } from "./providerPresets";
+import { PROVIDER_PRESETS, protocolServiceUrl, servicePreset } from "./providerPresets";
 
 type Protocol = NonNullable<ModelConfig["protocol"]>;
 type KindState = {
   enabled: boolean;
   protocol: Protocol;
   protocolChosen: boolean;
+  serviceUrl: string;
   models: string[];
   selected: string[];
   error: string;
   fetched: boolean;
+  presetApplied: boolean;
 };
 export type ConnectionKindDraft = {
   enabled: boolean;
@@ -73,6 +75,60 @@ function supportedProtocol(
     : undefined;
 }
 
+function supportedMatch(
+  kind: ConnectionKind,
+  models: ModelConfig[],
+  url: string,
+): { protocol: Protocol; url: string } | undefined {
+  const match = servicePreset(models, kind, url);
+  const protocol = supportedProtocol(kind, match?.protocol);
+  return match && protocol ? { protocol, url: match.url } : undefined;
+}
+
+function rematch(
+  state: KindState,
+  kind: ConnectionKind,
+  models: ModelConfig[],
+  url: string,
+): KindState {
+  if (state.protocolChosen) {
+    const serviceUrl = protocolServiceUrl(kind, state.protocol, url) ?? url;
+    return serviceUrl === state.serviceUrl
+      ? state
+      : { ...state, serviceUrl, presetApplied: false };
+  }
+  const match = supportedMatch(kind, models, url);
+  const protocol = match?.protocol ?? PROTOCOL_OPTIONS[kind][0][0];
+  const serviceUrl = match?.url ?? url;
+  return protocol === state.protocol && serviceUrl === state.serviceUrl
+    ? state
+    : { ...state, protocol, serviceUrl, presetApplied: false };
+}
+
+function presetModels(kind: ConnectionKind, state: KindState): readonly string[] {
+  const normalized = state.serviceUrl.replace(/\/+$/, "");
+  return (
+    PROVIDER_PRESETS.find(
+      (preset) =>
+        preset.kinds.includes(kind) &&
+        preset.protocol === state.protocol &&
+        preset.url.replace(/\/+$/, "") === normalized,
+    )?.modelsByKind?.[kind] ?? []
+  );
+}
+
+function mergeReceipts(
+  items: { url: string; receipt: ConnectionSaveReceipt }[],
+): ConnectionSaveReceipt | null {
+  if (!items.length) return null;
+  return {
+    providerId: items[0].receipt.providerId,
+    saved: items.flatMap((item) => item.receipt.saved),
+    rejected: items.flatMap((item) => item.receipt.rejected),
+    kinds: [...new Set(items.flatMap((item) => item.receipt.kinds))],
+  };
+}
+
 function initialKindStates(
   draft: Partial<Record<ConnectionKind, ConnectionKindDraft>> | undefined,
   url: string,
@@ -81,17 +137,22 @@ function initialKindStates(
   const state = {} as Record<ConnectionKind, KindState>;
   for (const { id } of MODEL_KINDS) {
     const value = draft?.[id];
+    const match = value?.protocol ? undefined : supportedMatch(id, models, url);
     state[id] = {
       enabled: value?.enabled ?? (!draft && id === "agent"),
       protocol:
         value?.protocol ??
-        supportedProtocol(id, serviceProtocol(models, id, url)) ??
+        match?.protocol ??
         PROTOCOL_OPTIONS[id][0][0],
       protocolChosen: Boolean(value?.protocol),
+      serviceUrl: value?.protocol
+        ? (protocolServiceUrl(id, value.protocol, url) ?? url)
+        : (match?.url ?? url),
       models: value?.models ?? [],
       selected: value?.selected ?? [],
       error: "",
       fetched: Boolean(value?.models?.length),
+      presetApplied: Boolean(value?.selected?.length),
     };
   }
   return state;
@@ -126,7 +187,11 @@ export function ModelConnectionForm({
   const [discoveryError, setDiscoveryError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [receipt, setReceipt] = useState<ConnectionSaveReceipt | null>(null);
+  const [receipts, setReceipts] = useState<
+    { url: string; receipt: ConnectionSaveReceipt }[]
+  >([]);
+  const discoverySeq = useRef<Partial<Record<ConnectionKind, number>>>({});
+  const receipt = mergeReceipts(receipts);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
   const retrying = new Set(receipt?.rejected.map((item) => item.kind) ?? []);
   const selectedCount = enabled
@@ -135,95 +200,161 @@ export function ModelConnectionForm({
   const locked = busy || discovering;
   const update = (kind: ConnectionKind, patch: Partial<KindState>) =>
     setKinds((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
-  const resetDiscovery = () =>
+  const resetDiscovery = () => {
+    for (const kind of Object.keys(kinds) as ConnectionKind[])
+      discoverySeq.current[kind] = (discoverySeq.current[kind] ?? 0) + 1;
     setKinds((current) => {
       const next = {} as Record<ConnectionKind, KindState>;
       for (const kind of Object.keys(current) as ConnectionKind[])
-        next[kind] = { ...current[kind], models: [], selected: [], error: "", fetched: false };
+        next[kind] = { ...current[kind], models: [], selected: [], error: "", fetched: false, presetApplied: false };
       return next;
     });
+  };
 
-  const discover = async () => {
-    if (locked || !enabled.length) return;
-    setDiscovering(true);
-    setDiscoveryError("");
-    setError("");
+  const discover = async (
+    targets: readonly ConnectionKind[] = enabled,
+    source: Record<ConnectionKind, KindState> = kinds,
+    quiet = false,
+  ) => {
+    const requested = targets.filter((kind) => source[kind].enabled);
+    if (!requested.length || busy || discovering) return;
+    if (quiet && authMode === "bearer" && !apiKey.trim()) return;
+    const groups = new Map<string, ConnectionKind[]>();
+    for (const kind of requested) {
+      const target = source[kind].serviceUrl;
+      if (!target) continue;
+      groups.set(target, [...(groups.get(target) ?? []), kind]);
+    }
+    if (!groups.size) return;
+    const sequences = {} as Partial<Record<ConnectionKind, number>>;
+    for (const kind of requested) {
+      sequences[kind] = (discoverySeq.current[kind] ?? 0) + 1;
+    }
+    discoverySeq.current = { ...discoverySeq.current, ...sequences };
+    if (!quiet) {
+      setDiscovering(true);
+      setDiscoveryError("");
+      setError("");
+    }
     try {
-      const { results } = await catalog.discoverConnectionModels({
-        url,
-        apiKey: authMode === "none" ? "" : apiKey,
-        connectionType,
-        authMode,
-        proxyMode,
-        kinds: enabled.map((kind) => ({ kind, protocol: kinds[kind].protocol })),
-      });
+      const batches = await Promise.all(
+        [...groups].map(async ([target, kindsInGroup]) => {
+          try {
+            const { results } = await catalog.discoverConnectionModels({
+              url: target,
+              apiKey: authMode === "none" ? "" : apiKey,
+              connectionType,
+              authMode,
+              proxyMode,
+              kinds: kindsInGroup.map((kind) => ({ kind, protocol: source[kind].protocol })),
+            });
+            return results;
+          } catch {
+            return kindsInGroup.map((kind) => ({
+              kind,
+              protocol: source[kind].protocol,
+              models: [],
+              error: { code: "request_failed", message: "" },
+            }));
+          }
+        }),
+      );
+      const results = batches.flat();
       setKinds((current) => {
         const next = { ...current };
         for (const result of results) {
+          if (sequences[result.kind] !== discoverySeq.current[result.kind]) continue;
           const state = next[result.kind];
           if (!state) continue;
+          const declared = presetModels(result.kind, state);
+          const kept = result.error
+            ? []
+            : state.selected.filter((id) => result.models.includes(id));
+          const selected =
+            !state.presetApplied && !kept.length && declared.length
+              ? result.models.filter((id) => declared.includes(id))
+              : kept;
           next[result.kind] = {
             ...state,
             models: result.models,
-            selected: result.error ? [] : result.models.filter((id) => state.selected.includes(id)),
+            selected,
             error: result.error?.code ?? "",
             fetched: !result.error,
+            presetApplied: result.error ? state.presetApplied : true,
           };
         }
         return next;
       });
-      if (results.every((result) => result.error)) setDiscoveryError(t("models.connection.discoveryFailed"));
-    } catch (failure) {
-      setDiscoveryError(errorMessage(failure));
+      if (!quiet && results.every((result) => result.error)) {
+        setDiscoveryError(t("models.connection.discoveryFailed"));
+      }
     } finally {
-      setDiscovering(false);
+      if (!quiet) setDiscovering(false);
     }
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (locked) return;
-    const entries = enabled
-      .filter((kind) => kinds[kind].selected.length && (!retrying.size || retrying.has(kind)))
-      .map((kind) => {
-        const modelIds = kinds[kind].selected;
-        const modelOptions: Record<string, ModelOptions> | undefined =
-          kind === "agent"
-            ? Object.fromEntries(
-                modelIds.map((id) => [id, { inputModalities: ["text", "image"] }]),
-              )
-            : undefined;
-        return {
-          kind,
-          protocol: kinds[kind].protocol,
-          modelIds,
-          ...(modelOptions ? { modelOptions } : {}),
-        };
-      });
-    if (!entries.length) {
+    const groups = new Map<string, {
+      kind: ConnectionKind;
+      protocol: Protocol;
+      modelIds: string[];
+      modelOptions?: Record<string, ModelOptions>;
+    }[]>();
+    for (const kind of enabled) {
+      if (!kinds[kind].selected.length) continue;
+      if (retrying.size && !retrying.has(kind)) continue;
+      const modelIds = kinds[kind].selected;
+      const modelOptions: Record<string, ModelOptions> | undefined =
+        kind === "agent"
+          ? Object.fromEntries(
+              modelIds.map((id) => [id, { inputModalities: ["text", "image"] }]),
+            )
+          : undefined;
+      const target = kinds[kind].serviceUrl || url;
+      groups.set(target, [...(groups.get(target) ?? []), {
+        kind,
+        protocol: kinds[kind].protocol,
+        modelIds,
+        ...(modelOptions ? { modelOptions } : {}),
+      }]);
+    }
+    if (!groups.size) {
       setError(t("models.connection.selectAtLeastOne"));
       return;
     }
     setBusy(true);
     setError("");
+    const saved: { url: string; receipt: ConnectionSaveReceipt }[] = [];
+    let failure = "";
     try {
-      const saved = await catalog.saveConnection({
-        url,
-        apiKey: authMode === "none" ? "" : apiKey,
-        connectionType,
-        authMode,
-        proxyMode,
-        capabilityAutoCheck,
-        providerId: receipt?.providerId,
-        entries,
-      });
-      setReceipt(saved);
-      if (!saved.rejected.length) onSaved?.(saved);
-    } catch (failure) {
-      setError(errorMessage(failure));
+      for (const [target, entries] of groups) {
+        const previous = receipts.find((item) => item.url === target)?.receipt;
+        try {
+          const result = await catalog.saveConnection({
+            url: target,
+            apiKey: authMode === "none" ? "" : apiKey,
+            connectionType,
+            authMode,
+            proxyMode,
+            capabilityAutoCheck,
+            providerId: previous?.providerId,
+            entries,
+          });
+          saved.push({ url: target, receipt: result });
+        } catch (problem) {
+          failure = failure || errorMessage(problem);
+          if (previous) saved.push({ url: target, receipt: previous });
+        }
+      }
+      setReceipts(saved);
+      const combined = mergeReceipts(saved);
+      if (!failure && combined && !combined.rejected.length) onSaved?.(combined);
     } finally {
       setBusy(false);
     }
+    if (failure) setError(failure);
   };
 
   return (
@@ -259,14 +390,9 @@ export function ModelConnectionForm({
                     let changed = false;
                     const matched = { ...current };
                     for (const kind of Object.keys(current) as ConnectionKind[]) {
-                      if (current[kind].protocolChosen) continue;
-                      const protocol =
-                        supportedProtocol(
-                          kind,
-                          serviceProtocol(catalog.models, kind, next),
-                        ) ?? PROTOCOL_OPTIONS[kind][0][0];
-                      if (protocol !== current[kind].protocol) {
-                        matched[kind] = { ...current[kind], protocol };
+                      const state = rematch(current[kind], kind, catalog.models, next);
+                      if (state !== current[kind]) {
+                        matched[kind] = state;
                         changed = true;
                       }
                     }
@@ -348,14 +474,38 @@ export function ModelConnectionForm({
                 <div className="cw-connection-kind-top">
                   <label className="cw-connection-kind-toggle">
                     <input type="checkbox" checked={state.enabled}
-                      onChange={(event) => update(spec.id, { enabled: event.currentTarget.checked })} />
+                      onChange={(event) => {
+                        const enabledNext = event.currentTarget.checked;
+                        const next = { ...kinds, [spec.id]: { ...state, enabled: enabledNext } };
+                        setKinds(next);
+                        if (enabledNext) void discover([spec.id], next, true);
+                      }} />
                     <strong>{kindLabel}</strong>
                   </label>
                   {state.enabled && (PROTOCOL_OPTIONS[spec.id].length > 1 ? (
                     <label className="cw-connection-kind-protocol">
                       {t("models.connection.protocol")}
                       <select value={state.protocol}
-                        onChange={(event) => update(spec.id, { protocol: event.currentTarget.value as Protocol, protocolChosen: true, models: [], selected: [], fetched: false, error: "" })}>
+                        onChange={(event) => {
+                          const protocol = event.currentTarget.value as Protocol;
+                          const serviceUrl = protocolServiceUrl(spec.id, protocol, url) ?? url;
+                          const next = {
+                            ...kinds,
+                            [spec.id]: {
+                              ...state,
+                              protocol,
+                              protocolChosen: true,
+                              serviceUrl,
+                              models: [],
+                              selected: [],
+                              fetched: false,
+                              error: "",
+                              presetApplied: false,
+                            },
+                          };
+                          setKinds(next);
+                          void discover([spec.id], next, true);
+                        }}>
                         {PROTOCOL_OPTIONS[spec.id].map(([protocol]) => (
                           <option key={protocol} value={protocol}>{t(protocolLabel(spec.id, protocol))}</option>
                         ))}
@@ -375,6 +525,11 @@ export function ModelConnectionForm({
                     </span>
                   )}
                 </div>
+                {state.enabled && state.serviceUrl.replace(/\/+$/, "") !== url.replace(/\/+$/, "") && (
+                  <p className="cw-connection-kind-address">
+                    {t("models.connection.kindAddress")} <code>{state.serviceUrl}</code>
+                  </p>
+                )}
                 {state.enabled && state.error && (
                   <p className="cw-model-feedback" role="alert">
                     {t(DISCOVERY_REASONS[state.error] ?? "models.connection.discoveryError")}

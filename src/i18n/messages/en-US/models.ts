@@ -128,6 +128,7 @@ export const models = {
   "models.connection.hint": "Enter the address and key, choose the modalities to configure, then fetch models. Each modality saves on its own, and a failing one is reported separately. Video adapters and capabilities can be refined afterwards in the service list.",
   "models.connection.kindsLabel": "Modalities",
   "models.connection.protocol": "Protocol",
+  "models.connection.kindAddress": "Saved as a separate service at",
   "models.connection.discover": "Fetch models",
   "models.connection.discoveryFailed": "No modality returned a model list. Check the service address and key.",
   "models.connection.discoveryError": "The model list could not be read. Check the service address, key and protocol.",

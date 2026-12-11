@@ -98,7 +98,9 @@ try {
     "a modality with a single protocol shows no choice",
   );
   await form.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await form.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
   await form.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await form.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
   const protocolLabels = (name) => form.getByRole("region", { name })
     .getByRole("combobox", { name: "Protocol" }).locator("option").allInnerTexts();
   assert.deepEqual(await protocolLabels("Image generation"), [
@@ -110,6 +112,7 @@ try {
   assert.equal(new Set(videoLabels).size, videoLabels.length, "video protocol labels are distinct");
   assert.ok(videoLabels.includes("vLLM-Omni 3D body API (SAM 3D Body)"));
   await form.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await form.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
   assert.deepEqual(await protocolLabels("Audio generation"), [
     "OpenAI-compatible speech synthesis (including vLLM-Omni TTS)",
     "Volcengine Speech / Agent Plan",
@@ -120,9 +123,11 @@ try {
   const videoRegion = form.getByRole("region", { name: "Video generation" });
   await videoRegion.getByRole("combobox", { name: "Protocol" })
     .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
+  await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
   await form.getByRole("button", { name: "Fetch models", exact: true }).click();
   await form.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
-  assert.equal(discoveryCalls, 1);
+  assert.ok(discoveryCalls > 1,
+    "enabling a modality or switching its protocol fetches models without pressing Fetch");
   assert.equal(await form.getByRole("checkbox", { name: imageModel, exact: true }).count(), 1);
   assert.equal(await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).count(), 1);
 
@@ -153,7 +158,7 @@ try {
 
   await videoRegion.getByRole("combobox", { name: "Protocol" })
     .selectOption({ label: "MiniMax official video V2" });
-  await form.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await form.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
   await form.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
   const retryRequest = page.waitForRequest(
     (request) =>
@@ -205,6 +210,43 @@ try {
     "an address with no match returns the modality to its default protocol",
   );
   await backToServiceList(presetUrl);
+
+  const videoV2Url = "https://api.minimax.cn/v2";
+  const splitForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await splitForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await splitForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await splitForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  await splitForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  const splitVideo = splitForm.getByRole("region", { name: "Video generation" });
+  assert.equal(
+    await splitVideo.getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "minimax_video_v2",
+    "enabling video on a known provider address selects its protocol without a manual pick",
+  );
+  assert.ok(
+    await splitForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).isChecked(),
+    "a provider preset model is selected automatically after discovery",
+  );
+  assert.match(
+    await splitVideo.innerText(),
+    /Saved as a separate service at https:\/\/api\.minimax\.cn\/v2/,
+    "a modality that needs another address shows where it will be saved",
+  );
+  assert.doesNotMatch(
+    await splitForm.getByRole("region", { name: "Image generation" }).innerText(),
+    /Saved as a separate service/,
+    "a modality that stays at the entered address shows no separate address",
+  );
+  await splitForm.getByRole("checkbox", { name: imageModel, exact: true }).check();
+  await splitForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await splitForm.waitFor({ state: "hidden" });
+  const splitRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => (item.url === minimaxUrl && item.modelId === imageModel)
+      || (item.url === videoV2Url && item.modelId === retriedVideoModel));
+  assert.equal(splitRows.length, 2, "one save pass stored each modality at its own address");
+  assert.equal(new Set(splitRows.map((item) => item.providerId)).size, 2,
+    "modalities at different addresses become separate connections");
+  createdIds.push(...splitRows.map((item) => item.id));
 
   const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
   await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
@@ -333,7 +375,7 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2"];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url));

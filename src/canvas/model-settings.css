@@ -1031,6 +1031,12 @@
 }
 .cw-connection-kind-protocol select { max-width: 320px; }
 .cw-connection-kind-protocol-value { color: var(--settings-text); }
+.cw-connection-kind-address {
+  margin: 4px 0 0;
+  color: var(--settings-muted);
+  font-size: var(--settings-caption-size);
+}
+.cw-connection-kind-address code { color: var(--settings-text); }
 .cw-connection-kind-count {
   margin-left: auto;
   color: var(--settings-muted);

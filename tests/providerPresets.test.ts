@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PROVIDER_PRESETS, matchingConnections, providerLabel, providerOptions, providerPresetFor } from "../src/canvas/providerPresets.ts";
+import { PROVIDER_PRESETS, matchingConnections, protocolServiceUrl, providerLabel, providerOptions, providerPresetFor, servicePreset } from "../src/canvas/providerPresets.ts";
 import { bailianWorkspace, bailianWorkspaceUrl } from "../src/canvas/bailianWorkspace.ts";
 import type { ModelConfig } from "../src/backend/rules.ts";
 import { modelDescription } from "../src/canvas/modelDescriptions.ts";
@@ -488,4 +488,28 @@ test("a saved Zhipu GLM-TTS connection reopens with its provider identity", () =
     inputRules: { profile: "zhipu-speech", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] } };
   assert.equal(providerPresetFor(model), "zhipu");
   assert.equal(providerPresetFor({ ...model, url: "https://other.test/v1" }), "custom");
+});
+
+test("a known provider host matches a modality at its own address", () => {
+  assert.deepEqual(servicePreset([], "video", "https://api.minimax.cn/v1"),
+    { protocol: "minimax_video_v2", url: "https://api.minimax.cn/v2" });
+  assert.deepEqual(servicePreset([], "image", "https://api.minimax.cn/v1/"),
+    { protocol: "openai", url: "https://api.minimax.cn/v1/" });
+  assert.deepEqual(servicePreset([], "video", "https://open.bigmodel.cn/api/paas/v4/"),
+    { protocol: "bigmodel_video", url: "https://open.bigmodel.cn/api/paas/v4/" });
+  assert.equal(servicePreset([], "video", "http://127.0.0.1:8188"), undefined);
+});
+
+test("ambiguous hosts and saved connections keep their actual address", () => {
+  assert.equal(servicePreset([], "video", "https://api.openai-next.com/custom"), undefined);
+  const saved: ModelConfig = { id: "saved", kind: "video", modelId: "MiniMax-H3", protocol: "minimax_video_v2",
+    url: "https://api.minimax.cn/v1", connectionType: "api", authMode: "bearer",
+    inputRules: { profile: "minimax-h3-official", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] } };
+  assert.deepEqual(servicePreset([saved], "video", "https://api.minimax.cn/v1/"),
+    { protocol: "minimax_video_v2", url: "https://api.minimax.cn/v1/" });
+  assert.equal(protocolServiceUrl("video", "minimax_video_v2", "https://api.minimax.cn/v1"),
+    "https://api.minimax.cn/v2");
+  assert.equal(protocolServiceUrl("video", "kling_video", "http://127.0.0.1:8188"), undefined);
+  assert.equal(protocolServiceUrl("image", "openai", "http://127.0.0.1:8188/v1"), undefined);
+  assert.equal(protocolServiceUrl("video", "vllm_omni", "http://127.0.0.1:8188/v1"), undefined);
 });

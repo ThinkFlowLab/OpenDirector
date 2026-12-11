@@ -125,6 +125,7 @@ export const models = {
   "models.connection.hint": "填写地址与密钥，勾选需要配置的模态后获取模型；每个模态单独保存，失败会单独提示。视频适配器与能力可在服务列表中继续细化。",
   "models.connection.kindsLabel": "模态",
   "models.connection.protocol": "接口协议",
+  "models.connection.kindAddress": "将另存为单独服务，地址",
   "models.connection.discover": "获取模型",
   "models.connection.discoveryFailed": "所有模态都没能读取模型声明，请检查服务地址与密钥。",
   "models.connection.discoveryError": "无法读取模型列表，请检查服务地址、密钥与协议。",

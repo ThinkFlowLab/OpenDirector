@@ -2,7 +2,7 @@
 
 ## 摘要（中文）
 
-同一 API Key 往往同时提供语言、图片、视频、语音模型，但当前配置流程是「按模态建服务」：语言、图片、视频、音频各填一次地址与密钥、各自发现模型、各自保存。本文设计「连接（connection）」为第一次类对象：一次填写地址与凭据，按模态分别发现并分组的模型，一次保存为多个 `model-configs`（同一 `providerId`），并对部分失败、能力检查、协议差异和兼容性给出明确语义。本文描述设计，并在「Delivered scope」中记录当前已交付的范围。
+同一 API Key 往往同时提供语言、图片、视频、语音模型，但当前配置流程是「按模态建服务」：语言、图片、视频、音频各填一次地址与密钥、各自发现模型、各自保存。本文设计「连接（connection）」为第一次类对象：一次填写地址与凭据，按模态分别确定协议、发现并分组模型，一次保存为多个 `model-configs`；同一地址的模态共享一个 `providerId`，已知供应商要求不同地址的模态自动另存为独立连接。本文描述设计，并在「Delivered scope」中记录当前已交付的范围。
 
 Status: implemented for the settings entry point; the first-run wizard and the business CLI still use the per-kind form (see “Delivered scope”).
 
@@ -17,10 +17,17 @@ Implemented in this repository:
   dropping its peers (`save_many` filters `previous` by kind).
 - `src/canvas/ModelConnectionForm.tsx`, opened from Settings' per-kind `Add service` form through
   `Configure other modalities too`; there is no separate multi-modal entry, and the first-run
-  wizard keeps its single-kind form without that step. Each modality's protocol is preselected by
-  exact address match against configurations already saved for that address, else against the
-  matching provider preset; a modality with a single protocol shows it as text instead of a
-  one-item choice.
+  wizard keeps its single-kind form without that step. Each modality's protocol and address are
+  preselected by exact match against configurations already saved at the entered address, else by
+  the matching provider preset for that address or its host; a modality with a single protocol
+  shows it as text instead of a one-item choice.
+- Enabling a modality or switching its protocol fetches that modality's models without pressing
+  `Fetch models`. A quiet failure leaves the manual button as the recovery path.
+- Discovery and saving group modalities by their resolved address. Models declared by the matching
+  provider preset are selected once after the first successful discovery. Saving a pass that
+  resolves to several addresses creates one connection (`providerId`) per address, sends the
+  entered key to each, and reports the merged receipt; retrying a failed modality reuses the
+  connection of its own address.
 - Tests: `tests/test_model_catalog.py` (discovery isolation), `tests/test_model_configs.py`
   (one providerId across kinds, partial failure, retry reusing the connection, rejected input) and the
   browser workflow `tests/browser/model_connection.mjs`.
@@ -41,12 +48,12 @@ The storage layer already models the missing concept: `providerId` groups config
 ## Goals
 
 1. One form fills address, authentication, proxy mode, capability-check policy, then adds models for several kinds in one pass.
-2. Everything saved in that pass belongs to one `providerId`, so later credential edits apply to all kinds.
+2. Everything saved at one address in that pass belongs to one `providerId`, so later credential edits apply to all of its kinds. Modalities that a known provider serves at another address become separate connections in the same pass, each explained in the form before saving.
 3. Model ability remains per-kind: a connection is not a claim that every model supports every operation.
 4. Partial success is explicit: the user sees which kinds saved, which were rejected and why, and can retry only the failed part.
 5. UI, CLI and agent tools keep using the same application service; no entry point gets a private shortcut.
 
-Non-goals: protocol guessing beyond exact address matches against saved configurations and provider presets (self-hosted servers are not probed), cross-kind capability inference from model names, rewriting stored configurations. Voice connection ids derived from credentials change to a key-derived comparison key; keyless legacy selections remain readable through a verifiable pre-change id, while keyed ones must be selected again instead of being silently migrated.
+Non-goals: protocol guessing beyond matches against saved configurations and known provider presets (exact address first, then a unique protocol on the same host; self-hosted servers are not probed), cross-kind capability inference from model names, rewriting stored configurations. Voice connection ids derived from credentials change to a key-derived comparison key; keyless legacy selections remain readable through a verifiable pre-change id, while keyed ones must be selected again instead of being silently migrated.
 
 ## Object model
 
@@ -70,11 +77,14 @@ For each kind the client asks the server to discover models for that kind's cand
 - Model ids that appear in several kinds are kept per kind; a shared id is not evidence of shared input rules.
 
 New endpoint: `POST /api/model-configs/discover-many` with `{url, apiKey, connectionType, authMode, proxyMode, kinds: [{kind, protocol}]}` returning
-`{results: [{kind, protocol, models: [id], error: null | {code, message}}]}`.
+`{results: [{kind, protocol, models: [id], error: null | {code, message}}]}`. The client groups kinds
+by resolved address and sends one request per address.
 
 Rules:
 
 - One kind failing does not abort the others; each result carries its own error.
+- A request issued after the address, authentication or proxy changed is ignored when it returns;
+  results are applied only if the kind's latest request still matches.
 - The form renders the error from `code` with a localized message; the raw domain `message` is diagnostic only and is never shown.
 - Total discovery is bounded (kinds requested, response sizes, timeout) so a hung upstream cannot block the form.
 - The draft is never written to disk; a failed discovery leaves configuration untouched (same contract as `read_service_models` today).
@@ -83,6 +93,9 @@ Rules:
 
 New endpoint: `POST /api/model-configs/connections` with
 `{url, apiKey, connectionType, authMode, proxyMode, capabilityAutoCheck, providerId?, entries: [{kind, protocol, modelIds, modelOptions?}]}`.
+
+The client groups entries by resolved address and calls the endpoint once per address, carrying that
+address's key and, on retry, the `providerId` returned for that address.
 
 Server behavior:
 
@@ -109,16 +122,22 @@ Replay: the request carries no operation id. Replaying a save without `providerI
    and does not offer the multi-modal step.
 2. `Configure other modalities too` carries the address, key, connection type and the current
    modality's protocol and model selection into the multi-modal step. Nothing has to be re-entered.
-3. Each enabled kind in that step shows a protocol. It is preselected from an exact address match
-   with configurations already saved for that service (the first such configuration in the
-   catalog), otherwise from the provider preset for that address, otherwise the modality's
-   default protocol. Changing the address re-matches kinds whose protocol was not chosen by hand,
-   including falling back to the default when the new address matches nothing. A kind that
-   supports a single protocol renders it as text, not a one-item dropdown.
-4. `Fetch models` runs one discovery request for all enabled kinds. A section shows its own models,
-   selection count and error.
+3. Each enabled kind in that step shows a protocol. It is preselected from an exact match with
+   configurations already saved at the entered address (the first such configuration in the
+   catalog), otherwise from the provider preset for that address, otherwise a unique protocol that
+   the presets give the same host. A resolved preset address that differs from the entered one is
+   shown on the kind, so the split is visible before saving. Changing the address re-matches kinds
+   whose protocol was not chosen by hand, including falling back to the default when the new
+   address matches nothing. A kind that supports a single protocol renders it as text, not a
+   one-item dropdown.
+4. Enabling a kind, switching its protocol, or pressing `Fetch models` discovers models. The first
+   two happen quietly in the background; `Fetch models` fetches all enabled kinds and reports
+   failures in place. Each section shows its own models, selection count and error. Models declared
+   by the matching provider preset are selected once after a successful discovery; later results
+   keep the user's selection.
 5. Selecting models across sections enables one `Save connection` action; the footer reports
-   `Will enable N models` (pluralized) for the current selection.
+   `Will enable N models` (pluralized) for the current selection. Saving groups the selection by
+   resolved address.
 6. The save receipt lists the saved kinds and, for rejected kinds, a localized reason with a
    `Retry failed modalities` action that reuses the returned `providerId`.
 7. `Back to the service form` returns to the single-kind form with its input intact.
@@ -138,8 +157,9 @@ and for self-hosted servers.
 ## Testing
 
 - Application tests: connection save creates one `providerId` across kinds; credential edit propagates to peers; duplicate model ids within a kind rejected; partially failing entries report saved/rejected sets and stay retryable.
+- Preset tests: `tests/providerPresets.test.ts` covers saved-configuration precedence, exact provider addresses, unique same-host protocols, ambiguous hosts and the default fallback.
 - Discovery tests: one kind returning HTTP 401 while another succeeds; built-in declaration protocols skip the network; oversized responses rejected.
-- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry.
+- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry. It also enables modalities without pressing `Fetch models`, checks a MiniMax `/v1` account resolves video to `/v2` with the preset video model selected, and asserts one save pass at different addresses yields separate connections.
 
 ## Compatibility and rollout
 
