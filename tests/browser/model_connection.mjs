@@ -53,7 +53,7 @@ try {
           ? { kind, protocol, error: null,
               models: protocol === "bigmodel_video"
                 ? [rejectedVideoModel]
-                : url.startsWith("https://api.higgsfield.ai")
+                : url.replace(/\/+$/, "") === higgsfieldUrl
                   ? [retriedVideoModel, "sand/magi-2"]
                   : [retriedVideoModel] }
           : { kind, protocol, error: null,
