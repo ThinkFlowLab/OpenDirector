@@ -1056,6 +1056,19 @@
   font-size: var(--settings-caption-size);
   overflow-wrap: anywhere;
 }
+.cw-connection-model-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cw-connection-model-unverified {
+  padding: 0 5px;
+  border: 1px dashed var(--settings-border);
+  border-radius: 999px;
+  color: var(--settings-muted);
+  font-size: var(--settings-caption-size);
+  white-space: nowrap;
+}
 .cw-connection-receipt {
   margin: 14px 0 0;
   padding: 10px 12px;

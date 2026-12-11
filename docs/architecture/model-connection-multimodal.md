@@ -23,12 +23,13 @@ Implemented in this repository:
   shows it as text instead of a one-item choice.
 - Enabling a modality or switching its protocol fetches that modality's models without pressing
   `Fetch models`. A quiet failure leaves the manual button as the recovery path.
-- Discovery and saving group modalities by their resolved address. Models declared by the matching
-  provider preset are added to the modality's model list even when the service does not return
-  them, and are selected once after the first successful discovery; models that only discovery
-  returned stay unselected. Saving a pass that resolves to several addresses creates one connection
-  (`providerId`) per address, sends the entered key to each, and reports the merged receipt;
-  retrying a failed modality reuses the connection of its own address.
+- Discovery and saving group modalities by their resolved address. The default selection is exactly
+  the models the latest successful discovery returned, whether or not the provider preset also
+  declares them. Models declared by the matching provider preset but not returned by that discovery
+  are still listed for convenience, marked `Unverified`, and never checked for the user. Saving a
+  pass that resolves to several addresses creates one connection (`providerId`) per address, sends
+  the entered key to each, and reports the merged receipt; retrying a failed modality reuses the
+  connection of its own address.
 - Tests: `tests/test_model_catalog.py` (discovery isolation), `tests/test_model_configs.py`
   (one providerId across kinds, partial failure, retry reusing the connection, rejected input) and the
   browser workflow `tests/browser/model_connection.mjs`.
@@ -133,11 +134,11 @@ Replay: the request carries no operation id. Replaying a save without `providerI
    one-item dropdown.
 4. Enabling a kind, switching its protocol, or pressing `Fetch models` discovers models. The first
    two happen quietly in the background; `Fetch models` fetches all enabled kinds and reports
-   failures in place. Each section shows its own models, selection count and error. Models declared
-   by the matching provider preset are merged into the list and selected once after a successful
-   discovery, so enabling a kind selects the preset's models even when the service lists different
-   or fewer ids; models returned only by discovery stay unselected. Later results keep the user's
-   selection.
+   failures in place. Each section shows its own models, selection count and error. A successful
+   discovery selects exactly the ids it returned, so the default reflects what the account can
+   actually list. Models declared by the matching provider preset but absent from that result are
+   merged into the list marked `Unverified` and stay unchecked; the user may select them
+   deliberately. Later discoveries keep the user's existing selection.
 5. Selecting models across sections enables one `Save connection` action; the footer reports
    `Will enable N models` (pluralized) for the current selection. Saving groups the selection by
    resolved address.
@@ -162,7 +163,7 @@ and for self-hosted servers.
 - Application tests: connection save creates one `providerId` across kinds; credential edit propagates to peers; duplicate model ids within a kind rejected; partially failing entries report saved/rejected sets and stay retryable.
 - Preset tests: `tests/providerPresets.test.ts` covers saved-configuration precedence, exact provider addresses, unique same-host protocols, ambiguous hosts and the default fallback.
 - Discovery tests: one kind returning HTTP 401 while another succeeds; built-in declaration protocols skip the network; oversized responses rejected.
-- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry. It also enables modalities without pressing `Fetch models`, checks a MiniMax `/v1` account resolves video to `/v2` with the preset video model selected, and asserts one save pass at different addresses yields separate connections. Enabling chat, image and audio at the MiniMax `/v1` address selects every model declared by the modality presets (`MiniMax-M4`, `MiniMax-M3.1-Flash`, both `MiniMax-H3-Image` variants and both `speech-2.8` variants) while discovery-only ids stay unselected. A fully rejected address keeps its retry action, its retry sends no `providerId`, and a corrected model saves on that retry. In the split-address pass a retry that fails again keeps the other address's saved receipt, and a retry that resolves to the saved address closes the form with both modalities on one connection. Assertions and cleanup use the configuration ids present before the script starts, so it can run after the provider-settings workflow on one fixture; the final sweep removes only rows at the script's own addresses that appeared after that snapshot.
+- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry. It also enables modalities without pressing `Fetch models`, checks a MiniMax `/v1` account resolves video to `/v2` with the model returned by discovery selected, and asserts one save pass at different addresses yields separate connections. Enabling chat, image and audio at the MiniMax `/v1` address selects the ids the mocked discovery returned while every preset model it did not return (`MiniMax-M4`, `MiniMax-M3.1-Flash`, both `MiniMax-H3-Image` variants and both `speech-2.8` variants) stays listed, unchecked and marked `Unverified`. A fully rejected address keeps its retry action, its retry sends no `providerId`, and a corrected model saves on that retry. In the split-address pass a retry that fails again keeps the other address's saved receipt, and a retry that resolves to the saved address closes the form with both modalities on one connection. Assertions and cleanup use the configuration ids present before the script starts, so it can run after the provider-settings workflow on one fixture; the final sweep removes only rows at the script's own addresses that appeared after that snapshot.
 
 ## Compatibility and rollout
 

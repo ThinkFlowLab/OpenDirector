@@ -234,20 +234,26 @@ try {
   await splitForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   await splitForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
   await splitForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
-  await uncheckModels(splitForm, [
-    "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
-    "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max",
-  ]);
   const splitVideo = splitForm.getByRole("region", { name: "Video generation" });
   assert.equal(
     await splitVideo.getByRole("combobox", { name: "Protocol" }).inputValue(),
     "minimax_video_v2",
     "enabling video on a known provider address selects its protocol without a manual pick",
   );
-  assert.ok(
-    await splitForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).isChecked(),
-    "a provider preset model is selected automatically after discovery",
-  );
+  for (const id of [imageModel, retriedVideoModel])
+    assert.ok(
+      await splitForm.getByRole("checkbox", { name: id, exact: true }).isChecked(),
+      `${id} returned by discovery is selected by default`,
+    );
+  for (const id of [
+    "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
+    "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max",
+  ])
+    assert.equal(
+      await splitForm.getByRole("checkbox", { name: id, exact: true }).isChecked(),
+      false,
+      `${id} is listed from the preset without being selected`,
+    );
   assert.match(
     await splitVideo.innerText(),
     /Saved as a separate service at https:\/\/api\.minimax\.cn\/v2/,
@@ -418,15 +424,27 @@ try {
     "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
     "speech-2.8-hd", "speech-2.8-turbo",
   ]) {
-    assert.ok(
-      await presetMergeForm.getByRole("checkbox", { name, exact: true }).isChecked(),
-      `${name} is merged from the provider preset and selected`,
+    const presetModel = presetMergeForm.getByRole("checkbox", { name, exact: true });
+    assert.equal(
+      await presetModel.isChecked(),
+      false,
+      `${name} is listed from the provider preset without being selected`,
+    );
+    assert.match(
+      await presetMergeForm.locator(`.cw-connection-model-row[data-model-id="${name}"]`).innerText(),
+      /Unverified/,
+      `${name} is marked as not returned by this discovery`,
     );
   }
-  for (const id of [...chatModels, imageModel]) {
+  for (const id of [...chatModels, imageModel, rejectedSpeechModel]) {
     const discovered = presetMergeForm.getByRole("checkbox", { name: id, exact: true });
     assert.ok(await discovered.count(), `${id} from discovery stays listed`);
-    assert.equal(await discovered.isChecked(), false, `${id} from discovery stays unselected`);
+    assert.ok(await discovered.isChecked(), `${id} returned by this discovery is selected by default`);
+    assert.doesNotMatch(
+      await presetMergeForm.locator(`.cw-connection-model-row[data-model-id="${id}"]`).innerText(),
+      /Unverified/,
+      `${id} returned by this discovery is not marked unverified`,
+    );
   }
   await backToServiceList(minimaxUrl);
 
@@ -476,6 +494,7 @@ try {
   createdIds.push(...soleRows.map((item) => item.id));
 
   const ttsForm = await openConnectionForm(ttsUrl, { connectionType: "self_hosted" });
+  await ttsForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
   await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await ttsForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();

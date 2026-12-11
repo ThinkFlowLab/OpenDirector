@@ -22,9 +22,10 @@ type KindState = {
   serviceUrl: string;
   models: string[];
   selected: string[];
+  discovered: string[];
   error: string;
   fetched: boolean;
-  presetApplied: boolean;
+  selectionInitialized: boolean;
 };
 export type ConnectionKindDraft = {
   enabled: boolean;
@@ -96,14 +97,14 @@ function rematch(
     const serviceUrl = protocolServiceUrl(kind, state.protocol, url) ?? url;
     return serviceUrl === state.serviceUrl
       ? state
-      : { ...state, serviceUrl, presetApplied: false };
+      : { ...state, serviceUrl, selectionInitialized: false };
   }
   const match = supportedMatch(kind, models, url);
   const protocol = match?.protocol ?? PROTOCOL_OPTIONS[kind][0][0];
   const serviceUrl = match?.url ?? url;
   return protocol === state.protocol && serviceUrl === state.serviceUrl
     ? state
-    : { ...state, protocol, serviceUrl, presetApplied: false };
+    : { ...state, protocol, serviceUrl, selectionInitialized: false };
 }
 
 function presetModels(kind: ConnectionKind, state: KindState): readonly string[] {
@@ -151,9 +152,10 @@ function initialKindStates(
         : (match?.url ?? url),
       models: value?.models ?? [],
       selected: value?.selected ?? [],
+      discovered: value?.models ?? [],
       error: "",
       fetched: Boolean(value?.models?.length),
-      presetApplied: Boolean(value?.selected?.length),
+      selectionInitialized: Boolean(value?.selected?.length),
     };
   }
   return state;
@@ -207,7 +209,10 @@ export function ModelConnectionForm({
     setKinds((current) => {
       const next = {} as Record<ConnectionKind, KindState>;
       for (const kind of Object.keys(current) as ConnectionKind[])
-        next[kind] = { ...current[kind], models: [], selected: [], error: "", fetched: false, presetApplied: false };
+        next[kind] = {
+          ...current[kind], models: [], selected: [], discovered: [], error: "",
+          fetched: false, selectionInitialized: false,
+        };
       return next;
     });
   };
@@ -271,20 +276,24 @@ export function ModelConnectionForm({
           const models = result.error
             ? result.models
             : [...new Set([...declared, ...result.models])];
+          const discovered = result.error ? [] : [...new Set(result.models)];
           const kept = result.error
             ? []
             : state.selected.filter((id) => models.includes(id));
           const selected =
-            !state.presetApplied && !kept.length && declared.length
-              ? models.filter((id) => declared.includes(id))
+            !state.selectionInitialized && !kept.length
+              ? discovered
               : kept;
           next[result.kind] = {
             ...state,
             models,
             selected,
+            discovered,
             error: result.error?.code ?? "",
             fetched: !result.error,
-            presetApplied: result.error ? state.presetApplied : true,
+            selectionInitialized: result.error
+              ? state.selectionInitialized
+              : state.selectionInitialized || discovered.length > 0,
           };
         }
         return next;
@@ -494,6 +503,7 @@ export function ModelConnectionForm({
           {MODEL_KINDS.map((spec) => {
             const state = kinds[spec.id];
             const kindLabel = t(spec.labelKey);
+            const declared = presetModels(spec.id, state);
             return (
               <section key={spec.id} className="cw-connection-kind" aria-label={kindLabel}>
                 <div className="cw-connection-kind-top">
@@ -523,9 +533,10 @@ export function ModelConnectionForm({
                               serviceUrl,
                               models: [],
                               selected: [],
+                              discovered: [],
                               fetched: false,
                               error: "",
-                              presetApplied: false,
+                              selectionInitialized: false,
                             },
                           };
                           setKinds(next);
@@ -562,17 +573,28 @@ export function ModelConnectionForm({
                 )}
                 {state.enabled && state.models.length > 0 && (
                   <div className="cw-connection-kind-models" role="group" aria-label={t("models.connection.modelsFor", { kind: kindLabel })}>
-                    {state.models.map((id) => (
-                      <label key={id} className="cw-connection-model">
-                        <input type="checkbox" checked={state.selected.includes(id)}
-                          onChange={(event) => update(spec.id, {
-                            selected: event.currentTarget.checked
-                              ? [...state.selected, id]
-                              : state.selected.filter((item) => item !== id),
-                          })} />
-                        {id}
-                      </label>
-                    ))}
+                    {state.models.map((id) => {
+                      const unverified = !state.discovered.includes(id)
+                        && declared.includes(id);
+                      return (
+                        <div key={id} className="cw-connection-model-row" data-model-id={id}>
+                          <label className="cw-connection-model">
+                            <input type="checkbox" checked={state.selected.includes(id)}
+                              onChange={(event) => update(spec.id, {
+                                selected: event.currentTarget.checked
+                                  ? [...state.selected, id]
+                                  : state.selected.filter((item) => item !== id),
+                              })} />
+                            {id}
+                          </label>
+                          {unverified && (
+                            <span className="cw-connection-model-unverified">
+                              {t("models.connection.unverified")}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </section>

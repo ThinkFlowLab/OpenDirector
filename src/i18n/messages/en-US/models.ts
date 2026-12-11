@@ -136,6 +136,7 @@ export const models = {
   "models.connection.discoveryRejected": "The service rejected the request. Check the address, key and protocol.",
   "models.connection.kindSelected": "{count} selected",
   "models.connection.modelsFor": "{kind} models",
+  "models.connection.unverified": "Unverified",
   "models.connection.selectAtLeastOne": "Select at least one model for one modality",
   "models.connection.save": "Save connection",
   "models.connection.retryFailed": "Retry failed modalities",

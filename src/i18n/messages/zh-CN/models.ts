@@ -133,6 +133,7 @@ export const models = {
   "models.connection.discoveryRejected": "服务拒绝了请求，请检查服务地址、密钥与协议。",
   "models.connection.kindSelected": "已选 {count} 个",
   "models.connection.modelsFor": "{kind}模型",
+  "models.connection.unverified": "未验证",
   "models.connection.selectAtLeastOne": "请至少为一个模态选择模型",
   "models.connection.save": "保存连接",
   "models.connection.retryFailed": "重试失败的模态",
