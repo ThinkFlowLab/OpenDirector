@@ -92,6 +92,12 @@ try {
       await multi.getByRole("combobox", { name: "Connection type" }).selectOption(connectionType);
     return multi;
   }
+  async function uncheckModels(form, names) {
+    for (const name of names) {
+      const box = form.getByRole("checkbox", { name, exact: true });
+      if (await box.count()) await box.uncheck();
+    }
+  }
   async function backToServiceList(url) {
     await dialog.getByRole("form", { name: "Add a connection" })
       .getByRole("button", { name: "Back to the service form", exact: true }).click();
@@ -223,10 +229,15 @@ try {
 
   const videoV2Url = "https://api.minimax.cn/v2";
   const splitForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await splitForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
   await splitForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
   await splitForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   await splitForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
   await splitForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await uncheckModels(splitForm, [
+    "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
+    "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max",
+  ]);
   const splitVideo = splitForm.getByRole("region", { name: "Video generation" });
   assert.equal(
     await splitVideo.getByRole("combobox", { name: "Protocol" }).inputValue(),
@@ -264,6 +275,7 @@ try {
   await retryForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
   await retryForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
   await retryForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  await uncheckModels(retryForm, ["MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"]);
   await retryForm.getByRole("checkbox", { name: imageModel, exact: true }).check();
   await retryForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
@@ -345,6 +357,9 @@ try {
   await speechForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await speechForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await speechForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
+  await uncheckModels(speechForm, [
+    "MiniMax-M4", "MiniMax-M3.1-Flash", "speech-2.8-hd", "speech-2.8-turbo",
+  ]);
   await speechForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
   await speechForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).check();
   await speechForm.getByRole("button", { name: "Save connection", exact: true }).click();
@@ -365,6 +380,7 @@ try {
   await genericForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await genericForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await genericForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
+  await uncheckModels(genericForm, ["MiniMax-M4", "MiniMax-M3.1-Flash", "speech-2.8-hd", "speech-2.8-turbo"]);
   await genericForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).check();
   await page.route("**/api/model-configs/connections", (route) => route.fulfill({
     json: { providerId: "unmapped-provider", saved: [], rejected: [
@@ -384,6 +400,34 @@ try {
     await receipt.screenshot({ path: `${output}/unmapped-rejection-en.png` });
   }
   await page.unroute("**/api/model-configs/connections");
+  await backToServiceList(minimaxUrl);
+
+  const presetMergeForm = await openConnectionForm(minimaxUrl);
+  const chatToggle = presetMergeForm.getByRole("checkbox", { name: "Chat agent", exact: true });
+  await chatToggle.uncheck();
+  await chatToggle.check();
+  for (const name of ["Image generation", "Audio generation"]) {
+    const kind = presetMergeForm.getByRole("checkbox", { name, exact: true });
+    assert.equal(await kind.isChecked(), false, `${name} starts unchecked`);
+    await kind.check();
+  }
+  await presetMergeForm.getByRole("checkbox", { name: "MiniMax-M4", exact: true }).waitFor();
+  await presetMergeForm.getByRole("checkbox", { name: "speech-2.8-hd", exact: true }).waitFor();
+  for (const name of [
+    "MiniMax-M4", "MiniMax-M3.1-Flash",
+    "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
+    "speech-2.8-hd", "speech-2.8-turbo",
+  ]) {
+    assert.ok(
+      await presetMergeForm.getByRole("checkbox", { name, exact: true }).isChecked(),
+      `${name} is merged from the provider preset and selected`,
+    );
+  }
+  for (const id of [...chatModels, imageModel]) {
+    const discovered = presetMergeForm.getByRole("checkbox", { name: id, exact: true });
+    assert.ok(await discovered.count(), `${id} from discovery stays listed`);
+    assert.equal(await discovered.isChecked(), false, `${id} from discovery stays unselected`);
+  }
   await backToServiceList(minimaxUrl);
 
   const soleForm = await openConnectionForm(higgsfieldUrl, {

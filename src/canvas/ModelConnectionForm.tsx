@@ -268,16 +268,19 @@ export function ModelConnectionForm({
           const state = next[result.kind];
           if (!state) continue;
           const declared = presetModels(result.kind, state);
+          const models = result.error
+            ? result.models
+            : [...new Set([...declared, ...result.models])];
           const kept = result.error
             ? []
-            : state.selected.filter((id) => result.models.includes(id));
+            : state.selected.filter((id) => models.includes(id));
           const selected =
             !state.presetApplied && !kept.length && declared.length
-              ? result.models.filter((id) => declared.includes(id))
+              ? models.filter((id) => declared.includes(id))
               : kept;
           next[result.kind] = {
             ...state,
-            models: result.models,
+            models,
             selected,
             error: result.error?.code ?? "",
             fetched: !result.error,
