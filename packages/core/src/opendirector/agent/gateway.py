@@ -164,19 +164,16 @@ def _requires_edit_lease(name: str, arguments: object) -> bool:
     return False
 
 
-def _read_only(name, arguments) -> bool:
-    """Whether this call may skip the execution lock.
+def _query_type(name, arguments) -> str | None:
+    kind = arguments.get('type') if name == 'query' and isinstance(arguments, dict) else None
+    return kind if isinstance(kind, str) else None
 
-    Arguments are validated inside the call itself, so an argument shape that
-    is not a mapping or whose type is not a string is simply not read-only.
-    Raising here would leave the tool result contract.
-    """
-    if name in {'motion_skills', 'motion_skill_read', 'motion_scene'} and isinstance(arguments, dict):
-        return True
-    if name != 'query' or not isinstance(arguments, dict):
-        return False
-    kind = arguments.get('type')
-    return isinstance(kind, str) and kind in READ_ONLY_QUERIES
+
+def _read_only(name, arguments) -> bool:
+    return (
+        name in {'motion_skills', 'motion_skill_read', 'motion_scene'} and isinstance(arguments, dict)
+        or _query_type(name, arguments) in READ_ONLY_QUERIES
+    )
 
 
 class ToolGateway:
@@ -314,7 +311,7 @@ class ToolGateway:
         self.closed = True
         for identity, task in self.calls.values():
             name, arguments = json.loads(identity)
-            if name == 'query' and isinstance(arguments, dict) and arguments.get('type') in WAITING_QUERIES:
+            if _query_type(name, arguments) in WAITING_QUERIES:
                 task.cancel()
         await asyncio.gather(*(task for _, task in self.calls.values()), return_exceptions=True)
         if self.motion_inspect_session is not None:

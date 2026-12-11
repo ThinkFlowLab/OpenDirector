@@ -405,6 +405,8 @@ class VoiceLibrary:
         _, capabilities = self._config(model_config_id)
         if connection_id != capabilities['connectionId']: raise voice_error('voice_connection_changed', 409)
         if not capabilities['canDelete']: raise voice_error('voice_delete_unsupported', 409)
+        if not valid_voice_name(voice_id):
+            raise VoiceInputError(VOICE_MESSAGES['voice_not_found'], 404, code='voice_not_found')
         listed = self.list(model_config_id)
         record = next((voice for voice in listed['voices'] if voice['voiceId'] == voice_id), None)
         if record is None: raise voice_error('voice_not_found', 404)

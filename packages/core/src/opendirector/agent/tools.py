@@ -838,7 +838,11 @@ class AgentTools:
                     err._invalid_tool_input = True
                     raise
             if name == 'voice_delete':
-                await asyncio.to_thread(self.voices.delete, model_id, arguments['voiceId'], arguments['connectionId'])
+                try:
+                    await asyncio.to_thread(self.voices.delete, model_id, arguments['voiceId'], arguments['connectionId'])
+                except VoiceInputError as err:
+                    err._invalid_tool_input = True
+                    raise
                 return {'deleted': True, 'voiceId': arguments['voiceId'], 'connectionId': arguments['connectionId']}
             try:
                 target = Path(TypeAdapter(str).validate_python(arguments['path'], strict=True))

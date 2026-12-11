@@ -13,6 +13,7 @@ from opendirector.application.creation_canvas import CreationCanvas
 from opendirector.domain.creation.commands import Query, parse_command
 
 from opendirector.application.motion_web_edit import (
+    MotionEditInputRejection,
     _default_empty_web_doc,
     execute_motion_edit,
     sanitize_web_doc,
@@ -325,19 +326,19 @@ def inspect_motion_document_scene(
     }
 
 
-def _raise_motion_edit_error(result: dict[str, Any]) -> None:
+def _raise_motion_edit_error(result: dict[str, Any], *, script_from_input: bool) -> None:
     if result.get("errorCode") == "role_restricted":
         clips = ", ".join(str(cid) for cid in (result.get("lockedIds") or ())) or "-"
         raise ProjectError(contract_text("role_restricted", clips=clips), 422, code="role_restricted")
-    reason = str(result.get("errorReason") or "")
-    if reason:
-        raw_args = result.get("errorArgs") if isinstance(result.get("errorArgs"), dict) else {}
-        message = contract_text(reason, **raw_args)
-        if reason in {"motion_html_empty", "motion_patches_empty", "motion_upsert_args_invalid",
-                      "motion_patch_args_invalid", "motion_ids_empty"}:
-            raise MotionEditInputError(message, 422, code=reason)
-        raise ProjectError(message, 422, code=reason)
-    raise ProjectError(contract_text("motion_edit_failed"), 422, code="motion_edit_failed")
+    reason = str(result.get("errorReason") or "motion_edit_failed")
+    raw_args = result.get("errorArgs") if isinstance(result.get("errorArgs"), dict) else {}
+    known_input_reason = reason in {"motion_html_empty", "motion_patches_empty", "motion_upsert_args_invalid",
+                                    "motion_patch_args_invalid", "motion_ids_empty"}
+    rejected_input = isinstance(result, MotionEditInputRejection) and (
+        reason != "motion_script_invalid" or script_from_input
+    )
+    error_type = MotionEditInputError if known_input_reason or rejected_input else ProjectError
+    raise error_type(contract_text(reason, **raw_args), 422, code=reason)
 
 
 def _validate_motion_document(candidate: dict[str, Any]) -> dict[str, Any]:
@@ -431,7 +432,7 @@ def build_new_motion_document(
         audio_titles=[],
     )
     if not res.get("ok"):
-        _raise_motion_edit_error(res)
+        _raise_motion_edit_error(res, script_from_input=True)
     next_web["baseWidth"] = width
     next_web["baseHeight"] = height
     next_web = sanitize_web_doc(next_web, fallback=base_web)
@@ -492,7 +493,7 @@ def apply_motion_document_edit(
         connected_images=images, connected_videos=videos, audio_titles=audios,
     )
     if not result.get("ok"):
-        _raise_motion_edit_error(result)
+        _raise_motion_edit_error(result, script_from_input=params.get("script") is not None)
     next_web.update(baseWidth=width, baseHeight=height)
     validate_motion_source_lengths(html=next_web.get("html"), css=next_web.get("css"), script=next_web.get("script"))
     updated = {**doc, "data": {**data, "width": width, "height": height, "fps": fps,

@@ -713,6 +713,44 @@ async def test_voice_provider_failure_keeps_call_id_bound(gateway):
 
 
 @pytest.mark.anyio
+async def test_voice_delete_retries_invalid_identity_before_provider_lookup(gateway):
+    import httpx
+    from test_voice_library import config, library
+
+    requests = []
+
+    def provider(request):
+        requests.append((request.method, request.url.path))
+        if request.method == 'GET':
+            return httpx.Response(200, json={'voices': ['alice'], 'uploaded_voices': [{'name': 'Alice'}]})
+        assert request.method == 'DELETE' and request.url.path.endswith('/alice')
+        return httpx.Response(200, json={'success': True})
+
+    voice_config = config('MOSS-TTS-Drama3')
+    gateway.business.voices = library(voice_config, provider)
+    _, capabilities = gateway.business.voices._config(voice_config['id'])
+    correct = {'modelConfigId': voice_config['id'], 'connectionId': capabilities['connectionId'], 'voiceId': 'alice'}
+    for invalid in ([], {}, ' ', 'folder/voice'):
+        rejected = await gateway.call('delete', 'voice_delete', {**correct, 'voiceId': invalid})
+        assert rejected.value['code'] == 'voice_not_found' and rejected.release_id
+        assert not requests
+
+    deleted = await gateway.call('delete', 'voice_delete', correct)
+    assert deleted.error is None and deleted.value['deleted']
+    assert (await gateway.call('delete', 'voice_delete', correct)).value == deleted.value
+    unknown = {**correct, 'voiceId': 'removed'}
+    assert (await gateway.call('delete', 'voice_delete', unknown)).value['code'] == 'command_conflict'
+    assert [method for method, _ in requests] == ['GET', 'DELETE']
+
+    failed = await gateway.call('missing', 'voice_delete', unknown)
+    assert failed.value['code'] == 'voice_not_found' and not failed.release_id
+    assert (await gateway.call('missing', 'voice_delete', unknown)).value == failed.value
+    assert (await gateway.call('missing', 'voice_delete', correct)).value['code'] == 'command_conflict'
+    assert [method for method, _ in requests] == ['GET', 'DELETE', 'GET']
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_command_schema_validates_present_model_id_before_config_lookup(gateway, monkeypatch):
     from unittest.mock import Mock
 
@@ -1024,6 +1062,28 @@ async def test_a_query_argument_shape_that_is_not_read_only_stays_a_tool_error(g
     for arguments in ({'type': ['job.status']}, ['job.status']):
         result = await gateway.call('poll', 'query', arguments)
         assert result.error
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('query_type', [[], {}])
+async def test_close_drains_malformed_pending_query_and_closes_motion_inspector(gateway, query_type):
+    from unittest.mock import Mock
+
+    inspector = Mock()
+    gateway.motion_inspect_session = inspector
+    async with gateway.execution_lock:
+        caller = asyncio.create_task(gateway.call('malformed', 'query', {'type': query_type}))
+        await asyncio.sleep(0)
+        assert not gateway.calls['malformed'][1].done()
+        closing = asyncio.create_task(gateway.close())
+        await asyncio.sleep(0)
+    try:
+        await asyncio.wait_for(closing, timeout=1)
+        assert gateway.calls['malformed'][1].done()
+        assert gateway.motion_inspect_session is None
+        inspector.close.assert_called_once_with()
+    finally:
+        assert (await caller).error
 
 
 @pytest.mark.anyio
@@ -2047,6 +2107,103 @@ async def test_motion_edit_retries_invalid_action_input_but_keeps_document_failu
     assert (await gateway.call('patch', 'motion_edit', fix)).value == accepted.value
     assert (await gateway.call('patch', 'motion_edit', {**fix, 'css': ''})).value['code'] == 'command_conflict'
     assert projects.snapshot(run.project_id).editorDocuments[0].revision == 2
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_motion_clip_retry_distinguishes_malformed_fields_from_document_state(gateway, saved_motion):
+    fields = {'action': 'patch_clips', 'editorId': saved_motion['editorId'], 'expectedRevision': 1}
+    project_id = gateway.run.project_id
+    projects = gateway.business.projects
+    before = projects.snapshot(project_id)
+    for patch in ({'id': 'hero', 'align': []}, {'id': 'hero', 'fit': {}},
+                  {'id': 'hero', 'rotation': 10 ** 400}, {'id': ['hero'], 'align': 'center'},
+                  {'id': 'hero', 'color': []}, {'id': 'hero', 'unknownField': 1},
+                  {'id': 'hero', 'start': 2, 'end': 1}, {'id': 'hero', 'fontFamily': 'A\x00B'}):
+        rejected = await gateway.call('patch-fields', 'motion_edit', {**fields, 'patches': [patch]})
+        assert rejected.value['code'] == 'motion_edit_failed' and rejected.release_id
+        assert projects.snapshot(project_id) == before
+
+    correct = {**fields, 'patches': [{'id': 'hero', 'align': 'center', 'locked': True}]}
+    missing = {**fields, 'patches': [{'id': 'absent', 'align': 'center'}]}
+    rejected = await gateway.call('missing-clip', 'motion_edit', missing)
+    assert rejected.value['code'] == 'motion_clip_not_found' and not rejected.release_id
+    assert (await gateway.call('missing-clip', 'motion_edit', correct)).value['code'] == 'command_conflict'
+    mixed = {**missing, 'patches': [*missing['patches'], {'id': 'hero', 'align': []}]}
+    rejected = await gateway.call('mixed', 'motion_edit', mixed)
+    assert rejected.value['code'] == 'motion_edit_failed' and not rejected.release_id
+
+    accepted = await gateway.call('patch-fields', 'motion_edit', correct)
+    assert accepted.error is None and accepted.value['revision'] == 2
+    assert (await gateway.call('patch-fields', 'motion_edit', correct)).value == accepted.value
+    assert (await gateway.call('patch-fields', 'motion_edit', missing)).value['code'] == 'command_conflict'
+    locked = {**fields, 'expectedRevision': 2, 'patches': [{'id': 'hero', 'align': []}]}
+    rejected = await gateway.call('locked-clip', 'motion_edit', locked)
+    assert rejected.value['code'] == 'role_restricted' and not rejected.release_id
+    assert (await gateway.call('locked-clip', 'motion_edit', {**locked, 'unlock': True})).value['code'] == 'command_conflict'
+    assert projects.snapshot(project_id).editorDocuments[0].revision == 2
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_motion_script_retry_distinguishes_caller_source_from_validator_and_saved_source(gateway, saved_motion, monkeypatch):
+    import shutil
+    from subprocess import CompletedProcess
+    from unittest.mock import Mock
+    from opendirector.application import motion_web_edit
+
+    html = '<div data-clip-id="second">New Motion document</div>'
+    fields = {'action': 'save_files', 'html': html}
+    projects, project_id = gateway.business.projects, gateway.run.project_id
+    before = projects.snapshot(project_id)
+    invalid_scripts = ['const time = Date.now();', '(ctx) => { const t = ctx.t; }']
+    if shutil.which('node'):
+        invalid_scripts.append('const t = (;')
+    for script in invalid_scripts:
+        rejected = await gateway.call('create-script', 'motion_edit', {**fields, 'script': script})
+        assert rejected.value['code'] == 'motion_script_invalid' and rejected.release_id
+        assert projects.snapshot(project_id) == before
+
+    accepted = await gateway.call('create-script', 'motion_edit', {**fields, 'script': 'const t = ctx.t;'})
+    assert accepted.error is None and accepted.value['revision'] == 1
+    assert (await gateway.call('create-script', 'motion_edit', {**fields, 'script': 'const t = ctx.t;'})).value == accepted.value
+    assert (await gateway.call('create-script', 'motion_edit', fields)).value['code'] == 'command_conflict'
+
+    patch = {'action': 'patch_script', 'editorId': saved_motion['editorId'], 'expectedRevision': 1}
+    rejected = await gateway.call('replace-script', 'motion_edit', {**patch, 'script': 'const t = Date.now();'})
+    assert rejected.value['code'] == 'motion_script_invalid' and rejected.release_id
+    accepted = await gateway.call('replace-script', 'motion_edit', {**patch, 'script': 'const t = ctx.t;'})
+    assert accepted.error is None and accepted.value['revision'] == 2
+
+    derived = {**patch, 'expectedRevision': 2, 'find': 'ctx.t', 'replace': 'Date.now()'}
+    rejected = await gateway.call('derived', 'motion_edit', derived)
+    assert rejected.value['code'] == 'motion_script_invalid' and not rejected.release_id
+    assert (await gateway.call('derived', 'motion_edit', derived)).value == rejected.value
+    assert (await gateway.call('derived', 'motion_edit', {**derived, 'replace': 'ctx.progress'})).value['code'] == 'command_conflict'
+
+    checker = Mock(return_value=CompletedProcess(['node'], -9, '', ''))
+    with monkeypatch.context() as broken_checker:
+        broken_checker.setattr(motion_web_edit.shutil, 'which', lambda _: 'node')
+        broken_checker.setattr(motion_web_edit.subprocess, 'run', checker)
+        failed = await gateway.call('validator-failed', 'motion_edit', {**fields, 'script': 'const t = ctx.t;'})
+    checker.assert_called_once()
+    assert failed.value['code'] == 'motion_script_invalid' and not failed.release_id
+    assert (await gateway.call('validator-failed', 'motion_edit', fields)).value['code'] == 'command_conflict'
+    assert sorted(doc.revision for doc in projects.snapshot(project_id).editorDocuments) == [1, 2]
+
+    original = next(doc for doc in projects.snapshot(project_id).editorDocuments if str(doc.id) == saved_motion['editorId'])
+    inherited = original.model_dump(mode='json')
+    inherited['data']['web']['script'] = 'const t = Date.now();'
+    prior = {'objectType': 'editor_document', 'id': str(original.id), 'revision': original.revision}
+    stored = projects.execute(parse_command(dict(type='editor.save', projectId=project_id, commandId=uuid4(),
+        expectedVersions=[prior], payload={'document': inherited})), session=gateway.run.session)
+    assert stored.status == 'applied'
+    replace = {**fields, 'editorId': str(original.id), 'expectedRevision': original.revision + 1}
+    denied = await gateway.call('inherited', 'motion_edit', replace)
+    assert denied.value['code'] == 'motion_script_invalid' and not denied.release_id
+    clean = {**replace, 'script': ''}
+    assert (await gateway.call('inherited', 'motion_edit', clean)).value['code'] == 'command_conflict'
+    assert (await gateway.call('fresh-replacement', 'motion_edit', clean)).value['status'] == 'applied'
     await gateway.close()
 
 
