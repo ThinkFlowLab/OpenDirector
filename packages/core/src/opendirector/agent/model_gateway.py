@@ -1,9 +1,12 @@
 import asyncio
+import base64
 import codecs
 from contextlib import suppress
+import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 from pathlib import Path
 from time import monotonic, time
@@ -21,6 +24,67 @@ from opendirector.integrations.http_settings import (
 
 logger = logging.getLogger(__name__)
 MAX_JSON_USAGE_BYTES = 2 * 1024 * 1024
+_DATA_URI_START = re.compile(r"data:([^;,\s]*);base64,", re.IGNORECASE)
+_BASE64_RUN = re.compile(r"[A-Za-z0-9+/=]*")
+_WRAPPED_BASE64_LINE = re.compile(r"\r?\n([A-Za-z0-9+/=]+)")
+_MIN_WRAPPED_LINE = 40
+
+
+def _data_uri_summary(mime: str, encoded: str) -> dict[str, object]:
+    mime = mime or "application/octet-stream"
+    try:
+        raw = base64.b64decode(encoded, validate=False)
+    except ValueError:
+        return {"mime": mime, "undecodable": True}
+    return {"mime": mime, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+def _data_uri_end(text: str, start: int) -> int:
+    end = _BASE64_RUN.match(text, start).end()
+    while True:
+        line = _WRAPPED_BASE64_LINE.match(text, end)
+        if line is None:
+            return end
+        body = line.group(1)
+        following = text[line.end():line.end() + 1]
+        ends_line = following in ("", "\r", "\n")
+        final_chunk = ends_line and len(body) >= 4 and body.endswith("=")
+        if len(body) < _MIN_WRAPPED_LINE and not final_chunk:
+            return end
+        end = line.end()
+
+
+def _trace_placeholder(mime: str, encoded: str) -> str:
+    summary = _data_uri_summary(mime, encoded)
+    if summary.get("undecodable"):
+        return f"data:{summary['mime']};base64,{{undecodable=true}}"
+    return f"data:{summary['mime']};base64,{{bytes={summary['bytes']},sha256={summary['sha256']}}}"
+
+
+def summarize_traced_payload(value: object) -> object:
+    """Replace data-URI media in a traced payload. The live request is left unchanged."""
+    if isinstance(value, str):
+        if "data:" not in value or ";base64," not in value:
+            return value
+        parts: list[str] = []
+        position = 0
+        for match in _DATA_URI_START.finditer(value):
+            if match.start() < position:
+                continue
+            end = _data_uri_end(value, match.end())
+            if match.start() == 0 and end == len(value):
+                return _data_uri_summary(match.group(1), value[match.end():end])
+            parts.append(value[position:match.start()])
+            parts.append(_trace_placeholder(match.group(1), value[match.end():end]))
+            position = end
+        if not parts:
+            return value
+        parts.append(value[position:])
+        return "".join(parts)
+    if isinstance(value, list):
+        return [summarize_traced_payload(item) for item in value]
+    if isinstance(value, dict):
+        return {key: summarize_traced_payload(item) for key, item in value.items()}
+    return value
 
 
 def _token_count(value: object) -> int | None:
@@ -168,6 +232,12 @@ class ModelGateway:
     def trace(self, event: str, request_id: str, **details: object) -> None:
         if self.trace_path is None:
             return
+        if "payload" in details:
+            try:
+                details = {**details, "payload": summarize_traced_payload(details["payload"])}
+            except Exception:
+                logger.exception("Cannot summarize model trace payload for turn %s", self.turn_id)
+                details = {**details, "payload": {"omitted": "trace-summary-failed"}}
         record = {
             "event": event,
             "turnId": self.turn_id,

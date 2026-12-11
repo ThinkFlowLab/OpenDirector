@@ -117,35 +117,70 @@ test("48 MiB single source is exported byte for byte under the 64 MiB total cap"
   assert.equal(sha(file.data), sha(big));
 });
 
-test("total cap includes ZIP overhead: raw bytes that fit alone still fail with turn and source", async () => {
+test("total cap includes ZIP overhead: raw bytes that fit alone are omitted when headers would overflow", async () => {
   const raw = encoder.encode("x".repeat(1000));
   const fits = api({ turns: [turn("a", 1, "codex")], logs: { "/a/codex": raw } });
-  await conversationTraceArchive("p", "c", { fetcher: fits, maxArchiveBytes: 4096 });
-  const error = await failure(conversationTraceArchive("p", "c", { fetcher: fits, maxArchiveBytes: 1100 }), "tooLarge");
-  assert.deepEqual([error.detail.turn, error.detail.source], [1, "codex"], "limit allows the raw bytes but not the headers");
+  const included = await conversationTraceArchive("p", "c", { fetcher: fits, maxArchiveBytes: 4096 });
+  assert.equal(included.omitted, 0);
+  const archive = await conversationTraceArchive("p", "c", { fetcher: fits, maxArchiveBytes: 1100 });
+  assert.equal(archive.omitted, 1);
+  const { entries } = await zipOf(archive);
+  const manifest = JSON.parse(new TextDecoder().decode(entries[0]!.data));
+  assert.deepEqual(manifest.turns[0].sources, [
+    { source: "codex", status: "omitted", bytes: null, observedBytes: 1000 }]);
+  assert.deepEqual(entries.map((entry) => entry.name), ["manifest.json"]);
 });
 
-test("second source over the cumulative cap names its turn, with chunked and declared lengths", async () => {
+test("second source over the cumulative cap is omitted, with chunked and declared lengths", async () => {
   const chunk = new Uint8Array(600);
   const stream = (reader: { cancelled: number }) => () => new Response(new ReadableStream<Uint8Array>({
     pull(controller) { controller.enqueue(chunk); }, cancel() { reader.cancelled++; } }));
   const chunked = { cancelled: 0 };
-  const error = await failure(conversationTraceArchive("p", "c", {
-    maxArchiveBytes: 2000,
+  const first = await conversationTraceArchive("p", "c", {
+    maxArchiveBytes: 8000,
     fetcher: api({ turns: [turn("a", 1, "codex"), turn("b", 2, "claude")],
-      logs: { "/a/codex": chunk, "/b/claude": stream(chunked) } }),
-  }), "tooLarge");
-  assert.deepEqual([error.detail.turn, error.detail.source], [2, "claude"]);
+      logs: { "/a/codex": new Uint8Array(5000), "/b/claude": stream(chunked) } }),
+  });
+  assert.equal(first.omitted, 1);
   assert.equal(chunked.cancelled, 1, "unbounded stream was cancelled");
+  const { entries } = await zipOf(first);
+  const manifest = JSON.parse(new TextDecoder().decode(entries[0]!.data));
+  assert.equal(manifest.turns[0].sources[0].status, "included");
+  assert.equal(manifest.turns[1].sources[0].status, "omitted");
+  assert.equal(manifest.turns[1].sources[0].bytes, null, "no Content-Length: the total size is unknown");
+  assert.ok(manifest.turns[1].sources[0].observedBytes > 600);
+  assert.ok(entries.some((entry) => entry.name === "turn-0001/codex.jsonl"));
+  assert.ok(!entries.some((entry) => entry.name.includes("claude")));
   const declared = spyResponse(async () => ({ done: true, value: undefined }), { "content-length": String(70 * MiB) });
   let bodyCancelled = 0;
   (declared.response.body as { cancel: () => Promise<void> }).cancel = async () => { bodyCancelled++; };
-  const second = await failure(conversationTraceArchive("p", "c", {
+  const second = await conversationTraceArchive("p", "c", {
     fetcher: api({ turns: [turn("a", 1, "codex")], logs: { "/a/codex": () => declared.response } }),
-  }), "tooLarge");
-  assert.equal(second.detail.source, "codex");
+  });
+  assert.equal(second.omitted, 1);
   assert.equal(bodyCancelled, 1, "oversized declared length cancels the body without reading it");
-  assert.match(second.message, /tooLarge turn 1 codex/);
+  const listed = JSON.parse(new TextDecoder().decode((await zipOf(second)).entries[0]!.data));
+  assert.deepEqual(listed.turns[0].sources, [
+    { source: "codex", status: "omitted", bytes: 70 * MiB }]);
+});
+
+test("a later source is still packed after an earlier one is omitted", async () => {
+  const huge = spyResponse(async () => ({ done: true, value: undefined }), { "content-length": String(70 * MiB) });
+  (huge.response.body as { cancel: () => Promise<void> }).cancel = async () => undefined;
+  const later = encoder.encode("kept\n");
+  const archive = await conversationTraceArchive("p", "c", {
+    fetcher: api({ turns: [turn("a", 1, "default"), turn("b", 2, "codex")],
+      logs: { "/a/model": () => huge.response, "/a/opencode": later, "/b/codex": later } }),
+  });
+  assert.equal(archive.omitted, 1);
+  const { entries } = await zipOf(archive);
+  const manifest = JSON.parse(new TextDecoder().decode(entries[0]!.data));
+  assert.equal(manifest.turns[0].sources[0].status, "omitted");
+  assert.equal(manifest.turns[0].sources[0].bytes, 70 * MiB);
+  assert.equal(manifest.turns[0].sources[1].status, "included");
+  assert.equal(manifest.turns[1].sources[0].status, "included");
+  assert.deepEqual(entries.map((entry) => entry.name), [
+    "manifest.json", "turn-0001/opencode.jsonl", "turn-0002/codex.jsonl"]);
 });
 
 for (const status of [403, 500]) {
@@ -292,4 +327,65 @@ test("antigravity trace source is exported byte for byte", async () => {
   assert.deepEqual(manifest.turns[0].sources, [
     { source: "antigravity", file: "turn-0001/antigravity.jsonl", bytes: raw.byteLength, status: "included" },
   ]);
+});
+
+test("an omitted stream without Content-Length records the bytes read as a lower bound", async () => {
+  const chunk = new Uint8Array(700);
+  const reader = { cancelled: 0 };
+  const unbounded = () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) { controller.enqueue(chunk); }, cancel() { reader.cancelled++; } }));
+  const archive = await conversationTraceArchive("p", "c", {
+    maxArchiveBytes: 3000,
+    fetcher: api({ turns: [turn("a", 1, "codex")], logs: { "/a/codex": unbounded } }),
+  });
+  assert.equal(archive.omitted, 1);
+  assert.equal(reader.cancelled, 1, "the rest of the stream is not read to count it");
+  const manifest = JSON.parse(new TextDecoder().decode((await zipOf(archive)).entries[0]!.data));
+  const [entry] = manifest.turns[0].sources;
+  assert.equal(entry.status, "omitted");
+  assert.equal(entry.bytes, null);
+  assert.ok(entry.observedBytes >= 700 && entry.observedBytes % 700 === 0);
+});
+
+test("an omitted stream whose Content-Length is below the bytes read is not reported as exact", async () => {
+  let reads = 0;
+  const lying = spyResponse(async () => (++reads, { done: false, value: new Uint8Array(600) }),
+    { "content-length": "100" });
+  const archive = await conversationTraceArchive("p", "c", {
+    maxArchiveBytes: 3000,
+    fetcher: api({ turns: [turn("a", 1, "codex")], logs: { "/a/codex": () => lying.response } }),
+  });
+  assert.equal(archive.omitted, 1);
+  const manifest = JSON.parse(new TextDecoder().decode((await zipOf(archive)).entries[0]!.data));
+  const [entry] = manifest.turns[0].sources;
+  assert.equal(entry.bytes, null);
+  assert.ok(entry.observedBytes > 100);
+});
+
+test("near-cap archive reclaims an included source so the manifest still fits and a ZIP is returned", async () => {
+  const logs = { "/a/model": encoder.encode("m".repeat(3000) + "\n"), "/a/opencode": encoder.encode("o".repeat(2000) + "\n") };
+  const setup = { turns: [turn("a", 1)], logs };
+  const generatedAt = "2026-11-25T00:00:00Z";
+  const full = await conversationTraceArchive("p", "c", { fetcher: api(setup), generatedAt });
+  assert.equal(full.omitted, 0);
+  for (const limit of [full.size - 1, full.size - 40, full.size - 120]) {
+    const archive = await conversationTraceArchive("p", "c", { fetcher: api(setup), generatedAt, maxArchiveBytes: limit });
+    assert.ok(archive.size <= limit, `archive ${archive.size} exceeds ${limit}`);
+    assert.equal(archive.omitted, 1);
+    const { entries } = await zipOf(archive);
+    assert.deepEqual(entries.map((entry) => entry.name), ["manifest.json", "turn-0001/model.jsonl"]);
+    const manifest = JSON.parse(new TextDecoder().decode(entries[0]!.data));
+    assert.deepEqual(manifest.turns[0].sources, [
+      { source: "model", file: "turn-0001/model.jsonl", bytes: 3001, status: "included" },
+      { source: "opencode", status: "omitted", bytes: 2001 }]);
+  }
+  const exact = await conversationTraceArchive("p", "c", { fetcher: api(setup), generatedAt, maxArchiveBytes: full.size });
+  assert.equal(exact.omitted, 0);
+  assert.equal(exact.size, full.size);
+});
+
+test("a cap smaller than the manifest alone still fails instead of returning an empty archive", async () => {
+  await failure(conversationTraceArchive("p", "c", {
+    fetcher: api({ turns: [turn("a", 1)], logs: { "/a/model": encoder.encode("m\n") } }), maxArchiveBytes: 200,
+  }), "tooLarge");
 });
