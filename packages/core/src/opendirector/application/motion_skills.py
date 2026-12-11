@@ -117,33 +117,31 @@ def _scan_skill_dir(skill_dir: Path, source: str) -> dict[str, Any] | None:
     }
 
 
-def _iter_motion_skills(*, strict: bool) -> Iterator[dict[str, Any]]:
+def _iter_motion_skills(roots: list[tuple[str, Path]]) -> Iterator[tuple[str, dict[str, Any] | OSError]]:
     seen_names: set[str] = set()
-    for source, root in motion_skills_roots():
+    for source, root in roots:
         try:
             if not S_ISDIR(root.stat().st_mode):
                 continue
             entries = sorted(p for p in root.iterdir() if not p.name.startswith("."))
         except (FileNotFoundError, NotADirectoryError):
             continue
-        except OSError:
-            if strict:
-                raise
+        except OSError as exc:
+            yield source, exc
             continue
         for entry in entries:
             try:
                 item = _scan_skill_dir(entry, source)
-            except OSError:
-                if strict:
-                    raise
+            except OSError as exc:
+                yield source, exc
                 continue
             if item and item["name"] not in seen_names:
                 seen_names.add(item["name"])
-                yield item
+                yield source, item
 
 
 def discover_motion_skills() -> list[dict[str, Any]]:
-    return list(_iter_motion_skills(strict=False))
+    return [item for _, item in _iter_motion_skills(motion_skills_roots()) if not isinstance(item, OSError)]
 
 
 def public_motion_skills() -> list[dict[str, Any]]:
@@ -177,19 +175,30 @@ def _read_motion_skill(name: str, relative_file: str | None, *, raise_errors: bo
     target_name = (name or "").strip()
     if not target_name:
         return reject("Skill name is required.")
+    try:
+        roots = motion_skills_roots()
+    except OSError as exc:
+        return read_failed(exc)
 
     matched = None
     available: list[str] = []
-    try:
-        for item in _iter_motion_skills(strict=True):
-            if item["name"] == target_name:
-                matched = item
-                break
-            available.append(item["name"])
-            if matched is None and item["name"].lower() == target_name.lower():
-                matched = item
-    except OSError as exc:
-        return read_failed(exc)
+    first_failure: tuple[str, OSError] | None = None
+    for source, item in _iter_motion_skills(roots):
+        if isinstance(item, OSError):
+            if first_failure is None:
+                first_failure = source, item
+            continue
+        if item["name"] == target_name:
+            if first_failure is not None and first_failure[0] != source:
+                return read_failed(first_failure[1])
+            matched = item
+            break
+        available.append(item["name"])
+        if matched is None and item["name"].lower() == target_name.lower():
+            matched = item
+    else:
+        if first_failure is not None:
+            return read_failed(first_failure[1])
     if matched is None:
         return reject(f"Skill '{target_name}' not found. Available skills: {', '.join(available) or 'none'}.")
 

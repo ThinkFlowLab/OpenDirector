@@ -1772,8 +1772,10 @@ async def test_motion_skill_input_allows_corrected_retry(gateway, arguments):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('operation', ['open', 'stat'])
-async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monkeypatch, operation):
+@pytest.mark.parametrize(('operation', 'file'), [
+    ('open', 'guide.md'), ('stat', 'guide.md'), ('open', 'SKILL.md'),
+])
+async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monkeypatch, operation, file):
     import errno
     from pathlib import Path
     from opendirector.application import motion_skills
@@ -1781,9 +1783,10 @@ async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monk
 
     skill = tmp_path / 'director'
     skill.mkdir()
-    (skill / 'SKILL.md').write_text('Director', encoding='utf-8')
-    resource = skill / 'guide.md'
-    resource.write_text('Guide', encoding='utf-8')
+    contents = {'SKILL.md': 'Director', 'guide.md': 'Guide'}
+    for filename, content in contents.items():
+        (skill / filename).write_text(content, encoding='utf-8')
+    resource = skill / file
     monkeypatch.setattr(motion_skills, 'motion_skills_roots', lambda: [('user', tmp_path)])
 
     original = getattr(Path, operation)
@@ -1796,13 +1799,14 @@ async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monk
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, operation, fail_read)
-    args = {'name': 'director', 'file': 'guide.md'}
-    assert motion_skills.read_motion_skill('director', 'guide.md') == {'ok': False, 'error': 'Failed to read skill file.'}
+    args = {'name': 'director', 'file': file}
+    assert motion_skills.read_motion_skill('director', file) == {'ok': False, 'error': 'Failed to read skill file.'}
     message = contract_text('motion_skill_invalid', **args)
     with pytest.raises(ProjectError) as failure:
-        motion_skills.get_motion_skill_or_raise('director', 'guide.md')
+        motion_skills.get_motion_skill_or_raise('director', file)
     assert (failure.value.status, failure.value.code, str(failure.value)) == (422, 'motion_skill_invalid', message)
     first = await gateway.call('skill', 'motion_skill_read', args)
+    assert first.error and not first.release_id
     assert first.value == {'error': message, 'code': 'motion_skill_invalid'}
     if operation == 'open':
         assert attempts == [resource] * 3
@@ -1815,7 +1819,39 @@ async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monk
     conflict = await gateway.call('skill', 'motion_skill_read', {'name': 'director'})
     assert conflict.value['code'] == 'command_conflict'
     fresh = await gateway.call('fresh', 'motion_skill_read', args)
-    assert fresh.value['content'] == 'Guide'
+    assert fresh.value['content'] == contents[file]
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_motion_skill_root_resolution_error_keeps_original_id(gateway, tmp_path, monkeypatch):
+    from pathlib import Path
+    from opendirector.application import motion_skills
+
+    monkeypatch.setattr(motion_skills, 'data_root', lambda: tmp_path)
+    monkeypatch.setattr(motion_skills, 'SOURCE_ROOT', tmp_path / 'workspace-source')
+    root = tmp_path / '.opendirector' / 'motion-skills'
+    skill = root / 'director'
+    skill.mkdir(parents=True)
+    (skill / 'SKILL.md').write_text('Director', encoding='utf-8')
+    original = Path.resolve
+
+    def fail_root_resolution(path, *args, **kwargs):
+        if path == root:
+            raise PermissionError('private root path')
+        return original(path, *args, **kwargs)
+
+    args = {'name': 'director'}
+    with monkeypatch.context() as io:
+        io.setattr(Path, 'resolve', fail_root_resolution)
+        assert motion_skills.read_motion_skill('director') == {'ok': False, 'error': 'Failed to read skill file.'}
+        first = await gateway.call('skill', 'motion_skill_read', args)
+        assert first.error and not first.release_id
+        assert first.value['code'] == 'motion_skill_invalid' and 'private root path' not in first.error
+
+    assert (await gateway.call('skill', 'motion_skill_read', args)).value == first.value
+    fresh = await gateway.call('fresh', 'motion_skill_read', args)
+    assert fresh.error is None and fresh.value['content'] == 'Director'
     await gateway.close()
 
 
@@ -1860,6 +1896,43 @@ async def test_motion_skill_incomplete_discovery_keeps_original_id(gateway, tmp_
     assert conflict.value['code'] == 'command_conflict'
     fresh = await gateway.call('fresh', 'motion_skill_read', args)
     assert fresh.value['source'] == 'user' and fresh.value['content'].endswith('user')
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('earlier_name', ['unrelated', 'healthy'])
+async def test_motion_skill_read_matches_partial_catalog_within_root(gateway, tmp_path, monkeypatch, earlier_name):
+    from pathlib import Path
+    from opendirector.application import motion_skills
+
+    monkeypatch.setattr(motion_skills, 'motion_skills_roots', lambda: [('user', tmp_path)])
+    earlier = tmp_path / 'a-other' / 'SKILL.md'
+    later = tmp_path / 'z-target' / 'SKILL.md'
+    for path, name, content in [(earlier, earlier_name, 'Earlier'), (later, 'healthy', 'Later')]:
+        path.parent.mkdir()
+        path.write_text(f'---\nname: {name}\ndescription: {content}\n---\n{content}', encoding='utf-8')
+    original = Path.read_text
+
+    def fail_earlier(path, *args, **kwargs):
+        if path == earlier:
+            raise PermissionError('unreadable manifest')
+        return original(path, *args, **kwargs)
+
+    args = {'name': 'healthy'}
+    with monkeypatch.context() as io:
+        io.setattr(Path, 'read_text', fail_earlier)
+        partial = await gateway.call('partial-list', 'motion_skills', {})
+        assert [(item['name'], item['description']) for item in partial.value['skills']] == [('healthy', 'Later')]
+        first = await gateway.call('skill', 'motion_skill_read', args)
+        assert first.error is None and first.value['content'].endswith('Later')
+
+    restored = await gateway.call('restored-list', 'motion_skills', {})
+    assert (await gateway.call('skill', 'motion_skill_read', args)).value == first.value
+    fresh = await gateway.call('fresh', 'motion_skill_read', args)
+    selected = next(item for item in restored.value['skills'] if item['name'] == 'healthy')
+    expected = 'Earlier' if earlier_name == 'healthy' else 'Later'
+    assert selected['description'] == expected
+    assert fresh.error is None and fresh.value['content'].endswith(expected)
     await gateway.close()
 
 
