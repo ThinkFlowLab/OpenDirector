@@ -171,6 +171,7 @@ class CommitPublication:
                              source=source, changed=changed, jobIds=job_ids) if changed else None
         receipt = CommandReceipt(commandId=command.commandId, projectId=command.projectId,
             inputFingerprint=command_fingerprint(command, order_rule='legacy' if legacy_compatible_rejection else None),
+            clientIntentFingerprint=command.clientIntentFingerprint,
             status='rejected' if issue else 'accepted' if job_ids else 'applied' if changed else 'noop',
             changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [], eventCursor=snapshot.eventCursor,
             canvasPlacements=placements)

@@ -139,6 +139,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ArtifactPublish",
             "description": "Register an execution file as a project asset."
@@ -298,6 +312,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/AssetDelete",
@@ -479,6 +507,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/AssetImport",
             "description": "Register an uploaded file as a project asset."
@@ -537,6 +579,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/AssetMetadataUpdate",
@@ -1043,6 +1099,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/AssetWriteText",
@@ -1899,6 +1969,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/BatchPayload",
             "description": "Ordered operations committed atomically."
@@ -2178,6 +2262,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasApplyEdit",
             "description": "Apply an editor result to a canvas item."
@@ -2287,6 +2385,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasConfigure",
@@ -2507,6 +2619,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasCreateGeneration",
             "description": "Create a visible generation node and references atomically, preserving canvas source connections, including pinned ones."
@@ -2611,6 +2737,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasEditorAttach",
             "description": "Attach an editor document to a canvas item."
@@ -2691,6 +2831,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasEditorAttach",
@@ -2788,6 +2942,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasHide",
@@ -3033,6 +3201,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
             "description": "Arrange the current canvas Pipeline groups and their children without moving locked groups."
@@ -3113,6 +3295,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
@@ -3222,6 +3418,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasMaterialize",
             "description": "Bind an asset to an empty or material canvas item."
@@ -3322,6 +3532,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasMove",
@@ -3780,6 +4004,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasPublishMedia",
             "description": "Publish edited media outputs with their editor snapshot."
@@ -3944,6 +4182,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasShow",
             "description": "Create or restore a canvas display item."
@@ -4069,6 +4321,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasPresentationUpdate",
@@ -4449,6 +4715,20 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Inputfingerprint",
             "type": "string"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Original request fingerprint supplied by the caller, if present in the recorded command.",
+            "title": "Clientintentfingerprint"
           },
           "status": {
             "description": "Current operation lifecycle state.",
@@ -4941,6 +5221,72 @@
           "message"
         ],
         "title": "ContractIssue",
+        "type": "object"
+      },
+      "CreationCommitCommandBase": {
+        "additionalProperties": false,
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "description": "Operation or variant discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type"
+        ],
+        "title": "CreationCommitCommandBase",
         "type": "object"
       },
       "CreationContracts": {
@@ -5992,6 +6338,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
             "description": "Create an editable document only. Use timeline create for a visible timeline."
@@ -6196,6 +6556,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
@@ -7114,6 +7488,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/GenerationSubmit",
             "description": "Submit a generation job with fixed inputs and an adoption policy."
@@ -7567,6 +7955,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/GroupPlanDraft",
             "description": "Publish the segment plan as a Markdown canvas node."
@@ -7626,6 +8028,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/GroupPlanDraft",
             "description": "Save a draft segment plan."
@@ -7684,6 +8100,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/HistoryReplay",
@@ -7759,6 +8189,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/HistoryReplay",
@@ -9455,6 +9899,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/JobControl",
             "description": "Request cancellation of an existing job."
@@ -9527,6 +9985,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/JobCheckpoint",
@@ -9602,6 +10074,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/JobControl",
@@ -12532,6 +13018,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/NodeVersionApply",
             "description": "Apply a historical asset version and its reference policy to a canvas item."
@@ -12623,6 +13123,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/NodeVersionExport",
@@ -13916,6 +14430,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ProjectCreate",
             "description": "Create a project."
@@ -14149,6 +14677,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ProjectRename",
             "description": "Rename the project."
@@ -14207,6 +14749,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
@@ -14505,6 +15061,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
             "description": "Move the project to trash."
@@ -14709,6 +15279,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ReferenceWrite",
             "description": "Add a generation reference; expectedVersions must include its target generation_spec."
@@ -14910,6 +15494,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ReferenceRemove",
             "description": "Deactivate a generation reference."
@@ -14991,6 +15589,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ReferenceWrite",
             "description": "Restore a generation reference."
@@ -15071,6 +15683,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/ReferenceWrite",
@@ -15363,6 +15989,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
@@ -15811,6 +16451,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/SpecWrite",
             "description": "Create a generation configuration without submitting a job."
@@ -15891,6 +16545,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/SpecPromptWrite",
@@ -16059,6 +16727,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/SpecRestore",
             "description": "Restore generation settings from a historical command."
@@ -16117,6 +16799,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/SpecWrite",
@@ -17543,6 +18239,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/TimelineCreate",
             "description": "Create an editable timeline and its visible canvas node in one command."
@@ -18166,6 +18876,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/TimelinePublishRender",
@@ -19784,6 +20508,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/VideoTrim",
             "description": "Trim a source canvas video using its exact asset version, then publish a new video node and its edit snapshot."
@@ -20858,6 +21596,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ArtifactPublish",
             "description": "Register an execution file as a project asset."
@@ -21021,6 +21773,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/AssetDelete",
@@ -21204,6 +21970,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/AssetImport",
             "description": "Register an uploaded file as a project asset."
@@ -21264,6 +22044,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/AssetMetadataUpdate",
@@ -21791,6 +22585,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/AssetWriteText",
@@ -22675,6 +23483,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/BatchPayload",
             "description": "Ordered operations committed atomically."
@@ -22957,6 +23779,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasApplyEdit",
             "description": "Apply an editor result to a canvas item."
@@ -23069,6 +23905,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasConfigure",
@@ -23292,6 +24142,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasCreateGeneration",
             "description": "Create a visible generation node and references atomically, preserving canvas source connections, including pinned ones."
@@ -23398,6 +24262,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasEditorAttach",
             "description": "Attach an editor document to a canvas item."
@@ -23480,6 +24358,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasEditorAttach",
@@ -23579,6 +24471,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasHide",
@@ -23836,6 +24742,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
             "description": "Arrange the current canvas Pipeline groups and their children without moving locked groups."
@@ -23918,6 +24838,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
@@ -24030,6 +24964,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasMaterialize",
             "description": "Bind an asset to an empty or material canvas item."
@@ -24132,6 +25080,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasMove",
@@ -24600,6 +25562,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasPublishMedia",
             "description": "Publish edited media outputs with their editor snapshot."
@@ -24766,6 +25742,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/CanvasShow",
             "description": "Create or restore a canvas display item."
@@ -24894,6 +25884,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/CanvasPresentationUpdate",
@@ -25285,6 +26289,20 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Inputfingerprint",
             "type": "string"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Original request fingerprint supplied by the caller, if present in the recorded command.",
+            "title": "Clientintentfingerprint"
           },
           "status": {
             "description": "Current operation lifecycle state.",
@@ -25790,6 +26808,74 @@
           "field"
         ],
         "title": "ContractIssue",
+        "type": "object"
+      },
+      "CreationCommitCommandBase": {
+        "additionalProperties": false,
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "description": "Operation or variant discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview"
+        ],
+        "title": "CreationCommitCommandBase",
         "type": "object"
       },
       "CreationContracts": {
@@ -26869,6 +27955,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
             "description": "Create an editable document only. Use timeline create for a visible timeline."
@@ -27079,6 +28179,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/EditorWrite",
@@ -28031,6 +29145,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/GenerationSubmit",
             "description": "Submit a generation job with fixed inputs and an adoption policy."
@@ -28499,6 +29627,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/GroupPlanDraft",
             "description": "Publish the segment plan as a Markdown canvas node."
@@ -28560,6 +29702,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/GroupPlanDraft",
             "description": "Save a draft segment plan."
@@ -28620,6 +29776,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/HistoryReplay",
@@ -28697,6 +29867,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/HistoryReplay",
@@ -30476,6 +31660,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/JobControl",
             "description": "Request cancellation of an existing job."
@@ -30550,6 +31748,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/JobCheckpoint",
@@ -30627,6 +31839,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/JobControl",
@@ -33645,6 +34871,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/NodeVersionApply",
             "description": "Apply a historical asset version and its reference policy to a canvas item."
@@ -33738,6 +34978,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/NodeVersionExport",
@@ -35068,6 +36322,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ProjectCreate",
             "description": "Create a project."
@@ -35310,6 +36578,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ProjectRename",
             "description": "Rename the project."
@@ -35370,6 +36652,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
@@ -35681,6 +36977,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/EmptyPayload",
             "description": "Move the project to trash."
@@ -35886,6 +37196,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/ReferenceWrite",
@@ -36094,6 +37418,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ReferenceRemove",
             "description": "Deactivate a generation reference."
@@ -36177,6 +37515,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/ReferenceWrite",
             "description": "Restore a generation reference."
@@ -36259,6 +37611,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/ReferenceWrite",
@@ -36559,6 +37925,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
@@ -37011,6 +38391,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/SpecWrite",
             "description": "Create a generation configuration without submitting a job."
@@ -37093,6 +38487,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/SpecPromptWrite",
@@ -37265,6 +38673,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/SpecRestore",
             "description": "Restore generation settings from a historical command."
@@ -37325,6 +38747,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/SpecWrite",
@@ -38833,6 +40269,20 @@
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
           },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
+          },
           "payload": {
             "$ref": "#/$defs/TimelineCreate",
             "description": "Create an editable timeline and its visible canvas node in one command."
@@ -39474,6 +40924,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/TimelinePublishRender",
@@ -41159,6 +42623,20 @@
             "default": null,
             "description": "Fingerprint of the confirmed impact preview.",
             "title": "Expectedpreview"
+          },
+          "clientIntentFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Caller-supplied SHA-256 of its original request before it was expanded into a command.",
+            "title": "Clientintentfingerprint"
           },
           "payload": {
             "$ref": "#/$defs/VideoTrim",

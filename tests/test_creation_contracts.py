@@ -627,3 +627,15 @@ def test_audio_generation_options_match_shared_validation(protocol, allowed):
     legacy = config.inputRules.model_dump(mode='json', exclude={'generateAudioOptions'})
     from opendirector.domain.creation.models import InputRules
     assert InputRules.model_validate(legacy).model_dump(mode='json') == legacy
+
+
+@pytest.mark.parametrize(('kind', 'payload'), [
+    ('pipeline.start', {'scope': {'kind': 'group', 'groupId': uid(3)}}),
+    ('pipeline.resume', {'executionId': uid(3)}),
+])
+def test_client_intent_fingerprint_requires_a_durable_creation_receipt(kind, payload):
+    request = dict(type=kind, commandId=uid(2), projectId=PROJECT, payload=payload)
+    command = parse_command(request)
+    assert 'clientIntentFingerprint' not in command.model_json_schema()['properties']
+    with pytest.raises(ValidationError, match='clientIntentFingerprint'):
+        parse_command({**request, 'clientIntentFingerprint': 'a' * 64})

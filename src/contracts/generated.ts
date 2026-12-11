@@ -11,7 +11,7 @@ export interface ArtifactPublishInput extends ContractInput {
   readonly sourceAssetId?: string | null;
 }
 
-export interface ArtifactPublishCommandInput extends CommandBaseInput {
+export interface ArtifactPublishCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "artifact.publish";
   readonly payload: ArtifactPublishInput;
 }
@@ -30,7 +30,7 @@ export interface AssetDeleteInput extends ContractInput {
   readonly clearHistory?: boolean;
 }
 
-export interface AssetDeleteCommandInput extends CommandBaseInput {
+export interface AssetDeleteCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "asset.delete";
   readonly payload: AssetDeleteInput;
 }
@@ -53,12 +53,12 @@ export interface AssetImportInput extends ContractInput {
   readonly expectedKind: "text" | "image" | "video" | "audio" | "file";
 }
 
-export interface AssetImportCommandInput extends CommandBaseInput {
+export interface AssetImportCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "asset.import";
   readonly payload: AssetImportInput;
 }
 
-export interface AssetMetadataCommandInput extends CommandBaseInput {
+export interface AssetMetadataCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "asset.updateMetadata";
   readonly payload: AssetMetadataUpdateInput;
 }
@@ -116,7 +116,7 @@ export interface AssetWriteTextInput extends ContractInput {
   readonly previousAsset?: AssetRefInput | null;
 }
 
-export interface AssetWriteTextCommandInput extends CommandBaseInput {
+export interface AssetWriteTextCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "asset.writeText";
   readonly payload: AssetWriteTextInput;
 }
@@ -179,7 +179,7 @@ export interface AvailabilityCatalogInput extends ContractInput {
   readonly models: ReadonlyArray<ModelAvailabilityInput>;
 }
 
-export interface BatchCommandInput extends CommandBaseInput {
+export interface BatchCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "creation.batch";
   readonly payload: BatchPayloadInput;
 }
@@ -208,7 +208,7 @@ export interface CanvasApplyEditInput extends ContractInput {
   readonly editorId: string;
 }
 
-export interface CanvasApplyEditCommandInput extends CommandBaseInput {
+export interface CanvasApplyEditCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.applyEdit";
   readonly payload: CanvasApplyEditInput;
 }
@@ -224,7 +224,7 @@ export interface CanvasConfigureInput extends ContractInput {
   readonly preserveMaterial?: boolean;
 }
 
-export interface CanvasConfigureCommandInput extends CommandBaseInput {
+export interface CanvasConfigureCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.configure";
   readonly payload: CanvasConfigureInput;
 }
@@ -240,7 +240,7 @@ export interface CanvasCreateGenerationInput extends CanvasPlacementInput {
   readonly references?: ReadonlyArray<PinnedReferenceInput | FollowingReferenceInput>;
 }
 
-export interface CanvasCreateGenerationCommandInput extends CommandBaseInput {
+export interface CanvasCreateGenerationCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.createGeneration";
   readonly payload: CanvasCreateGenerationInput;
 }
@@ -255,7 +255,7 @@ export interface CanvasEditorAttachInput extends ContractInput {
   readonly editorId: string;
 }
 
-export interface CanvasEditorAttachCommandInput extends CommandBaseInput {
+export interface CanvasEditorAttachCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.attachEditor";
   readonly payload: CanvasEditorAttachInput;
 }
@@ -265,7 +265,7 @@ export interface CanvasEditorAttachCommandOperationInput {
   readonly payload: CanvasEditorAttachInput;
 }
 
-export interface CanvasEditorDetachCommandInput extends CommandBaseInput {
+export interface CanvasEditorDetachCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.detachEditor";
   readonly payload: CanvasEditorAttachInput;
 }
@@ -279,7 +279,7 @@ export interface CanvasHideInput extends ContractInput {
   readonly itemId: string;
 }
 
-export interface CanvasHideCommandInput extends CommandBaseInput {
+export interface CanvasHideCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.hide";
   readonly payload: CanvasHideInput;
 }
@@ -307,7 +307,7 @@ export interface CanvasItemVersionInput extends ObjectVersionInput {
   readonly objectType: "canvas_item";
 }
 
-export interface CanvasLayoutPipelinesCommandInput extends CommandBaseInput {
+export interface CanvasLayoutPipelinesCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.layoutPipelines";
   readonly payload: EmptyPayloadInput;
 }
@@ -317,7 +317,7 @@ export interface CanvasLayoutPipelinesCommandOperationInput {
   readonly payload: EmptyPayloadInput;
 }
 
-export interface CanvasLayoutRunsCommandInput extends CommandBaseInput {
+export interface CanvasLayoutRunsCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.layoutRuns";
   readonly payload: EmptyPayloadInput;
 }
@@ -333,7 +333,7 @@ export interface CanvasMaterializeInput extends ContractInput {
   readonly discardGenerationDraft?: boolean;
 }
 
-export interface CanvasMaterializeCommandInput extends CommandBaseInput {
+export interface CanvasMaterializeCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.materialize";
   readonly payload: CanvasMaterializeInput;
 }
@@ -347,7 +347,7 @@ export interface CanvasMoveInput extends ContractInput {
   readonly items: ReadonlyArray<CanvasMoveItemInput>;
 }
 
-export interface CanvasMoveCommandInput extends CommandBaseInput {
+export interface CanvasMoveCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.move";
   readonly payload: CanvasMoveInput;
 }
@@ -395,7 +395,7 @@ export interface CanvasPublishMediaInput extends ContractInput {
   readonly outputs: ReadonlyArray<MediaPublicationOutputInput>;
 }
 
-export interface CanvasPublishMediaCommandInput extends CommandBaseInput {
+export interface CanvasPublishMediaCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.publishMedia";
   readonly payload: CanvasPublishMediaInput;
 }
@@ -409,7 +409,7 @@ export interface CanvasShowInput extends CanvasPlacementInput {
   readonly item: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
 }
 
-export interface CanvasShowCommandInput extends CommandBaseInput {
+export interface CanvasShowCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.show";
   readonly payload: CanvasShowInput;
 }
@@ -425,7 +425,7 @@ export interface CanvasStatusQueryInput extends QueryBaseInput {
   readonly waitSeconds?: number;
 }
 
-export interface CanvasUpdateCommandInput extends CommandBaseInput {
+export interface CanvasUpdateCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.update";
   readonly payload: CanvasPresentationUpdateInput;
 }
@@ -478,6 +478,7 @@ export interface CommandReceiptInput extends ContractInput {
   readonly commandId: string;
   readonly projectId: string;
   readonly inputFingerprint: string;
+  readonly clientIntentFingerprint?: string | null;
   readonly status: "applied" | "accepted" | "noop" | "rejected";
   readonly changed?: ReadonlyArray<ObjectVersionInput>;
   readonly jobIds?: ReadonlyArray<string>;
@@ -521,6 +522,10 @@ export interface ContractIssueInput extends ContractInput {
   readonly objectId?: string | null;
   readonly field?: string | null;
   readonly relatedObjectId?: string | null;
+}
+
+export interface CreationCommitCommandBaseInput extends CommandBaseInput {
+  readonly clientIntentFingerprint?: string | null;
 }
 
 export interface CreationContractsInput extends ContractInput {
@@ -578,7 +583,7 @@ export interface EditorCanvasItemInput extends CanvasItemBaseInput {
   readonly binding: EditorBindingInput;
 }
 
-export interface EditorCreateCommandInput extends CommandBaseInput {
+export interface EditorCreateCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "editor.create";
   readonly payload: EditorWriteInput;
 }
@@ -606,7 +611,7 @@ export interface EditorRefInput extends ContractInput {
   readonly kind: "timeline" | "subject" | "stack" | "tool" | "director" | "layers" | "image_crop" | "media_edit" | "motion";
 }
 
-export interface EditorSaveCommandInput extends CommandBaseInput {
+export interface EditorSaveCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "editor.save";
   readonly payload: EditorWriteInput;
 }
@@ -699,7 +704,7 @@ export interface GenerationSubmitInput extends ContractInput {
   readonly showAdditionalResult?: boolean;
 }
 
-export interface GenerationSubmitCommandInput extends CommandBaseInput {
+export interface GenerationSubmitCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "generation.submit";
   readonly payload: GenerationSubmitInput;
 }
@@ -738,17 +743,17 @@ export interface GroupPlanDraftInput extends ContractInput {
   readonly planNotes?: string;
 }
 
-export interface GroupPublishRunCommandInput extends CommandBaseInput {
+export interface GroupPublishRunCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "group.publishRun";
   readonly payload: GroupPlanDraftInput;
 }
 
-export interface GroupSavePlanCommandInput extends CommandBaseInput {
+export interface GroupSavePlanCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "group.saveRunPlan";
   readonly payload: GroupPlanDraftInput;
 }
 
-export interface HistoryRedoCommandInput extends CommandBaseInput {
+export interface HistoryRedoCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "history.redo";
   readonly payload: HistoryReplayInput;
 }
@@ -757,7 +762,7 @@ export interface HistoryReplayInput extends ContractInput {
   readonly targetCommandId: string;
 }
 
-export interface HistoryUndoCommandInput extends CommandBaseInput {
+export interface HistoryUndoCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "history.undo";
   readonly payload: HistoryReplayInput;
 }
@@ -918,7 +923,7 @@ export interface JobInput extends ProjectEntityInput {
   readonly agentCallId?: string | null;
 }
 
-export interface JobCancelCommandInput extends CommandBaseInput {
+export interface JobCancelCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "job.cancel";
   readonly payload: JobControlInput;
 }
@@ -927,7 +932,7 @@ export interface JobCheckpointInput extends ContractInput {
   readonly job: JobInput;
 }
 
-export interface JobCheckpointCommandInput extends CommandBaseInput {
+export interface JobCheckpointCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "job.checkpoint";
   readonly payload: JobCheckpointInput;
 }
@@ -936,7 +941,7 @@ export interface JobControlInput extends ContractInput {
   readonly jobId: string;
 }
 
-export interface JobRecoverCommandInput extends CommandBaseInput {
+export interface JobRecoverCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "job.recover";
   readonly payload: JobControlInput;
 }
@@ -1210,7 +1215,7 @@ export interface NodeVersionApplyInput extends ContractInput {
   readonly referencePolicy?: "follow_current" | "pinned";
 }
 
-export interface NodeVersionApplyCommandInput extends CommandBaseInput {
+export interface NodeVersionApplyCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.applyVersion";
   readonly payload: NodeVersionApplyInput;
 }
@@ -1222,7 +1227,7 @@ export interface NodeVersionExportInput extends ContractInput {
   readonly position: PointInput;
 }
 
-export interface NodeVersionExportCommandInput extends CommandBaseInput {
+export interface NodeVersionExportCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "canvas.exportVersion";
   readonly payload: NodeVersionExportInput;
 }
@@ -1376,7 +1381,7 @@ export interface ProjectCreateInput extends ContractInput {
   readonly defaultNameIndex?: number | null;
 }
 
-export interface ProjectCreateCommandInput extends CommandBaseInput {
+export interface ProjectCreateCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "project.create";
   readonly payload: ProjectCreateInput;
 }
@@ -1407,12 +1412,12 @@ export interface ProjectRenameInput extends ContractInput {
   readonly name: string;
 }
 
-export interface ProjectRenameCommandInput extends CommandBaseInput {
+export interface ProjectRenameCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "project.rename";
   readonly payload: ProjectRenameInput;
 }
 
-export interface ProjectRestoreCommandInput extends CommandBaseInput {
+export interface ProjectRestoreCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "project.restore";
   readonly payload: EmptyPayloadInput;
 }
@@ -1432,7 +1437,7 @@ export interface ProjectSnapshotInput extends ContractInput {
   readonly undoClearedThrough?: number;
 }
 
-export interface ProjectTrashCommandInput extends CommandBaseInput {
+export interface ProjectTrashCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "project.trash";
   readonly payload: EmptyPayloadInput;
 }
@@ -1462,7 +1467,7 @@ export interface RectangleLayerContentInput extends LayerContentBaseInput {
   readonly color: string;
 }
 
-export interface ReferenceAddCommandInput extends CommandBaseInput {
+export interface ReferenceAddCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "reference.add";
   readonly payload: ReferenceWriteInput;
 }
@@ -1489,7 +1494,7 @@ export interface ReferenceRemoveInput extends ContractInput {
   readonly referenceId: string;
 }
 
-export interface ReferenceRemoveCommandInput extends CommandBaseInput {
+export interface ReferenceRemoveCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "reference.remove";
   readonly payload: ReferenceRemoveInput;
 }
@@ -1499,7 +1504,7 @@ export interface ReferenceRemoveCommandOperationInput {
   readonly payload: ReferenceRemoveInput;
 }
 
-export interface ReferenceRestoreCommandInput extends CommandBaseInput {
+export interface ReferenceRestoreCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "reference.restore";
   readonly payload: ReferenceWriteInput;
 }
@@ -1509,7 +1514,7 @@ export interface ReferenceRestoreCommandOperationInput {
   readonly payload: ReferenceWriteInput;
 }
 
-export interface ReferenceUpdateCommandInput extends CommandBaseInput {
+export interface ReferenceUpdateCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "reference.update";
   readonly payload: ReferenceWriteInput;
 }
@@ -1549,7 +1554,7 @@ export interface ResultSelectInput extends ContractInput {
   readonly resultId: string;
 }
 
-export interface ResultSelectCommandInput extends CommandBaseInput {
+export interface ResultSelectCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "result.select";
   readonly payload: ResultSelectInput;
 }
@@ -1613,7 +1618,7 @@ export interface SelectionPipelineScopeInput extends ContractInput {
   readonly itemIds: ReadonlyArray<string>;
 }
 
-export interface SpecCreateCommandInput extends CommandBaseInput {
+export interface SpecCreateCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "generationSpec.create";
   readonly payload: SpecWriteInput;
 }
@@ -1623,7 +1628,7 @@ export interface SpecCreateCommandOperationInput {
   readonly payload: SpecWriteInput;
 }
 
-export interface SpecPromptCommandInput extends CommandBaseInput {
+export interface SpecPromptCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "generationSpec.setPrompt";
   readonly payload: SpecPromptWriteInput;
 }
@@ -1645,12 +1650,12 @@ export interface SpecRestoreInput extends ContractInput {
   readonly referencePolicy?: "follow_current" | "pinned";
 }
 
-export interface SpecRestoreCommandInput extends CommandBaseInput {
+export interface SpecRestoreCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "generationSpec.restore";
   readonly payload: SpecRestoreInput;
 }
 
-export interface SpecUpdateCommandInput extends CommandBaseInput {
+export interface SpecUpdateCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "generationSpec.update";
   readonly payload: SpecWriteInput;
 }
@@ -1783,7 +1788,7 @@ export interface TimelineCreateInput extends ContractInput {
   readonly position?: PointInput;
 }
 
-export interface TimelineCreateCommandInput extends CommandBaseInput {
+export interface TimelineCreateCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "timeline.create";
   readonly payload: TimelineCreateInput;
 }
@@ -1872,7 +1877,7 @@ export interface TimelinePublishRenderInput extends ContractInput {
   readonly position?: PointInput;
 }
 
-export interface TimelinePublishRenderCommandInput extends CommandBaseInput {
+export interface TimelinePublishRenderCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "timeline.publishRender";
   readonly payload: TimelinePublishRenderInput;
 }
@@ -2050,7 +2055,7 @@ export interface VideoTrimInput extends ContractInput {
   readonly name: string;
 }
 
-export interface VideoTrimCommandInput extends CommandBaseInput {
+export interface VideoTrimCommandInput extends CreationCommitCommandBaseInput {
   readonly type: "video.trim";
   readonly payload: VideoTrimInput;
 }
@@ -2133,7 +2138,7 @@ export interface ArtifactPublish extends Contract {
   readonly sourceAssetId?: string | null;
 }
 
-export interface ArtifactPublishCommand extends CommandBase {
+export interface ArtifactPublishCommand extends CreationCommitCommandBase {
   readonly type: "artifact.publish";
   readonly payload: ArtifactPublish;
 }
@@ -2152,7 +2157,7 @@ export interface AssetDelete extends Contract {
   readonly clearHistory: boolean;
 }
 
-export interface AssetDeleteCommand extends CommandBase {
+export interface AssetDeleteCommand extends CreationCommitCommandBase {
   readonly type: "asset.delete";
   readonly payload: AssetDelete;
 }
@@ -2175,12 +2180,12 @@ export interface AssetImport extends Contract {
   readonly expectedKind: "text" | "image" | "video" | "audio" | "file";
 }
 
-export interface AssetImportCommand extends CommandBase {
+export interface AssetImportCommand extends CreationCommitCommandBase {
   readonly type: "asset.import";
   readonly payload: AssetImport;
 }
 
-export interface AssetMetadataCommand extends CommandBase {
+export interface AssetMetadataCommand extends CreationCommitCommandBase {
   readonly type: "asset.updateMetadata";
   readonly payload: AssetMetadataUpdate;
 }
@@ -2238,7 +2243,7 @@ export interface AssetWriteText extends Contract {
   readonly previousAsset: AssetRef | null;
 }
 
-export interface AssetWriteTextCommand extends CommandBase {
+export interface AssetWriteTextCommand extends CreationCommitCommandBase {
   readonly type: "asset.writeText";
   readonly payload: AssetWriteText;
 }
@@ -2301,7 +2306,7 @@ export interface AvailabilityCatalog extends Contract {
   readonly models: ReadonlyArray<ModelAvailability>;
 }
 
-export interface BatchCommand extends CommandBase {
+export interface BatchCommand extends CreationCommitCommandBase {
   readonly type: "creation.batch";
   readonly payload: BatchPayload;
 }
@@ -2330,7 +2335,7 @@ export interface CanvasApplyEdit extends Contract {
   readonly editorId: string;
 }
 
-export interface CanvasApplyEditCommand extends CommandBase {
+export interface CanvasApplyEditCommand extends CreationCommitCommandBase {
   readonly type: "canvas.applyEdit";
   readonly payload: CanvasApplyEdit;
 }
@@ -2346,7 +2351,7 @@ export interface CanvasConfigure extends Contract {
   readonly preserveMaterial: boolean;
 }
 
-export interface CanvasConfigureCommand extends CommandBase {
+export interface CanvasConfigureCommand extends CreationCommitCommandBase {
   readonly type: "canvas.configure";
   readonly payload: CanvasConfigure;
 }
@@ -2362,7 +2367,7 @@ export interface CanvasCreateGeneration extends CanvasPlacement {
   readonly references: ReadonlyArray<PinnedReference | FollowingReference>;
 }
 
-export interface CanvasCreateGenerationCommand extends CommandBase {
+export interface CanvasCreateGenerationCommand extends CreationCommitCommandBase {
   readonly type: "canvas.createGeneration";
   readonly payload: CanvasCreateGeneration;
 }
@@ -2377,7 +2382,7 @@ export interface CanvasEditorAttach extends Contract {
   readonly editorId: string;
 }
 
-export interface CanvasEditorAttachCommand extends CommandBase {
+export interface CanvasEditorAttachCommand extends CreationCommitCommandBase {
   readonly type: "canvas.attachEditor";
   readonly payload: CanvasEditorAttach;
 }
@@ -2387,7 +2392,7 @@ export interface CanvasEditorAttachCommandOperation {
   readonly payload: CanvasEditorAttach;
 }
 
-export interface CanvasEditorDetachCommand extends CommandBase {
+export interface CanvasEditorDetachCommand extends CreationCommitCommandBase {
   readonly type: "canvas.detachEditor";
   readonly payload: CanvasEditorAttach;
 }
@@ -2401,7 +2406,7 @@ export interface CanvasHide extends Contract {
   readonly itemId: string;
 }
 
-export interface CanvasHideCommand extends CommandBase {
+export interface CanvasHideCommand extends CreationCommitCommandBase {
   readonly type: "canvas.hide";
   readonly payload: CanvasHide;
 }
@@ -2429,7 +2434,7 @@ export interface CanvasItemVersion extends ObjectVersion {
   readonly objectType: "canvas_item";
 }
 
-export interface CanvasLayoutPipelinesCommand extends CommandBase {
+export interface CanvasLayoutPipelinesCommand extends CreationCommitCommandBase {
   readonly type: "canvas.layoutPipelines";
   readonly payload: EmptyPayload;
 }
@@ -2439,7 +2444,7 @@ export interface CanvasLayoutPipelinesCommandOperation {
   readonly payload: EmptyPayload;
 }
 
-export interface CanvasLayoutRunsCommand extends CommandBase {
+export interface CanvasLayoutRunsCommand extends CreationCommitCommandBase {
   readonly type: "canvas.layoutRuns";
   readonly payload: EmptyPayload;
 }
@@ -2455,7 +2460,7 @@ export interface CanvasMaterialize extends Contract {
   readonly discardGenerationDraft: boolean;
 }
 
-export interface CanvasMaterializeCommand extends CommandBase {
+export interface CanvasMaterializeCommand extends CreationCommitCommandBase {
   readonly type: "canvas.materialize";
   readonly payload: CanvasMaterialize;
 }
@@ -2469,7 +2474,7 @@ export interface CanvasMove extends Contract {
   readonly items: ReadonlyArray<CanvasMoveItem>;
 }
 
-export interface CanvasMoveCommand extends CommandBase {
+export interface CanvasMoveCommand extends CreationCommitCommandBase {
   readonly type: "canvas.move";
   readonly payload: CanvasMove;
 }
@@ -2517,7 +2522,7 @@ export interface CanvasPublishMedia extends Contract {
   readonly outputs: ReadonlyArray<MediaPublicationOutput>;
 }
 
-export interface CanvasPublishMediaCommand extends CommandBase {
+export interface CanvasPublishMediaCommand extends CreationCommitCommandBase {
   readonly type: "canvas.publishMedia";
   readonly payload: CanvasPublishMedia;
 }
@@ -2531,7 +2536,7 @@ export interface CanvasShow extends CanvasPlacement {
   readonly item: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
 }
 
-export interface CanvasShowCommand extends CommandBase {
+export interface CanvasShowCommand extends CreationCommitCommandBase {
   readonly type: "canvas.show";
   readonly payload: CanvasShow;
 }
@@ -2547,7 +2552,7 @@ export interface CanvasStatusQuery extends QueryBase {
   readonly waitSeconds: number;
 }
 
-export interface CanvasUpdateCommand extends CommandBase {
+export interface CanvasUpdateCommand extends CreationCommitCommandBase {
   readonly type: "canvas.update";
   readonly payload: CanvasPresentationUpdate;
 }
@@ -2600,6 +2605,7 @@ export interface CommandReceipt extends Contract {
   readonly commandId: string;
   readonly projectId: string;
   readonly inputFingerprint: string;
+  readonly clientIntentFingerprint?: string | null;
   readonly status: "applied" | "accepted" | "noop" | "rejected";
   readonly changed: ReadonlyArray<ObjectVersion>;
   readonly jobIds: ReadonlyArray<string>;
@@ -2643,6 +2649,10 @@ export interface ContractIssue extends Contract {
   readonly objectId: string | null;
   readonly field: string | null;
   readonly relatedObjectId?: string | null;
+}
+
+export interface CreationCommitCommandBase extends CommandBase {
+  readonly clientIntentFingerprint?: string | null;
 }
 
 export interface CreationContracts extends Contract {
@@ -2700,7 +2710,7 @@ export interface EditorCanvasItem extends CanvasItemBase {
   readonly binding: EditorBinding;
 }
 
-export interface EditorCreateCommand extends CommandBase {
+export interface EditorCreateCommand extends CreationCommitCommandBase {
   readonly type: "editor.create";
   readonly payload: EditorWrite;
 }
@@ -2728,7 +2738,7 @@ export interface EditorRef extends Contract {
   readonly kind: "timeline" | "subject" | "stack" | "tool" | "director" | "layers" | "image_crop" | "media_edit" | "motion";
 }
 
-export interface EditorSaveCommand extends CommandBase {
+export interface EditorSaveCommand extends CreationCommitCommandBase {
   readonly type: "editor.save";
   readonly payload: EditorWrite;
 }
@@ -2821,7 +2831,7 @@ export interface GenerationSubmit extends Contract {
   readonly showAdditionalResult: boolean;
 }
 
-export interface GenerationSubmitCommand extends CommandBase {
+export interface GenerationSubmitCommand extends CreationCommitCommandBase {
   readonly type: "generation.submit";
   readonly payload: GenerationSubmit;
 }
@@ -2860,17 +2870,17 @@ export interface GroupPlanDraft extends Contract {
   readonly planNotes: string;
 }
 
-export interface GroupPublishRunCommand extends CommandBase {
+export interface GroupPublishRunCommand extends CreationCommitCommandBase {
   readonly type: "group.publishRun";
   readonly payload: GroupPlanDraft;
 }
 
-export interface GroupSavePlanCommand extends CommandBase {
+export interface GroupSavePlanCommand extends CreationCommitCommandBase {
   readonly type: "group.saveRunPlan";
   readonly payload: GroupPlanDraft;
 }
 
-export interface HistoryRedoCommand extends CommandBase {
+export interface HistoryRedoCommand extends CreationCommitCommandBase {
   readonly type: "history.redo";
   readonly payload: HistoryReplay;
 }
@@ -2879,7 +2889,7 @@ export interface HistoryReplay extends Contract {
   readonly targetCommandId: string;
 }
 
-export interface HistoryUndoCommand extends CommandBase {
+export interface HistoryUndoCommand extends CreationCommitCommandBase {
   readonly type: "history.undo";
   readonly payload: HistoryReplay;
 }
@@ -3040,7 +3050,7 @@ export interface Job extends ProjectEntity {
   readonly agentCallId?: string | null;
 }
 
-export interface JobCancelCommand extends CommandBase {
+export interface JobCancelCommand extends CreationCommitCommandBase {
   readonly type: "job.cancel";
   readonly payload: JobControl;
 }
@@ -3049,7 +3059,7 @@ export interface JobCheckpoint extends Contract {
   readonly job: Job;
 }
 
-export interface JobCheckpointCommand extends CommandBase {
+export interface JobCheckpointCommand extends CreationCommitCommandBase {
   readonly type: "job.checkpoint";
   readonly payload: JobCheckpoint;
 }
@@ -3058,7 +3068,7 @@ export interface JobControl extends Contract {
   readonly jobId: string;
 }
 
-export interface JobRecoverCommand extends CommandBase {
+export interface JobRecoverCommand extends CreationCommitCommandBase {
   readonly type: "job.recover";
   readonly payload: JobControl;
 }
@@ -3331,7 +3341,7 @@ export interface NodeVersionApply extends Contract {
   readonly referencePolicy: "follow_current" | "pinned";
 }
 
-export interface NodeVersionApplyCommand extends CommandBase {
+export interface NodeVersionApplyCommand extends CreationCommitCommandBase {
   readonly type: "canvas.applyVersion";
   readonly payload: NodeVersionApply;
 }
@@ -3343,7 +3353,7 @@ export interface NodeVersionExport extends Contract {
   readonly position: Point;
 }
 
-export interface NodeVersionExportCommand extends CommandBase {
+export interface NodeVersionExportCommand extends CreationCommitCommandBase {
   readonly type: "canvas.exportVersion";
   readonly payload: NodeVersionExport;
 }
@@ -3497,7 +3507,7 @@ export interface ProjectCreate extends Contract {
   readonly defaultNameIndex?: number | null;
 }
 
-export interface ProjectCreateCommand extends CommandBase {
+export interface ProjectCreateCommand extends CreationCommitCommandBase {
   readonly type: "project.create";
   readonly payload: ProjectCreate;
 }
@@ -3528,12 +3538,12 @@ export interface ProjectRename extends Contract {
   readonly name: string;
 }
 
-export interface ProjectRenameCommand extends CommandBase {
+export interface ProjectRenameCommand extends CreationCommitCommandBase {
   readonly type: "project.rename";
   readonly payload: ProjectRename;
 }
 
-export interface ProjectRestoreCommand extends CommandBase {
+export interface ProjectRestoreCommand extends CreationCommitCommandBase {
   readonly type: "project.restore";
   readonly payload: EmptyPayload;
 }
@@ -3553,7 +3563,7 @@ export interface ProjectSnapshot extends Contract {
   readonly undoClearedThrough: number;
 }
 
-export interface ProjectTrashCommand extends CommandBase {
+export interface ProjectTrashCommand extends CreationCommitCommandBase {
   readonly type: "project.trash";
   readonly payload: EmptyPayload;
 }
@@ -3583,7 +3593,7 @@ export interface RectangleLayerContent extends LayerContentBase {
   readonly color: string;
 }
 
-export interface ReferenceAddCommand extends CommandBase {
+export interface ReferenceAddCommand extends CreationCommitCommandBase {
   readonly type: "reference.add";
   readonly payload: ReferenceWrite;
 }
@@ -3610,7 +3620,7 @@ export interface ReferenceRemove extends Contract {
   readonly referenceId: string;
 }
 
-export interface ReferenceRemoveCommand extends CommandBase {
+export interface ReferenceRemoveCommand extends CreationCommitCommandBase {
   readonly type: "reference.remove";
   readonly payload: ReferenceRemove;
 }
@@ -3620,7 +3630,7 @@ export interface ReferenceRemoveCommandOperation {
   readonly payload: ReferenceRemove;
 }
 
-export interface ReferenceRestoreCommand extends CommandBase {
+export interface ReferenceRestoreCommand extends CreationCommitCommandBase {
   readonly type: "reference.restore";
   readonly payload: ReferenceWrite;
 }
@@ -3630,7 +3640,7 @@ export interface ReferenceRestoreCommandOperation {
   readonly payload: ReferenceWrite;
 }
 
-export interface ReferenceUpdateCommand extends CommandBase {
+export interface ReferenceUpdateCommand extends CreationCommitCommandBase {
   readonly type: "reference.update";
   readonly payload: ReferenceWrite;
 }
@@ -3670,7 +3680,7 @@ export interface ResultSelect extends Contract {
   readonly resultId: string;
 }
 
-export interface ResultSelectCommand extends CommandBase {
+export interface ResultSelectCommand extends CreationCommitCommandBase {
   readonly type: "result.select";
   readonly payload: ResultSelect;
 }
@@ -3734,7 +3744,7 @@ export interface SelectionPipelineScope extends Contract {
   readonly itemIds: ReadonlyArray<string>;
 }
 
-export interface SpecCreateCommand extends CommandBase {
+export interface SpecCreateCommand extends CreationCommitCommandBase {
   readonly type: "generationSpec.create";
   readonly payload: SpecWrite;
 }
@@ -3744,7 +3754,7 @@ export interface SpecCreateCommandOperation {
   readonly payload: SpecWrite;
 }
 
-export interface SpecPromptCommand extends CommandBase {
+export interface SpecPromptCommand extends CreationCommitCommandBase {
   readonly type: "generationSpec.setPrompt";
   readonly payload: SpecPromptWrite;
 }
@@ -3766,12 +3776,12 @@ export interface SpecRestore extends Contract {
   readonly referencePolicy: "follow_current" | "pinned";
 }
 
-export interface SpecRestoreCommand extends CommandBase {
+export interface SpecRestoreCommand extends CreationCommitCommandBase {
   readonly type: "generationSpec.restore";
   readonly payload: SpecRestore;
 }
 
-export interface SpecUpdateCommand extends CommandBase {
+export interface SpecUpdateCommand extends CreationCommitCommandBase {
   readonly type: "generationSpec.update";
   readonly payload: SpecWrite;
 }
@@ -3904,7 +3914,7 @@ export interface TimelineCreate extends Contract {
   readonly position: Point;
 }
 
-export interface TimelineCreateCommand extends CommandBase {
+export interface TimelineCreateCommand extends CreationCommitCommandBase {
   readonly type: "timeline.create";
   readonly payload: TimelineCreate;
 }
@@ -3993,7 +4003,7 @@ export interface TimelinePublishRender extends Contract {
   readonly position: Point;
 }
 
-export interface TimelinePublishRenderCommand extends CommandBase {
+export interface TimelinePublishRenderCommand extends CreationCommitCommandBase {
   readonly type: "timeline.publishRender";
   readonly payload: TimelinePublishRender;
 }
@@ -4171,7 +4181,7 @@ export interface VideoTrim extends Contract {
   readonly name: string;
 }
 
-export interface VideoTrimCommand extends CommandBase {
+export interface VideoTrimCommand extends CreationCommitCommandBase {
   readonly type: "video.trim";
   readonly payload: VideoTrim;
 }
