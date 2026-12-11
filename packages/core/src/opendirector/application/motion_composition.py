@@ -169,12 +169,12 @@ def _validate_stage_spec(*, width=None, height=None, fps=None, duration=None) ->
 
 def _normalize_theme_updates(base_theme, updates) -> tuple[dict[str, Any], list[str]]:
     if not isinstance(updates, dict):
-        raise ProjectError(contract_text("motion_theme_object"), 422, code="motion_theme_object")
+        raise MotionEditInputError(contract_text("motion_theme_object"), 422, code="motion_theme_object")
     theme = dict(base_theme or _default_empty_web_doc()["theme"])
     unknown = sorted(set(updates) - set(_THEME_ALL_COLOR_KEYS))
     if unknown:
-        raise ProjectError(contract_text("motion_theme_fields", fields=", ".join(unknown),
-                           allowed=", ".join(_THEME_ALL_COLOR_KEYS)), 422, code="motion_theme_fields")
+        raise MotionEditInputError(contract_text("motion_theme_fields", fields=", ".join(unknown),
+                                   allowed=", ".join(_THEME_ALL_COLOR_KEYS)), 422, code="motion_theme_fields")
     changed = []
     for key, raw in updates.items():
         if key in _THEME_REQUIRED_COLOR_KEYS and raw is None:
@@ -186,7 +186,7 @@ def _normalize_theme_updates(base_theme, updates) -> tuple[dict[str, Any], list[
             continue
         normalized = _normalize_hex_color(raw, "")
         if not normalized:
-            raise ProjectError(contract_text("motion_theme_color", field=key), 422, code="motion_theme_color")
+            raise MotionEditInputError(contract_text("motion_theme_color", field=key), 422, code="motion_theme_color")
         if theme.get(key) != normalized:
             changed.append(key)
         theme[key] = normalized
@@ -332,7 +332,11 @@ def _raise_motion_edit_error(result: dict[str, Any]) -> None:
     reason = str(result.get("errorReason") or "")
     if reason:
         raw_args = result.get("errorArgs") if isinstance(result.get("errorArgs"), dict) else {}
-        raise ProjectError(contract_text(reason, **raw_args), 422, code=reason)
+        message = contract_text(reason, **raw_args)
+        if reason in {"motion_html_empty", "motion_patches_empty", "motion_upsert_args_invalid",
+                      "motion_patch_args_invalid", "motion_ids_empty"}:
+            raise MotionEditInputError(message, 422, code=reason)
+        raise ProjectError(message, 422, code=reason)
     raise ProjectError(contract_text("motion_edit_failed"), 422, code="motion_edit_failed")
 
 
@@ -467,7 +471,7 @@ def apply_motion_document_edit(
     elif action == "set_theme":
         colors = {key: params[key] for key in _THEME_ALL_COLOR_KEYS if key in params}
         if not colors and params.get("duration") is None:
-            raise ProjectError(contract_text("motion_theme_empty"), 422, code="motion_theme_empty")
+            raise MotionEditInputError(contract_text("motion_theme_empty"), 422, code="motion_theme_empty")
         theme, _ = _normalize_theme_updates(web.get("theme"), colors)
         args.update({key: theme.get(key) for key in colors})
     elif action in {"upsert_clip", "reorder_clip"}:

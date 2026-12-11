@@ -563,6 +563,10 @@ async def test_voice_create_keeps_missing_host_directory_failure_bound(gateway, 
     pytest.param('voice_create', {'refText': 'hello', 'speakerDescription': 'x' * 4_001},
                  {'refText': 'hello', 'speakerDescription': 'voice note'},
                  'voice_description_too_long', id='description-length'),
+    pytest.param('voice_create', {'path': 'voice.txt'}, {'refText': 'hello'}, 'voice_format', id='suffix'),
+    pytest.param('voice_create', {'path': 'renamed.mp3'}, {'refText': 'hello'}, 'voice_format', id='container'),
+    pytest.param('voice_create', {'path': 'too-long.wav'}, {'refText': 'hello'}, 'voice_duration', id='duration'),
+    pytest.param('voice_create', {'path': 'oversized.wav'}, {'refText': 'hello'}, 'voice_size', id='byte-limit'),
 ])
 async def test_voice_library_argument_retry_precedes_provider(gateway, tmp_path, tool, invalid, corrected, code):
     import httpx
@@ -591,8 +595,19 @@ async def test_voice_library_argument_retry_precedes_provider(gateway, tmp_path,
         args['connectionId'] = capabilities['connectionId']
     if tool == 'voice_create':
         gateway.execution_directory = tmp_path
-        (tmp_path / 'voice.wav').write_bytes(wav())
+        recording = wav()
+        (tmp_path / 'voice.wav').write_bytes(recording)
+        invalid_path = invalid.get('path')
+        if invalid_path in {'voice.txt', 'renamed.mp3'}:
+            (tmp_path / invalid_path).write_bytes(recording)
+        elif invalid_path == 'too-long.wav':
+            (tmp_path / invalid_path).write_bytes(wav(seconds=31))
+        elif invalid_path == 'oversized.wav':
+            with (tmp_path / invalid_path).open('wb') as stream:
+                stream.truncate(capabilities['maxBytes'] + 1)
         args.update(name='Alice', consent='test', path='voice.wav')
+        if invalid_path:
+            invalid = {'refText': 'hello', **invalid}
     invalid = {**args, **invalid}
     corrected = {**args, **corrected}
     rejected = await gateway.call('voices', tool, invalid)
@@ -617,6 +632,7 @@ async def test_voice_library_argument_retry_precedes_provider(gateway, tmp_path,
     ('unsupported-cursor', 'invalid_input', 0),
     ('provider-rejection', 'voice_provider_error', 1),
     ('missing-consent', 'voice_consent_required', 0),
+    ('unreadable-audio', 'voice_audio_invalid', 0),
 ])
 async def test_voice_library_scope_and_provider_errors_keep_call_id_bound(gateway, tmp_path, failure, code, request_count):
     import httpx
@@ -629,17 +645,21 @@ async def test_voice_library_scope_and_provider_errors_keep_call_id_bound(gatewa
         return httpx.Response(400, json={'error': {'message': 'cursor rejected by provider'}})
 
     voice_config = config('MOSS-TTS-Drama3')
-    if failure not in {'unsupported-cursor', 'missing-consent'}:
+    if failure not in {'unsupported-cursor', 'missing-consent', 'unreadable-audio'}:
         voice_config.update(modelId='moss-tts-1.5-flash', url='https://api.mosi.cn/v1', connectionType='api')
     gateway.business.voices = library(voice_config, respond)
     _, capabilities = gateway.business.voices._config(voice_config['id'])
     args = {'modelConfigId': voice_config['id'], 'connectionId': capabilities['connectionId']}
-    if failure == 'missing-consent':
+    if failure in {'missing-consent', 'unreadable-audio'}:
         gateway.execution_directory = tmp_path
         (tmp_path / 'voice.wav').write_bytes(wav())
         tool = 'voice_create'
-        args.update(name='Alice', path='voice.wav', refText=[])
-        changed = {**args, 'consent': 'test', 'refText': 'hello'}
+        changed = {**args, 'name': 'Alice', 'path': 'voice.wav', 'consent': 'test', 'refText': 'hello'}
+        if failure == 'unreadable-audio':
+            (tmp_path / 'broken.wav').write_bytes(b'not a WAV file')
+            args = {**changed, 'path': 'broken.wav'}
+        else:
+            args.update(name='Alice', path='voice.wav', refText=[])
     else:
         tool = 'voice_list'
         args.update(pageSize=1, after=' page2' if failure != 'provider-rejection' else 'page2')
@@ -1415,6 +1435,82 @@ async def test_invalid_prompt_item_id_allows_corrected_input_with_same_call_id(g
 
 
 @pytest.mark.anyio
+async def test_prompt_draft_retry_distinguishes_local_markers_from_project_references(gateway, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    run, projects = gateway.run, gateway.business.projects
+    item_id = str(uuid4())
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Prompt draft retry'})))
+    projects.open(run.project_id, run.session)
+    projects.execute(parse_command(dict(type='canvas.show', projectId=run.project_id, commandId=uuid4(),
+        payload={'item': {'id': item_id, 'projectId': str(run.project_id), 'kind': 'image',
+            'position': {'x': 0, 'y': 0}, 'binding': {'role': 'empty'}}})), session=run.session)
+    snapshot = Mock(wraps=projects.snapshot)
+    rewrite = AsyncMock(return_value='A quiet street at dusk')
+    monkeypatch.setattr(projects, 'snapshot', snapshot)
+    monkeypatch.setattr(gateway.business.prompt_optimization, 'cli_rewrite', rewrite)
+    correct = {'itemId': item_id, 'prompt': 'A street at dusk'}
+    for draft, code in [('  ', 'prompt_optimization_empty'),
+                        ('A street [[OD_REF_1]]', 'prompt_optimization_refs')]:
+        denied = await gateway.call('rewrite', 'prompt_optimize', {**correct, 'prompt': draft})
+        assert denied.value['code'] == code and denied.release_id
+    snapshot.assert_not_called()
+    rewrite.assert_not_called()
+
+    accepted = await gateway.call('rewrite', 'prompt_optimize', correct)
+    assert accepted.error is None and accepted.value['prompt'] == 'A quiet street at dusk'
+    assert (await gateway.call('rewrite', 'prompt_optimize', correct)).value == accepted.value
+    foreign = {**correct, 'prompt': 'A street [[OD_REF_1]]', 'inlineReferences': [str(uuid4())]}
+    denied = await gateway.call('foreign', 'prompt_optimize', foreign)
+    assert denied.value['code'] == 'prompt_optimization_refs' and not denied.release_id
+    assert (await gateway.call('foreign', 'prompt_optimize', foreign)).value == denied.value
+    assert (await gateway.call('foreign', 'prompt_optimize', correct)).value['code'] == 'command_conflict'
+    assert snapshot.call_count == 2
+    rewrite.assert_awaited_once()
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_text_asset_retry_precedes_staging_and_keeps_staging_failures_bound(gateway, monkeypatch):
+    from unittest.mock import Mock
+
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Text asset retry'})))
+    projects.open(run.project_id, run.session)
+    uploads = gateway.business.assets.uploads
+    begin = Mock(wraps=uploads.begin)
+    monkeypatch.setattr(uploads, 'begin', begin)
+
+    def request(name, text):
+        return {'type': 'asset.writeText', 'payload': {'name': name, 'text': text}}
+
+    for name, text in [('draft.csv', 'Subtitle'), ('sub/draft.md', 'Subtitle'), ('draft.md', '界' * 350_000)]:
+        denied = await gateway.call('write', 'execute_command', request(name, text))
+        assert denied.value['code'] == 'invalid_input' and denied.release_id
+    begin.assert_not_called()
+    assert not projects.snapshot(run.project_id).assets
+
+    correct = request('draft.md', 'Subtitle')
+    accepted = await gateway.call('write', 'execute_command', correct)
+    assert accepted.error is None and accepted.value['status'] == 'applied'
+    assert (await gateway.call('write', 'execute_command', correct)).value == accepted.value
+    assert (await gateway.call('write', 'execute_command', request('other.md', 'Subtitle'))).value['code'] == 'command_conflict'
+    begin.assert_called_once()
+    assert len(projects.snapshot(run.project_id).assets) == 1
+
+    begin.side_effect = ProjectError('staging failed', 413)
+    denied = await gateway.call('staging-failure', 'execute_command', correct)
+    assert denied.value['code'] == 'invalid_input' and not denied.release_id
+    assert (await gateway.call('staging-failure', 'execute_command', correct)).value == denied.value
+    assert (await gateway.call('staging-failure', 'execute_command', request('other.md', 'Subtitle'))).value['code'] == 'command_conflict'
+    assert begin.call_count == 2
+    assert len(projects.snapshot(run.project_id).assets) == 1
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_cancelled_waiter_releases_call_id_after_validation_rejection(gateway, tmp_path):
     resource = tmp_path / 'resource.md'
     resource.write_text('tool input retry')
@@ -1783,6 +1879,12 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
             assert invalid.value['code'] == code and invalid.release_id
         query.assert_not_called()
     assert not projects.snapshot(run.project_id).editorDocuments
+    for theme, code in (({'unknownField': '#fff'}, 'motion_theme_fields'),
+                        ({'accentColor': 'definitely-not-a-color'}, 'motion_theme_color')):
+        invalid = await gateway.call('edit', 'motion_edit', {**arguments, 'theme': theme})
+        assert invalid.value['code'] == code and invalid.release_id
+        assert not projects.snapshot(run.project_id).editorDocuments
+    arguments['theme'] = {'accentColor': '#abcdef'}
     operation_id = str(uuid4())
     arguments['operationId'] = operation_id
     created = await gateway.call('edit', 'motion_edit', arguments)
@@ -1801,6 +1903,15 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
     assert (await gateway.call('future', 'motion_edit', future)).value == stale.value
     current = {**future, 'expectedRevision': 1}
     assert (await gateway.call('future', 'motion_edit', current)).value['code'] == 'command_conflict'
+    with_theme = {**current, 'accentColor': '#123456'}
+    empty = {key: value for key, value in with_theme.items() if key != 'accentColor'}
+    rejected = await gateway.call('set-theme', 'motion_edit', empty)
+    assert rejected.value['code'] == 'motion_theme_empty' and rejected.release_id
+    assert projects.snapshot(run.project_id).editorDocuments[0].revision == 1
+    changed = await gateway.call('set-theme', 'motion_edit', with_theme)
+    assert changed.error is None and changed.value['revision'] == 2
+    assert (await gateway.call('set-theme', 'motion_edit', with_theme)).value == changed.value
+    assert (await gateway.call('set-theme', 'motion_edit', empty)).value['code'] == 'command_conflict'
 
     renewals_before_reads = len(renewed)
     with monkeypatch.context() as before_query:
@@ -1815,7 +1926,7 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
         query.assert_not_called()
     scene = await gateway.call('scene', 'motion_scene', {'editorId': editor_id})
     assert scene.error is None and scene.value['editorId'] == editor_id
-    assert scene.value['revision'] == 1
+    assert scene.value['revision'] == 2
     conflict = await gateway.call('scene', 'motion_scene', {'editorId': editor_id, 'includeSource': True})
     assert conflict.value['code'] == 'command_conflict'
     assert len(renewed) == renewals_before_reads
@@ -1905,6 +2016,41 @@ def motion_inspect_args(saved_motion):
 
 
 @pytest.mark.anyio
+async def test_motion_edit_retries_invalid_action_input_but_keeps_document_failures_bound(gateway, saved_motion, tmp_path):
+    fields = {'editorId': saved_motion['editorId'], 'expectedRevision': 1}
+    projects, run = gateway.business.projects, gateway.run
+    before = projects.snapshot(run.project_id)
+    (tmp_path / '[]').write_text('<div data-clip-id="unexpected">Unintended file</div>')
+    for args, code in (
+        ({'action': 'save_files', 'html': ' '}, 'motion_html_empty'),
+        ({'action': 'save_files', 'htmlPath': []}, None),
+        ({'action': 'upsert_clip', 'clipId': 'hero'}, 'motion_upsert_args_invalid'),
+        ({'action': 'patch_clips', 'patches': []}, 'motion_patches_empty'),
+        ({'action': 'remove_clips', 'ids': [' ']}, 'motion_ids_empty'),
+        ({'action': 'patch_script'}, 'motion_patch_args_invalid'),
+        ({'action': 'patch_css'}, 'motion_patch_args_invalid'),
+    ):
+        denied = await gateway.call('patch', 'motion_edit', {**fields, **args})
+        assert denied.error and denied.release_id
+        if code:
+            assert denied.value['code'] == code
+        assert projects.snapshot(run.project_id) == before
+
+    absent = {**fields, 'action': 'patch_css', 'find': 'a selector absent from stored CSS', 'replace': '#hero'}
+    denied = await gateway.call('absent', 'motion_edit', absent)
+    assert denied.value['code'] == 'motion_find_not_found' and not denied.release_id
+    assert (await gateway.call('absent', 'motion_edit', absent)).value == denied.value
+    fix = {**fields, 'action': 'patch_css', 'css': '[data-clip-id="hero"] {color: red}'}
+    assert (await gateway.call('absent', 'motion_edit', fix)).value['code'] == 'command_conflict'
+    accepted = await gateway.call('patch', 'motion_edit', fix)
+    assert accepted.error is None and accepted.value['revision'] == 2
+    assert (await gateway.call('patch', 'motion_edit', fix)).value == accepted.value
+    assert (await gateway.call('patch', 'motion_edit', {**fix, 'css': ''})).value['code'] == 'command_conflict'
+    assert projects.snapshot(run.project_id).editorDocuments[0].revision == 2
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_motion_inspect_retries_rejected_output_directory(gateway, motion_inspect_args, tmp_path, monkeypatch):
     from unittest.mock import Mock
     from opendirector.application import motion_web_render
@@ -1917,6 +2063,9 @@ async def test_motion_inspect_retries_rejected_output_directory(gateway, motion_
     conflict = await gateway.call('outside', 'motion_inspect', motion_inspect_args)
     assert conflict.value['code'] == 'command_conflict'
 
+    wrong_type = await gateway.call('inspect', 'motion_inspect', {**motion_inspect_args, 'outputDir': []})
+    assert wrong_type.error and wrong_type.release_id
+    assert not (tmp_path / '[]').exists()
     (tmp_path / 'file').touch()
     invalid = {**motion_inspect_args, 'outputDir': 'file'}
     rejected = await gateway.call('inspect', 'motion_inspect', invalid)
@@ -1973,6 +2122,9 @@ async def test_motion_render_retries_occupied_export_path(gateway, saved_motion,
     original = tmp_path / 'occupied.mp4'
     original.write_bytes(b'original file')
     arguments = {'editorId': saved_motion['editorId'], 'path': original.name}
+    wrong_type = await gateway.call('export', 'motion_render', {**arguments, 'path': []})
+    assert wrong_type.error and wrong_type.release_id
+    assert not (tmp_path / '[]').exists()
     failed = await gateway.call('export', 'motion_render', arguments)
     assert failed.error and original.read_bytes() == b'original file'
     motion_renderer.start_job.assert_not_called()

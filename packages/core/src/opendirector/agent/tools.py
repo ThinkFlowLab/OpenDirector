@@ -1,5 +1,6 @@
 """Business commands shared by every agent runtime."""
 import asyncio
+from contextlib import contextmanager
 import difflib
 import errno
 from hashlib import sha256
@@ -21,10 +22,12 @@ from opendirector.application.model_availability import AvailabilityRefreshInput
 from opendirector.application.tool_video_compression import compression_preset
 from opendirector.domain.creation.timeline_packages import TimelinePackageExportFile, TimelinePackageImportFile
 from opendirector.application.creation_canvas import CreationCanvas
-from opendirector.application.prompt_optimization import AssistantModel, PromptOptimization, PromptOptimizationInput
+from opendirector.application.prompt_optimization import (
+    AssistantModel, PromptOptimization, PromptOptimizationInput, PromptOptimizationInputError,
+)
 from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector.application.voice_library import VoiceInputError, VoiceLibrary
-from opendirector.domain.creation.assets import AssetDownloadFile, AssetProvenance
+from opendirector.domain.creation.assets import AssetDownloadFile, AssetInputError, AssetProvenance
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import Query, COMMAND_MODELS, parse_command
 from opendirector.domain.creation.models import ModelSnapshot
@@ -331,6 +334,19 @@ def _motion_operation_id(turn_id: UUID, call_id: str, arguments: dict) -> UUID:
     return agent_command_id(turn_id, call_id)
 
 
+@contextmanager
+def _execution_file_input():
+    try:
+        yield
+    except ExecutionFileInputError as err:
+        err._invalid_tool_input = True
+        raise
+    except FileNotFoundError as err:
+        if getattr(err, 'missing_execution_path', False):
+            err._invalid_tool_input = True
+        raise
+
+
 class AgentTools:
     def __init__(self, projects, generation, configs, chat_provider=None):
         self.prompt_optimization = PromptOptimization(projects, configs, chat_provider or ChatCompletions(),
@@ -393,8 +409,12 @@ class AgentTools:
                 raise
             selection = AssistantModel(runtime=native_runtime or 'default', modelId=(config or {}).get('id'),
                 runtimeModel=runtime_model, thinking=thinking) if native_runtime or config else None
-            return await self.prompt_optimization.rewrite(project_id, item_id, value.prompt,
-                value.inlineReferences, value.preferredModelId, selection)
+            try:
+                return await self.prompt_optimization.rewrite(project_id, item_id, value.prompt,
+                    value.inlineReferences, value.preferredModelId, selection)
+            except PromptOptimizationInputError as err:
+                err._invalid_tool_input = True
+                raise
         if name == 'asset_download':
             if execution_directory is None:
                 raise ProjectError('素材下载需要当前轮次的执行目录。', 403, code='asset_download_workdir_required')
@@ -403,8 +423,13 @@ class AgentTools:
             except ValidationError as err:
                 err._invalid_tool_input = True
                 raise
-            return await asyncio.to_thread(self.assets.download_execution_file, project_id, request,
-                                           execution_directory=execution_directory)
+            with _execution_file_input():
+                try:
+                    return await asyncio.to_thread(self.assets.download_execution_file, project_id, request,
+                                                   execution_directory=execution_directory)
+                except AssetInputError as err:
+                    err._invalid_tool_input = True
+                    raise
         if name in {'motion_skills', 'motion_skill_read', 'motion_scene', 'motion_edit', 'motion_inspect', 'motion_render'}:
             import json as _json
             import time as _time
@@ -432,16 +457,9 @@ class AgentTools:
                 return work_dir
 
             def _read_exec_text(work_dir: Path, raw_path: str, *, max_bytes: int = 524288, allow_empty: bool = False) -> str:
-                try:
+                with _execution_file_input():
                     with execution_file(work_dir, raw_path, create=False, allow_empty=allow_empty) as stream:
                         raw = stream.read(max_bytes + 1)
-                except FileNotFoundError as err:
-                    if getattr(err, 'missing_execution_path', False):
-                        err._invalid_tool_input = True
-                    raise
-                except ExecutionFileInputError as err:
-                    err._invalid_tool_input = True
-                    raise
                 if len(raw) > max_bytes:
                     err = ProjectError('执行文件超过大小上限。', 413, code='invalid_input')
                     err._invalid_tool_input = True
@@ -492,13 +510,16 @@ class AgentTools:
                     script_limit=script_limit,
                 )
             if name == 'motion_edit':
+                params = dict(arguments)
                 try:
                     command_id = _motion_operation_id(turn_id, call_id, arguments)
+                    paths = TypeAdapter(dict[str, str | None]).validate_python(
+                        {field: params.pop(f'{field}Path', None) for field in ('html', 'css', 'script', 'patches')},
+                        strict=True,
+                    )
                 except (KeyError, ValueError) as err:
                     err._invalid_tool_input = True
                     raise
-                params = dict(arguments)
-                paths = {field: params.pop(f'{field}Path', None) for field in ('html', 'css', 'script', 'patches')}
                 params.pop('operationId', None)
                 if any(path is not None for path in paths.values()):
                     work_dir = await asyncio.to_thread(_resolve_work_dir)
@@ -506,7 +527,7 @@ class AgentTools:
                         if path is None:
                             continue
                         content = await asyncio.to_thread(
-                            _read_exec_text, work_dir, str(path), allow_empty=field in {'css', 'script'}
+                            _read_exec_text, work_dir, path, allow_empty=field in {'css', 'script'}
                         )
                         if field == 'patches':
                             try:
@@ -542,6 +563,7 @@ class AgentTools:
                     time_range = TypeAdapter(list[float] | None).validate_python(arguments.get('range'), strict=True)
                     count = TypeAdapter(int | None).validate_python(arguments.get('count'), strict=True)
                     seam_at = TypeAdapter(float | None).validate_python(arguments.get('seamAt'), strict=True)
+                    output_dir = TypeAdapter(str | None).validate_python(arguments.get('outputDir'), strict=True)
                 except (KeyError, ValueError) as err:
                     err._invalid_tool_input = True
                     raise
@@ -552,8 +574,7 @@ class AgentTools:
                 web_dump = doc.data.web.model_dump(mode='json') if doc.data.web is not None else None
                 if not isinstance(web_dump, dict) or not str(web_dump.get('html') or '').strip():
                     raise ProjectError('动效编辑文档尚未包含可渲染的 Web 画面内容。', 422, code='invalid_input')
-                raw_out_dir = arguments.get('outputDir')
-                out_dir_str = str(raw_out_dir).strip() if raw_out_dir is not None and str(raw_out_dir).strip() else None
+                out_dir_str = (output_dir or '').strip() or None
                 work_dir = None
                 target_dir = None
                 if out_dir_str is not None:
@@ -623,8 +644,8 @@ class AgentTools:
             try:
                 editor_id = TOOL_UUID.validate_python(arguments['editorId']) if 'editorId' in arguments else None
                 publish_item_id = TOOL_UUID.validate_python(arguments['publishItemId']) if 'publishItemId' in arguments else None
-                raw_target = arguments.get('path')
-                target_arg = str(raw_target) if raw_target is not None and str(raw_target).strip() else None
+                raw_target = TypeAdapter(str | None).validate_python(arguments.get('path'), strict=True)
+                target_arg = raw_target if raw_target and raw_target.strip() else None
                 raw_title = arguments.get('title')
                 title = str(raw_title) if raw_title is not None else None
                 command_id = _motion_operation_id(turn_id, call_id, arguments)
@@ -802,7 +823,9 @@ class AgentTools:
             except ValidationError as err:
                 err._invalid_tool_input = True
                 raise
-            receipt = await asyncio.to_thread(packages.import_execution_file, project_id, request, execution_directory=work, session=session)
+            with _execution_file_input():
+                receipt = await asyncio.to_thread(packages.import_execution_file, project_id, request,
+                                                  execution_directory=work, session=session)
             return receipt.model_dump(mode='json')
 
         if name in {'voice_list', 'voice_create', 'voice_delete'}:
@@ -828,15 +851,8 @@ class AgentTools:
             def recording():
                 with execution_file(execution_directory, str(target)) as stream:
                     return stream.read(capabilities['maxBytes'] + 1)
-            try:
+            with _execution_file_input():
                 data = await asyncio.to_thread(recording)
-            except FileNotFoundError as err:
-                if getattr(err, 'missing_execution_path', False):
-                    err._invalid_tool_input = True
-                raise
-            except ExecutionFileInputError as err:
-                err._invalid_tool_input = True
-                raise
             try:
                 return await asyncio.to_thread(self.voices.create, model_id, data, filename=target.name,
                     name=arguments['name'], consent=arguments.get('consent'), connection_id=arguments['connectionId'],
@@ -1027,13 +1043,18 @@ class AgentTools:
                         url=config['url'], protocol=config['protocol'], connectionType=config['connectionType']))
             else:
                 provenance = AssetProvenance(source='agent_written', agentRunId=turn_id, agentRuntime=native_runtime)
-            if command.type == 'artifact.publish':
-                with self.projects.local.transaction() as db:
-                    project_directory, _, _ = self.projects._load(db, project_id)
-                receipt = await asyncio.to_thread(publish_artifact, self.assets, command,
-                    execution_directory=execution_directory or project_directory / 'agent-runs' / str(turn_id) / 'work', session=session, provenance=provenance)
-            else:
-                receipt = await asyncio.to_thread(self.assets.execute, command, session=session, source='agent', provenance=provenance)
+            try:
+                if command.type == 'artifact.publish':
+                    with self.projects.local.transaction() as db:
+                        project_directory, _, _ = self.projects._load(db, project_id)
+                    with _execution_file_input():
+                        receipt = await asyncio.to_thread(publish_artifact, self.assets, command,
+                            execution_directory=execution_directory or project_directory / 'agent-runs' / str(turn_id) / 'work', session=session, provenance=provenance)
+                else:
+                    receipt = await asyncio.to_thread(self.assets.execute, command, session=session, source='agent', provenance=provenance)
+            except AssetInputError as err:
+                err._invalid_tool_input = True
+                raise
         else:
             receipt = await asyncio.to_thread(self.projects.execute, command, session=session, source='agent')
         return receipt.model_dump(mode='json')

@@ -305,9 +305,11 @@ class VoiceLibrary:
         text = (ref_text or '').strip() or None
         if capabilities['requiresTranscript'] and not text:
             raise VoiceInputError(VOICE_MESSAGES['voice_transcript_required'], 422, code='voice_transcript_required')
-        if not data or len(data) > capabilities['maxBytes']: raise voice_error('voice_size', 413)
+        if not data or len(data) > capabilities['maxBytes']:
+            raise VoiceInputError(VOICE_MESSAGES['voice_size'], 413, code='voice_size')
         extension = Path(filename).suffix.lower().lstrip('.')
-        if extension not in capabilities['formats']: raise voice_error('voice_format')
+        if extension not in capabilities['formats']:
+            raise VoiceInputError(VOICE_MESSAGES['voice_format'], 422, code='voice_format')
         with tempfile.TemporaryDirectory(prefix='opendirector-voice-') as folder:
             file = Path(folder) / ('sample.' + extension)
             file.write_bytes(data)
@@ -318,9 +320,11 @@ class VoiceLibrary:
         # Validate actual demuxed container rather than trusting the filename.
         expected = {'wav': {'wav'}, 'mp3': {'mp3'}, 'flac': {'flac'}, 'ogg': {'ogg'}, 'aac': {'aac'},
                     'webm': {'matroska', 'webm'}, 'm4a': {'mov', 'mp4', 'm4a'}, 'mp4': {'mov', 'mp4', 'm4a'}}
-        if not set(media['container'].split(',')) & expected[extension]: raise voice_error('voice_format')
+        if not set(media['container'].split(',')) & expected[extension]:
+            raise VoiceInputError(VOICE_MESSAGES['voice_format'], 422, code='voice_format')
         seconds = media['durationSeconds']
-        if (capabilities['minSeconds'] is not None and seconds < capabilities['minSeconds']) or (capabilities['maxSeconds'] is not None and seconds > capabilities['maxSeconds']): raise voice_error('voice_duration')
+        if (capabilities['minSeconds'] is not None and seconds < capabilities['minSeconds']) or (capabilities['maxSeconds'] is not None and seconds > capabilities['maxSeconds']):
+            raise VoiceInputError(VOICE_MESSAGES['voice_duration'], 422, code='voice_duration')
         fields = {'name': name}
         if capabilities['provider'] == 'zhipu':
             return self._zhipu_create(config, capabilities, data, extension, name, text)
