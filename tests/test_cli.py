@@ -125,6 +125,186 @@ def test_agent_voice_create_forwards_recording_path(tmp_path, monkeypatch):
     client.request.assert_not_called()
 
 
+@pytest.fixture
+def speech_cli(tmp_path, monkeypatch):
+    api = TestClient(create_app(LocalProjects(tmp_path)), headers={"X-OpenDirector-Request": "1"})
+    original = httpx.Client
+
+    def forward(request):
+        response = api.request(request.method, request.url.path, content=request.read(), headers=dict(request.headers))
+        return httpx.Response(response.status_code, content=response.content, headers=response.headers)
+
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: original(**kwargs, transport=httpx.MockTransport(forward)))
+    runner = CliRunner()
+    prefix = ["--url", "http://127.0.0.1:19487", "--session", str(uuid4()), "--project", str(uuid4())]
+
+    def invoke(args, *, ok=True):
+        result = runner.invoke(cli.app, prefix + args)
+        if not ok:
+            assert result.exit_code != 0
+            return result
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    invoke(["project", "create", "--name", "Narration"])
+    configs = ModelConfigs(tmp_path)
+    speech = configs.save("audio", "http://127.0.0.1:9091/v1", "Qwen3-TTS", "",
+                          connection_type="self_hosted", protocol="openai", auth_mode="none", capability_auto_check=False)
+    return invoke, prefix, configs, speech
+
+
+@pytest.mark.parametrize("selector", ["id", "modelId"])
+def test_create_speech_replays_after_model_removal(speech_cli, selector):
+    invoke, prefix, configs, speech = speech_cli
+    command = ["--operation-id", str(uuid4()), "audio", "create-speech", "--model", speech[selector],
+               "--text", "Say this exactly.", "--voice", "Vivian", "--x", "120", "--y", "30"]
+    receipt = invoke(command)
+    snapshot = invoke(["project", "show"])
+    spec, = snapshot["generationSpecs"]
+    item, = snapshot["canvasItems"]
+    assert (spec["id"], item["id"]) == (receipt["specId"], receipt["itemId"])
+    assert spec["projectId"] == prefix[-1] and item["binding"]["objectRef"]["id"] == spec["id"]
+    assert spec["prompt"] == "Say this exactly." and spec["parameters"]["voice"] == "Vivian"
+    assert item["position"] == {"x": 120, "y": 30}
+    assert spec["modelConfigId"] == speech["id"] and not snapshot["jobs"]
+    submit = shlex.split(receipt["next"]["command"])
+    for flag in ("--url", "--session", "--project"):
+        assert submit[submit.index(flag) + 1] == prefix[prefix.index(flag) + 1]
+    assert f"canvas_item:{item['id']}:{item['revision']}" in submit
+    assert f"generation_spec:{spec['id']}:{spec['revision']}" in submit
+    invoke(["generation-spec", "update", "--spec", json.dumps({**spec, "prompt": "A later edit."}),
+            "--expected-version", f"generation_spec:{spec['id']}:{spec['revision']}"])
+    stale = CliRunner().invoke(cli.app, submit[1:])
+    assert stale.exit_code == 1, stale.output
+    refusal = json.loads(stale.output)
+    assert refusal["status"] == "rejected" and not refusal["jobIds"]
+    configs.delete(speech["id"])
+    assert invoke(command) == receipt
+    conflicting = list(command)
+    conflicting[conflicting.index("--text") + 1] = "Changed intent"
+    invoke(conflicting, ok=False)
+    final = invoke(["project", "show"])
+    updated, = final["generationSpecs"]
+    assert updated["prompt"] == "A later edit." and updated["revision"] > spec["revision"]
+    assert not final["jobs"]
+
+
+def test_create_speech_with_a_temporary_session(speech_cli, monkeypatch):
+    _, prefix, _, model = speech_cli
+    monkeypatch.delenv("OPENDIRECTOR_SESSION", raising=False)
+    project = str(uuid4())
+    route = ["--url", prefix[1], "--project", project]
+    runner = CliRunner()
+    created = runner.invoke(cli.app, [*route, "project", "create", "--name", "Temporary session"])
+    assert created.exit_code == 0, created.output
+    command = [*route, "--operation-id", str(uuid4()), "audio", "create-speech", "--model", model["id"],
+               "--text", "Speak.", "--x", "0", "--y", "0"]
+    first = runner.invoke(cli.app, command)
+    assert first.exit_code == 0, first.output
+    followup = shlex.split(json.loads(first.output)["next"]["command"])
+    assert "--session" not in followup and followup[1:5] == route
+    retry = runner.invoke(cli.app, command)
+    assert retry.exit_code == 0 and json.loads(retry.output) == json.loads(first.output)
+
+
+@pytest.mark.parametrize(("url", "model", "voice"), [
+    ("https://api.mosi.cn/v1", "moss-tts-1.5-flash", "voice_1.demo-name"),
+    ("https://api.minimax.cn/v1", "speech-2.8-hd", "Chinese (Mandarin)_Reliable_Executive"),
+    ("https://open.bigmodel.cn/api/paas/v4", "glm-tts", "tongtong"),
+], ids=["moss", "minimax", "glm-tts"])
+def test_create_speech_with_provider_tts(speech_cli, tmp_path, url, model, voice):
+    invoke, _, configs, _ = speech_cli
+    config = configs.save("audio", url, model, "test-key", protocol="openai", capability_auto_check=False)
+    selection = {"connectionId": config["inputRules"]["voiceLibrary"]["connectionId"], "voiceId": voice,
+                 "name": "Narrator", "source": "builtin", "hasReferenceAudio": False}
+    voice_file = tmp_path / "voice.json"
+    voice_file.write_text(json.dumps(selection))
+    receipt = invoke(["audio", "create-speech", "--model", config["id"], "--text", "Read this.",
+                      "--voice-selection", str(voice_file), "--x", "10", "--y", "20"])
+    state = invoke(["project", "show"])
+    spec, = state["generationSpecs"]
+    item, = state["canvasItems"]
+    assert item["id"] == receipt["itemId"] and item["kind"] == "audio"
+    assert item["binding"]["objectRef"]["id"] == spec["id"] == receipt["specId"]
+    assert spec["modelConfigId"] == config["id"] and spec["prompt"] == "Read this."
+    assert spec["parameters"]["mode"] == "tts" and spec["parameters"]["voice"] == voice
+    assert spec["parameters"]["voiceSelection"]["connectionId"] == selection["connectionId"]
+    assert not state["jobs"]
+
+
+def test_create_speech_validates_voice_selection(speech_cli, tmp_path, monkeypatch):
+    invoke, _, configs, speech = speech_cli
+    music = configs.save("audio", "http://127.0.0.1:9092/v1", "YuE2", "",
+                         connection_type="self_hosted", protocol="vllm_omni_music", auth_mode="none", capability_auto_check=False)
+    command = ["audio", "create-speech", "--text", "Read this.", "--x", "10", "--y", "20"]
+    rejected = invoke(command + ["--model", music["id"]], ok=False)
+    assert "text-to-speech model" in str(rejected.exception)
+    args = command + ["--model", speech["id"]]
+    monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", "zh-CN")
+    blank = invoke([*args[:3], " ", *args[4:]], ok=False)
+    assert "请输入" in str(blank.exception)
+    default = invoke(args)
+    spec, = invoke(["project", "show"])["generationSpecs"]
+    assert spec["parameters"].get("voice") is None
+    assert default["next"]["description"] == "提交此语音生成配置。"
+    record = {"connectionId": speech["inputRules"]["voiceLibrary"]["connectionId"], "voiceId": "chosen",
+              "name": "Chosen", "source": "builtin", "hasReferenceAudio": False}
+    file = tmp_path / "voice.json"
+    for content in (None, b"{", b"[]", b"\xff", json.dumps({**record, "voiceId": 123}).encode(),
+                    json.dumps({**record, "voiceId": " "}).encode()):
+        if content is not None:
+            file.write_bytes(content)
+        invalid = invoke([*args, "--voice-selection", str(file)], ok=False)
+        assert "音色记录" in str(invalid.exception)
+    file.write_text(json.dumps({**record, "connectionId": "another"}))
+    invoke([*args, "--voice-selection", str(file)], ok=False)
+    file.write_text(json.dumps({**record, "compatible": True}))
+    invoke([*args, "--voice-selection", str(file), "--voice", "other"], ok=False)
+    from_file = ["--operation-id", str(uuid4()), *args, "--voice-selection", str(file)]
+    selected = invoke(from_file)
+    configs.delete(speech["id"])
+    assert invoke(from_file) == selected
+    file.write_text(json.dumps({**record, "voiceId": "different"}))
+    refused = invoke(from_file, ok=False)
+    assert isinstance(refused.exception, ProjectError)
+    snapshot = invoke(["project", "show"])
+    assert len(snapshot["canvasItems"]) == 2 and not snapshot["jobs"]
+    params = next(s["parameters"] for s in snapshot["generationSpecs"] if s["id"] == selected["specId"])
+    assert params["voice"] == "chosen"
+    assert {k: params["voiceSelection"][k] for k in record} == record
+
+
+def test_create_speech_uses_scoped_agent_gateway(monkeypatch):
+    project, model = str(uuid4()), str(uuid4())
+    monkeypatch.setenv("OPENDIRECTOR_AGENT_SOCKET", "test-gateway")
+    calls = []
+
+    def gateway(self, name, arguments, *, identity=None):
+        calls.append(name)
+        if name == "read_project":
+            return {"project": {"project": {"id": project}, "generationSpecs": [], "canvasItems": []},
+                    "models": [{"id": model, "modelId": "TTS", "kind": "audio", "url": "http://127.0.0.1:9091/v1",
+                                "protocol": "openai", "connectionType": "self_hosted", "inputRules": {"profile": "tts"}}]}
+        if name == "query":
+            assert arguments["type"] == "object.get"
+            return {"id": arguments["objectId"], "kind": "audio", "revision": 1, "parentId": None,
+                    "position": {"x": 0, "y": 0}, "width": 352, "height": 112, "visible": True}
+        assert name == "execute_command" and arguments["type"] == "canvas.createGeneration"
+        assert arguments["payload"]["spec"]["projectId"] == project and identity is not None
+        return {"status": "applied", "changed": [{"objectType": "generation_spec", "revision": 1,
+                                                  "id": arguments["payload"]["spec"]["id"]},
+                                                 {"objectType": "canvas_item", "revision": 1,
+                                                  "id": arguments["payload"]["item"]["id"]}]}
+
+    monkeypatch.setattr(cli.Client, "call", gateway)
+    result = CliRunner().invoke(cli.app, ["audio", "create-speech", "--model", model, "--text", "Hello",
+                                          "--x", "0", "--y", "0"])
+    assert result.exit_code == 0, result.output
+    submit = shlex.split(json.loads(result.output)["next"]["command"])
+    assert "--url" not in submit and "--session" not in submit
+    assert calls == ["read_project", "execute_command", "query"]
+
+
 def test_cli_project_write_replay_and_lock(tmp_path, monkeypatch):
     api = TestClient(create_app(LocalProjects(tmp_path)), headers={"X-OpenDirector-Request": "1"})
     original_client = httpx.Client
