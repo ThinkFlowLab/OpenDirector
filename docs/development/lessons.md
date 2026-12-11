@@ -49,6 +49,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Operations across boundaries can lose identity or context
 
+- In [the S2 gateway change](https://github.com/ThinkFlowLab/OpenDirector/pull/762), a transient read failure hid a listed skill from discovery and released its call ID. After restoring access, verify that the original ID replays its first error, changed input conflicts, and a fresh ID reads the skill. Exercise the same distinction when inspecting file or directory metadata. [Gateway regressions](../../tests/test_agent_gateway.py) / S2 中清单读取失败使已列出的技能从扫描结果中消失，网关因此释放了调用 ID。恢复访问后，原 ID 应重放首次错误，改参应冲突，新 ID 应能读取技能。文件和目录的元数据读取失败也要验证这三种情况。
+
 - **Manifest-read follow-up:** Investigating [PR #726](https://github.com/ThinkFlowLab/OpenDirector/pull/726), a local Windows browser run hit `PermissionError` while scanning `project.json`. The scan omitted the still-existing project and a negative lookup returned 404. Retry permission denials within a fixed bound and preserve terminal I/O failures when the catalog cannot prove absence; incomplete scans must not authorize a duplicate project. [HTTP regressions](../../tests/test_catalog_read_failures.py) cover recovery, persistent failures, real missing IDs, creation and readable neighboring projects. / **清单读取补充：** 扫描时短暂拒读不能等同于工程不存在；有限重试后仍失败，应报告存储问题。目录未读全时不能据此创建重复标识的工程，同时保留真实缺失和其他可读工程的正常行为。
 
 - **Trigger:** Importing a project, referencing assets across conversation turns, or switching projects during a run.

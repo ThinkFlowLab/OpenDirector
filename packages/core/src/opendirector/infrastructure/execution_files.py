@@ -125,8 +125,11 @@ def validate_execution_subdir(execution_directory: Path, path: str, *, create: b
         cur = cur / seg
         if _is_reparse_or_link(cur):
             raise ProjectError('执行文件目录不能包含符号链接。', 403)
-        if os.path.lexists(cur) and not cur.is_dir():
-            raise ProjectError('执行输出路径必须是目录。', 422, code='invalid_input')
+        try:
+            if not stat.S_ISDIR(cur.stat().st_mode):
+                raise ProjectError('执行输出路径必须是目录。', 422, code='invalid_input')
+        except FileNotFoundError:
+            pass
         if create:
             cur.mkdir(exist_ok=True)
     return target

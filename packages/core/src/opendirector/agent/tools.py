@@ -6,6 +6,7 @@ import errno
 from hashlib import sha256
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Literal, get_args
 from uuid import UUID, uuid5
@@ -895,7 +896,11 @@ class AgentTools:
             resolved = Path(path).resolve()
             if not any(resolved.is_relative_to(root.resolve()) for root in roots):
                 raise ProjectError('只能读取已发现技能目录内的文本资源。', 403)
-            if not resolved.is_file() or resolved.stat().st_size > 65536:
+            try:
+                info = resolved.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                info = None
+            if info is None or not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
                 err = ProjectError('技能资源必须是不超过 64 KB 的文本文件。')
                 err._invalid_tool_input = True
                 raise err

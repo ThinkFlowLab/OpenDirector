@@ -392,6 +392,48 @@ async def test_skill_read_keeps_access_and_read_failures_bound(gateway, tmp_path
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('tool', ['read', 'motion_inspect'])
+async def test_file_stat_failure_keeps_original_receipt(gateway, saved_motion, tmp_path, monkeypatch, tool):
+    import errno
+    from pathlib import Path
+    from unittest.mock import Mock
+    from opendirector.application import motion_web_render
+
+    inspect = Mock(return_value={'ok': True})
+    monkeypatch.setattr(motion_web_render, 'inspect_web_motion_frames', inspect)
+    if tool == 'read':
+        gateway.roots = [tmp_path]
+        target = tmp_path / 'SKILL.md'
+        target.write_text('skill content', encoding='utf-8')
+        args = {'path': str(target)}
+        changed_args = {'path': str(tmp_path / 'other.md')}
+    else:
+        target = tmp_path / 'sheets'
+        target.mkdir()
+        args = {'editorId': saved_motion['editorId'], 'outputDir': target.name}
+        changed_args = {**args, 'outputDir': 'other'}
+    stat_path = Path.stat
+
+    def fail_target_stat(path, *args, **kwargs):
+        if path == target and kwargs.get('follow_symlinks', True):
+            raise OSError(errno.EBADF, 'cannot inspect file')
+        return stat_path(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'stat', fail_target_stat)
+        failed = await gateway.call('original', tool, args)
+
+    assert failed.error and not failed.release_id
+    assert (await gateway.call('original', tool, args)).value == failed.value
+    changed = await gateway.call('original', tool, changed_args)
+    assert changed.value['code'] == 'command_conflict'
+    inspect.assert_not_called()
+    fresh = await gateway.call('fresh', tool, args)
+    assert fresh.value == ('skill content' if tool == 'read' else {'ok': True})
+    await gateway.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('name,arguments,invalid', [
     ('voice_list', {}, {'modelConfigId': 'invalid'}),
     ('voice_delete', {'voiceId': 'voice', 'connectionId': 'scope'}, {'modelConfigId': []}),
@@ -1347,6 +1389,7 @@ async def test_new_tool_input_validation_releases_id(gateway, tmp_path, name, ar
 @pytest.mark.anyio
 @pytest.mark.parametrize('arguments', [
     {'name': 'missing-skill'}, {'name': 'motion-director', 'file': '../SKILL.md'},
+    {'name': 'motion-director', 'file': 'missing-guide.md'},
 ])
 async def test_motion_skill_input_allows_corrected_retry(gateway, arguments):
     invalid = await gateway.call('skill', 'motion_skill_read', arguments)
@@ -1360,7 +1403,9 @@ async def test_motion_skill_input_allows_corrected_retry(gateway, arguments):
 
 
 @pytest.mark.anyio
-async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monkeypatch):
+@pytest.mark.parametrize('operation', ['open', 'stat'])
+async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monkeypatch, operation):
+    import errno
     from pathlib import Path
     from opendirector.application import motion_skills
     from opendirector.domain.creation.contract_messages import contract_text
@@ -1372,16 +1417,16 @@ async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monk
     resource.write_text('Guide', encoding='utf-8')
     monkeypatch.setattr(motion_skills, 'motion_skills_roots', lambda: [('user', tmp_path)])
 
-    original_open = Path.open
+    original = getattr(Path, operation)
     attempts = []
 
-    def fail_open(path, *args, **kwargs):
+    def fail_read(path, *args, **kwargs):
         if path == resource:
             attempts.append(path)
-            raise OSError('read failed')
-        return original_open(path, *args, **kwargs)
+            raise OSError(errno.EBADF, 'read failed')
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, 'open', fail_open)
+    monkeypatch.setattr(Path, operation, fail_read)
     args = {'name': 'director', 'file': 'guide.md'}
     assert motion_skills.read_motion_skill('director', 'guide.md') == {'ok': False, 'error': 'Failed to read skill file.'}
     message = contract_text('motion_skill_invalid', **args)
@@ -1390,15 +1435,90 @@ async def test_motion_skill_read_error_keeps_original_id(gateway, tmp_path, monk
     assert (failure.value.status, failure.value.code, str(failure.value)) == (422, 'motion_skill_invalid', message)
     first = await gateway.call('skill', 'motion_skill_read', args)
     assert first.value == {'error': message, 'code': 'motion_skill_invalid'}
-    assert attempts == [resource] * 3
+    if operation == 'open':
+        assert attempts == [resource] * 3
+    else:
+        assert len(attempts) >= 3
 
-    monkeypatch.setattr(Path, 'open', original_open)
+    monkeypatch.setattr(Path, operation, original)
     replay = await gateway.call('skill', 'motion_skill_read', args)
     assert replay.value == first.value
     conflict = await gateway.call('skill', 'motion_skill_read', {'name': 'director'})
     assert conflict.value['code'] == 'command_conflict'
     fresh = await gateway.call('fresh', 'motion_skill_read', args)
     assert fresh.value['content'] == 'Guide'
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(('operation', 'other_name'), [
+    ('open', 'other'), ('stat', 'Director'), ('iterdir', 'Director'),
+])
+async def test_motion_skill_incomplete_discovery_keeps_original_id(gateway, tmp_path, monkeypatch, operation, other_name):
+    import errno
+    from pathlib import Path
+    from opendirector.application import motion_skills
+
+    roots = [('user', tmp_path / 'user'), ('builtin', tmp_path / 'builtin')]
+    monkeypatch.setattr(motion_skills, 'motion_skills_roots', lambda: roots)
+    for (source, root), name in zip(roots, ('Director', other_name)):
+        folder = root / 'package'
+        folder.mkdir(parents=True)
+        (root / 'README.md').write_text('Catalog notes', encoding='utf-8')
+        (folder / 'SKILL.md').write_text(f'---\nname: {name}\n---\n{source}', encoding='utf-8')
+    args = {'name': 'Director'}
+    listed = await gateway.call('list', 'motion_skills', {})
+    assert listed.value['skills'][0]['name'] == 'Director'
+
+    blocked = roots[0][1] if operation == 'iterdir' else roots[0][1] / 'package' / 'SKILL.md'
+    original = getattr(Path, operation)
+
+    def fail_discovery(path, *args, **kwargs):
+        if path == blocked:
+            raise OSError(errno.EBADF, 'catalog read failed')
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as io:
+        io.setattr(Path, operation, fail_discovery)
+        partial = await gateway.call('partial-list', 'motion_skills', {})
+        assert [(item['name'], item['source']) for item in partial.value['skills']] == [(other_name, 'builtin')]
+        first = await gateway.call('skill', 'motion_skill_read', args)
+        assert first.error and not first.release_id
+        assert first.value['code'] == 'motion_skill_invalid'
+
+    assert (await gateway.call('skill', 'motion_skill_read', args)).value == first.value
+    conflict = await gateway.call('skill', 'motion_skill_read', {**args, 'file': 'SKILL.md'})
+    assert conflict.value['code'] == 'command_conflict'
+    fresh = await gateway.call('fresh', 'motion_skill_read', args)
+    assert fresh.value['source'] == 'user' and fresh.value['content'].endswith('user')
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_motion_skill_incomplete_discovery_preserves_exact_match_priority(gateway, tmp_path, monkeypatch):
+    from pathlib import Path
+    from opendirector.application import motion_skills
+
+    monkeypatch.setattr(motion_skills, 'motion_skills_roots', lambda: [('user', tmp_path)])
+    for folder_name, name in [('a-first', 'Director'), ('z-last', 'director')]:
+        folder = tmp_path / folder_name
+        folder.mkdir()
+        (folder / 'SKILL.md').write_text(f'---\nname: {name}\n---\n{name}', encoding='utf-8')
+    original = Path.read_text
+
+    def fail_last(path, *args, **kwargs):
+        if path.parent.name == 'z-last':
+            raise PermissionError('unreadable manifest')
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as io:
+        io.setattr(Path, 'read_text', fail_last)
+        exact = await gateway.call('exact', 'motion_skill_read', {'name': 'Director'})
+        assert exact.value['content'].endswith('Director')
+        uncertain = await gateway.call('uncertain', 'motion_skill_read', {'name': 'director'})
+        assert uncertain.error and not uncertain.release_id
+    fallback = await gateway.call('fallback', 'motion_skill_read', {'name': 'DIRECTOR'})
+    assert fallback.value == exact.value
     await gateway.close()
 
 
