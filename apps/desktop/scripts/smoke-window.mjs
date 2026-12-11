@@ -1,5 +1,5 @@
 import { guardLargeVideoDataUrl, largeVideoState, verifyLargeVideoBytes } from './large-video.mjs';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, clipboard } from 'electron';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -98,6 +98,11 @@ export async function smokeWindow({ window, host, getLocale }) {
   window.focus();
   window.webContents.focus();
   await waitFor(() => window.isFocused(), 'Desktop window could not take focus before search');
+  if (process.env.OPENDIRECTOR_DESKTOP_SMOKE_CLIPBOARD === '1') {
+    await waitFor(() => window.webContents.executeJavaScript('document.hasFocus()'), 'Renderer did not take document focus before the clipboard check');
+    await assertClipboardReadDenied(window);
+    await assertClipboardWrite(window, 'opendirector-smoke-click', true);
+  }
   await window.webContents.executeJavaScript("document.querySelector('.od-sidebar-search-toggle').click()");
   await waitFor(() => window.webContents.executeJavaScript("document.activeElement === document.querySelector('.od-sidebar-search')"), 'Project search did not take focus');
   const firstProject = await window.webContents.executeJavaScript("document.querySelector('.od-project-sidebar nav button span').textContent");
@@ -270,11 +275,62 @@ export async function smokeWindow({ window, host, getLocale }) {
     await window.webContents.executeJavaScript("document.querySelector('.od-caption-actions button').click()");
   }
   await waitFor(() => window.webContents.executeJavaScript(`localStorage.getItem('opendirector.desktop.sidebar.v1') === '${result.sidebarFinallyOpen ? 'open' : 'closed'}'`), 'Sidebar preference was not saved');
+  await assertFullscreen(window);
   await window.webContents.executeJavaScript('window.opendirectorDesktop.setExporting(true)');
   await delay(50);
   window.close();
-  if (window.isVisible() || !(await host.inspect())) throw new Error('Closing a window stopped the Host');
+  await assertWindowClosedAndHostRunning(window, host);
   return result;
+}
+
+async function assertWindowClosedAndHostRunning(window, host) {
+  const visible = () => !window.isDestroyed() && window.isVisible();
+  const deadline = performance.now() + 15_000;
+  while (performance.now() < deadline) {
+    if (!visible() && (await host.inspect())) return;
+    await delay(100);
+  }
+  throw new Error(`Closing a window stopped the Host (window visible: ${visible()})`);
+}
+
+async function assertClipboardReadDenied(window) {
+  const read = await window.webContents.executeJavaScript(
+    `navigator.clipboard.readText().then(() => 'granted', error => error.name)`, false);
+  if (read !== 'NotAllowedError') throw new Error('A clipboard read was not denied');
+}
+
+async function assertClipboardWrite(window, text, userGesture) {
+  const previous = await clipboard.readText();
+  try {
+    await window.webContents.executeJavaScript(
+      `navigator.clipboard.writeText(${JSON.stringify(text)}).then(() => true, error => { throw new Error('Clipboard write was rejected: ' + error.name); })`, userGesture);
+    let actual = await clipboard.readText();
+    for (let attempt = 0; attempt < 20 && actual !== text; attempt++) {
+      await delay(100);
+      actual = await clipboard.readText();
+    }
+    if (actual !== text) throw new Error('Clipboard write did not reach the system clipboard');
+  } finally {
+    await clipboard.writeText(previous);
+  }
+}
+
+async function assertFullscreen(window) {
+  const state = await window.webContents.executeJavaScript(`(async () => {
+    const element = document.querySelector('.cw-workspace') ?? document.body;
+    const outcome = await Promise.race([
+      element.requestFullscreen().then(() => 'entered', error => error.name),
+      new Promise(resolve => setTimeout(() => resolve('pending'), 10000)),
+    ]);
+    if (outcome !== 'entered') return { outcome };
+    const entered = document.fullscreenElement === element;
+    document.exitFullscreen().catch(() => {});
+    return { outcome, entered };
+  })()`, true);
+  if (state.outcome !== 'entered') throw new Error(`Fullscreen request did not enter fullscreen: ${state.outcome}`);
+  if (!state.entered) throw new Error('Fullscreen request did not make the element fullscreen');
+  await waitFor(() => window.webContents.executeJavaScript('!document.fullscreenElement'), 'Fullscreen did not exit');
+  await waitFor(() => !window.isFullScreen(), 'Fullscreen did not exit the window');
 }
 
 async function smokeVideoFullscreen(window) {
