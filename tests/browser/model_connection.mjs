@@ -51,7 +51,11 @@ try {
       json: {
         results: kinds.map(({ kind, protocol }) => kind === "video"
           ? { kind, protocol, error: null,
-              models: protocol === "bigmodel_video" ? [rejectedVideoModel] : [retriedVideoModel] }
+              models: protocol === "bigmodel_video"
+                ? [rejectedVideoModel]
+                : url.startsWith("https://api.higgsfield.ai")
+                  ? [retriedVideoModel, "sand/magi-2"]
+                  : [retriedVideoModel] }
           : { kind, protocol, error: null,
               models: kind === "agent"
                 ? chatModels
@@ -64,7 +68,7 @@ try {
 
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?setup=models`);
   const dialog = page.locator("dialog");
-  async function openConnectionForm(url, { connectionType } = {}) {
+  async function openConnectionForm(url, { connectionType, key } = {}) {
     const service = dialog.getByRole("form", { name: "Add service" });
     const add = dialog.getByRole("button", { name: "Add service", exact: true });
     const row = dialog.locator(".cw-model-setup-row").filter({ hasText: "Text model" });
@@ -76,7 +80,12 @@ try {
     }
     const form = dialog.getByRole("form", { name: "Add service" });
     await form.getByLabel("Service URL (Base URL)").fill(url);
-    await form.getByRole("checkbox", { name: "No key required" }).check();
+    if (key) {
+      await form.getByRole("checkbox", { name: "No key required" }).uncheck();
+      await form.getByLabel("API Key", { exact: true }).fill(key);
+    } else {
+      await form.getByRole("checkbox", { name: "No key required" }).check();
+    }
     await form.getByRole("button", { name: "Configure other modalities too", exact: true }).click();
     const multi = dialog.getByRole("form", { name: "Add a connection" });
     if (connectionType)
@@ -261,27 +270,57 @@ try {
   await page.route("**/api/model-configs/connections", (route) => {
     const { url } = route.request().postDataJSON();
     return url === videoV2Url
-      ? route.fulfill({ status: 400, json: { detail: "no models saved", code: "invalid_input" } })
+      ? route.fulfill({
+        status: 400,
+        json: { detail: "no models saved", code: "connection_entries_rejected" },
+      })
       : route.continue();
   });
   await retryForm.getByRole("button", { name: "Save connection", exact: true }).click();
   await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
   await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  const failedRetryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
   const failedRetry = page.waitForResponse(
     (response) => response.url().endsWith("/api/model-configs/connections")
       && response.request().method() === "POST" && response.status() === 400,
   );
   await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const failedRetryBody = (await failedRetryRequest).postDataJSON();
+  assert.equal(failedRetryBody.url, videoV2Url);
+  assert.equal(failedRetryBody.providerId, undefined,
+    "a retry of an address that never saved sends no connection id");
   await failedRetry;
   await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
   await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  const retryVideo = retryForm.getByRole("region", { name: "Video generation" });
+  await retryVideo.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Local H3 (ComfyUI)" });
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const recoveredRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const recoveredBody = (await recoveredRequest).postDataJSON();
+  assert.equal(recoveredBody.url, minimaxUrl);
+  assert.ok(recoveredBody.providerId,
+    "a retry that resolves to the saved address joins its connection");
+  await retryForm.waitFor({ state: "hidden" });
   await page.unroute("**/api/model-configs/connections");
   const retryRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
     .filter((item) => !retryBefore.has(item.id));
-  assert.deepEqual(retryRows.map((item) => [item.url, item.modelId]), [[minimaxUrl, imageModel]],
-    "a retry that fails again keeps the receipt of the address that saved");
+  assert.deepEqual(retryRows.map((item) => [item.url, item.modelId]),
+    [[minimaxUrl, imageModel], [minimaxUrl, retriedVideoModel]],
+    "a successful retry clears the rejection of the address that failed");
+  assert.equal(new Set(retryRows.map((item) => item.providerId)).size, 1,
+    "the retried modality joins the connection that already saved");
   createdIds.push(...retryRows.map((item) => item.id));
-  await backToServiceList(minimaxUrl);
 
   const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
   await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
@@ -298,7 +337,7 @@ try {
     { exact: false },
   ).waitFor();
   const higgsfieldRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
-    .filter((item) => item.url === higgsfieldUrl);
+    .filter((item) => !beforeIds.has(item.id) && item.url === higgsfieldUrl);
   createdIds.push(...higgsfieldRows.map((item) => item.id));
   await backToServiceList(higgsfieldUrl);
 
@@ -347,9 +386,15 @@ try {
   await page.unroute("**/api/model-configs/connections");
   await backToServiceList(minimaxUrl);
 
-  const soleForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
+  const soleForm = await openConnectionForm(higgsfieldUrl, {
+    connectionType: "api",
+    key: "fixture-only",
+  });
   await soleForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
   await soleForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await soleForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Higgsfield Open API" });
   await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
   await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
   const soleSave = page.waitForResponse(
@@ -367,7 +412,24 @@ try {
   assert.equal(await soleForm.getByText(/^Saved \d+ modalit/, { exact: false }).count(), 0,
     "a pass that saved nothing does not claim saved modalities");
   assert.doesNotMatch(await soleForm.locator(".cw-connection-receipt").innerText(), /[㐀-鿿]/);
-  await backToServiceList(higgsfieldUrl);
+  await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).uncheck();
+  await soleForm.getByRole("checkbox", { name: "sand/magi-2", exact: true }).check();
+  const soleRetry = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await soleForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const soleRetryBody = (await soleRetry).postDataJSON();
+  assert.equal(soleRetryBody.providerId, undefined,
+    "a retry of an unsaved address omits the connection id");
+  assert.deepEqual(soleRetryBody.entries.map((entry) => entry.kind), ["video"]);
+  await soleForm.waitFor({ state: "hidden" });
+  const soleRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !beforeIds.has(item.id)
+      && item.url === higgsfieldUrl && item.modelId === "sand/magi-2");
+  assert.equal(soleRows.length, 1, "the corrected model saves under the rejected address");
+  createdIds.push(...soleRows.map((item) => item.id));
 
   const ttsForm = await openConnectionForm(ttsUrl, { connectionType: "self_hosted" });
   await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();

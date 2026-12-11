@@ -653,7 +653,7 @@ def test_connection_with_no_saveable_entry_fails_without_writing(api):
         {"kind": "video", "protocol": "openai", "modelIds": ["video-a"]},
     ]))
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_input"
+    assert response.json()["code"] == "connection_entries_rejected"
     path = store.state_dir / "models.json"
     assert not path.exists() or json.loads(path.read_text())["models"] == []
 

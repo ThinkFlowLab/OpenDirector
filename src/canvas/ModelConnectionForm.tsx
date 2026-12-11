@@ -44,6 +44,7 @@ export type ConnectionDraft = {
 const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
   connection_entry_invalid: "models.connection.rejectReason.invalidInput",
+  connection_entries_rejected: "models.connection.rejectReason.invalidInput",
   bigmodel_video_model: "models.connection.rejectReason.invalidInput",
   bigmodel_video_output: "models.connection.rejectReason.invalidInput",
   kling_model: "models.connection.rejectReason.invalidInput",
@@ -326,8 +327,19 @@ export function ModelConnectionForm({
     }
     setBusy(true);
     setError("");
-    const saved: { url: string; receipt: ConnectionSaveReceipt }[] =
-      receipts.filter((item) => !groups.has(item.url));
+    const sent = new Set<string>([...groups.values()].flat().map((entry) => entry.kind));
+    const saved: { url: string; receipt: ConnectionSaveReceipt }[] = receipts
+      .filter((item) => !groups.has(item.url))
+      .map((item) => ({
+        url: item.url,
+        receipt: {
+          ...item.receipt,
+          saved: item.receipt.saved.filter((row) => !sent.has(row.kind)),
+          rejected: item.receipt.rejected.filter((entry) => !sent.has(entry.kind)),
+          kinds: item.receipt.kinds.filter((kind) => !sent.has(kind)),
+        },
+      }))
+      .filter((item) => item.receipt.saved.length > 0 || item.receipt.rejected.length > 0);
     let failure = "";
     try {
       for (const [target, entries] of groups) {
@@ -340,7 +352,7 @@ export function ModelConnectionForm({
             authMode,
             proxyMode,
             capabilityAutoCheck,
-            providerId: previous?.providerId,
+            providerId: previous?.providerId || undefined,
             entries,
           });
           saved.push({ url: target, receipt: result });
@@ -348,9 +360,7 @@ export function ModelConnectionForm({
           failure = failure || errorMessage(problem);
           if (previous) {
             saved.push({ url: target, receipt: previous });
-          } else if (
-            problem instanceof ApiError && (problem.status === 400 || problem.status === 422)
-          ) {
+          } else if (problem instanceof ApiError && problem.code === "connection_entries_rejected") {
             saved.push({ url: target, receipt: {
               providerId: "",
               saved: [],

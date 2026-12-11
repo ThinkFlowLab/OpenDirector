@@ -95,7 +95,7 @@ New endpoint: `POST /api/model-configs/connections` with
 `{url, apiKey, connectionType, authMode, proxyMode, capabilityAutoCheck, providerId?, entries: [{kind, protocol, modelIds, modelOptions?}]}`.
 
 The client groups entries by resolved address and calls the endpoint once per address, carrying that
-address's key and, on retry, the `providerId` returned for that address.
+address's key and, on retry, the `providerId` returned for that address when it saved.
 
 Server behavior:
 
@@ -105,7 +105,7 @@ Server behavior:
 4. Apply the connection fields to every peer carrying that `providerId`, as `save()` already does.
 5. Return `{providerId, saved: [ModelConfig], rejected: [{kind, code}], kinds: [kind]}`.
 
-Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets and the UI offers "retry failed kinds" which sends the same `providerId` so the retry reuses the connection. This must not be described as all-or-nothing success. When every entry of one request is rejected the endpoint answers 400 with no receipt; the client still records that address's modalities as rejected with the returned error code so the retry action remains available, and it keeps the receipts of addresses that saved in the same pass. A retry that fails again leaves the receipts of addresses outside that retry unchanged.
+Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets and the UI offers "retry failed kinds". A retry sends the `providerId` of the address that saved only when that address received a receipt; an address that never saved has no connection to reuse, so its retry omits `providerId` instead of sending an empty id. This must not be described as all-or-nothing success. When every entry of one request is rejected the endpoint answers 400 with code `connection_entries_rejected` and no receipt; only that code makes the client record the address's modalities as rejected, so the localized reason and the retry action appear. Other errors remain a footer error without a fabricated receipt, and a pass that saved nothing prints no saved count. A pass retains the receipts of the addresses it does not send and drops from them the kinds it resends, so a retry that fails again keeps the other address's receipt, and a retry whose modality now resolves to another address replaces its stale rejection instead of leaving the form incomplete.
 
 Replay: the request carries no operation id. Replaying a save without `providerId` allocates a new connection; replaying with the returned `providerId` reuses it. The endpoint is not idempotent on its own.
 
@@ -159,7 +159,7 @@ and for self-hosted servers.
 - Application tests: connection save creates one `providerId` across kinds; credential edit propagates to peers; duplicate model ids within a kind rejected; partially failing entries report saved/rejected sets and stay retryable.
 - Preset tests: `tests/providerPresets.test.ts` covers saved-configuration precedence, exact provider addresses, unique same-host protocols, ambiguous hosts and the default fallback.
 - Discovery tests: one kind returning HTTP 401 while another succeeds; built-in declaration protocols skip the network; oversized responses rejected.
-- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry. It also enables modalities without pressing `Fetch models`, checks a MiniMax `/v1` account resolves video to `/v2` with the preset video model selected, and asserts one save pass at different addresses yields separate connections. A fully rejected address keeps its retry action, and a retry that fails again keeps the other address's saved receipt on screen. Every assertion and cleanup is limited to configurations created by the script, so it can run after the provider-settings workflow on one fixture.
+- Browser workflow: `tests/browser/model_connection.mjs` configures several kinds through one connection against the isolated fixture and asserts they share one `providerId`, including a per-kind failure and a retry. It also enables modalities without pressing `Fetch models`, checks a MiniMax `/v1` account resolves video to `/v2` with the preset video model selected, and asserts one save pass at different addresses yields separate connections. A fully rejected address keeps its retry action, its retry sends no `providerId`, and a corrected model saves on that retry. In the split-address pass a retry that fails again keeps the other address's saved receipt, and a retry that resolves to the saved address closes the form with both modalities on one connection. Assertions and cleanup use the configuration ids present before the script starts, so it can run after the provider-settings workflow on one fixture; the final sweep removes only rows at the script's own addresses that appeared after that snapshot.
 
 ## Compatibility and rollout
 

@@ -377,7 +377,7 @@ class ModelConfigs:
                     rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid',
                                      'message': str(error)})
             if not saved:
-                raise ProjectError('这个连接没有保存任何模型。', 400)
+                raise ProjectError('这个连接没有保存任何模型。', 400, code='connection_entries_rejected')
             peers = [item for item in self._read() if item.get('providerId') == shared]
         return {'providerId': shared, 'saved': saved, 'rejected': rejected, 'kinds': sorted({item['kind'] for item in peers})}
 
