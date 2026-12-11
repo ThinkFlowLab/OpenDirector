@@ -32,6 +32,7 @@ const higgsfieldUrl = "https://api.higgsfield.ai";
 const minimaxUrl = "https://api.minimax.cn/v1";
 const rejectedSpeechModel = `speech-unknown-${suffix}`;
 const before = await (await fetch(base + "/api/model-configs", { headers })).json();
+const beforeIds = new Set(before.map((item) => item.id));
 const createdIds = [];
 const browser = await launchBrowser();
 try {
@@ -241,12 +242,46 @@ try {
   await splitForm.getByRole("button", { name: "Save connection", exact: true }).click();
   await splitForm.waitFor({ state: "hidden" });
   const splitRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
-    .filter((item) => (item.url === minimaxUrl && item.modelId === imageModel)
-      || (item.url === videoV2Url && item.modelId === retriedVideoModel));
+    .filter((item) => !beforeIds.has(item.id) && ((item.url === minimaxUrl && item.modelId === imageModel)
+      || (item.url === videoV2Url && item.modelId === retriedVideoModel)));
   assert.equal(splitRows.length, 2, "one save pass stored each modality at its own address");
   assert.equal(new Set(splitRows.map((item) => item.providerId)).size, 2,
     "modalities at different addresses become separate connections");
   createdIds.push(...splitRows.map((item) => item.id));
+
+  const retryBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
+    .map((item) => item.id));
+  const retryForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await retryForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await retryForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await retryForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  await retryForm.getByRole("checkbox", { name: imageModel, exact: true }).check();
+  await retryForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await page.route("**/api/model-configs/connections", (route) => {
+    const { url } = route.request().postDataJSON();
+    return url === videoV2Url
+      ? route.fulfill({ status: 400, json: { detail: "no models saved", code: "invalid_input" } })
+      : route.continue();
+  });
+  await retryForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  const failedRetry = page.waitForResponse(
+    (response) => response.url().endsWith("/api/model-configs/connections")
+      && response.request().method() === "POST" && response.status() === 400,
+  );
+  await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  await failedRetry;
+  await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  await page.unroute("**/api/model-configs/connections");
+  const retryRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !retryBefore.has(item.id));
+  assert.deepEqual(retryRows.map((item) => [item.url, item.modelId]), [[minimaxUrl, imageModel]],
+    "a retry that fails again keeps the receipt of the address that saved");
+  createdIds.push(...retryRows.map((item) => item.id));
+  await backToServiceList(minimaxUrl);
 
   const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
   await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
@@ -311,6 +346,28 @@ try {
   }
   await page.unroute("**/api/model-configs/connections");
   await backToServiceList(minimaxUrl);
+
+  const soleForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
+  await soleForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await soleForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const soleSave = page.waitForResponse(
+    (response) => response.url().endsWith("/api/model-configs/connections")
+      && response.request().method() === "POST",
+  );
+  await soleForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  assert.equal((await soleSave).status(), 400, "a group with no saved entry answers with an error");
+  await soleForm.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  assert.ok(await soleForm.getByRole("button", { name: "Retry failed modalities", exact: true }).isVisible(),
+    "a fully rejected group stays retryable without a server receipt");
+  assert.equal(await soleForm.getByText(/^Saved \d+ modalit/, { exact: false }).count(), 0,
+    "a pass that saved nothing does not claim saved modalities");
+  assert.doesNotMatch(await soleForm.locator(".cw-connection-receipt").innerText(), /[㐀-鿿]/);
+  await backToServiceList(higgsfieldUrl);
 
   const ttsForm = await openConnectionForm(ttsUrl, { connectionType: "self_hosted" });
   await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
@@ -378,11 +435,11 @@ try {
   const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2"];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
-    const ours = after.filter((row) => urls.includes(row.url));
+    const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));
     if (!ours.length) break;
     for (const item of ours) await fetch(base + "/api/model-configs/" + item.id, { method: "DELETE", headers });
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   const remaining = await (await fetch(base + "/api/model-configs", { headers })).json();
-  assert.deepEqual(remaining.filter((item) => urls.includes(item.url)), []);
+  assert.deepEqual(remaining.filter((item) => urls.includes(item.url) && !beforeIds.has(item.id)), []);
 }

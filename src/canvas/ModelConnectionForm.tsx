@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { errorMessage } from "../backend/api.ts";
+import { ApiError, errorMessage } from "../backend/api.ts";
 import {
   MODEL_KINDS,
   type BackendModels,
@@ -326,7 +326,8 @@ export function ModelConnectionForm({
     }
     setBusy(true);
     setError("");
-    const saved: { url: string; receipt: ConnectionSaveReceipt }[] = [];
+    const saved: { url: string; receipt: ConnectionSaveReceipt }[] =
+      receipts.filter((item) => !groups.has(item.url));
     let failure = "";
     try {
       for (const [target, entries] of groups) {
@@ -345,7 +346,18 @@ export function ModelConnectionForm({
           saved.push({ url: target, receipt: result });
         } catch (problem) {
           failure = failure || errorMessage(problem);
-          if (previous) saved.push({ url: target, receipt: previous });
+          if (previous) {
+            saved.push({ url: target, receipt: previous });
+          } else if (
+            problem instanceof ApiError && (problem.status === 400 || problem.status === 422)
+          ) {
+            saved.push({ url: target, receipt: {
+              providerId: "",
+              saved: [],
+              rejected: entries.map((entry) => ({ kind: entry.kind, code: problem.code })),
+              kinds: [],
+            } });
+          }
         }
       }
       setReceipts(saved);
@@ -557,9 +569,11 @@ export function ModelConnectionForm({
         {discoveryError && <p className="cw-model-feedback" role="alert">{discoveryError}</p>}
         {receipt && (
           <div className="cw-connection-receipt" role="status">
-            <p>{t("models.connection.savedKinds", {
-              count: new Set(receipt.saved.map((item) => item.kind)).size,
-            })}</p>
+            {receipt.saved.length > 0 && (
+              <p>{t("models.connection.savedKinds", {
+                count: new Set(receipt.saved.map((item) => item.kind)).size,
+              })}</p>
+            )}
             {receipt.rejected.length > 0 && (
               <ul>
                 {receipt.rejected.map((item) => (
