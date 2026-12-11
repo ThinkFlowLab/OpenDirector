@@ -23,6 +23,7 @@ export const canvasNodes = {
   "canvasNodes.upload.missing": "لم يُعثر على الوسائط. اخترها مرة أخرى.",
   "canvasNodes.media.loading": "جارٍ تحميل الوسائط",
   "canvasNodes.media.failed": "تعذّر تحميل الوسائط",
+  "canvasNodes.media.posterUnavailable": "المعاينة غير متاحة",
   "canvasNodes.media.retry": "حاول مرة أخرى",
   "canvasNodes.upload.aria": "رفع {kind}",
   "canvasNodes.upload.local": "الرفع من الكمبيوتر",
