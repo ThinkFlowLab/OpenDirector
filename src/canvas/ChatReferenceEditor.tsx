@@ -45,6 +45,7 @@ import {
   type MentionOption,
   type ReferenceCategory,
 } from "./referenceMentions.ts";
+import { APP_SHORTCUTS, matchesShortcut } from "./shortcuts";
 import "./reference-mentions.css";
 import { assetDisplayName } from "./assetNames.ts";
 import { useT } from "../i18n/I18nProvider.tsx";
@@ -1132,7 +1133,11 @@ export function ChatReferenceEditor({
             event.nativeEvent.keyCode === 229
           )
             return;
-          if (event.key !== "Escape") event.stopPropagation();
+          if (
+            event.key !== "Escape" &&
+            !APP_SHORTCUTS.some((id) => matchesShortcut(event, id))
+          )
+            event.stopPropagation();
           if (disabled || busy) {
             event.preventDefault();
             return;
