@@ -74,7 +74,7 @@ Run `tests/browser/spend_unknown_price.mjs` against `tests/browser/creation_serv
 
 ## Media and saved costs
 
-These historical outputs and receipts use HTTP transport fixtures; audio is a test tone and video is a test pattern. The exact application revision was not recorded for these five runs. The video, speech, music and editing files were first committed in `4e062fc5`, and the blockout files in `574a5f94`; these identify artifact publication, not execution. The files document the captured requests, outputs and costs, without establishing a run on the current candidate or real-provider billing.
+These five workflows were captured again on clean application commit `63e94ff1297cdfb3e9a54de83806f6b40f7e59b0`, using Windows and Python 3.12.7. Each receipt records that execution revision, the capture time and a reproduction command. The checks compare the outgoing requests, saved outputs and cost records; all output hashes were verified, media decoded and scene JSON parsed. Responses use HTTP transport fixtures: audio is a test tone and video is a test pattern. These runs do not establish real-provider billing.
 
 | Path | Saved output | Request and cost result |
 | --- | --- | --- |
@@ -90,6 +90,6 @@ Each receipt includes the pytest node ID, outgoing HTTP fields, output fingerpri
 
 录屏使用未填写价格的自托管图片模型，展示取消、接受未知费用、明确设置零单价后生成，以及修改价格后重新打开旧工程的过程。取消时没有新增任务或请求；接受未知费用与明确零单价分别发送一次请求。旧工程保留原来的未知费用，新工程记录零费用。图片来自本地测试服务，页面、请求适配、文件保存和费用记录使用实际应用流程。
 
-上表提供五组历史保存文件与请求、费用记录。采集时没有记录准确的应用提交；视频、语音、参考音乐和四图编辑文件首次保存在 `4e062fc5`，脱模文件首次保存在 `574a5f94`，这些编号只说明资料入库版本。音视频为测试图案或音调，记录不证明当前候选已经运行这些场景。动态海报按实际返回的一秒视频记录费用；语音恢复只重新下载；参考音乐分别记录转谱和作曲；编辑工具恢复后保留四次调用对应的四幅图片。
+上表五组流程已在干净的应用提交 `63e94ff1297cdfb3e9a54de83806f6b40f7e59b0` 上重新采集，环境为 Windows、Python 3.12.7。每份记录包含执行提交、采集时间和复现命令，并核对实际发送请求、保存结果及费用。输出文件已核对哈希、完成媒体解码或场景 JSON 解析。模型响应采用 HTTP 替身，音视频为测试图案或音调，不代表真实服务账单。动态海报按实际返回的一秒视频记录费用；语音恢复只重新下载；参考音乐分别记录转谱和作曲；编辑工具恢复后保留四次调用对应的四幅图片。
 
 录屏末尾展示视频脱模：打开工具后直接显示预估；人体重建单价为 0.40 美元，但调用次数未知，工程上限阻止执行并说明原因。取消后来源视频保留，没有新增任务或模型请求。独立业务流程接受未知费用后完成两次人体重建，分别记录 0.40 美元，执行中修改单价不影响这次任务；未使用的下一次调用预留在结束后释放。

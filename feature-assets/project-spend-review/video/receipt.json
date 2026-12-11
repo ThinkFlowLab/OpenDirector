@@ -69,14 +69,26 @@
       "path": "/v1/videos/video_1"
     },
     {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/videos/video_1"
+    },
+    {
       "method": "DELETE",
       "path": "/v1/videos/video_1"
     }
   ],
-  "projectId": "769d5375-e3fc-44da-95ae-022f5db9105f",
+  "projectId": "f5cd56cf-207b-48a2-9693-2f280321b5ca",
   "outputs": [
     {
-      "id": "63161a48-707f-5457-a91e-5374f3078f67",
+      "id": "49475128-8ec5-512a-abec-c07d118e3c2f",
       "file": "output-0.mp4",
       "bytes": 3412,
       "sha256": "6965c98e10f0eecc7698c51ae657604d24a8b3456aa70818d97b5d738616a290",
@@ -99,6 +111,7 @@
         "streams": [
           {
             "codec_name": "h264",
+            "codec_type": "video",
             "width": 64,
             "height": 36
           }
@@ -111,13 +124,13 @@
   ],
   "calls": [
     {
-      "id": "ad6dd626-1dad-5260-a974-1ea88b8102b6",
-      "projectId": "769d5375-e3fc-44da-95ae-022f5db9105f",
+      "id": "8ee18924-0472-5a88-a23d-b0e598815527",
+      "projectId": "f5cd56cf-207b-48a2-9693-2f280321b5ca",
       "revision": 3,
-      "ownerId": "3d9f169f-3dd8-48f3-b5ce-510c24510089",
+      "ownerId": "a31ad7c1-5bf0-4c16-8b1c-6d229bd42664",
       "line": {
         "operation": "video.first_frame",
-        "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+        "modelConfigId": "f310ade1-0b48-4a9a-80db-9f4b70670a26",
         "modelId": "MiniMaxAI/MiniMax-H3",
         "source": "connection",
         "sourceVersion": "6cc61ed0890c6765b2ad5c65ae6ae49c562f9029435aa460c7cd1cc9214e224c",
@@ -130,7 +143,7 @@
         "quantity": "5.166666666667",
         "amount": "0.10333333333334"
       },
-      "createdAt": "2026-12-08T16:38:16.574181Z",
+      "createdAt": "2026-12-11T02:39:36.286408Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "media",
@@ -138,13 +151,13 @@
       "reported": null
     },
     {
-      "id": "68ff47b8-7b7a-54b8-bba8-2ae3d4aba8ed",
-      "projectId": "769d5375-e3fc-44da-95ae-022f5db9105f",
+      "id": "5154708c-3ac8-52dd-bc17-23bdc4744f25",
+      "projectId": "f5cd56cf-207b-48a2-9693-2f280321b5ca",
       "revision": 2,
-      "ownerId": "46754707-ac02-4a35-85c0-276644efa1a3",
+      "ownerId": "3096d728-26ac-411d-91d7-fcc49fd425d7",
       "line": {
         "operation": "video.first_frame",
-        "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+        "modelConfigId": "f310ade1-0b48-4a9a-80db-9f4b70670a26",
         "modelId": "MiniMaxAI/MiniMax-H3",
         "source": "connection",
         "sourceVersion": "6cc61ed0890c6765b2ad5c65ae6ae49c562f9029435aa460c7cd1cc9214e224c",
@@ -157,7 +170,7 @@
         "quantity": "5.166666666667",
         "amount": "0.10333333333334"
       },
-      "createdAt": "2026-12-08T16:38:17.189184Z",
+      "createdAt": "2026-12-11T02:39:38.154760Z",
       "state": "submitted",
       "usage": null,
       "usageSource": null,
@@ -168,13 +181,13 @@
   "jobs": [],
   "tools": [
     {
-      "id": "3d9f169f-3dd8-48f3-b5ce-510c24510089",
+      "id": "a31ad7c1-5bf0-4c16-8b1c-6d229bd42664",
       "tool": "dynamic-poster",
       "parameters": {
         "prompt": "霓虹闪烁"
       },
       "sourceAssetIds": [
-        "26d2b207-f2a4-528b-8ed3-c97226f86765"
+        "758685ba-e0c5-5b5b-a205-22e5af32c46b"
       ],
       "videoExecution": {
         "requests": [
@@ -187,11 +200,11 @@
       }
     },
     {
-      "id": "46754707-ac02-4a35-85c0-276644efa1a3",
+      "id": "3096d728-26ac-411d-91d7-fcc49fd425d7",
       "tool": "dynamic-poster",
       "parameters": {},
       "sourceAssetIds": [
-        "26d2b207-f2a4-528b-8ed3-c97226f86765"
+        "758685ba-e0c5-5b5b-a205-22e5af32c46b"
       ],
       "videoExecution": {
         "requests": [
@@ -206,15 +219,15 @@
   ],
   "decisions": [
     {
-      "id": "4402fe02-aac8-54f6-af2c-91d06aad9893",
+      "id": "90f50fa8-6932-52ec-9eac-e4589cba5c2f",
       "status": "accepted",
       "quote": {
         "count": 1,
-        "inputFingerprint": "a584ff51e9043863e6b9d4af094dec9ad24509f7392eebc1e42a117c88bf8fa3",
+        "inputFingerprint": "a80c423bfe40c68d2ff9ae3e166c4b4070e894b365c74f68a926bd682813976c",
         "lines": [
           {
             "operation": "video.first_frame",
-            "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+            "modelConfigId": "f310ade1-0b48-4a9a-80db-9f4b70670a26",
             "modelId": "MiniMaxAI/MiniMax-H3",
             "providerUrl": "http://gpu:8010/v1",
             "source": "connection",
@@ -232,15 +245,15 @@
       }
     },
     {
-      "id": "f6772da0-98ec-5777-b491-b8be84aad127",
+      "id": "747380ce-245f-5ad3-8158-bfa979fd1727",
       "status": "accepted",
       "quote": {
         "count": 1,
-        "inputFingerprint": "aabc7b3c98eb99730fff861d44889749fa10f3447619c2aaed77c41eee54381b",
+        "inputFingerprint": "51eb4f4ce4306f1d44d9ce86d2077c723ee83ffc6dbf00c2f03bd733f88e4713",
         "lines": [
           {
             "operation": "video.first_frame",
-            "modelConfigId": "b7894e41-1881-4d36-8549-995cab8241aa",
+            "modelConfigId": "f310ade1-0b48-4a9a-80db-9f4b70670a26",
             "modelId": "MiniMaxAI/MiniMax-H3",
             "providerUrl": "http://gpu:8010/v1",
             "source": "connection",
@@ -257,5 +270,16 @@
         ]
       }
     }
-  ]
+  ],
+  "verification": {
+    "sourceCommit": "63e94ff1297cdfb3e9a54de83806f6b40f7e59b0",
+    "sourceDirty": false,
+    "startedAt": "2026-12-11T02:39:26.0993363+00:00",
+    "completedAt": "2026-12-11T02:40:01.6620465+00:00",
+    "platform": "Windows",
+    "python": "Python 3.12.7",
+    "fileHashesVerified": true,
+    "outputsDecoded": true,
+    "reproduceCommand": "python -m pytest -p capture_spend_media -vv --tb=short tests/test_tool_tasks.py::test_dynamic_poster_runs_first_frame_video_and_cancel_reaches_the_service"
+  }
 }

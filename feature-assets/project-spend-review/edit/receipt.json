@@ -75,10 +75,10 @@
       ]
     }
   ],
-  "projectId": "7f334785-c063-4a31-bea0-c69a61e62ef4",
+  "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
   "outputs": [
     {
-      "id": "611763b2-8bca-58a2-88de-5e57892af5c3",
+      "id": "365251cc-09f7-57e6-b224-10a6e30c70b2",
       "file": "output-0.png",
       "bytes": 12042,
       "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
@@ -99,6 +99,7 @@
         "streams": [
           {
             "codec_name": "png",
+            "codec_type": "video",
             "width": 2048,
             "height": 1152
           }
@@ -107,7 +108,7 @@
       }
     },
     {
-      "id": "bbbcc02f-eab2-5a07-b424-1c0e8a27528e",
+      "id": "9dd9385b-9aba-5553-bad5-5c36833d1d7b",
       "file": "output-1.png",
       "bytes": 12042,
       "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
@@ -128,6 +129,7 @@
         "streams": [
           {
             "codec_name": "png",
+            "codec_type": "video",
             "width": 2048,
             "height": 1152
           }
@@ -136,7 +138,7 @@
       }
     },
     {
-      "id": "4c5cd418-60c1-56b7-8e4a-7059e098f832",
+      "id": "4bed385c-a758-5010-a6f1-596280f8c023",
       "file": "output-2.png",
       "bytes": 12042,
       "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
@@ -157,6 +159,7 @@
         "streams": [
           {
             "codec_name": "png",
+            "codec_type": "video",
             "width": 2048,
             "height": 1152
           }
@@ -165,7 +168,7 @@
       }
     },
     {
-      "id": "f0f9f46b-471c-5c74-9b01-cc72eb97cd45",
+      "id": "77c4be70-ec31-57f3-8779-b78a72620fe8",
       "file": "output-3.png",
       "bytes": 12042,
       "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
@@ -186,6 +189,7 @@
         "streams": [
           {
             "codec_name": "png",
+            "codec_type": "video",
             "width": 2048,
             "height": 1152
           }
@@ -196,13 +200,13 @@
   ],
   "calls": [
     {
-      "id": "f368d358-eee3-566f-913a-6edb42c11182",
-      "projectId": "7f334785-c063-4a31-bea0-c69a61e62ef4",
+      "id": "ff9eb3da-95c8-5f69-a3ba-00b1cadb362e",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
       "revision": 3,
-      "ownerId": "ac7762e5-1839-47ab-92c2-20b3b39428dd",
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
       "line": {
         "operation": "image.edit",
-        "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
         "modelId": "Tongyi-MAI/Z-Image-Turbo",
         "source": "connection",
         "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
@@ -214,7 +218,7 @@
         "quantity": "1",
         "amount": "0.40"
       },
-      "createdAt": "2026-12-08T16:38:18.194050Z",
+      "createdAt": "2026-12-11T02:39:55.654163Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -222,13 +226,13 @@
       "reported": null
     },
     {
-      "id": "31a8995a-386d-5a3c-802a-f49e153b22b1",
-      "projectId": "7f334785-c063-4a31-bea0-c69a61e62ef4",
+      "id": "494a7aa5-1ab4-5e05-8bfd-d24b28c6fd3f",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
       "revision": 3,
-      "ownerId": "ac7762e5-1839-47ab-92c2-20b3b39428dd",
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
       "line": {
         "operation": "image.edit",
-        "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
         "modelId": "Tongyi-MAI/Z-Image-Turbo",
         "source": "connection",
         "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
@@ -240,7 +244,7 @@
         "quantity": "1",
         "amount": "0.40"
       },
-      "createdAt": "2026-12-08T16:38:18.194050Z",
+      "createdAt": "2026-12-11T02:39:55.654163Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -248,13 +252,13 @@
       "reported": null
     },
     {
-      "id": "9f7ce15d-76e3-5d65-9f2d-fb5ab4220587",
-      "projectId": "7f334785-c063-4a31-bea0-c69a61e62ef4",
+      "id": "53f7774b-93a9-5d08-9f88-f374c9c3067c",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
       "revision": 3,
-      "ownerId": "ac7762e5-1839-47ab-92c2-20b3b39428dd",
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
       "line": {
         "operation": "image.edit",
-        "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
         "modelId": "Tongyi-MAI/Z-Image-Turbo",
         "source": "connection",
         "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
@@ -266,7 +270,7 @@
         "quantity": "1",
         "amount": "0.40"
       },
-      "createdAt": "2026-12-08T16:38:18.194050Z",
+      "createdAt": "2026-12-11T02:39:55.654163Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -274,13 +278,13 @@
       "reported": null
     },
     {
-      "id": "7cbc20b8-3244-5ed4-826e-a1ab86e31c98",
-      "projectId": "7f334785-c063-4a31-bea0-c69a61e62ef4",
+      "id": "175bf252-8257-5219-afc5-b635aac3186b",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
       "revision": 3,
-      "ownerId": "ac7762e5-1839-47ab-92c2-20b3b39428dd",
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
       "line": {
         "operation": "image.edit",
-        "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
         "modelId": "Tongyi-MAI/Z-Image-Turbo",
         "source": "connection",
         "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
@@ -292,7 +296,7 @@
         "quantity": "1",
         "amount": "0.40"
       },
-      "createdAt": "2026-12-08T16:38:18.194050Z",
+      "createdAt": "2026-12-11T02:39:55.654163Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -303,13 +307,13 @@
   "jobs": [],
   "tools": [
     {
-      "id": "ac7762e5-1839-47ab-92c2-20b3b39428dd",
+      "id": "51f0da46-4a1e-479d-a7a5-8b928800509c",
       "tool": "image-presets",
       "parameters": {
         "preset": "storyboard"
       },
       "sourceAssetIds": [
-        "7837b79d-69ed-5734-9544-c87ae31ab766"
+        "d1b9430a-95b2-5d15-871d-08cedc83f3ab"
       ],
       "imageExecution": {
         "mode": "legacy",
@@ -323,15 +327,15 @@
   ],
   "decisions": [
     {
-      "id": "8f62230f-f75d-54ea-9714-aea1c68d6845",
+      "id": "0a1012bc-49ca-5723-b62e-923758b409fd",
       "status": "accepted",
       "quote": {
         "count": 1,
-        "inputFingerprint": "7f44fe995012e312b06a137fde71541aa3e68559135c9ac3664b9f84f658bd7e",
+        "inputFingerprint": "f664cc5d58d467d197e65152a18d66a22fcd12407e2f857cb9f67deff812181c",
         "lines": [
           {
             "operation": "image.edit",
-            "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
             "modelId": "Tongyi-MAI/Z-Image-Turbo",
             "providerUrl": "http://gpu:8210/v1",
             "source": "connection",
@@ -346,7 +350,7 @@
           },
           {
             "operation": "image.edit",
-            "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
             "modelId": "Tongyi-MAI/Z-Image-Turbo",
             "providerUrl": "http://gpu:8210/v1",
             "source": "connection",
@@ -361,7 +365,7 @@
           },
           {
             "operation": "image.edit",
-            "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
             "modelId": "Tongyi-MAI/Z-Image-Turbo",
             "providerUrl": "http://gpu:8210/v1",
             "source": "connection",
@@ -376,7 +380,7 @@
           },
           {
             "operation": "image.edit",
-            "modelConfigId": "30d24c87-40f9-4da2-8db1-f6413c77b202",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
             "modelId": "Tongyi-MAI/Z-Image-Turbo",
             "providerUrl": "http://gpu:8210/v1",
             "source": "connection",
@@ -392,5 +396,16 @@
         ]
       }
     }
-  ]
+  ],
+  "verification": {
+    "sourceCommit": "63e94ff1297cdfb3e9a54de83806f6b40f7e59b0",
+    "sourceDirty": false,
+    "startedAt": "2026-12-11T02:39:26.0993363+00:00",
+    "completedAt": "2026-12-11T02:40:01.6620465+00:00",
+    "platform": "Windows",
+    "python": "Python 3.12.7",
+    "fileHashesVerified": true,
+    "outputsDecoded": true,
+    "reproduceCommand": "python -m pytest -p capture_spend_media -vv --tb=short tests/test_spend_workflows.py::test_four_edit_calls_survive_a_crash_between_admission_and_task_publication"
+  }
 }

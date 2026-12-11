@@ -88,10 +88,10 @@
       ]
     }
   ],
-  "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+  "projectId": "769fac2f-2954-4b4f-9673-0ff42f438c1d",
   "outputs": [
     {
-      "id": "015d40ac-f812-516c-aac3-14fe2288de61",
+      "id": "bfec2fc6-0663-5c2a-8779-17ca3d61afcb",
       "file": "output-0.mp4",
       "bytes": 2768,
       "sha256": "ccc84a763b414dea796e3bcf69183213ce6267459d021bf52bda43a0fe4b9b87",
@@ -114,6 +114,7 @@
         "streams": [
           {
             "codec_name": "h264",
+            "codec_type": "video",
             "width": 96,
             "height": 64
           }
@@ -124,7 +125,7 @@
       }
     },
     {
-      "id": "4cc8c2c0-7376-5739-ada0-e441c21d5df3",
+      "id": "0dcd1d19-0adb-57a7-b05c-64cedade65be",
       "file": "output-1.json",
       "bytes": 65845,
       "sha256": "7d013c1ea1966e0f6355001fc0df39762e08bf9a340f189f0fa6675e0d320ae9",
@@ -139,20 +140,38 @@
         "sampleRate": null,
         "channels": null
       },
-      "savedSha256": "eedfb47e2c4c231da5f7dd55ed8887706429f2e9401bfde72979892d024f8989",
-      "savedBytes": 65844,
-      "formatAdjustment": "Repository-required terminal newline"
+      "decoded": {
+        "jsonType": "dict",
+        "keys": [
+          "alignment",
+          "camera",
+          "format",
+          "fps",
+          "frames",
+          "height",
+          "people",
+          "scene",
+          "timeline",
+          "version",
+          "width"
+        ]
+      },
+      "repositoryFormatting": {
+        "sourceBytes": 65844,
+        "sourceSha256": "eedfb47e2c4c231da5f7dd55ed8887706429f2e9401bfde72979892d024f8989",
+        "change": "Added one trailing newline; parsed scene JSON is unchanged."
+      }
     }
   ],
   "calls": [
     {
-      "id": "9ae9f962-e1ca-5c37-8235-cc0a6d16856d",
-      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "id": "60f9134a-6765-57ae-8b69-a55e09c4aebd",
+      "projectId": "769fac2f-2954-4b4f-9673-0ff42f438c1d",
       "revision": 3,
-      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "ownerId": "013d4f03-dc73-4a2f-b63a-0ac3aa4da66e",
       "line": {
         "operation": "video.matting",
-        "modelConfigId": "5fdd745e-0de4-4609-8bc7-398397a55870",
+        "modelConfigId": "b6bd8904-8848-4c2c-8484-6b8320004ef8",
         "modelId": "facebook/sam3",
         "source": "connection",
         "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
@@ -164,7 +183,7 @@
         "quantity": "1",
         "amount": "0"
       },
-      "createdAt": "2026-12-08T17:01:38.546955Z",
+      "createdAt": "2026-12-11T02:39:41.008970Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -172,13 +191,13 @@
       "reported": null
     },
     {
-      "id": "2552a2e4-d054-5940-8281-dd96570d10a7",
-      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "id": "08e658b3-542b-585a-8475-a79cee405fef",
+      "projectId": "769fac2f-2954-4b4f-9673-0ff42f438c1d",
       "revision": 3,
-      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "ownerId": "013d4f03-dc73-4a2f-b63a-0ac3aa4da66e",
       "line": {
         "operation": "video.camera",
-        "modelConfigId": "60a68b4d-7832-4863-a126-a39ced49bdf9",
+        "modelConfigId": "087b901c-429f-4753-b639-3f97eb179d5c",
         "modelId": "depth-anything/DA3-LARGE-1.1",
         "source": "connection",
         "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
@@ -190,7 +209,7 @@
         "quantity": "1",
         "amount": "0"
       },
-      "createdAt": "2026-12-08T17:01:38.546955Z",
+      "createdAt": "2026-12-11T02:39:41.008970Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -198,13 +217,13 @@
       "reported": null
     },
     {
-      "id": "3e0e4de0-1037-596a-9e0a-d3135b37abae",
-      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "id": "c8236e50-ea43-5cd2-8be7-494b5a0ff38d",
+      "projectId": "769fac2f-2954-4b4f-9673-0ff42f438c1d",
       "revision": 3,
-      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "ownerId": "013d4f03-dc73-4a2f-b63a-0ac3aa4da66e",
       "line": {
         "operation": "video.body_capture",
-        "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+        "modelConfigId": "d109ffaf-90c5-4729-94b1-c4d513e7e145",
         "modelId": "jetjodh/sam-3d-body-dinov3",
         "source": "connection",
         "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
@@ -216,7 +235,7 @@
         "quantity": null,
         "amount": null
       },
-      "createdAt": "2026-12-08T17:01:38.546955Z",
+      "createdAt": "2026-12-11T02:39:41.008970Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -224,13 +243,13 @@
       "reported": null
     },
     {
-      "id": "f991213a-2483-565b-b0b1-ed3a8e7b894c",
-      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "id": "f59358fd-1bae-5f22-ad79-a25e523b55e5",
+      "projectId": "769fac2f-2954-4b4f-9673-0ff42f438c1d",
       "revision": 3,
-      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "ownerId": "013d4f03-dc73-4a2f-b63a-0ac3aa4da66e",
       "line": {
         "operation": "video.body_capture",
-        "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+        "modelConfigId": "d109ffaf-90c5-4729-94b1-c4d513e7e145",
         "modelId": "jetjodh/sam-3d-body-dinov3",
         "source": "connection",
         "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
@@ -242,7 +261,7 @@
         "quantity": null,
         "amount": null
       },
-      "createdAt": "2026-12-08T17:01:39.395273Z",
+      "createdAt": "2026-12-11T02:39:42.883639Z",
       "state": "completed",
       "usage": "1",
       "usageSource": "execution",
@@ -250,13 +269,13 @@
       "reported": null
     },
     {
-      "id": "d116d31b-ce01-5cd4-ab92-03b13a10f7a6",
-      "projectId": "39f83fa9-82de-42ab-9139-27ccc14d92df",
+      "id": "f6c6bce8-38b0-589f-965c-73e8bb7ac9ae",
+      "projectId": "769fac2f-2954-4b4f-9673-0ff42f438c1d",
       "revision": 2,
-      "ownerId": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "ownerId": "013d4f03-dc73-4a2f-b63a-0ac3aa4da66e",
       "line": {
         "operation": "video.body_capture",
-        "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+        "modelConfigId": "d109ffaf-90c5-4729-94b1-c4d513e7e145",
         "modelId": "jetjodh/sam-3d-body-dinov3",
         "source": "connection",
         "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
@@ -268,7 +287,7 @@
         "quantity": null,
         "amount": null
       },
-      "createdAt": "2026-12-08T17:01:39.625354Z",
+      "createdAt": "2026-12-11T02:39:43.468365Z",
       "state": "released",
       "usage": null,
       "usageSource": null,
@@ -279,25 +298,25 @@
   "jobs": [],
   "tools": [
     {
-      "id": "bb483325-02e7-4e6a-a82e-8083f54d4047",
+      "id": "013d4f03-dc73-4a2f-b63a-0ac3aa4da66e",
       "tool": "video-blockout",
       "parameters": {},
       "sourceAssetIds": [
-        "ac6207b0-592b-5ee6-a9d4-11e0d6306de5"
+        "6ac0058d-c88c-59da-8416-85ac099199b4"
       ]
     }
   ],
   "decisions": [
     {
-      "id": "acc49dd3-3855-51d4-8dc0-491073e3e552",
+      "id": "3cf23974-58a0-5675-8957-6035475cce92",
       "status": "accepted",
       "quote": {
         "count": 1,
-        "inputFingerprint": "f523acbc1a239621d12860a677a52f1655c77c3ec680ee0205bf43ce3641dd41",
+        "inputFingerprint": "4b1443f3f7e4bbbb2c68a1f5ba4b1d6cd78beeff07f6e481d579e5efc9fc6e61",
         "lines": [
           {
             "operation": "video.matting",
-            "modelConfigId": "5fdd745e-0de4-4609-8bc7-398397a55870",
+            "modelConfigId": "b6bd8904-8848-4c2c-8484-6b8320004ef8",
             "modelId": "facebook/sam3",
             "providerUrl": "http://gpu:8230/v1",
             "source": "connection",
@@ -312,7 +331,7 @@
           },
           {
             "operation": "video.camera",
-            "modelConfigId": "60a68b4d-7832-4863-a126-a39ced49bdf9",
+            "modelConfigId": "087b901c-429f-4753-b639-3f97eb179d5c",
             "modelId": "depth-anything/DA3-LARGE-1.1",
             "providerUrl": "http://gpu:8260/v1",
             "source": "connection",
@@ -327,7 +346,7 @@
           },
           {
             "operation": "video.body_capture",
-            "modelConfigId": "4b745dd7-b9a1-45ed-81f1-dfe01b304a5e",
+            "modelConfigId": "d109ffaf-90c5-4729-94b1-c4d513e7e145",
             "modelId": "jetjodh/sam-3d-body-dinov3",
             "providerUrl": "http://gpu:8270/v1",
             "source": "connection",
@@ -343,5 +362,16 @@
         ]
       }
     }
-  ]
+  ],
+  "verification": {
+    "sourceCommit": "63e94ff1297cdfb3e9a54de83806f6b40f7e59b0",
+    "sourceDirty": false,
+    "startedAt": "2026-12-11T02:39:26.0993363+00:00",
+    "completedAt": "2026-12-11T02:40:01.6620465+00:00",
+    "platform": "Windows",
+    "python": "Python 3.12.7",
+    "fileHashesVerified": true,
+    "outputsDecoded": true,
+    "reproduceCommand": "python -m pytest -p capture_spend_media -vv --tb=short tests/test_spend_dynamic_tools.py::test_dynamic_body_calls_keep_unknown_coverage_until_the_tool_finishes[0.40-change]"
+  }
 }

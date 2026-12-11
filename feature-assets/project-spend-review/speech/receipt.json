@@ -35,10 +35,10 @@
       "path": "/speech.mp3"
     }
   ],
-  "projectId": "1610803b-4948-4865-b849-969a3244405b",
+  "projectId": "72e4e97e-bd34-407b-b93f-93996ff9aee2",
   "outputs": [
     {
-      "id": "b9c5a11a-3877-5e8a-acde-e75327e0e4cf",
+      "id": "cd8422e8-398c-5adc-bf9d-4c51d860082b",
       "file": "output-0.mp3",
       "bytes": 1100,
       "sha256": "4a499c1e30995037b4f6e15183338eedf989ad5b2af671268061024c8fddfeb3",
@@ -62,6 +62,7 @@
         "streams": [
           {
             "codec_name": "mp3",
+            "codec_type": "audio",
             "sample_rate": "24000",
             "channels": 1
           }
@@ -74,13 +75,13 @@
   ],
   "calls": [
     {
-      "id": "6ec48195-7511-5c52-83be-a75bbf5801a3",
-      "projectId": "1610803b-4948-4865-b849-969a3244405b",
+      "id": "3c703516-eddf-5b06-a1c0-52f3a53ff9b7",
+      "projectId": "72e4e97e-bd34-407b-b93f-93996ff9aee2",
       "revision": 3,
-      "ownerId": "6cfa9889-7e17-50de-a3af-e3ac0fc2255f",
+      "ownerId": "3b4e02bd-594b-59d9-acca-da5246aff692",
       "line": {
         "operation": "speech",
-        "modelConfigId": "b559fd66-dccf-4a8a-8f9f-abf488342e4e",
+        "modelConfigId": "8644f8a7-77ce-4d88-b6dc-d1b7dfe018cb",
         "modelId": "speech-2.8-hd",
         "source": "connection",
         "sourceVersion": "dbf746672780f65126c32363b9e7b4d06b44d5e0eb55c5f044d50527c08e6985",
@@ -92,7 +93,7 @@
         "quantity": "9",
         "amount": "0.09"
       },
-      "createdAt": "2026-12-08T16:38:13.939097Z",
+      "createdAt": "2026-12-11T02:39:46.472925Z",
       "state": "completed",
       "usage": "7",
       "usageSource": "provider",
@@ -102,15 +103,15 @@
   ],
   "jobs": [
     {
-      "id": "6cfa9889-7e17-50de-a3af-e3ac0fc2255f",
+      "id": "3b4e02bd-594b-59d9-acca-da5246aff692",
       "status": "succeeded",
       "inputs": {
         "spec": {
-          "id": "57cfb212-c630-4435-a730-241e1b215a7d",
-          "projectId": "1610803b-4948-4865-b849-969a3244405b",
+          "id": "d4dbc2dd-fcc4-48c6-87c7-354b032b4bda",
+          "projectId": "72e4e97e-bd34-407b-b93f-93996ff9aee2",
           "revision": 3,
           "purpose": "generation",
-          "modelConfigId": "b559fd66-dccf-4a8a-8f9f-abf488342e4e",
+          "modelConfigId": "8644f8a7-77ce-4d88-b6dc-d1b7dfe018cb",
           "prompt": "Read this",
           "promptContent": null,
           "currentResultId": null,
@@ -120,7 +121,7 @@
             "mode": "tts",
             "voice": "Chinese (Mandarin)_Reliable_Executive",
             "voiceSelection": {
-              "connectionId": "8b6cce22f94fb62d0eb7e7ecfbba39e3a2a7fc88f08a7d77c7c5c9ce7b881482",
+              "connectionId": "3348ac79f51b271de42270a91dfc5e29ee4d6eb24b81aee01dfc6fbd3a9e3afc",
               "voiceId": "Chinese (Mandarin)_Reliable_Executive",
               "name": "Narrator",
               "source": "builtin",
@@ -131,7 +132,7 @@
           }
         },
         "model": {
-          "modelConfigId": "b559fd66-dccf-4a8a-8f9f-abf488342e4e",
+          "modelConfigId": "8644f8a7-77ce-4d88-b6dc-d1b7dfe018cb",
           "kind": "audio",
           "modelId": "speech-2.8-hd",
           "url": "https://api.minimax.cn/v1",
@@ -142,7 +143,7 @@
             "profile": "minimax-speech",
             "voiceLibrary": {
               "provider": "minimax",
-              "connectionId": "8b6cce22f94fb62d0eb7e7ecfbba39e3a2a7fc88f08a7d77c7c5c9ce7b881482",
+              "connectionId": "3348ac79f51b271de42270a91dfc5e29ee4d6eb24b81aee01dfc6fbd3a9e3afc",
               "requiresTranscript": false,
               "acceptsTranscript": false,
               "requiresReferenceAudio": false,
@@ -182,5 +183,16 @@
     }
   ],
   "tools": [],
-  "decisions": []
+  "decisions": [],
+  "verification": {
+    "sourceCommit": "63e94ff1297cdfb3e9a54de83806f6b40f7e59b0",
+    "sourceDirty": false,
+    "startedAt": "2026-12-11T02:39:26.0993363+00:00",
+    "completedAt": "2026-12-11T02:40:01.6620465+00:00",
+    "platform": "Windows",
+    "python": "Python 3.12.7",
+    "fileHashesVerified": true,
+    "outputsDecoded": true,
+    "reproduceCommand": "python -m pytest -p capture_spend_media -vv --tb=short tests/test_minimax_speech.py::test_failed_download_recovers_after_model_removal_without_resubmitting[deleted]"
+  }
 }
