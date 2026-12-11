@@ -305,6 +305,13 @@ class DecisionStore:
             if existing is not None:
                 if existing.get('requestFingerprint') != request_fingerprint:
                     raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
+                if (
+                    existing['status'] in _PENDING_DECISION_STATUSES
+                    and task.get('activeDecisionId') == request_id
+                    and not related_versions_valid(snapshot.model_dump(mode='json'), task, existing)
+                ):
+                    self._invalidate_decision(existing, task)
+                    self._write_raw(directory, data)
                 return {'decision': existing, 'task': task}
 
             self._require_current_turn(data, task, turn_id)

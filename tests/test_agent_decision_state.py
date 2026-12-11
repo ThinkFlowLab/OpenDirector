@@ -62,6 +62,27 @@ def task(project):
     return store, tid
 
 
+def _write_text_asset(projects, pid, session, name):
+    receipt = projects.execute(parse_command({
+        'type': 'asset.writeText', 'commandId': uuid4(), 'projectId': pid,
+        'payload': {'name': name, 'text': 'Original brief'},
+    }), session=session)
+    assert receipt.status == 'applied'
+    return projects.snapshot(pid).assets[-1]
+
+
+def _delete_asset(projects, pid, session, asset):
+    preview = CreationHistory(projects).delete_preview(pid, [asset.id], clear_history=False)
+    receipt = projects.execute(parse_command({
+        'type': 'asset.delete', 'commandId': uuid4(), 'projectId': pid,
+        'payload': {'assetIds': [asset.id], 'clearHistory': False},
+        'expectedVersions': [{'objectType': 'asset', 'id': asset.id, 'revision': asset.revision}],
+        'expectedPreview': preview['fingerprint'],
+    }), session=session)
+    assert receipt.status == 'applied'
+    assert asset.id not in {item.id for item in projects.snapshot(pid).assets}
+
+
 @pytest.mark.parametrize('suffix', ['(Recommended)', '(recommended)', '（推荐）', '(推荐)', '[Recommended]', '【推荐】'])
 def test_option_labels_strip_recommendation_badges(suffix):
     question = deepcopy(SAMPLE_QUESTION)
@@ -1227,6 +1248,7 @@ def test_related_versions_track_plan_and_assets_but_ignore_canvas_layout():
     decision = {'relatedVersions': capture_related_versions(snapshot, task)}
     assert [item['objectType'] for item in decision['relatedVersions']] == ['plan', 'asset']
     assert related_versions_valid(snapshot, task, decision)
+    assert not related_versions_valid(snapshot, task, {'relatedVersions': decision['relatedVersions'][:1]})
     snapshot['canvasItems'][0]['revision'] += 1
     assert related_versions_valid(snapshot, task, decision)
     for change in ({'revision': 3}, {'fingerprint': 'sha256:new'}, {'trashedAt': 'now'}):
@@ -1377,18 +1399,82 @@ def test_started_continuation_answer_replay_preserves_receipt_after_plan_change(
     assert caught.value.code == 'decision_answer_conflict'
 
 
-def test_public_state_invalidates_deleted_asset_without_execution_recovery(project, task, tmp_path):
+def test_referenced_asset_deleted_before_question_prevents_continuation(project, tmp_path):
     projects, pid, session = project
-    store, tid = task
-    assert projects.execute(parse_command({
-        'type': 'asset.writeText', 'commandId': uuid4(), 'projectId': pid,
-        'payload': {'name': 'brief.md', 'text': 'Original brief'},
-    }), session=session).status == 'applied'
-    asset = projects.snapshot(pid).assets[-1]
+    store, tid, cid = DecisionStore(projects), uuid4(), uuid5(pid, 'assistant')
+    asset = _write_text_asset(projects, pid, session, 'brief.md')
+    original = store.begin_task(pid, cid, tid, mode='ask', runtime='default', referenced_asset_ids=[str(asset.id)])
+    _delete_asset(projects, pid, session, asset)
+
+    question = AskUserInput(questions=[SAMPLE_QUESTION], plan='Proposed plan')
+    with pytest.raises(ProjectError) as caught:
+        store.record_question(pid, tid, 'question', question)
+    assert (caught.value.status, caught.value.code) == (409, 'decision_version_invalidated')
+
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    with pytest.raises(ProjectError) as caught:
+        reopened.submit_answer(pid, session, uuid5(tid, 'ask_user:question'), CUSTOM_SUBMISSION)
+    assert caught.value.code == 'missing_object'
+    assert reopened.public_state(pid, cid) == {'tasks': [original], 'decisions': []}
+
+
+@pytest.mark.parametrize('answer_saved', [False, True])
+@pytest.mark.parametrize('entry_point', ['submit', 'public_state', 'question_replay'])
+def test_pending_decision_with_omitted_asset_version_is_invalidated(project, tmp_path, answer_saved, entry_point):
+    projects, pid, session = project
+    store, tid, cid = DecisionStore(projects), uuid4(), uuid5(pid, 'assistant')
+    asset = _write_text_asset(projects, pid, session, 'brief.md')
+    store.begin_task(pid, cid, tid, mode='ask', runtime='default', referenced_asset_ids=[str(asset.id)])
+    question = AskUserInput(questions=[SAMPLE_QUESTION])
+    recorded = store.record_question(pid, tid, 'question', question)
+    request_id = recorded['decision']['requestId']
+    if answer_saved:
+        recorded = store.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
+
+    _delete_asset(projects, pid, session, asset)
+    legacy_versions = [entry for entry in recorded['decision']['relatedVersions'] if entry['objectType'] == 'plan']
     with store._open_store(pid) as (_, directory, _, data):
-        data['tasks'][str(tid)]['referencedAssetIds'] = [str(asset.id)]
+        data['decisions'][request_id]['relatedVersions'] = legacy_versions
         store._write_raw(directory, data)
-    decision = store.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION]))['decision']
+
+    expected_decision = {**recorded['decision'], 'relatedVersions': legacy_versions, 'status': 'invalidated'}
+    expected_task = {**recorded['task'], 'stage': 'interrupted', 'activeDecisionId': None, 'pendingContinuationId': None}
+    expected_state = {'tasks': [expected_task], 'decisions': [expected_decision]}
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    if entry_point == 'public_state':
+        assert reopened.public_state(pid, cid) == expected_state
+    elif entry_point == 'question_replay':
+        with pytest.raises(ProjectError) as caught:
+            reopened.record_question(pid, tid, 'question', AskUserInput(questions=[SAMPLE_QUESTION], plan='Changed input'))
+        assert caught.value.code == 'command_conflict'
+        assert reopened.get_task(pid, tid) == recorded['task']
+        assert reopened.record_question(pid, tid, 'question', question) == {
+            'decision': expected_decision, 'task': expected_task,
+        }
+    with pytest.raises(ProjectError) as caught:
+        reopened.submit_answer(pid, session, request_id, CUSTOM_SUBMISSION)
+    assert (caught.value.status, caught.value.code) == (409, 'decision_version_invalidated')
+
+    reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    with reopened._open_store(pid) as (_, _, _, persisted):
+        assert persisted['decisions'][request_id] == expected_decision
+        assert persisted['tasks'][str(tid)] == expected_task
+    assert reopened.record_question(pid, tid, 'question', question) == {
+        'decision': expected_decision, 'task': expected_task,
+    }
+
+
+@pytest.mark.parametrize('answer_saved', [False, True])
+def test_public_state_invalidates_deleted_asset_without_execution_recovery(project, tmp_path, answer_saved):
+    projects, pid, session = project
+    store, tid, cid = DecisionStore(projects), uuid4(), uuid5(pid, 'assistant')
+    asset = _write_text_asset(projects, pid, session, 'brief.md')
+    unrelated_asset = _write_text_asset(projects, pid, session, 'unrelated.md')
+    store.begin_task(pid, cid, tid, mode='ask', runtime='default', referenced_asset_ids=[str(asset.id)])
+    _delete_asset(projects, pid, session, unrelated_asset)
+    question = AskUserInput(questions=[SAMPLE_QUESTION])
+    decision = store.record_question(pid, tid, 'question', question)['decision']
+    assert store.record_question(pid, tid, 'question', question)['decision'] == decision
     assert decision['relatedVersions'][1]['revision'] == asset.revision
     item_id = uuid4()
     assert projects.execute(parse_command({
@@ -1400,17 +1486,14 @@ def test_public_state_invalidates_deleted_asset_without_execution_recovery(proje
         'payload': {'items': [{'itemId': item_id, 'position': {'x': 300, 'y': 400}}]},
         'expectedVersions': [{'objectType': 'canvas_item', 'id': item_id, 'revision': 1}],
     }), session=session).status == 'applied'
-    assert store.public_state(pid, uuid5(pid, 'assistant'))['decisions'][0]['status'] == 'waiting_input'
-    preview = CreationHistory(projects).delete_preview(pid, [asset.id], clear_history=False)
-    receipt = projects.execute(parse_command({
-        'type': 'asset.delete', 'commandId': uuid4(), 'projectId': pid,
-        'payload': {'assetIds': [asset.id], 'clearHistory': False},
-        'expectedVersions': [{'objectType': 'asset', 'id': asset.id, 'revision': asset.revision}],
-        'expectedPreview': preview['fingerprint'],
-    }), session=session)
-    assert receipt.status == 'applied'
+    assert store.public_state(pid, cid)['decisions'][0]['status'] == 'waiting_input'
+    if answer_saved:
+        saved = store.submit_answer(pid, session, decision['requestId'], CUSTOM_SUBMISSION)
+        assert saved['status'] == 'answer_saved'
+        assert saved['continuationId'] == saved['task']['pendingContinuationId']
+    _delete_asset(projects, pid, session, asset)
     reopened = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
-    state = reopened.public_state(pid, uuid5(pid, 'assistant'))
+    state = reopened.public_state(pid, cid)
     assert state['decisions'][0]['status'] == 'invalidated'
     assert state['tasks'][0]['stage'] == 'interrupted'
     assert state['tasks'][0]['activeDecisionId'] is None

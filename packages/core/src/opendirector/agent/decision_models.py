@@ -352,7 +352,7 @@ def normalize_answers(questions: list[dict], submitted: list[AnswerItemInput]) -
 
 
 def capture_related_versions(snapshot_dict: dict, task: dict) -> list[dict]:
-    """Capture explicit plan and referenced-asset versions without binding unrelated canvas moves."""
+    """Capture explicit plan and asset versions. Every referenced asset must be available."""
     versions: list[dict] = [{
         'objectType': 'plan',
         'id': str(task['taskId']),
@@ -360,18 +360,16 @@ def capture_related_versions(snapshot_dict: dict, task: dict) -> list[dict]:
         'fingerprint': None,
     }]
     assets_by_id = {str(item['id']): item for item in snapshot_dict.get('assets', [])}
-    seen_assets: set[str] = set()
-    for asset_id in task.get('referencedAssetIds', []):
-        aid = str(asset_id)
-        asset = assets_by_id.get(aid)
-        if asset is not None and aid not in seen_assets:
-            seen_assets.add(aid)
-            versions.append({
-                'objectType': 'asset',
-                'id': aid,
-                'revision': int(asset['revision']),
-                'fingerprint': asset.get('fingerprint'),
-            })
+    for asset_id in dict.fromkeys(map(str, task.get('referencedAssetIds', []))):
+        asset = assets_by_id.get(asset_id)
+        if asset is None or asset.get('trashedAt'):
+            raise ProjectError('该问题已失效。请查看当前任务状态后再继续。', 409, code='decision_version_invalidated')
+        versions.append({
+            'objectType': 'asset',
+            'id': asset_id,
+            'revision': int(asset['revision']),
+            'fingerprint': asset.get('fingerprint'),
+        })
     return versions
 
 
@@ -384,6 +382,7 @@ def related_versions_valid(snapshot_dict: dict, task: dict | None, decision: dic
         for item in snapshot_dict.get('assets', [])
         if not item.get('trashedAt')
     }
+    unversioned_asset_ids = set(map(str, task.get('referencedAssetIds', [])))
     for entry in decision.get('relatedVersions', []):
         kind = entry['objectType']
         expected_rev = entry.get('revision')
@@ -391,14 +390,16 @@ def related_versions_valid(snapshot_dict: dict, task: dict | None, decision: dic
             if str(task['taskId']) != str(entry['id']) or int(task.get('planRevision', 0)) != int(expected_rev or 0):
                 return False
         elif kind == 'asset':
-            target = assets_by_id.get(str(entry['id']))
+            asset_id = str(entry['id'])
+            target = assets_by_id.get(asset_id)
             if target is None:
                 return False
             if expected_rev is not None and int(target['revision']) != int(expected_rev):
                 return False
             if entry.get('fingerprint') and target.get('fingerprint') != entry['fingerprint']:
                 return False
-    return True
+            unversioned_asset_ids.discard(asset_id)
+    return not unversioned_asset_ids
 
 
 def build_continuation_prompt_block(task: dict, decision: dict) -> str:
