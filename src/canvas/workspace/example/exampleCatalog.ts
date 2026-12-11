@@ -11,6 +11,7 @@ import bundledCatalog from "../../../../apps/api/src/opendirector_api/example-ca
 export interface ExampleText {
   "zh-CN": string;
   "en-US": string;
+  "ar-EG"?: string;
 }
 
 /** What the downloader is expected to find behind `url`. Content wins over this hint. */

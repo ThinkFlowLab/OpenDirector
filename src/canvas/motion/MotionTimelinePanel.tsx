@@ -1308,7 +1308,8 @@ export function MotionTimelinePanel({
         </div>
       </div>
 
-      <div ref={bodyRef} className="cw-mt-body" data-motion-timeline="true">
+      {/* Time axis stays LTR even in RTL locales (scroll/zoom math). */}
+      <div ref={bodyRef} dir="ltr" className="cw-mt-body" data-motion-timeline="true">
         <div
           className="cw-mt-scroll-inner"
           style={{ width: `${TRACK_HEADER_WIDTH + timelineContentW}px` }}
