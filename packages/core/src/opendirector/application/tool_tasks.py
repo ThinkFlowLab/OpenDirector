@@ -156,8 +156,7 @@ class ToolTasks(ToolTaskLifecycle):
                 raise ProjectError('来源图片不存在，请重新上传。', 409)
             task = dict(id=task_id, projectId=project_id, tool='selection-preview', sourceAssetIds=[source_id],
                 boxes=value.get('boxes') or [], parameters={'prompt': value.get('prompt', '')},
-                modelSnapshots={key: {k: v for k, v in model.items() if k not in {'apiKey', 'capabilityAutoCheck', 'availability'}}
-                                for key, model in models.items()})
+                modelSnapshots={key: self.configs.execution_snapshot(model) for key, model in models.items()})
             with self._project_transaction(project_id):
                 admission = tool_spend.admit(self.projects, value, task, records, session, review)
                 if admission.status == 'pending':
@@ -477,7 +476,8 @@ class ToolTasks(ToolTaskLifecycle):
                 'sourceAssetIds': source_ids, 'maskAssetId': mask_id, 'annotationAssetId': annotation_id,
                 'boxes': value.get('boxes') or [], 'parameters': parameters,
                 'modelConfigIds': {item: config['id'] for item, config in models.items()},
-                'modelSnapshots': {item: {key: val for key, val in config.items() if key not in {'apiKey', 'nextLabsToken', 'capabilityAutoCheck', 'availability'}} for item, config in models.items()}, 'requestedModelConfigIds': chosen, 'requires': list(needs),
+                'modelSnapshots': {item: self.configs.execution_snapshot(config) for item, config in models.items()},
+                'requestedModelConfigIds': chosen, 'requires': list(needs),
                 'outputs': [], 'error': None, 'createdAt': _now(), 'finishedAt': None,
                 'revision': 1, 'workerId': self.worker_id, 'localState': 'active',
                 'cancelRequested': False, 'modelCalls': [],
@@ -585,17 +585,15 @@ class ToolTasks(ToolTaskLifecycle):
                         # This task accepted a transparent background. A model
                         # added later cannot turn it into a new remote request.
                         raise ProjectError('本次拆分保留透明背景。', 409)
-                    config, adapter = self._model(capability, task['modelConfigIds'].get(capability))
                     frozen = task.get('modelSnapshots', {}).get(capability)
-                    if frozen and any(config.get(key) != frozen.get(key) for key in ('id', 'modelId', 'url', 'protocol', 'connectionType', 'videoAdapter')):
-                        raise ProjectError('已接受工具任务的模型配置已变化，请新建尝试。', 409)
-                    # Runtime credentials remain separate; execution options
-                    # come from acceptance, not later configuration edits.
-                    config = {**frozen, 'apiKey': config.get('apiKey', '')} if frozen else config
+                    config = (self._execution_config(frozen) if frozen else
+                              self._model(capability, task['modelConfigIds'].get(capability))[0])
                     if capability in {'image.edit', 'image.generate', 'image.cutout'}:
                         adapter = adapter_for(config, self.transport, self.poll_interval,
                                               image_policy=task.get('imageExecutionPolicy'),
                                               legacy_image_policy=task.get('imageExecutionPolicy') is None)
+                    else:
+                        adapter = adapter_for(config, self.transport, self.poll_interval)
                     return config, adapter
 
                 async def image_model(request):

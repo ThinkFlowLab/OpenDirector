@@ -176,15 +176,20 @@ class ToolTaskLifecycle:
         await blocking(self._change_call, project_id, task_id, call['id'], {'state': 'succeeded'})
         return result
 
+    def _execution_config(self, frozen, *, for_submission=True):
+        config = self.configs.resolve(frozen['id'], frozen['kind'])
+        storage, saved_storage = config.get('storage') or {}, frozen.get('storage') or {}
+        if (any(config.get(key) != frozen.get(key) for key in ('id', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter'))
+                or for_submission and any(storage.get(key) != saved_storage.get(key) for key in ('bucket', 'region'))):
+            raise ProjectError('已接受工具任务的模型配置已变化，请新建尝试。', 409)
+        return {**frozen, 'apiKey': config.get('apiKey', ''), 'nextLabsToken': config.get('nextLabsToken', ''),
+                **({'storage': dict(storage)} if saved_storage else {})}
+
     def _remote_config(self, task, call):
-        capability = call['capability']
-        frozen = task.get('modelSnapshots', {}).get(capability)
+        frozen = task.get('modelSnapshots', {}).get(call['capability'])
         if frozen is None:
             raise ProjectError('原任务缺少模型执行依据，无法核对远端状态。', 409)
-        config = self.configs.resolve(frozen['id'], frozen['kind'])
-        if any(config.get(key) != frozen.get(key) for key in ('id', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter')):
-            raise ProjectError('原任务模型连接已变化，无法核对远端状态。', 409)
-        return {**frozen, 'apiKey': config.get('apiKey', '')}
+        return self._execution_config(frozen, for_submission=False)
 
     async def _cancel_remotes(self, task):
         for call in task.get('modelCalls', []):

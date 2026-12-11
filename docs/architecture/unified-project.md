@@ -159,6 +159,10 @@ UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象
 
 ### 调用费用记录 / Call cost records
 
+普通工具与选区预览通过同一个明确字段清单保存模型快照。费用申请和工具任务记录保留模型身份、执行选项、价格与对象存储位置，不保存 API 密钥、上传令牌或对象存储密钥。执行和远端控制从私有模型设置读取当前凭据，核对原模型连接，继续使用已接受的价格和参数。新的调用还会核对存储位置；已经提交的远端任务查询和取消不再上传素材，不受存储位置变化影响。更换密钥不改变报价或任务身份。
+
+Tools and selection previews persist model snapshots through the same explicit field list. Spend requests and tool records retain model identity, execution options, prices and object-storage location, without API keys, upload tokens or storage credentials. Execution and remote control resolve current credentials from private model settings, verify the accepted connection, and retain the accepted price and parameters. New calls also verify the storage location; querying or cancelling an existing remote task uploads no inputs and remains available after that location changes. Credential rotation does not change the quote or task identity.
+
 执行前先保存 `SpendCall` 的 `submitted` 状态，避免进程中断后重复发送。`GenerationFailure.submissionOutcome` 仅记录发送前连接失败（`not_sent`）或接受生成前的明确拒绝（`rejected`）；查询、下载、输出审核和不明结果不提供释放依据。调用没有远端任务标识时，应用服务可以据此释放对应预留，并将依据保存在 `SpendCall.releaseReason`。已经完成的用量记录不被迟到的释放事件覆盖。缺少这些可选字段的旧记录保持原有序列化结果。
 
 Execution persists `SpendCall.state = submitted` before dispatch to prevent duplicate calls after interruption. `GenerationFailure.submissionOutcome` records only a pre-send connection failure (`not_sent`) or an explicit refusal before generation acceptance (`rejected`). Polling, downloads, output moderation, and unknown outcomes provide no release evidence. For calls without a remote task identity, the application can release the reservation and persist that evidence as `SpendCall.releaseReason`. A late release cannot overwrite completed usage. Older records omit the optional fields and retain their original serialization.

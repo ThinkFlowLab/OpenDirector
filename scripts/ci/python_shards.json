@@ -52,6 +52,7 @@
       "tests/test_timeline_packages.py",
       "tests/test_timeline_source_connections.py",
       "tests/test_tool_lifecycle.py",
+      "tests/test_tool_model_credentials.py",
       "tests/test_tool_model_errors.py",
       "tests/test_tool_native_mask.py",
       "tests/test_tool_optional_image.py",

@@ -115,6 +115,14 @@ class ModelConfigs:
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
                 'inputRules': input_rules(item)}
 
+    @classmethod
+    def execution_snapshot(cls, item: dict) -> dict:
+        snapshot = cls._public(item)
+        snapshot.pop('capabilityAutoCheck', None)
+        if item.get('storage'):
+            snapshot['storage'] = {key: item['storage'][key] for key in ('bucket', 'region')}
+        return snapshot
+
     def list(self) -> list[dict]:
         with self.lock:
             return [self._public(item) for item in self._read()]
