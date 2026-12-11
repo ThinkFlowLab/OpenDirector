@@ -32,6 +32,10 @@ _THEME_OPTIONAL_COLOR_KEYS = ("backgroundGradientTo", "surfaceColor", "borderCol
 _THEME_ALL_COLOR_KEYS = (*_THEME_REQUIRED_COLOR_KEYS, *_THEME_OPTIONAL_COLOR_KEYS)
 
 
+class MotionEditInputError(ProjectError):
+    pass
+
+
 class MotionEditInput(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -79,7 +83,7 @@ async def edit_motion_document(projects, project_id: UUID, command_id: UUID, edi
     item_id = None
     if is_create:
         if edit.action != "save_files":
-            raise ProjectError(contract_text("motion_create_action"), 422, code="motion_create_action")
+            raise MotionEditInputError(contract_text("motion_create_action"), 422, code="motion_create_action")
         editor_id = edit.editorId or uuid5(command_id, "motion-editor")
         document, result = build_new_motion_document(
             project_id=project_id, editor_id=editor_id, html=edit.html or "", css=edit.css or "",
@@ -89,7 +93,7 @@ async def edit_motion_document(projects, project_id: UUID, command_id: UUID, edi
         command = {"type": "editor.create", "payload": {"document": document}}
         if edit.x is not None or edit.y is not None or edit.itemId is not None:
             if edit.x is None or edit.y is None:
-                raise ProjectError(contract_text("motion_position_required"), 422, code="motion_position_required")
+                raise MotionEditInputError(contract_text("motion_position_required"), 422, code="motion_position_required")
             item_id = edit.itemId or uuid5(command_id, "motion-item")
             command = {"type": "creation.batch", "payload": {"operations": [command, {
                 "type": "canvas.show", "payload": {"item": {
@@ -102,7 +106,7 @@ async def edit_motion_document(projects, project_id: UUID, command_id: UUID, edi
         revision = 1
     else:
         if edit.editorId is None:
-            raise ProjectError(contract_text("motion_editor_required"), 422, code="motion_editor_required")
+            raise MotionEditInputError(contract_text("motion_editor_required"), 422, code="motion_editor_required")
         editor_id = edit.editorId
         version = parse_motion_expected_version(editor_id, expected_version=edit.expectedVersion,
                                                 expected_revision=edit.expectedRevision)
@@ -204,17 +208,17 @@ def parse_motion_expected_version(
             if kind != "editor_document" or UUID(raw_id) != target_id or parsed_rev < 1:
                 raise ValueError
         except (ValueError, TypeError):
-            raise ProjectError(contract_text("motion_version_invalid", editor=target_id), 422,
+            raise MotionEditInputError(contract_text("motion_version_invalid", editor=target_id), 422,
                                code="motion_version_invalid") from None
     if expected_revision is not None:
         if type(expected_revision) is not int or expected_revision < 1 or parsed_rev is not None and parsed_rev != expected_revision:
-            raise ProjectError(contract_text("motion_version_invalid", editor=target_id), 422,
+            raise MotionEditInputError(contract_text("motion_version_invalid", editor=target_id), 422,
                                code="motion_version_invalid")
         parsed_rev = expected_revision
     if parsed_rev is None:
         entry = f'{{"objectType":"editor_document","id":"{target_id}","revision":REVISION}}'
         opt = f"--expected-version editor_document:{target_id}:REVISION"
-        raise ProjectError(
+        raise MotionEditInputError(
             contract_text("version_required", entries=entry, options=opt),
             422,
             code="version_required",

@@ -1,6 +1,5 @@
 """Business commands shared by every agent runtime."""
 import asyncio
-from opendirector.application.model_availability import ModelAvailability
 import difflib
 import errno
 from hashlib import sha256
@@ -18,11 +17,13 @@ from opendirector.domain.creation.base import agent_command_id
 from opendirector.application.creation_artifacts import publish_artifact
 from opendirector.application.creation_assets import CreationAssets
 from opendirector.application.creation_timeline_packages import CreationTimelinePackages
+from opendirector.application.model_availability import AvailabilityRefreshInputError, ModelAvailability
+from opendirector.application.tool_video_compression import compression_preset
 from opendirector.domain.creation.timeline_packages import TimelinePackageExportFile, TimelinePackageImportFile
 from opendirector.application.creation_canvas import CreationCanvas
 from opendirector.application.prompt_optimization import AssistantModel, PromptOptimization, PromptOptimizationInput
 from opendirector.integrations.chat_completions import ChatCompletions
-from opendirector.application.voice_library import VoiceLibrary
+from opendirector.application.voice_library import VoiceInputError, VoiceLibrary
 from opendirector.domain.creation.assets import AssetDownloadFile, AssetProvenance
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import Query, COMMAND_MODELS, parse_command
@@ -31,7 +32,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS
 from opendirector.infrastructure.creation_projects import directory
 from opendirector.infrastructure.local_projects import child
-from opendirector.infrastructure.execution_files import execution_file, validate_execution_subdir
+from opendirector.infrastructure.execution_files import ExecutionFileInputError, execution_file, validate_execution_subdir
 
 from opendirector.installation import SOURCE_ROOT, BUNDLED
 
@@ -364,6 +365,12 @@ class AgentTools:
             except (KeyError, ValueError) as err:
                 err._invalid_tool_input = True
                 raise
+            if name == 'video_compress':
+                try:
+                    compression_preset(request['parameters'])
+                except ProjectError as err:
+                    err._invalid_tool_input = True
+                    raise
             pid = str(project_id)
             service = self.generation.tool_tasks
             if name not in TASK_TOOLS:
@@ -407,6 +414,7 @@ class AgentTools:
             )
             from opendirector.application.motion_composition import (
                 MotionEditInput,
+                MotionEditInputError,
                 edit_motion_document,
                 inspect_motion_document_scene,
                 write_motion_inspect_sheets,
@@ -428,11 +436,21 @@ class AgentTools:
                     with execution_file(work_dir, raw_path, create=False, allow_empty=allow_empty) as stream:
                         raw = stream.read(max_bytes + 1)
                 except FileNotFoundError as err:
+                    if getattr(err, 'missing_execution_path', False):
+                        err._invalid_tool_input = True
+                    raise
+                except ExecutionFileInputError as err:
                     err._invalid_tool_input = True
                     raise
                 if len(raw) > max_bytes:
-                    raise ProjectError('执行文件超过大小上限。', 413, code='invalid_input')
-                return raw.decode('utf-8-sig')
+                    err = ProjectError('执行文件超过大小上限。', 413, code='invalid_input')
+                    err._invalid_tool_input = True
+                    raise err
+                try:
+                    return raw.decode('utf-8-sig')
+                except UnicodeDecodeError as err:
+                    err._invalid_tool_input = True
+                    raise
 
             if name == 'motion_skills':
                 return motion_skills_catalog()
@@ -476,36 +494,44 @@ class AgentTools:
             if name == 'motion_edit':
                 try:
                     command_id = _motion_operation_id(turn_id, call_id, arguments)
-                    params = dict(arguments)
-                    needs_work = any(params.get(k) is not None for k in ('htmlPath', 'cssPath', 'scriptPath', 'patchesPath'))
-                    if needs_work:
-                        work_dir = await asyncio.to_thread(_resolve_work_dir)
-                        if params.get('htmlPath') is not None:
-                            params['html'] = await asyncio.to_thread(_read_exec_text, work_dir, str(params['htmlPath']))
-                        if params.get('cssPath') is not None:
-                            params['css'] = await asyncio.to_thread(_read_exec_text, work_dir, str(params['cssPath']), allow_empty=True)
-                        if params.get('scriptPath') is not None:
-                            params['script'] = await asyncio.to_thread(_read_exec_text, work_dir, str(params['scriptPath']), allow_empty=True)
-                        if params.get('patchesPath') is not None:
-                            raw_patches = _json.loads(await asyncio.to_thread(_read_exec_text, work_dir, str(params['patchesPath'])))
-                            if not isinstance(raw_patches, list):
-                                raise ProjectError('patches 文件必须是 JSON 数组。', 422, code='invalid_input')
-                            params['patches'] = raw_patches
-
-                    for key in ('htmlPath', 'cssPath', 'scriptPath', 'patchesPath', 'operationId'):
-                        params.pop(key, None)
-                    edit = MotionEditInput.model_validate(params)
                 except (KeyError, ValueError) as err:
                     err._invalid_tool_input = True
                     raise
-                except ProjectError as err:
-                    if err.code == 'invalid_input':
-                        err._invalid_tool_input = True
+                params = dict(arguments)
+                paths = {field: params.pop(f'{field}Path', None) for field in ('html', 'css', 'script', 'patches')}
+                params.pop('operationId', None)
+                if any(path is not None for path in paths.values()):
+                    work_dir = await asyncio.to_thread(_resolve_work_dir)
+                    for field, path in paths.items():
+                        if path is None:
+                            continue
+                        content = await asyncio.to_thread(
+                            _read_exec_text, work_dir, str(path), allow_empty=field in {'css', 'script'}
+                        )
+                        if field == 'patches':
+                            try:
+                                content = _json.loads(content)
+                            except ValueError as err:
+                                err._invalid_tool_input = True
+                                raise
+                            if not isinstance(content, list):
+                                err = ProjectError('patches 文件必须是 JSON 数组。', 422, code='invalid_input')
+                                err._invalid_tool_input = True
+                                raise err
+                        params[field] = content
+                try:
+                    edit = MotionEditInput.model_validate(params)
+                except ValidationError as err:
+                    err._invalid_tool_input = True
                     raise
-                return await edit_motion_document(
-                    self.projects, project_id, command_id, edit,
-                    session=session, source='agent',
-                )
+                try:
+                    return await edit_motion_document(
+                        self.projects, project_id, command_id, edit,
+                        session=session, source='agent',
+                    )
+                except MotionEditInputError as err:
+                    err._invalid_tool_input = True
+                    raise
 
             if name == 'motion_inspect':
                 try:
@@ -782,8 +808,12 @@ class AgentTools:
         if name in {'voice_list', 'voice_create', 'voice_delete'}:
             model_id = _model_config_id(arguments)
             if name == 'voice_list':
-                return await asyncio.to_thread(self.voices.list, model_id, page_size=arguments.get('pageSize'),
-                                               after=arguments.get('after'), connection_id=arguments.get('connectionId'))
+                try:
+                    return await asyncio.to_thread(self.voices.list, model_id, page_size=arguments.get('pageSize'),
+                                                   after=arguments.get('after'), connection_id=arguments.get('connectionId'))
+                except VoiceInputError as err:
+                    err._invalid_tool_input = True
+                    raise
             if name == 'voice_delete':
                 await asyncio.to_thread(self.voices.delete, model_id, arguments['voiceId'], arguments['connectionId'])
                 return {'deleted': True, 'voiceId': arguments['voiceId'], 'connectionId': arguments['connectionId']}
@@ -800,13 +830,20 @@ class AgentTools:
                     return stream.read(capabilities['maxBytes'] + 1)
             try:
                 data = await asyncio.to_thread(recording)
-            except (FileNotFoundError, ProjectError) as err:
-                if isinstance(err, FileNotFoundError) or err.code == 'invalid_input':
+            except FileNotFoundError as err:
+                if getattr(err, 'missing_execution_path', False):
                     err._invalid_tool_input = True
                 raise
-            return await asyncio.to_thread(self.voices.create, model_id, data, filename=target.name,
-                name=arguments['name'], consent=arguments.get('consent'), connection_id=arguments['connectionId'],
-                ref_text=arguments.get('refText'), speaker_description=arguments.get('speakerDescription'))
+            except ExecutionFileInputError as err:
+                err._invalid_tool_input = True
+                raise
+            try:
+                return await asyncio.to_thread(self.voices.create, model_id, data, filename=target.name,
+                    name=arguments['name'], consent=arguments.get('consent'), connection_id=arguments['connectionId'],
+                    ref_text=arguments.get('refText'), speaker_description=arguments.get('speakerDescription'))
+            except VoiceInputError as err:
+                err._invalid_tool_input = True
+                raise
         if name == 'read_project':
             try:
                 view = arguments.get('view', 'full')
@@ -837,8 +874,12 @@ class AgentTools:
                 err._invalid_tool_input = True
                 raise
             if refresh:
-                return await asyncio.to_thread(self.availability.refresh,
-                    [str(item) for item in config_ids] if config_ids is not None else None, manual=manual)
+                try:
+                    return await asyncio.to_thread(self.availability.refresh,
+                        [str(item) for item in config_ids] if config_ids is not None else None, manual=manual)
+                except AvailabilityRefreshInputError as err:
+                    err._invalid_tool_input = True
+                    raise
             return self.availability.list()
         if name == 'query':
             query = parse_query(project_id, turn_id, call_id, arguments)

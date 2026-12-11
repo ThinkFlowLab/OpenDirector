@@ -9,7 +9,7 @@ from urllib.parse import quote, urlencode, urljoin, urlsplit
 import httpx
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS, voice_error, voice_library_capabilities, valid_voice_name, voice_incompatibility
+from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS, VOICE_MESSAGES, voice_error, voice_library_capabilities, valid_voice_name, voice_incompatibility
 from opendirector.domain.zhipu_speech import ZHIPU_CLONE_MODEL, ZHIPU_CLONE_PREVIEW_TEXT, ZHIPU_PRESET_VOICES
 from opendirector.integrations.http_settings import auth_headers, public_target_sync, trust_environment
 from opendirector.integrations.volcengine import endpoint
@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 # Trusted internal callers may omit the scope. Public adapters always pass the
 # supplied connection, including None when a client omits a required field.
 _CURRENT_CONNECTION = object()
+
+
+class VoiceInputError(ProjectError):
+    pass
 
 
 def _public_https(url):
@@ -258,12 +262,15 @@ class VoiceLibrary:
         if connection_id is not None and connection_id != capabilities['connectionId']:
             raise voice_error('voice_connection_changed', 409)
         if page_size is not None and (type(page_size) is not int or not 1 <= page_size <= 150):
-            raise ProjectError('每页音色数量必须为 1 至 150。', 422)
+            raise VoiceInputError('每页音色数量必须为 1 至 150。', 422)
         if after is not None:
             if connection_id is None:
                 raise voice_error('voice_connection_changed', 409)
-            if page_size is None or capabilities['provider'] != 'moss' or not self._valid_cursor(after):
-                raise ProjectError('音色分页游标无效，请重新打开音色库。', 422)
+            cursor_message = '音色分页游标无效，请重新打开音色库。'
+            if capabilities['provider'] != 'moss':
+                raise ProjectError(cursor_message, 422)
+            if page_size is None or not self._valid_cursor(after):
+                raise VoiceInputError(cursor_message, 422)
         voices = []
         for records, cursor in self._pages(config, capabilities, page_size or 150, after):
             voices.extend(record for record, _ in records)
@@ -283,17 +290,21 @@ class VoiceLibrary:
         if connection_id is not _CURRENT_CONNECTION and connection_id != capabilities['connectionId']:
             raise voice_error('voice_connection_changed', 409)
         if not capabilities['supportsUploadedVoices']: raise voice_error('voice_model_unsupported')
-        if not valid_voice_name(name): raise voice_error('voice_name_invalid')
+        if not valid_voice_name(name):
+            raise VoiceInputError(VOICE_MESSAGES['voice_name_invalid'], 422, code='voice_name_invalid')
         name = name.strip()
         if capabilities['provider'] == 'vllm_omni' and (not isinstance(consent, str) or not consent.strip()):
             raise voice_error('voice_consent_required')
         for field, value in [('refText', ref_text), ('speakerDescription', speaker_description)]:
             if value is None: continue
-            if not isinstance(value, str): raise ProjectError('音色上传的文本字段必须是字符串。', 422)
+            if not isinstance(value, str):
+                raise VoiceInputError('音色上传的文本字段必须是字符串。', 422)
             limit, code = VOICE_CREATE_TEXT_LIMITS[field]
-            if len(value) > limit: raise voice_error(code)
+            if len(value) > limit:
+                raise VoiceInputError(VOICE_MESSAGES[code], 422, code=code)
         text = (ref_text or '').strip() or None
-        if capabilities['requiresTranscript'] and not text: raise voice_error('voice_transcript_required')
+        if capabilities['requiresTranscript'] and not text:
+            raise VoiceInputError(VOICE_MESSAGES['voice_transcript_required'], 422, code='voice_transcript_required')
         if not data or len(data) > capabilities['maxBytes']: raise voice_error('voice_size', 413)
         extension = Path(filename).suffix.lower().lstrip('.')
         if extension not in capabilities['formats']: raise voice_error('voice_format')

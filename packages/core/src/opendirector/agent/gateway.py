@@ -219,13 +219,16 @@ class ToolGateway:
 
     async def execute(self, call_id: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:
         async with (nullcontext() if _read_only(name, arguments) else self.execution_lock):
-            dispatched = False
             try:
                 if self.closed:
                     raise ProjectError('本轮工具入口已关闭。', 409)
                 if not call_id or len(call_id) > 512 or name not in self.names:
                     raise ProjectError('工具调用标识或名称无效。')
-                arguments = TypeAdapter(dict[str, JsonValue]).validate_python(arguments, strict=True)
+                try:
+                    arguments = TypeAdapter(dict[str, JsonValue]).validate_python(arguments, strict=True)
+                except ValidationError as failure:
+                    failure._invalid_tool_input = True
+                    raise
                 schema = next(item['function']['parameters'] for item in tools() if item['function']['name'] == name)
                 if 'properties' in schema and (set(arguments) - set(schema['properties']) or set(schema.get('required', [])) - set(arguments)):
                     err = ProjectError('工具参数缺失或包含未定义字段。')
@@ -236,7 +239,16 @@ class ToolGateway:
                     validated_query.model_dump(mode='json', exclude={'projectId', 'queryId'})
                     if validated_query is not None else arguments
                 )
-                if _requires_edit_lease(name, arguments):
+                try:
+                    reference_ids = (
+                        REFERENCE_IDS.validate_python(arguments['referenceIds'])
+                        if name == 'read_project' and 'referenceIds' in arguments else None
+                    )
+                    requires_edit_lease = _requires_edit_lease(name, arguments)
+                except ValidationError as failure:
+                    failure._invalid_tool_input = True
+                    raise
+                if requires_edit_lease:
                     await asyncio.to_thread(
                         self.business.projects.renew_agent_turn_lease,
                         self.run.project_id,
@@ -247,7 +259,6 @@ class ToolGateway:
                 if name == 'motion_inspect' and self.motion_inspect_session is None:
                     from opendirector.application.motion_web_render import MotionInspectSession
                     self.motion_inspect_session = MotionInspectSession()
-                dispatched = True
                 value = await self.business.execute(self.run.project_id, self.run.turn_id, self.run.session,
                     call_id, name, forwarded, self.roots, self.run.config,
                     self.run.runtime if self.run.config is None else None,
@@ -263,13 +274,12 @@ class ToolGateway:
                 if name == 'read_project':
                     value['modelSelections'] = dict(self.model_selections)
                     references = self.run.turn_references
-                    if 'referenceIds' in arguments:
-                        ids = REFERENCE_IDS.validate_python(arguments['referenceIds'])
+                    if reference_ids is not None:
                         known = {ref.id: ref for ref in (*self.run.earlier_references, *references)}
-                        unknown = next((identity for identity in ids if identity not in known), None)
+                        unknown = next((identity for identity in reference_ids if identity not in known), None)
                         if unknown is not None:
                             raise ProjectError(f'聊天引用 {unknown} 不属于当前对话。', 409, code='reference_invalid')
-                        references = tuple(known[identity] for identity in dict.fromkeys(ids))
+                        references = tuple(known[identity] for identity in dict.fromkeys(reference_ids))
                     if references:
                         value['turnReferences'] = [ref.observation() for ref in references]
                 error = None
@@ -292,7 +302,7 @@ class ToolGateway:
                         codes.append(issue['type'])
                 error = '; '.join(messages)
                 return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error,
-                    release_id=not dispatched or bool(getattr(failure, '_invalid_tool_input', False)))
+                    release_id=bool(getattr(failure, '_invalid_tool_input', False)))
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
                 details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
