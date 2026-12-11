@@ -1030,6 +1030,7 @@
   font-size: var(--settings-caption-size);
 }
 .cw-connection-kind-protocol select { max-width: 320px; }
+.cw-connection-kind-protocol-value { color: var(--settings-text); }
 .cw-connection-kind-count {
   margin-left: auto;
   color: var(--settings-muted);

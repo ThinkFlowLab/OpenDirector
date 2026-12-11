@@ -91,6 +91,12 @@ try {
     await service.getByRole("button", { name: "Cancel", exact: true }).click();
   }
   const form = await openConnectionForm(connectionUrl);
+  assert.equal(
+    await form.getByRole("region", { name: "Chat agent" })
+      .getByRole("combobox", { name: "Protocol" }).count(),
+    0,
+    "a modality with a single protocol shows no choice",
+  );
   await form.getByRole("checkbox", { name: "Image generation", exact: true }).check();
   await form.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   const protocolLabels = (name) => form.getByRole("region", { name })
@@ -164,6 +170,41 @@ try {
   const connection = listed.filter((item) => item.providerId === providerId);
   assert.deepEqual([...new Set(connection.map((item) => item.kind))].sort(), ["agent", "image", "video"]);
   createdIds.push(...connection.map((item) => item.id));
+
+  const savedForm = await openConnectionForm(connectionUrl);
+  await savedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  assert.equal(
+    await savedForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "minimax_video_v2",
+    "an existing service preselects the protocol already saved for that modality",
+  );
+  await backToServiceList(connectionUrl);
+
+  const presetUrl = "https://open.bigmodel.cn/api/paas/v4";
+  const presetForm = await openConnectionForm(presetUrl);
+  await presetForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  assert.equal(
+    await presetForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "bigmodel_video",
+    "a known provider address preselects the protocol for the modality",
+  );
+  await presetForm.getByLabel("Service URL (Base URL)").fill("https://api.minimax.cn/v2");
+  assert.equal(
+    await presetForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "minimax_video_v2",
+    "editing the address re-matches a protocol the user did not choose",
+  );
+  await presetForm.getByLabel("Service URL (Base URL)").fill("http://127.0.0.1:19876/v1/unmatched");
+  assert.equal(
+    await presetForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "comfyui",
+    "an address with no match returns the modality to its default protocol",
+  );
+  await backToServiceList(presetUrl);
 
   const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
   await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();

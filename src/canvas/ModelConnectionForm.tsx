@@ -12,11 +12,13 @@ import { useT } from "../i18n/I18nProvider";
 import type { MessageKey } from "../i18n/types";
 import { CanvasIcon } from "./CanvasIcon";
 import { PROTOCOL_OPTIONS, protocolLabel } from "./modelProtocols";
+import { serviceProtocol } from "./providerPresets";
 
 type Protocol = NonNullable<ModelConfig["protocol"]>;
 type KindState = {
   enabled: boolean;
   protocol: Protocol;
+  protocolChosen: boolean;
   models: string[];
   selected: string[];
   error: string;
@@ -62,13 +64,30 @@ const DISCOVERY_REASONS: Record<string, MessageKey> = {
   model_list_http_error: "models.connection.discoveryRejected",
 };
 
-function initialKindStates(draft?: Partial<Record<ConnectionKind, ConnectionKindDraft>>): Record<ConnectionKind, KindState> {
+function supportedProtocol(
+  kind: ConnectionKind,
+  protocol: ModelConfig["protocol"] | undefined,
+): Protocol | undefined {
+  return protocol && PROTOCOL_OPTIONS[kind].some(([value]) => value === protocol)
+    ? protocol
+    : undefined;
+}
+
+function initialKindStates(
+  draft: Partial<Record<ConnectionKind, ConnectionKindDraft>> | undefined,
+  url: string,
+  models: ModelConfig[],
+): Record<ConnectionKind, KindState> {
   const state = {} as Record<ConnectionKind, KindState>;
   for (const { id } of MODEL_KINDS) {
     const value = draft?.[id];
     state[id] = {
       enabled: value?.enabled ?? (!draft && id === "agent"),
-      protocol: value?.protocol ?? PROTOCOL_OPTIONS[id][0][0],
+      protocol:
+        value?.protocol ??
+        supportedProtocol(id, serviceProtocol(models, id, url)) ??
+        PROTOCOL_OPTIONS[id][0][0],
+      protocolChosen: Boolean(value?.protocol),
       models: value?.models ?? [],
       selected: value?.selected ?? [],
       error: "",
@@ -100,7 +119,9 @@ export function ModelConnectionForm({
   const [connectionType, setConnectionType] = useState<"api" | "self_hosted">(initial?.connectionType ?? "api");
   const [proxyMode, setProxyMode] = useState<"system" | "direct">(initial?.proxyMode ?? "direct");
   const [capabilityAutoCheck, setCapabilityAutoCheck] = useState(initial?.capabilityAutoCheck ?? true);
-  const [kinds, setKinds] = useState(() => initialKindStates(initialKinds));
+  const [kinds, setKinds] = useState(() =>
+    initialKindStates(initialKinds, initial?.url ?? "", catalog.models),
+  );
   const [discovering, setDiscovering] = useState(false);
   const [discoveryError, setDiscoveryError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -231,8 +252,26 @@ export function ModelConnectionForm({
               <input type="url" required maxLength={2048} value={url}
                 placeholder={t("models.service.urlPlaceholder")}
                 onChange={(event) => {
+                  const next = event.target.value;
                   resetDiscovery();
-                  setUrl(event.target.value);
+                  setUrl(next);
+                  setKinds((current) => {
+                    let changed = false;
+                    const matched = { ...current };
+                    for (const kind of Object.keys(current) as ConnectionKind[]) {
+                      if (current[kind].protocolChosen) continue;
+                      const protocol =
+                        supportedProtocol(
+                          kind,
+                          serviceProtocol(catalog.models, kind, next),
+                        ) ?? PROTOCOL_OPTIONS[kind][0][0];
+                      if (protocol !== current[kind].protocol) {
+                        matched[kind] = { ...current[kind], protocol };
+                        changed = true;
+                      }
+                    }
+                    return changed ? matched : current;
+                  });
                 }} />
             </label>
           </div>
@@ -312,17 +351,24 @@ export function ModelConnectionForm({
                       onChange={(event) => update(spec.id, { enabled: event.currentTarget.checked })} />
                     <strong>{kindLabel}</strong>
                   </label>
-                  {state.enabled && (
+                  {state.enabled && (PROTOCOL_OPTIONS[spec.id].length > 1 ? (
                     <label className="cw-connection-kind-protocol">
                       {t("models.connection.protocol")}
                       <select value={state.protocol}
-                        onChange={(event) => update(spec.id, { protocol: event.currentTarget.value as Protocol, models: [], selected: [], fetched: false, error: "" })}>
+                        onChange={(event) => update(spec.id, { protocol: event.currentTarget.value as Protocol, protocolChosen: true, models: [], selected: [], fetched: false, error: "" })}>
                         {PROTOCOL_OPTIONS[spec.id].map(([protocol]) => (
                           <option key={protocol} value={protocol}>{t(protocolLabel(spec.id, protocol))}</option>
                         ))}
                       </select>
                     </label>
-                  )}
+                  ) : (
+                    <span className="cw-connection-kind-protocol">
+                      {t("models.connection.protocol")}
+                      <span className="cw-connection-kind-protocol-value">
+                        {t(protocolLabel(spec.id, state.protocol))}
+                      </span>
+                    </span>
+                  ))}
                   {state.enabled && state.fetched && (
                     <span className="cw-connection-kind-count">
                       {t("models.connection.kindSelected", { count: state.selected.length })}

@@ -465,6 +465,27 @@ export function providerLabel(model: ModelConfig) {
   );
 }
 
+export function serviceProtocol(
+  models: ModelConfig[],
+  kind: ModelKind,
+  url: string,
+): ModelConfig["protocol"] | undefined {
+  const normalized = url.replace(/\/+$/, "");
+  if (!normalized) return undefined;
+  const saved = models.find(
+    (model) =>
+      model.kind === kind &&
+      model.protocol &&
+      model.url.replace(/\/+$/, "") === normalized,
+  );
+  if (saved?.protocol) return saved.protocol;
+  return PROVIDER_PRESETS.find(
+    (preset) =>
+      preset.kinds.includes(kind) &&
+      preset.url.replace(/\/+$/, "") === normalized,
+  )?.protocol;
+}
+
 export function matchingConnections(
   models: ModelConfig[],
   kind: ModelKind,

@@ -17,7 +17,10 @@ Implemented in this repository:
   dropping its peers (`save_many` filters `previous` by kind).
 - `src/canvas/ModelConnectionForm.tsx`, opened from Settings' per-kind `Add service` form through
   `Configure other modalities too`; there is no separate multi-modal entry, and the first-run
-  wizard keeps its single-kind form without that step.
+  wizard keeps its single-kind form without that step. Each modality's protocol is preselected by
+  exact address match against configurations already saved for that address, else against the
+  matching provider preset; a modality with a single protocol shows it as text instead of a
+  one-item choice.
 - Tests: `tests/test_model_catalog.py` (discovery isolation), `tests/test_model_configs.py`
   (one providerId across kinds, partial failure, retry reusing the connection, rejected input) and the
   browser workflow `tests/browser/model_connection.mjs`.
@@ -43,7 +46,7 @@ The storage layer already models the missing concept: `providerId` groups config
 4. Partial success is explicit: the user sees which kinds saved, which were rejected and why, and can retry only the failed part.
 5. UI, CLI and agent tools keep using the same application service; no entry point gets a private shortcut.
 
-Non-goals: automatic protocol guessing for self-hosted servers, cross-kind capability inference from model names, rewriting stored configurations. Voice connection ids derived from credentials change to a key-derived comparison key; keyless legacy selections remain readable through a verifiable pre-change id, while keyed ones must be selected again instead of being silently migrated.
+Non-goals: protocol guessing beyond exact address matches against saved configurations and provider presets (self-hosted servers are not probed), cross-kind capability inference from model names, rewriting stored configurations. Voice connection ids derived from credentials change to a key-derived comparison key; keyless legacy selections remain readable through a verifiable pre-change id, while keyed ones must be selected again instead of being silently migrated.
 
 ## Object model
 
@@ -106,13 +109,19 @@ Replay: the request carries no operation id. Replaying a save without `providerI
    and does not offer the multi-modal step.
 2. `Configure other modalities too` carries the address, key, connection type and the current
    modality's protocol and model selection into the multi-modal step. Nothing has to be re-entered.
-3. Each enabled kind in that step picks its protocol and `Fetch models` runs one discovery request
-   for all enabled kinds. A section shows its own models, selection count and error.
-4. Selecting models across sections enables one `Save connection` action; the footer reports
+3. Each enabled kind in that step shows a protocol. It is preselected from an exact address match
+   with configurations already saved for that service (the first such configuration in the
+   catalog), otherwise from the provider preset for that address, otherwise the modality's
+   default protocol. Changing the address re-matches kinds whose protocol was not chosen by hand,
+   including falling back to the default when the new address matches nothing. A kind that
+   supports a single protocol renders it as text, not a one-item dropdown.
+4. `Fetch models` runs one discovery request for all enabled kinds. A section shows its own models,
+   selection count and error.
+5. Selecting models across sections enables one `Save connection` action; the footer reports
    `Will enable N models` (pluralized) for the current selection.
-5. The save receipt lists the saved kinds and, for rejected kinds, a localized reason with a
+6. The save receipt lists the saved kinds and, for rejected kinds, a localized reason with a
    `Retry failed modalities` action that reuses the returned `providerId`.
-6. `Back to the service form` returns to the single-kind form with its input intact.
+7. `Back to the service form` returns to the single-kind form with its input intact.
 
 Saving one modality without opening the multi-modal step keeps the existing `saveMany` path.
 Existing single-kind editing stays available for configurations that are not part of a connection
