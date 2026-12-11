@@ -50,6 +50,7 @@ export interface NodeSelectionToolbarProps {
   /** Group actions: run the members' pipeline, ungroup, arrange, recolor. */
   onRunWorkflow?: () => void;
   workflowRunning?: boolean;
+  workflowWaiting?: boolean;
   pipelinePaused?: boolean;
   onPauseWorkflow?: () => void;
   onForceRerunPipeline?: () => void;
@@ -159,6 +160,7 @@ export function NodeSelectionToolbar({
   onDelete,
   onRunWorkflow,
   workflowRunning = false,
+  workflowWaiting = false,
   pipelinePaused = false,
   onPauseWorkflow,
   onForceRerunPipeline,
@@ -269,10 +271,10 @@ export function NodeSelectionToolbar({
           : "canvas.pipeline.action.run";
       editing.push({
         id: "run-workflow",
-        label: t(label),
+        label: workflowWaiting ? t("spend.workflowState.waiting") : t(label),
         icon: "play",
         run: onRunWorkflow,
-        disabled: Boolean(workflowRunning || pipelineBusy || locked),
+        disabled: Boolean(workflowWaiting || workflowRunning || pipelineBusy || locked),
       });
     }
     if (onPauseWorkflow && !pipelinePaused)

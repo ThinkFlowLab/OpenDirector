@@ -304,8 +304,9 @@ def bind_unique_timeline_sources(data, document, *, new_slot_ids):
 
 
 class CreationCanvas:
-    def __init__(self, projects):
+    def __init__(self, projects, generation=None):
         self.projects = projects
+        self.generation = generation
         from opendirector.application.creation_assets import CreationAssets
         self.assets = CreationAssets(projects)
 
@@ -1233,6 +1234,28 @@ class CreationCanvas:
         return generation.precheck(snapshot, spec_ids)
 
     async def query(self, query: Query, *, generation=None, availability=None) -> JsonValue:
+        generation = generation or self.generation
+        if query.type == 'spend.status':
+            from opendirector.application.creation_spend import review_status
+            def status():
+                snapshot = self.projects.snapshot(query.projectId)
+                result = review_status(snapshot, query.agentRunId)
+                if query.agentRunId is None and generation is not None and generation.tools is not None:
+                    owners = {str(call.ownerId) for call in snapshot.spendCalls}
+                    result['legacy'] += generation.tools.untracked_calls(str(query.projectId), owners)
+                return result
+            return to_jsonable_python(await asyncio.to_thread(status))
+        if query.type == 'generation.groupQuote':
+            if generation is None:
+                raise ProjectError('生成服务不可用。', 503)
+            from opendirector.application.creation_groups import preview
+            return to_jsonable_python(await asyncio.to_thread(preview, generation, query))
+        if query.type == 'generation.quote':
+            if generation is None:
+                raise ProjectError('生成服务不可用。', 503)
+            quote = await asyncio.to_thread(generation.quote, query.projectId, query.specId, query.count, query.originItemId)
+            from opendirector.application.creation_spend import quote_view
+            return to_jsonable_python(quote_view(await asyncio.to_thread(self.projects.snapshot, query.projectId), quote))
         if query.type == 'canvas.status':
             return await self.wait_item_status(query.projectId, query.objectId, query.waitSeconds)
         if query.type == 'job.status':

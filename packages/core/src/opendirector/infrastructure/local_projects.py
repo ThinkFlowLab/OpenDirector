@@ -32,9 +32,17 @@ def child(directory: Path, name: str) -> Path:
 
 def read_json(path: Path):
     path = Path(_json_path(path))
-    if path.is_symlink():
-        raise ProjectError("不能读取符号链接项目文件。", 409)
-    return json.loads(path.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 0.5
+    while True:
+        if path.is_symlink():
+            raise ProjectError("不能读取符号链接项目文件。", 409)
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            remaining = deadline - time.monotonic()
+            if os.name != 'nt' or remaining <= 0:
+                raise
+            time.sleep(min(0.01, remaining))
 
 
 def _json_path(path: str | Path) -> str:

@@ -1,6 +1,13 @@
 
 import pytest
 from types import SimpleNamespace
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from generation_helpers import new_project, policy
+from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector_api.main import create_app
 
 from opendirector_api.localization import (
     localized_error,
@@ -14,6 +21,41 @@ pytestmark = pytest.mark.cpu
 
 def request(language: str):
     return SimpleNamespace(headers={"accept-language": language})
+
+
+@pytest.mark.parametrize('language, missing_model, missing_spec, human_review', [
+    ('zh-CN', '模型连接已不存在。', '找不到生成配置。', '请在本机工程窗口中确认费用。'),
+    ('en-US', 'Model connection no longer exists.', 'Generation configuration not found.',
+     'Review spending in the local project window.'),
+], ids=['zh-CN', 'en-US'])
+def test_spend_http_errors_keep_their_reason_in_the_interface_language(tmp_path, language, missing_model, missing_spec, human_review):
+    store, pid, session = new_project(tmp_path)
+    configs = ModelConfigs(tmp_path)
+    model = configs.save('image', 'http://fixture.invalid/v1', 'image', '', auth_mode='none')
+    configs.delete(model['id'])
+    client = TestClient(create_app(store.local), headers={
+        'Accept-Language': language, 'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session})
+    before = store.snapshot(pid)
+    price = client.put(f'/api/model-configs/{model["id"]}/price', json=dict(unit='request', rate='0.60', currency='USD'))
+    assert price.status_code == 404 and price.json()['detail'] == missing_model
+    quote = client.post(f'/api/creation/projects/{pid}/queries', json=dict(
+        type='generation.quote', projectId=str(pid), queryId=str(uuid4()), specId=str(uuid4())))
+    assert quote.status_code == 404 and quote.json()['detail'] == missing_spec
+    refused = client.post(f'/api/creation/projects/{pid}/commands', json=policy(store, pid, threshold='1').model_dump(mode='json'))
+    assert refused.status_code == 403 and refused.json()['detail'] == human_review
+    assert store.snapshot(pid) == before and configs.list() == []
+
+
+@pytest.mark.parametrize('code, chinese, english, status', [
+    ('spend_human_review', '请在工程窗口中确认费用。', 'Review spending in the project window.', 403),
+    ('spend_reviewed', '该费用请求已经处理，请查看工程费用记录。', 'This spending request has already been reviewed. Check project spending history.', 409),
+    ('spend_cancelled', '该费用请求已取消，请重新发起任务。', 'This spending request was cancelled. Start a new task.', 409),
+    ('selection_preview_started', '选区预览已经启动，请先查看工程费用记录再重试。', 'The selection preview has already started. Check project spending history before retrying.', 409),
+    ('spend_call_submitted', '该工具的模型调用已经提交，请查看工程费用记录。', 'This tool model call has already been submitted. Check project spending history.', 409),
+])
+def test_spend_errors_preserve_specific_recovery_guidance(code, chinese, english, status):
+    assert localized_error(request('zh-CN'), chinese=chinese, status=status, code=code) == chinese
+    assert localized_error(request('en-US'), chinese=chinese, status=status, code=code) == english
 
 
 def test_capability_messages_preserve_the_specific_input_failure():

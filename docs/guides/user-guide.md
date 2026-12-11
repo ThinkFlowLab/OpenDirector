@@ -184,6 +184,24 @@ Selected voices are saved in the project; favorites are saved as browser prefere
 
 Agents use the same validation through `voice_list`, `voice_create`, and `voice_delete`. The [business CLI](cli.md) also exposes `voice list`, `voice create`, and `voice delete`.
 
+## Project spending
+
+Click the wallet icon in the project toolbar to open **Project spend** from either Chat or Canvas, including when the desktop sidebar is open. A generation estimate lists the selected model, pricing unit, output count and batch total. Reference music lists transcription of the source recording and generation of the music separately. Following the recording uses the effective duration limit shown by the music model. For editing tools, expand the estimate to see each model call.
+
+In **Model connections**, set a unit price and currency for an individual model. Media tools that translate prompts use the chat model’s **Media tool call price**. A connection price takes precedence over the built-in official price for an exact service endpoint and model. An unpriced connection remains unknown, including a self-hosted service. Enter an explicit zero unit price only when the service is confirmed to be free. Unknown charges and different currencies remain visible separately. The ledger covers media service calls. Equipment costs and assistant subscriptions are separate expenses.
+
+When a batch exceeds **Confirm above** or needs another spending decision, a confirmation dialog shows the action, quantity and estimated total. Canvas actions and assistant tasks use the same dialog. **Spent so far** is the amount already recorded. **Reserved for tasks** is the budget held for approved work. Hover over either amount for details. When the remaining budget is too low, the confirmation button shows the new project cap needed to run the batch. Click it once to raise the cap and start the work.
+
+Approving or cancelling closes the dialog; multiple new requests are reviewed one at a time. Closing it or pressing Esc leaves the request waiting for approval. A dot on the wallet icon indicates pending requests; click it to reopen the review. **Spending controls and history** in the dialog opens project totals and past calls.
+
+With a cap enabled, the maximum total must be known in the project currency. Video blockout determines its body-reconstruction call count after tracking people, so a nonzero unit price alone cannot establish its total. A confirmation threshold allows explicit approval of that unknown total; a hard cap blocks it. Explicit zero pricing remains usable. While the tool runs, undetermined future calls remain reserved; completion or cancellation releases the unused reservation. Each submitted call keeps its original price and execution record.
+
+Select a group to see the subtotal for runnable steps and how many are waiting for inputs. Pipelines request one result per node and reuse already adopted results when their inputs match; reused results add no new charge. Multiple candidates remain available when running an individual node. If a pipeline needs an upstream result, review its runnable steps first and then the downstream estimate based on the saved result. Pending cost decisions survive reopening the project. The CLI returns the local review link and supports `query spend.status`.
+
+Spend history retains the original estimate, any charge calculated from confirmed usage, and any amount explicitly reported by the service. A lost response leaves the call pending verification. Restoring a full project backup retains these records. Importing an asset into a new project starts with that project's own usage history. Undo applies to creative edits.
+
+Cancelling releases reservations for calls that have not started. A connection failure before sending or an explicit refusal before generation acceptance also releases that call's reservation. Lost responses, output moderation, and download or save failures after generation keep their cost records. Completed steps in a cancelled pipeline retain their results and costs.
+
 ## Monitor and manage generation tasks
 
 Open **Generation history** at the top right to view task progress, results, and failure details.

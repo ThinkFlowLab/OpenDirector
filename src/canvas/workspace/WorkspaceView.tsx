@@ -4,6 +4,8 @@ import { useChatResultLocation } from "./useChatResultLocation";
 import type { EditingState } from "../../backend/editSession.ts";
 import type { EditSession } from "./EditSession.tsx";
 import { projectDisplayName } from "../projectDisplayName";
+import type { ModelConfig } from "../../backend/rules.ts";
+import { GroupEstimate, ProjectSpend, ToolEstimate } from "../ProjectSpend";
 import { persistCurrentDocument } from "../projectManagement";
 import { DesktopSidebar } from "./DesktopSidebar";
 import { Background, BackgroundVariant, MiniMap, SelectionMode, ViewportPortal } from "@xyflow/react";
@@ -89,7 +91,7 @@ import { PipelineDrawer } from "../PipelineDrawer";
 import { TextNodeWindow } from "../TextNodeWindow";
 import { SelectionBarAnchor } from "../SelectionBarAnchor";
 import { NodeTaskPanel } from "../NodeTaskPanel";
-import { layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } from "../operations";
+import { groupDescendants, layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } from "../operations";
 
 import { ProjectSelector } from "../ProjectSelector";
 import "../settings.css";
@@ -472,6 +474,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   }, [outputState?.output.id]);
 
   const [workflowGroups, setWorkflowGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const groupSnapshot = ready && single?.type === "group" ? creationClient(doc.id).snapshot : undefined;
+  const memberIds = new Set(groupSnapshot && single ? groupDescendants(doc.nodes, single.id).map(node => node.id) : []);
+  const workflowWaiting = groupSnapshot?.spendRequests?.some(request => request.status === "pending" && request.workflowId &&
+    [...(request.groupItems ?? []), ...(request.quote.deferred ?? [])].some(id => memberIds.has(id)));
+  const workflowActive = groupSnapshot?.jobs.some(job => job.batchId && job.originItemId && memberIds.has(job.originItemId) &&
+    (job.status === "running" || job.status === "queued"));
   const [pipelineDrawerOpen, setPipelineDrawerOpen] = useState(false);
   const runWorkflow = (groupId: string, cachePolicy: "reuse" | "force_all" = "reuse") => {
     if (workflowGroups.has(groupId)) return;
@@ -486,7 +494,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     );
   };
   const groupPipelineStatus = selectedGroupPipeline?.status;
-  const groupPipelineActive = groupPipelineStatus === "queued" || groupPipelineStatus === "running" || groupPipelineStatus === "pausing";
+  const groupPipelineActive = groupPipelineStatus === "queued" || groupPipelineStatus === "running" || groupPipelineStatus === "pausing" || groupPipelineStatus === "awaiting_confirmation";
   const groupPipelinePaused = groupPipelineStatus === "paused";
   const groupPipelineCanRetry = groupPipelineStatus === "failed" || groupPipelineStatus === "cancelled";
   const runPrimaryAction = single?.type === "group"
@@ -854,6 +862,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           )}
         </div>
         <div className="cw-top-actions">
+          {ready && !welcomeOpen && <ProjectSpend key={doc.id} projectId={doc.id} onNotify={notify} onSettings={() => { setSettingsCategory("models"); setSettingsOpen(true); }} />}
           <div className="cw-canvas-top-actions" hidden={workspaceMode === "agent"}>
           <span ref={assetListAnchor} className="cw-asset-list-anchor">
             <IconButton
@@ -1710,7 +1719,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             workflowRunning={workflowGroups.has(single.id) || groupPipelineActive}
             pipelinePaused={groupPipelinePaused}
             pipelineBusy={Boolean(pipelineControlBusy)}
-            onPauseWorkflow={selectedGroupPipeline && (groupPipelineStatus === "queued" || groupPipelineStatus === "running")
+            onPauseWorkflow={selectedGroupPipeline && (groupPipelineStatus === "queued" || groupPipelineStatus === "running" || groupPipelineStatus === "awaiting_confirmation")
               ? () => void controlPipeline(selectedGroupPipeline.executionId, "pause") : undefined}
             onCancelPipeline={selectedGroupPipeline && (groupPipelineActive || groupPipelinePaused)
               ? () => void controlPipeline(selectedGroupPipeline.executionId, "cancel") : undefined}
@@ -1721,6 +1730,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             onOpenPipelineDrawer={selectedGroupPipeline
               ? () => setPipelineDrawerOpen((open) => !open) : undefined}
             onViewGroupPlan={planNode ? () => setTextWindowId(planNode.id) : undefined}
+            workflowWaiting={workflowWaiting}
             onUngroup={single.type === "group" ? ungroup : undefined}
             onLayout={
               single.type === "group" && !single.autoLayout
@@ -1751,6 +1761,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             }
             onDuplicate={() => { if (!readOnly) duplicate(); }}
           />
+          {single.type === "group" && <GroupEstimate document={doc} groupId={single.id} models={backendCatalog.models} />}
         </div>
       )}
       {pipelineDrawerOpen && activePipeline && (() => {
@@ -1931,6 +1942,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 onGenerate={(task) => void runToolTask(activeAction, task)}
               />
             )}
+            <ToolEstimate projectId={doc.id} itemId={actionNode.id} tool={activeAction.tool} priceRevision={JSON.stringify(backendCatalog.models.map((m: ModelConfig) => m.price))} />
           </div>
         </>
       )}
@@ -2082,6 +2094,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               />
             ) : (
               <NodeComposer
+                projectId={doc.id}
                 key={`${composerNode.id}:${toolRevision}`}
                 selectedNode={composerNode}
                 incomingNodes={composerIncoming}

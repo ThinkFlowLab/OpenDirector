@@ -22,6 +22,7 @@ const EXECUTION_STATUS_LABELS: Record<PipelineExecution["status"], MessageKey> =
   pausing: "canvas.pipeline.status.pausing",
   paused: "canvas.pipeline.status.paused",
   awaiting_input: "canvas.pipeline.status.awaitingInput",
+  awaiting_confirmation: "spend.waiting",
   succeeded: "canvas.pipeline.status.succeeded",
   failed: "canvas.pipeline.status.failed",
   cancelled: "canvas.pipeline.status.cancelled",
@@ -45,7 +46,7 @@ export function PipelineDrawer({
   onClose: () => void;
 }) {
   const t = useT();
-  const isActive = execution.status === "queued" || execution.status === "running" || execution.status === "pausing";
+  const isActive = execution.status === "queued" || execution.status === "running" || execution.status === "pausing" || execution.status === "awaiting_confirmation";
   const isPaused = execution.status === "paused";
   const canRetry = execution.status === "failed" || execution.status === "cancelled" || isPaused;
 

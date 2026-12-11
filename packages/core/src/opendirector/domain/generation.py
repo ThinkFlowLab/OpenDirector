@@ -29,6 +29,8 @@ class GenerationFailure(BaseModel):
     requestId: str | None = Field(default=None, max_length=200, description='Provider request ID.')
     httpStatus: int | None = Field(default=None, ge=100, le=599, description='Provider HTTP response status.')
     providerStatus: Literal['failed', 'cancelled', 'expired'] | None = Field(default=None, description='Provider terminal task status.')
+    submissionOutcome: Literal['not_sent', 'rejected'] | None = Field(default=None, exclude_if=lambda v: v is None,
+        description='Evidence that this call was not sent or was refused before generation acceptance.')
 
 
 class GenerationError(ProjectError):

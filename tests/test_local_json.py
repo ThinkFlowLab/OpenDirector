@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import errno
 import json
 import os
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
@@ -153,3 +154,112 @@ def test_project_internal_child_names_cannot_leave_the_directory(tmp_path):
         pytest.skip('the platform does not create symbolic links for this user')
     with pytest.raises(ProjectError):
         local.child(tmp_path, 'link')
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    delays = []
+    monkeypatch.setattr(local, 'time', SimpleNamespace(
+        monotonic=lambda: sum(delays), sleep=delays.append))
+    return delays
+
+
+def fail_reads(monkeypatch, error, count):
+    original = Path.read_text
+    attempts = []
+
+    def read(path, *args, **kwargs):
+        attempts.append(path)
+        if count is None or len(attempts) <= count:
+            raise error
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', read)
+    return attempts
+
+
+@pytest.mark.parametrize('failures', [1, 3])
+def test_windows_json_read_recovers_from_transient_denial(tmp_path, monkeypatch, clock, failures):
+    path = tmp_path / 'state.json'
+    path.write_text('{"revision": 7}', encoding='utf-8')
+    monkeypatch.setattr(local, 'os', SimpleNamespace(name='nt', path=os.path))
+    attempts = fail_reads(monkeypatch, PermissionError(13, 'File busy'), failures)
+
+    assert local.read_json(path) == {'revision': 7}
+    assert len(attempts) == failures + 1
+    assert clock == [0.01] * failures
+    assert path.read_bytes() == b'{"revision": 7}'
+
+
+def test_windows_json_read_reports_persistent_denial_within_deadline(tmp_path, monkeypatch, clock):
+    monkeypatch.setattr(local, 'os', SimpleNamespace(name='nt', path=os.path))
+    error = PermissionError(13, 'Permission denied')
+    attempts = fail_reads(monkeypatch, error, None)
+
+    with pytest.raises(PermissionError) as caught:
+        local.read_json(tmp_path / 'state.json')
+
+    assert caught.value is error
+    assert len(attempts) > 1
+    assert sum(clock) == pytest.approx(0.5)
+    assert all(0 < delay <= 0.01 for delay in clock)
+
+
+@pytest.mark.parametrize('error', [FileNotFoundError(2, 'Missing'), OSError(5, 'I/O error')])
+def test_windows_json_read_preserves_other_io_errors(tmp_path, monkeypatch, clock, error):
+    monkeypatch.setattr(local, 'os', SimpleNamespace(name='nt', path=os.path))
+    attempts = fail_reads(monkeypatch, error, None)
+    with pytest.raises(type(error)) as caught:
+        local.read_json(tmp_path / 'state.json')
+    assert caught.value is error
+    assert len(attempts) == 1
+    assert clock == []
+
+
+def test_posix_json_read_does_not_retry_permission_denial(tmp_path, monkeypatch, clock):
+    monkeypatch.setattr(local, 'os', SimpleNamespace(name='posix', path=os.path))
+    attempts = fail_reads(monkeypatch, PermissionError(13, 'Permission denied'), None)
+    with pytest.raises(PermissionError):
+        local.read_json(tmp_path / 'state.json')
+    assert len(attempts) == 1
+    assert clock == []
+
+
+def test_windows_json_read_rechecks_link_after_transient_denial(tmp_path, monkeypatch, clock):
+    monkeypatch.setattr(local, 'os', SimpleNamespace(name='nt', path=os.path))
+    attempts = fail_reads(monkeypatch, PermissionError(13, 'File busy'), None)
+    monkeypatch.setattr(Path, 'is_symlink', lambda path: bool(attempts))
+    with pytest.raises(ProjectError, match='符号链接'):
+        local.read_json(tmp_path / 'state.json')
+    assert len(attempts) == 1
+    assert clock == [0.01]
+
+
+def test_windows_json_read_preserves_invalid_json(tmp_path, monkeypatch, clock):
+    path = tmp_path / 'state.json'
+    path.write_text('{broken', encoding='utf-8')
+    monkeypatch.setattr(local, 'os', SimpleNamespace(name='nt', path=os.path))
+    with pytest.raises(json.JSONDecodeError):
+        local.read_json(path)
+    assert clock == []
+    assert path.read_bytes() == b'{broken'
+
+
+def test_json_reads_during_atomic_replacement_keep_complete_records(tmp_path):
+    path = tmp_path / 'state.json'
+    local.write_json(path, {'revision': 0, 'values': [0] * 32})
+
+    def replace():
+        for revision in range(1, 65):
+            local.write_json(path, {'revision': revision, 'values': [revision] * 32})
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        writer = executor.submit(replace)
+        revision = 0
+        while not writer.done():
+            record = local.read_json(path)
+            assert record['revision'] >= revision
+            revision = record['revision']
+            assert record['values'] == [revision] * 32
+        writer.result()
+    assert local.read_json(path) == {'revision': 64, 'values': [64] * 32}

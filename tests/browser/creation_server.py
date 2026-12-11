@@ -167,6 +167,24 @@ if args.assistant_fixture:
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+        if prompt in {'Spend review: pipeline', 'Spend review: tool'}:
+            snapshot = self.business.projects.snapshot(run.project_id)
+            gateway = ToolGateway(self.business, run)
+            try:
+                if prompt.endswith('pipeline'):
+                    group = next(item for item in snapshot.canvasItems if item.kind == 'group')
+                    result = await gateway.call('spend-pipeline', 'execute_command', {
+                        'type': 'pipeline.start', 'payload': {'scope': {'kind': 'group', 'groupId': str(group.id)}}})
+                else:
+                    source = next(asset for asset in snapshot.assets if asset.kind == 'video')
+                    result = await gateway.call('spend-tool', 'video_blockout',
+                        {'taskId': str(uuid4()), 'sourceAssetId': str(source.id)})
+                if result.error:
+                    raise ProjectError(result.error)
+                yield {'type': 'delta', 'text': 'Submitted for cost review.'}
+            finally:
+                await gateway.close()
+            return
         if prompt == 'Result card: timeline':
             # A timeline-only delivery uses the same command and run ledger as an Agent turn.
             editor_id, item_id = str(uuid4()), str(uuid4())

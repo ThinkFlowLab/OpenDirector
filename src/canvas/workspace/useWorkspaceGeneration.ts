@@ -35,7 +35,7 @@ import {
 } from "../linkedResults";
 import { type CanvasNode } from "../model";
 import { incomingReferenceNodes } from "../generationReferenceContent.ts";
-import { getNodeGenerationSettings } from "../NodeComposer";
+import { getNodeGenerationSettings } from "../generationSettings.ts";
 import {
   presetReferenceSources,
   serviceGenerationPlan,
@@ -57,6 +57,7 @@ export type PipelineExecutionStatus =
   | "running"
   | "pausing"
   | "paused"
+  | "awaiting_confirmation"
   | "awaiting_input"
   | "succeeded"
   | "failed"
@@ -95,7 +96,7 @@ export type PipelineExecution = {
 export type PipelineControlAction = "pause" | "resume" | "cancel" | "retry";
 
 function isPipelineActive(status: PipelineExecutionStatus) {
-  return status === "queued" || status === "running" || status === "pausing";
+  return status === "queued" || status === "running" || status === "pausing" || status === "awaiting_confirmation";
 }
 
 function readPipelineExecution(query: PipelineExecutionQuery, signal?: AbortSignal): Promise<PipelineExecution> {
@@ -208,6 +209,7 @@ export function useWorkspaceGeneration(
     origin: ResultSource,
     _title: string,
     resultMode: GenerationResultMode = "replace",
+    count = 1,
   ): Promise<string[]> => {
     const id = crypto.randomUUID();
     let jobIds: string[] = [];
@@ -270,12 +272,15 @@ export function useWorkspaceGeneration(
         resultMode === "additional" ? "candidate_only" : "if_current",
         request.batchId,
         run.controller.signal,
+        count,
       );
       if (run.controller.signal.aborted) {
         // Once sent, await the original receipt before cancelling its jobs.
         // Never abort delivery and mint a replacement command.
         for (const jobId of receipt.jobIds)
           await creationClient(origin.documentId).control(jobId, "cancel");
+      } else if (receipt.status === "awaiting_confirmation") {
+        notify(t("spend.waiting"));
       } else if (receipt.status === "accepted") {
         jobIds = [...(receipt.jobIds ?? [])];
         notify(t("canvas.workspace.toast.generationSubmitted"));
@@ -470,6 +475,11 @@ export function useWorkspaceGeneration(
         },
         run.controller.signal,
       );
+      if (submitted.spendRequestId) {
+        setJobs(await readJobs());
+        notify(t("spend.waiting"));
+        return;
+      }
       Object.assign(run, submitted);
       updateJob(id, { taskId: submitted.taskId });
       setJobs(await readJobs());
@@ -542,7 +552,9 @@ export function useWorkspaceGeneration(
       const node = [...doc.nodes, ...(doc.hiddenNodes ?? [])].find(
         (item) => item.id === (job.targetNodeId ?? job.nodeId),
       );
-      const name = node?.data.title ?? job.targetTitle ?? job.title;
+      const title = node?.data.title ?? job.targetTitle ?? job.title;
+      const name = job.tool && title === CANVAS_TOOLS.find(tool => tool.id === job.tool?.tool)?.title
+        ? translateToolText(locale, title) : title;
       // Tool jobs keep their reason in `message`; generation jobs have a phase
       // there, so only the explicit failure text may be shown.
       const detail = (
@@ -554,7 +566,7 @@ export function useWorkspaceGeneration(
           : t("generation.error.jobFailed", { name }),
       );
     }
-  }, [jobs, doc.nodes, doc.hiddenNodes, failureNotifications, notify, t]);
+  }, [jobs, doc.nodes, doc.hiddenNodes, failureNotifications, notify, t, locale]);
 
   const toolPlacementQueue = useRef<Promise<unknown>>(Promise.resolve());
   const placingTools = useRef(new Set<string>());
@@ -675,17 +687,7 @@ export function useWorkspaceGeneration(
       return Promise.resolve<string[]>([]);
     }
     const batchId = plan.count > 1 ? crypto.randomUUID() : undefined;
-    const runs: Promise<string[]>[] = [];
-    for (let index = 0; index < plan.count; index++)
-      runs.push(
-        runServiceTask(
-          { ...plan.request, batchId, executionSlot: index },
-          plan.origin,
-          plan.label,
-          index === 0 ? "replace" : "additional",
-        ),
-      );
-    return Promise.all(runs).then((ids) => ids.flat());
+    return runServiceTask({ ...plan.request, batchId }, plan.origin, plan.label, "replace", plan.count);
   };
   const cancelServiceRuns = (nodeId: string) => {
     for (const job of jobs)
@@ -864,6 +866,7 @@ export function useWorkspaceGeneration(
     const client = creationClient(projectId);
     const executionId = crypto.randomUUID();
     try {
+      if (!await persist(document)) return;
       const receipt = await client.command(
         "pipeline.start",
         { scope, cachePolicy },

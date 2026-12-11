@@ -20,6 +20,15 @@ from opendirector.domain.capability_messages import english_capability_message, 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    'spend_human_review': 'Review spending in the project window.',
+    'spend_reviewed': 'This spending request has already been reviewed. Check project spending history.',
+    'spend_cancelled': 'This spending request was cancelled. Start a new task.',
+    'selection_preview_started': 'The selection preview has already started. Check project spending history before retrying.',
+    'spend_call_submitted': 'This tool model call has already been submitted. Check project spending history.',
+    'spend_quote_changed': 'The request, price or balance changed. Review the current batch.',
+    'spend_cap': 'This batch exceeds the available project budget.',
+    'spend_unknown': 'Set a price in the project currency to determine the maximum cost.',
+    "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
     'local_h3_not_running': 'The local H3 runtime is not running. Start it before generating.',
     'local_h3_installing': 'The local H3 runtime is already being installed.',
@@ -279,6 +288,23 @@ ENGLISH_BY_CODE = {
     "invalid_local_request": "This is not a valid local app request.",
 }
 
+SPENDING_ENGLISH = {
+    '请在本机工程窗口中确认费用。': 'Review spending in the local project window.',
+    '模型连接已不存在。': 'Model connection no longer exists.',
+    '生成服务不可用。': 'Generation service unavailable.',
+    '找不到生成配置。': 'Generation configuration not found.',
+    '找不到画布节点。': 'Canvas item not found.',
+    '生成多个候选结果需要使用图片或视频模型。': 'Multiple candidates require an image or video model.',
+    '工作流中的节点已不存在。': 'A workflow member no longer exists.',
+    '该生成配置不属于当前工作流节点。': 'Workflow member does not own this generation specification.',
+    '当前没有步骤具备执行所需的全部上游结果。': 'No workflow step has all its upstream results.',
+    '可执行的工作流步骤已变化，请重新查看。': 'The runnable workflow steps have changed. Review them again.',
+    '流水线已结束。': 'The pipeline has ended.',
+    '费用确认申请已不存在。': 'Spend request does not exist.',
+    '流水线节点已没有可执行的生成配置。': 'The pipeline item no longer owns a generation specification.',
+    '找不到选区预览。': 'Selection preview not found.',
+}
+
 ENGLISH_BY_STATUS = {
     400: "The request is invalid. Check the values and try again.",
     401: "Authentication is required. Sign in again and retry.",
@@ -347,7 +373,10 @@ def localized_error_for_language(
     if specific is not None:
         return specific
     if not wants_english_language(language):
-        return chinese
+        return {'spend_quote_changed': '请求、价格或余额已变更，请重新核对本批报价。', 'spend_cap': '本批费用超过工程可用预算。',
+                'spend_unknown': '请设置使用工程币种的单价，以确定本批费用上限。'}.get(code, chinese)
+    if chinese in SPENDING_ENGLISH:
+        return SPENDING_ENGLISH[chinese]
     if code == 'tool_model_missing':
         return missing_tool_model_message(required_capability, english=True)
     if code == 'model_list_http_error':

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import get_args
 from uuid import UUID, uuid5
 
+from opendirector.application.creation_spend import review_status
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import to_jsonable_python
 from opendirector.agent.command_help import COMMANDS, EXCLUDED, command_help
@@ -77,6 +78,7 @@ CLI_DISCOVERY_RULE = (
     'only when one field\'s shape is unclear. Do not run --help for each command.'
 )
 SYSTEM = f'''You are OpenDirector, a video creation assistant.
+Before paid media generation query generation.quote for the complete candidate count and describe the estimated service cost and project total. Use generation.submit with that count. For a workflow, use pipeline.plan to inspect its spend estimate and pipeline.start with the same scope and cache policy. For awaiting_confirmation, report the batch, amounts and any shortfall from spend.status. Wait for a human decision in this project's canvas or chat. Never split a batch to avoid confirmation.
 Respond directly when the user's request can be answered without project state or tool execution.
 When the task needs project capabilities, run the opendirector executable on PATH through the harness's native shell tool.
 {CLI_DISCOVERY_RULE}
@@ -335,10 +337,11 @@ class AgentTools:
             if name == 'video_structure_reference':
                 return await service.submit(pid, dict(id=task_id, tool='video-structure-reference',
                     sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
-                    parameters={'resolution': arguments['resolution'], 'prompt': arguments.get('subjects', '')}), session)
+                    parameters={'resolution': arguments['resolution'], 'prompt': arguments.get('subjects', '')}), session,
+                    agent_origin=(turn_id, call_id))
             if name == 'video_blockout':
                 return await service.submit(pid, dict(id=task_id, tool='video-blockout',
-                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))], parameters={}), session)
+                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))], parameters={}), session, agent_origin=(turn_id, call_id))
             tool, refusal = TASK_TOOLS[name]
             task = await asyncio.to_thread(service.get, pid, task_id)
             if task['tool'] != tool:
@@ -790,6 +793,8 @@ class AgentTools:
                 raise ProjectError('技能资源必须是不超过 64 KB 的文本文件。')
             return await asyncio.to_thread(resolved.read_text, encoding='utf-8')
         command_type = TypeAdapter(str).validate_python(arguments['type'], strict=True)
+        if command_type not in COMMANDS:
+            raise ProjectError('This action requires the project window.', 403)
         model = COMMANDS[command_type]
         if name == 'command_schema':
             schema = model.model_json_schema()
@@ -840,9 +845,9 @@ class AgentTools:
             'commandId': str(agent_command_id(turn_id, call_id))})
         if command.type == 'creation.batch' and any(operation.type not in COMMANDS for operation in command.payload.operations):
             raise ProjectError('批量命令包含未开放的 Agent 操作。', 403)
-        if command.type == 'generation.submit':
+        if command.type in {'generation.submit', 'generation.group', 'pipeline.start'}:
             receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id))
-        elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',
+        elif command.type in {'job.cancel', 'job.recover', 'pipeline.pause',
                               'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             receipt = await self.generation.execute(command, session=session, source='agent')
         elif command.type in {'asset.writeText', 'artifact.publish'}:
@@ -861,4 +866,11 @@ class AgentTools:
                 receipt = await asyncio.to_thread(self.assets.execute, command, session=session, source='agent', provenance=provenance)
         else:
             receipt = await asyncio.to_thread(self.projects.execute, command, session=session, source='agent')
-        return receipt.model_dump(mode='json')
+        result = receipt.model_dump(mode='json')
+        if command.type in {'generation.submit', 'generation.group'} and receipt.status != 'rejected':
+            summary = await asyncio.to_thread(lambda: review_status(self.projects.snapshot(project_id)))
+            pending = next((entry for entry in summary['pending'] if entry['request'].id == receipt.spendRequestId), None)
+            result['spend'] = to_jsonable_python(dict(currency=summary['policy'].currency, settled=summary['settled'],
+                held=summary['held'], available=summary['available'], review=(
+                    {k: v for k, v in pending.items() if k != 'request'} | {'quote': pending['request'].quote} if pending else None)))
+        return result

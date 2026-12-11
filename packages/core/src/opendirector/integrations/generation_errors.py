@@ -5,6 +5,8 @@ import logging
 import re
 from urllib.parse import unquote
 
+import httpx
+
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
 
@@ -145,9 +147,13 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
         suggestion = '请排查任务失败原因，确认后可重新生成。'
     context = MODEL_JOB_CONTEXT.get()
     logger.error(f'model.error {json.dumps({"project_id": context[0] if context else None, "job_id": context[1] if context else None, "stage": stage, "error_type": "ProviderError", "status": http_status, "request_id": request_id, "provider_code": code})}')
+    rejected = (stage == 'submit' and (http_status is None or http_status < 500)
+        and not name.startswith('output') and code != '1027' and not value.get('status')
+        and (http_status in {400, 401, 402, 403, 404, 413, 422, 429}
+             or category in {'authentication', 'permission', 'quota', 'rate_limit'} or code == '1026'))
     return GenerationError(GenerationFailure(category=category, stage=stage, message=message,
         suggestion=suggestion, providerCode=code, requestId=request_id, httpStatus=http_status,
-        providerStatus=terminal_status))
+        providerStatus=terminal_status, submissionOutcome='rejected' if rejected else None))
 
 
 async def checked(response, *, stage, secrets=()):
@@ -176,13 +182,15 @@ async def checked(response, *, stage, secrets=()):
         http_status=response.status_code, secrets=secrets, expected_task_id=expected_task_id)
 
 
-def transport_failure(stage, *, timeout=False, status=None):
+def transport_failure(stage, *, timeout=False, status=None, error=None):
     context = MODEL_JOB_CONTEXT.get()
     logger.error(f'model.error {json.dumps({"project_id": context[0] if context else None, "job_id": context[1] if context else None, "stage": stage, "error_type": "TimeoutException" if timeout else "HTTPError"})}')
-    unknown = stage == 'submit'
+    not_sent = stage == 'submit' and isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+    unknown = stage == 'submit' and not not_sent
     return GenerationError(GenerationFailure(category='submission_unknown' if unknown else 'temporary', stage=stage,
         message='生成请求的提交结果不明。' if unknown else '生成服务连接超时或中断。',
-        suggestion='请先核对供应商是否已接收请求，避免重复生成。' if unknown else '请核对已有任务，继续查询或下载前不要重新生成。'),
+        suggestion='请先核对供应商是否已接收请求，避免重复生成。' if unknown else '请核对已有任务，继续查询或下载前不要重新生成。',
+        submissionOutcome='not_sent' if not_sent else None),
         status=status or (504 if timeout else 503))
 
 

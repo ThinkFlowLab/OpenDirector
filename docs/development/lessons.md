@@ -6,6 +6,16 @@ When implementing or reviewing a change, trace the affected behavior from its en
 
 When work exposes a consequential risk or a recurring problem, add a lesson or update an existing one with the trigger, failure, suggested check, and a verifiable issue, PR, or commit. Add evidence when a problem recurs. Move requirements proven durable in practice into the validation guide, and revise or remove outdated lessons. Do not count distinct defects as repetitions of the same problem, or add a lesson for every routine fix.
 
+## Model snapshots and private credentials
+
+- **Credential snapshot follow-up:** A pre-submission check of [PR #481](https://github.com/ThinkFlowLab/OpenDirector/pull/481) found that tool snapshots excluded `apiKey` but copied object-storage credentials into pending cost requests and project commits. Use an explicit public-field projection for ordinary tools and previews, and resolve credentials only for execution. Exercise confirmation, cancellation and restart with configured storage and upload tokens; inspect full project responses, immutable commit files and task records, as well as the outbound authentication. [Regression](../../tests/test_tool_model_credentials.py)
+
+## Batch admission and recovery ownership
+
+- **Trigger / 触发：** A workflow accepts a whole batch for cost approval before its scheduler sends individual requests. / 工作流先整批接受费用，再按并发限制逐个发送请求。
+- **Evidence / 证据：** [PR #481 review](https://github.com/ThinkFlowLab/OpenDirector/pull/481#pullrequestreview-6259890731) identified queued pipeline jobs being launched by generic API startup recovery before their executor. `test_api_restart_keeps_admitted_pipeline_requests_under_its_limit` reproduces that order and checks actual requests at limits 1 and 2. / 流水线执行器启动前，通用恢复已经发送排队任务；回归使用实际应用启动顺序，检查并发上限 1 和 2 下的实际请求。
+- **Check / 检查：** Keep automatic recovery with the owning scheduler. Cover interruption after acceptance but before step linkage, ordinary batches with nonempty IDs, saved pause/cancel requests, known remote tasks and completed outputs. Compare original task and call identities, frozen inputs/prices and settled costs after restart. / 自动恢复由所属调度器安排；覆盖接受后尚未关联步骤的中断、带批次编号的普通任务、已保存的暂停与取消、已有远端任务和完成结果，并核对重启后的任务、调用、输入、价格和结算记录。
+
 ## Passing local tests does not register them in CI
 
 - **Trigger / 触发：** Adding, renaming or deleting Python test modules when CI selects files through shard rules. / CI 通过分片规则选择文件时，新增、重命名或删除 Python 测试模块。

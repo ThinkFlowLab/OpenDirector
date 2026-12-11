@@ -157,6 +157,28 @@ UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象
 
 ## 模型与渲染边界
 
+### 调用费用记录 / Call cost records
+
+普通工具与选区预览通过同一个明确字段清单保存模型快照。费用申请和工具任务记录保留模型身份、执行选项、价格与对象存储位置，不保存 API 密钥、上传令牌或对象存储密钥。执行和远端控制从私有模型设置读取当前凭据，核对原模型连接，继续使用已接受的价格和参数。新的调用还会核对存储位置；已经提交的远端任务查询和取消不再上传素材，不受存储位置变化影响。更换密钥不改变报价或任务身份。
+
+Tools and selection previews persist model snapshots through the same explicit field list. Spend requests and tool records retain model identity, execution options, prices and object-storage location, without API keys, upload tokens or storage credentials. Execution and remote control resolve current credentials from private model settings, verify the accepted connection, and retain the accepted price and parameters. New calls also verify the storage location; querying or cancelling an existing remote task uploads no inputs and remains available after that location changes. Credential rotation does not change the quote or task identity.
+
+执行前先保存 `SpendCall` 的 `submitted` 状态，避免进程中断后重复发送。`GenerationFailure.submissionOutcome` 仅记录发送前连接失败（`not_sent`）或接受生成前的明确拒绝（`rejected`）；查询、下载、输出审核和不明结果不提供释放依据。调用没有远端任务标识时，应用服务可以据此释放对应预留，并将依据保存在 `SpendCall.releaseReason`。已经完成的用量记录不被迟到的释放事件覆盖。缺少这些可选字段的旧记录保持原有序列化结果。
+
+Execution persists `SpendCall.state = submitted` before dispatch to prevent duplicate calls after interruption. `GenerationFailure.submissionOutcome` records only a pre-send connection failure (`not_sent`) or an explicit refusal before generation acceptance (`rejected`). Polling, downloads, output moderation, and unknown outcomes provide no release evidence. For calls without a remote task identity, the application can release the reservation and persist that evidence as `SpendCall.releaseReason`. A late release cannot overwrite completed usage. Older records omit the optional fields and retain their original serialization.
+
+助手发起流水线和付费工具时，执行入口将原始 `agentRunId`、`agentCallId` 传入接受服务。人工确认沿用已保存的来源；手动任务不使用当前聊天轮次作为来源。`spend.status` 从该轮的生成任务及已接受的工具申请找到调用所有者，并对同一份 `SpendCall` 记录求和，避免重复累计。
+
+Assistant pipeline and paid-tool entry points pass the original `agentRunId` and `agentCallId` into admission. Human approval retains that saved origin; manual tasks never borrow the active chat turn. `spend.status` selects call owners from the turn's generation jobs and accepted tool requests, then sums the same `SpendCall` records once.
+
+流水线整批接受费用后，任务已经保存为 `queued`，实际发送仍由该流水线的 `maxConcurrency` 控制（默认 4，范围 1～16）。API 启动时，生成服务根据任务的 `projectId`、`batchId` 和对应的流水线执行文件确认归属，将这些任务留给流水线执行器恢复；普通多结果批次继续自动恢复。执行器取得执行锁后，使用已接受的 `SpendRequest` 补全中断时尚未保存的步骤与任务关联，沿用原任务、输入和价格。暂停完成当前已接受批次并停止后续步骤；取消释放尚未发送的调用，保留已完成结果和费用。流水线文件读取失败时记录恢复失败，不交给通用恢复入口发送。
+
+Pipeline batch admission saves queued jobs before dispatch; the execution's `maxConcurrency` still limits actual requests (default 4, range 1–16). At API startup, generation recovery uses each job's `projectId`, `batchId`, and matching execution file to leave pipeline jobs to their executor. Ordinary multi-result batches still recover automatically. Under its execution lock, the executor uses an accepted `SpendRequest` to restore any missing step-to-job links, retaining the original jobs, inputs and prices. Pause finishes the accepted batch before stopping later steps. Cancellation releases unsent calls and retains completed outputs and costs. An unreadable execution file records a recovery failure and does not release its jobs to generic startup dispatch.
+
+等待确认时先暂停，再批准费用，不会自动恢复执行；用户可以继续或取消。取消既检查已关联的执行步骤，也检查该流水线保存的排队任务，因此尚未写回步骤关联的任务仍会取消并释放未调用费用。启动恢复会继续执行已保存的取消意图，即使流水线已记录为取消状态。历史已完成或失败的任务不因这次补查而改变。
+
+Approving a request while its pipeline is already paused does not resume execution. The user can resume or cancel. Cancellation checks both linked running steps and the pipeline's persisted queued jobs, so unlinked accepted jobs are still cancelled and their uncalled reservations released. Startup also completes a saved cancellation intent when the execution is already recorded as cancelled. This additional lookup leaves historical completed and failed jobs unchanged.
+
 模型接入使用能力契约和协议适配器，参数依次贯穿表单、生成配置、实际执行和历史依据。无法支持的参数明确限制，不静默忽略或降级。
 
 生成结果保留服务端返回的原始文件，不自动裁剪、丢帧、重编码或替换音轨。请求时长与帧数属于执行输入，输出媒体事实依据实际文件记录；模型对齐产生的差异如实保留。片段范围通过时间线显式编辑，转码和音轨调整产生独立派生素材，保留原始结果及来源关系。首次下载、失败恢复及各操作入口遵循同一规则。

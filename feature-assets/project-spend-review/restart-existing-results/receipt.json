@@ -1,0 +1,327 @@
+{
+  "test": "tests/test_pipeline_spend.py::test_pipeline_restart_reuses_completed_image_and_known_remote_video",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "body": {
+        "model": "image",
+        "prompt": "first",
+        "size": "1024x1024",
+        "response_format": "url",
+        "output_format": "png"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/contents/generations/tasks",
+      "body": {
+        "model": "video",
+        "content": [
+          {
+            "type": "text",
+            "text": "video"
+          }
+        ],
+        "duration": 5,
+        "ratio": "adaptive",
+        "generate_audio": true,
+        "watermark": false
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/contents/generations/tasks/known-pipeline-video"
+    },
+    {
+      "method": "GET",
+      "path": "/contents/generations/tasks/known-pipeline-video"
+    },
+    {
+      "method": "GET",
+      "path": "/contents/generations/tasks/known-pipeline-video"
+    },
+    {
+      "method": "GET",
+      "path": "/contents/generations/tasks/known-pipeline-video"
+    },
+    {
+      "method": "GET",
+      "path": "/result"
+    }
+  ],
+  "projectId": "07a8a966-6fd6-40fc-ba6c-2d5901d80e1c",
+  "outputs": [
+    {
+      "id": "6f53404a-2ade-5fc8-a5c3-8fedb8f1e7ed",
+      "file": "output-0.png",
+      "bytes": 5334,
+      "sha256": "2fc1d45fe7559451d44a8a9062350e3af4a711a89320d1920bd0b8d9954b5d65",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 5334,
+        "width": 1024,
+        "height": 1024,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      }
+    },
+    {
+      "id": "802db2f6-9b60-526d-9fff-d47d6967be16",
+      "file": "output-1.mp4",
+      "bytes": 1701,
+      "sha256": "93b445d1a74bd1812461b8dbc469bc3a66017f4b4123d767eaa93172b8210249",
+      "metadata": {
+        "mimeType": "video/mp4",
+        "size": 1701,
+        "width": 32,
+        "height": 24,
+        "durationSeconds": 0.2,
+        "frameRate": 25.0,
+        "hasAudio": false,
+        "sampleRate": null,
+        "channels": null,
+        "videoCodec": "h264",
+        "audioCodecs": []
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "b3cbfeb8-7160-5305-8eb3-f19fe00d2de7",
+      "projectId": "07a8a966-6fd6-40fc-ba6c-2d5901d80e1c",
+      "revision": 3,
+      "ownerId": "5bf49452-dd3f-55f4-b1fe-b3c3671f0c60",
+      "line": {
+        "operation": "image",
+        "modelConfigId": "2a21b6d0-3794-4b09-ad75-4d44256d7987",
+        "modelId": "image",
+        "source": "connection",
+        "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+        "price": {
+          "unit": "request",
+          "rate": "0.60",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.60"
+      },
+      "createdAt": "2026-12-10T02:51:30.563140Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.60",
+      "reported": null
+    },
+    {
+      "id": "b1a25eec-919b-5186-8fad-af19547eadbe",
+      "projectId": "07a8a966-6fd6-40fc-ba6c-2d5901d80e1c",
+      "revision": 3,
+      "ownerId": "6a8fa341-df25-5b44-9ac6-e5337f97fd06",
+      "line": {
+        "operation": "video",
+        "modelConfigId": "513fda8d-9deb-4300-81bf-377917c4960a",
+        "modelId": "video",
+        "source": "connection",
+        "sourceVersion": "e717b3c625fe8e69199b36a33523a0a20053e38a647e694b5cb816992c29e537",
+        "price": {
+          "unit": "request",
+          "rate": "1.20",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "1.20"
+      },
+      "createdAt": "2026-12-10T02:51:30.609398Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "1.20",
+      "reported": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": "5bf49452-dd3f-55f4-b1fe-b3c3671f0c60",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "ec1c958a-7469-4a10-b8e3-24064e2f5e82",
+          "projectId": "07a8a966-6fd6-40fc-ba6c-2d5901d80e1c",
+          "revision": 2,
+          "purpose": "generation",
+          "modelConfigId": "2a21b6d0-3794-4b09-ad75-4d44256d7987",
+          "prompt": "first",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "image",
+          "parameters": {
+            "size": "auto",
+            "aspectRatio": null,
+            "preset": "none",
+            "responseFormat": "url",
+            "outputFormat": "png"
+          }
+        },
+        "model": {
+          "modelConfigId": "2a21b6d0-3794-4b09-ad75-4d44256d7987",
+          "kind": "image",
+          "modelId": "image",
+          "url": "http://fixture.invalid/v1",
+          "protocol": "openai",
+          "connectionType": "self_hosted",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "compatible",
+            "allowedKinds": [
+              "text",
+              "image"
+            ],
+            "maxImages": 8,
+            "maxVideos": 0,
+            "maxAudios": 0,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [],
+            "imageOutputs": [
+              {
+                "aspectRatio": "1:1",
+                "size": "1024x1024"
+              },
+              {
+                "aspectRatio": "3:2",
+                "size": "1536x1024"
+              },
+              {
+                "aspectRatio": "2:3",
+                "size": "1024x1536"
+              }
+            ],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null
+          }
+        },
+        "references": []
+      },
+      "parameters": {
+        "size": "1024x1024",
+        "response_format": "url",
+        "output_format": "png"
+      }
+    },
+    {
+      "id": "6a8fa341-df25-5b44-9ac6-e5337f97fd06",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "69e38ade-f10b-40c6-aa94-bb2bc98eff47",
+          "projectId": "07a8a966-6fd6-40fc-ba6c-2d5901d80e1c",
+          "revision": 2,
+          "purpose": "generation",
+          "modelConfigId": "513fda8d-9deb-4300-81bf-377917c4960a",
+          "prompt": "video",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "video",
+          "parameters": {
+            "generateAudio": true,
+            "videoMode": "first_frame",
+            "durationSeconds": null,
+            "aspectRatio": null,
+            "resolution": "auto"
+          }
+        },
+        "model": {
+          "modelConfigId": "513fda8d-9deb-4300-81bf-377917c4960a",
+          "kind": "video",
+          "modelId": "video",
+          "url": "https://ark.test",
+          "protocol": "volcengine",
+          "connectionType": "api",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "compatible",
+            "allowedKinds": [
+              "text",
+              "image"
+            ],
+            "maxImages": 8,
+            "maxVideos": 0,
+            "maxAudios": 0,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [
+              "first_frame"
+            ],
+            "imageOutputs": [],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null,
+            "generateAudioOptions": [
+              true,
+              false
+            ]
+          }
+        },
+        "references": []
+      },
+      "parameters": {
+        "duration": 5,
+        "ratio": "adaptive",
+        "generate_audio": true,
+        "watermark": false
+      }
+    }
+  ],
+  "tools": [],
+  "decisions": [
+    {
+      "id": "8b1dbbd2-1479-5fff-b863-be072c858758",
+      "status": "accepted",
+      "quote": {
+        "candidates": 2,
+        "count": 1,
+        "inputFingerprint": "24a9987dbcbb267a64c9725678b336bd5b88c1d3dd06ac9730e97a84d48a37ef",
+        "lines": [
+          {
+            "operation": "image",
+            "modelConfigId": "2a21b6d0-3794-4b09-ad75-4d44256d7987",
+            "modelId": "image",
+            "providerUrl": "http://fixture.invalid/v1",
+            "source": "connection",
+            "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+            "price": {
+              "unit": "request",
+              "rate": "0.60",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.60"
+          },
+          {
+            "operation": "video",
+            "modelConfigId": "513fda8d-9deb-4300-81bf-377917c4960a",
+            "modelId": "video",
+            "providerUrl": "https://ark.test",
+            "source": "connection",
+            "sourceVersion": "e717b3c625fe8e69199b36a33523a0a20053e38a647e694b5cb816992c29e537",
+            "price": {
+              "unit": "request",
+              "rate": "1.20",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "1.20"
+          }
+        ]
+      }
+    }
+  ]
+}

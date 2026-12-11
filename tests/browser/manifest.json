@@ -1,5 +1,11 @@
 {
   "scripts": [
+    { "file": "spend_agent.mjs", "fixture": true, "httpGenerationFixture": true, "lanes": ["extendedHttpFixture"],
+      "note": "Requires --assistant-fixture. Bilingual assistant pipeline and paid-tool cost attribution, human approval and reload through loopback HTTP." },
+    { "file": "spend_unknown_price.mjs", "httpGenerationFixture": true, "lanes": ["extendedHttpFixture"],
+      "note": "Bilingual unknown-price approval, cancellation, explicit free pricing and persistent call history through loopback HTTP." },
+    { "file": "project_spend.mjs", "httpGenerationFixture": true, "lanes": ["extendedHttpFixture"],
+      "note": "Bilingual batch pricing and confirmation with a loopback image provider." },
     {
       "file": "nextlabs_upload.mjs",
       "lanes": ["manual"],

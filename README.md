@@ -85,6 +85,7 @@ OpenDirector’s creative harness connects the app and CLI to a local Project Ho
 
 - **[2026/12/11] [v0.1.8](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.8)** adds structure references and video blockouts to guide the motion and camera of a regenerated clip. It also adds local MiniMax H3 Lite deployment, targeted edits in Motion Studio, and Seed Audio 1.5 text-to-audio generation.
 - **[2026/12/04] [v0.1.7](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.7)** adds **Motion Studio**, a declarative web motion graphics editor with headless MP4 rendering and a CLI. It also adds Chat and Canvas modes, video import from links, version comparison and export, and local video compression.
+- **Project spend**. Preview service costs for a candidate batch, set a project cap, and review requests on the canvas or in chat. [Spending controls](docs/guides/user-guide.md#project-spending)
 - **[2026/11/21] [v0.1.5](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.5)** adds desktop installers for macOS (Apple Silicon) and Windows (x64), plus downloadable example canvases.
 - **[2026/11/06] [v0.1.0](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.0)** is the first release. It includes AI generation, asset management on the canvas, media editing, and export from the timeline.
 

@@ -7,7 +7,7 @@ from opendirector.domain.creation.commands import COMMAND_MODELS
 from opendirector.domain.creation.contract_messages import contract_text, kebab
 from opendirector.domain.projects import ProjectError
 
-EXCLUDED = {'project.create', 'project.trash', 'project.restore', 'asset.import', 'job.checkpoint',
+EXCLUDED = {'spend.pipeline', 'spend.advanceGroup', 'spend.tool', 'spend.observe', 'spend.policy', 'spend.review', 'project.create', 'project.trash', 'project.restore', 'asset.import', 'job.checkpoint',
             'canvas.applyEdit', 'canvas.publishMedia', 'timeline.publishRender'}
 
 COMMANDS = {name: model for name, model in COMMAND_MODELS.items()

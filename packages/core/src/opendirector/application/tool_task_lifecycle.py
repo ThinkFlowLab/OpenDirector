@@ -1,16 +1,22 @@
 """Control and recovery of tool executions, separate from read-only queries."""
 import asyncio
+from contextlib import contextmanager
 from copy import deepcopy
+from decimal import Decimal
 import logging
 from uuid import UUID, uuid4, uuid5
 
 from filelock import FileLock, Timeout
 
+from opendirector.domain.capabilities import MediaResult
+from opendirector.media.probe import probe
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
 from opendirector.integrations.model_adapters import adapter_for
 from opendirector.media.async_work import blocking
+
+from . import creation_spend, tool_spend
 
 logger = logging.getLogger(__name__)
 TERMINAL = {'succeeded', 'failed', 'cancelled', 'interrupted'}
@@ -35,6 +41,11 @@ def cancellation_state(task):
 
 
 class ToolTaskLifecycle:
+    @contextmanager
+    def _project_transaction(self, project_id):
+        with self.projects._publication_lock(project_id), self.store.transaction():
+            yield
+
     def _init_lifecycle(self):
         self.worker_id = str(uuid4())
         self.worker_lock = None
@@ -78,12 +89,20 @@ class ToolTaskLifecycle:
             return current
 
     def _change_call(self, project_id, task_id, call_id, changes):
-        with self.store.transaction():
+        with self._project_transaction(project_id):
             task = self.get(project_id, task_id)
             calls = task.get('modelCalls', [])
             call = next(value for value in calls if value['id'] == call_id)
             if call['state'] in {'succeeded', 'failed', 'cancelled'}:
                 return task
+            if changes.get('state') == 'succeeded' and call.get('spendCallId'):
+                creation_spend.observe(self.projects, project_id, call['spendCallId'], 'completed',
+                                       unit='request', usage=Decimal(1), evidence='execution')
+            failure = changes.get('errorDetails') or {}
+            if (call.get('spendCallId') and not call.get('externalTaskId') and failure.get('stage') == 'submit'
+                    and failure.get('submissionOutcome')):
+                creation_spend.observe(self.projects, project_id, call['spendCallId'], 'released',
+                                       releaseReason=failure['submissionOutcome'])
             call.update(changes)
             updates = {'modelCalls': calls}
             if task.get('cancelRequested'):
@@ -91,7 +110,7 @@ class ToolTaskLifecycle:
             return self._change(project_id, task_id, updates)
 
     def _claim_cancel(self, project_id, task_id, call_id):
-        with self.store.transaction():
+        with self._project_transaction(project_id):
             task = self.get(project_id, task_id)
             call = next(value for value in task['modelCalls'] if value['id'] == call_id)
             claimed = bool(task.get('cancelRequested') and call.get('cancellation') == 'not_requested'
@@ -104,7 +123,7 @@ class ToolTaskLifecycle:
     async def _model_call(self, task, capability, invoke):
         project_id, task_id = task['projectId'], task['id']
         def begin():
-            with self.store.transaction():
+            with self._project_transaction(project_id):
                 current = self.get(project_id, task_id)
                 if self.closing or current.get('cancelRequested'):
                     return None
@@ -112,6 +131,11 @@ class ToolTaskLifecycle:
                 call = dict(id=str(uuid5(UUID(task_id), f'model-call-{len(calls)}')), capability=capability,
                             kind='video' if capability in {'video.generate', 'video.first_frame', 'video.edit'} else 'request',
                             state='submitting', externalTaskId=None, cancellation='not_requested')
+                ordinal = sum(c['capability'] == capability for c in calls)
+                spend_id = tool_spend.begin_call(self.projects, project_id, task_id, capability, ordinal,
+                    lambda: self._model(capability, task.get('modelConfigIds', {}).get(capability))[0])
+                if spend_id is not None:
+                    call['spendCallId'] = str(spend_id)
                 self._change(project_id, task_id, {'modelCalls': [*calls, call]})
                 return call
         call = await blocking(begin)
@@ -133,20 +157,39 @@ class ToolTaskLifecycle:
             # A transport/protocol failure does not prove that submission failed.
             unknown = not isinstance(error, GenerationError) or (error.details.category in {'submission_unknown', 'temporary', 'protocol'}
                 or error.details.stage in {'poll', 'download'} and error.details.providerStatus is None)
-            await blocking(self._change_call, project_id, task_id, call['id'], {'state': 'unknown' if unknown else 'failed'})
+            if isinstance(error, GenerationError) and error.details.submissionOutcome:
+                unknown = False
+            await blocking(self._change_call, project_id, task_id, call['id'],
+                           {'state': 'unknown' if unknown else 'failed',
+                            'errorDetails': error.details.model_dump(mode='json') if isinstance(error, GenerationError) else None})
             raise
+        price = task.get('modelSnapshots', {}).get(capability, {}).get('price') or {}
+        if (call.get('spendCallId') and price.get('unit') == 'output_second' and
+                capability in {'video.first_frame', 'video.edit'} and isinstance(result, MediaResult)):
+            try:
+                metadata = await blocking(probe, result.data, '.mp4', 'video')
+            except ProjectError:
+                metadata = {}
+            if metadata.get('durationMs') is not None:
+                await blocking(creation_spend.observe, self.projects, project_id, call['spendCallId'], 'completed',
+                               unit='output_second', usage=Decimal(metadata['durationMs']) / 1000, evidence='media')
         await blocking(self._change_call, project_id, task_id, call['id'], {'state': 'succeeded'})
         return result
 
+    def _execution_config(self, frozen, *, for_submission=True):
+        config = self.configs.resolve(frozen['id'], frozen['kind'])
+        storage, saved_storage = config.get('storage') or {}, frozen.get('storage') or {}
+        if (any(config.get(key) != frozen.get(key) for key in ('id', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter'))
+                or for_submission and any(storage.get(key) != saved_storage.get(key) for key in ('bucket', 'region'))):
+            raise ProjectError('已接受工具任务的模型配置已变化，请新建尝试。', 409)
+        return {**frozen, 'apiKey': config.get('apiKey', ''), 'nextLabsToken': config.get('nextLabsToken', ''),
+                **({'storage': dict(storage)} if saved_storage else {})}
+
     def _remote_config(self, task, call):
-        capability = call['capability']
-        frozen = task.get('modelSnapshots', {}).get(capability)
+        frozen = task.get('modelSnapshots', {}).get(call['capability'])
         if frozen is None:
             raise ProjectError('原任务缺少模型执行依据，无法核对远端状态。', 409)
-        config = self.configs.resolve(frozen['id'], frozen['kind'])
-        if any(config.get(key) != frozen.get(key) for key in ('id', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter')):
-            raise ProjectError('原任务模型连接已变化，无法核对远端状态。', 409)
-        return {**frozen, 'apiKey': config.get('apiKey', '')}
+        return self._execution_config(frozen, for_submission=False)
 
     async def _cancel_remotes(self, task):
         for call in task.get('modelCalls', []):
@@ -283,7 +326,7 @@ class ToolTaskLifecycle:
         for project in self.projects.list_projects()['projects']:
             pid = str(project['id'])
             try:
-                with self.store.transaction():
+                with self._project_transaction(pid):
                     folder = gateway().child(self._directory(pid), 'tool-tasks')
                     if not folder.exists():
                         continue
@@ -337,8 +380,46 @@ class ToolTaskLifecycle:
                 except (OSError, ProjectError):
                     logger.warning('工具远端状态核对未完成：%s', tid, exc_info=True)
 
+    def _restore_admissions(self):
+        ready = []
+        for project in self.projects.list_projects()['projects']:
+            pid = str(project['id'])
+            with self._project_transaction(pid):
+                directory = self._directory(pid)
+                snapshot = self.projects.snapshot(pid)
+                for request in snapshot.spendRequests:
+                    task = request.toolTask
+                    if request.status != 'accepted' or not task:
+                        continue
+                    task_id = task['id']
+                    if task['tool'] == 'selection-preview':
+                        folder = self.store.state_dir / 'selection-previews' / pid
+                        path = folder / (task_id + '.json')
+                        cached = gateway().read_json(path) if path.is_file() else {}
+                        if cached.get('status') not in {'completed', 'interrupted'} and not self._owner_alive({**task, 'workerId': cached.get('workerId')}):
+                            folder.mkdir(parents=True, exist_ok=True)
+                            gateway().write_json(path, {'status': 'interrupted'})
+                            tool_spend.release_unused(self.projects, pid, task_id)
+                        continue
+                    if gateway().child(self._folder(directory, create=False), task_id + '.json').is_file():
+                        continue
+                    task = {**task, 'workerId': self.worker_id}
+                    records = self.assets._records(directory, pid)
+                    calls = [c for c in snapshot.spendCalls if str(c.ownerId) == task_id]
+                    if all(c.state == 'reserved' for c in calls) and all(a in records for a in task['sourceAssetIds']):
+                        self.accepting.add((pid, task_id))
+                        ready.append((task, directory, records))
+                    else:
+                        task.update(status='interrupted', localState='stopped', phase=None)
+                        tool_spend.release_unused(self.projects, pid, task_id)
+                    self._write(directory, task)
+        return ready
+
     async def start(self):
         await blocking(self._ensure_owner)
+        for task, directory, records in await blocking(self._restore_admissions):
+            self._schedule(task, directory, records)
+            self.accepting.discard((task['projectId'], task['id']))
         await self.recover()
         async def maintain():
             while True:

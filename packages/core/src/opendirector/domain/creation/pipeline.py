@@ -16,19 +16,20 @@ from .project import ProjectSnapshot
 
 PipelineCachePolicy = Literal['reuse', 'force_from_node', 'force_all']
 PipelineExecutionStatus = Literal[
-    'queued', 'running', 'pausing', 'paused', 'awaiting_input', 'succeeded', 'failed', 'cancelled',
+    'queued', 'running', 'pausing', 'paused', 'awaiting_input', 'awaiting_confirmation', 'succeeded', 'failed', 'cancelled',
 ]
 PipelineStepStatus = Literal[
     'pending', 'cached', 'ready', 'running', 'awaiting_input', 'succeeded', 'failed', 'skipped', 'cancelled',
 ]
 
-ACTIVE_EXECUTION_STATUSES = frozenset({'queued', 'running', 'pausing'})
+ACTIVE_EXECUTION_STATUSES = frozenset({'queued', 'running', 'pausing', 'awaiting_confirmation'})
 TERMINAL_EXECUTION_STATUSES = frozenset({'succeeded', 'failed', 'cancelled'})
 SETTLED_EXECUTION_STATUSES = frozenset({'paused', 'awaiting_input', 'succeeded', 'failed', 'cancelled'})
 
 ALLOWED_EXECUTION_TRANSITIONS: dict[str, frozenset[str]] = {
     'queued': frozenset({'running', 'pausing', 'paused', 'cancelled', 'failed', 'succeeded'}),
-    'running': frozenset({'pausing', 'paused', 'awaiting_input', 'succeeded', 'failed', 'cancelled'}),
+    'running': frozenset({'pausing', 'paused', 'awaiting_input', 'awaiting_confirmation', 'succeeded', 'failed', 'cancelled'}),
+    'awaiting_confirmation': frozenset({'running', 'paused', 'cancelled', 'failed'}),
     'pausing': frozenset({'paused', 'succeeded', 'failed', 'cancelled'}),
     'paused': frozenset({'queued', 'running', 'cancelled'}),
     'awaiting_input': frozenset({'queued', 'running', 'cancelled', 'failed'}),

@@ -19,6 +19,7 @@ import "./assistant-panel.css";
 import "./assistant-experience.css";
 import "./assistant-workspace.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
+import { TurnSpend } from "./ProjectSpend";
 import { AssistantReply } from "./AssistantReply";
 import { headingCatalogRuntimes, replyModelLine, type RuntimeCatalogs } from "./replyHeading.ts";
 
@@ -628,6 +629,7 @@ export function AssistantPanel({
                   : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>
+            {open && message.role === "assistant" && previous?.role === "user" && <TurnSpend projectId={documentId} turnId={previous.id} />}
             {hidesSecret && (
               <button
                 type="button"

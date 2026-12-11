@@ -96,11 +96,13 @@ try {
   // Restoring an existing identity must not be mistaken for remote creation,
   // including when it arrives through the event stream rather than UI undo.
   const read = () => call(`/api/creation/projects/${projectId}`);
-  const send = async (type, payload) => {
+  const send = async (type, payload, {itemId = payload.itemId ?? payload.item?.id, beforeSend} = {}) => {
     const current = await read();
+    if (beforeSend) await beforeSend(current);
     return call(`/api/creation/projects/${projectId}/commands`, {
       commandId: crypto.randomUUID(), projectId, type, payload,
-      expectedVersions: current.canvasItems.map((item) => ({ objectType: 'canvas_item', id: item.id, revision: item.revision })),
+      expectedVersions: current.canvasItems.filter(item => item.id === itemId)
+        .map(item => ({objectType: 'canvas_item', id: item.id, revision: item.revision})),
     });
   };
   const shown = (id) => page.locator(`.react-flow__node[data-id="${id}"]`);
@@ -124,12 +126,24 @@ try {
   await shown(first).waitFor({ state: 'detached' });
   await page.waitForTimeout(250);
   const beforeUndo = await transform(), selectedBeforeUndo = await selection();
-  const undone = await send('history.undo', { targetCommandId: hidden.commandId });
-  assert.equal(undone.status, 'applied');
+  const undone = await send('history.undo', { targetCommandId: hidden.commandId }, {
+    itemId: first,
+    beforeSend: async current => {
+      const other = current.canvasItems.find(item => item.id === third);
+      const changed = await call(`/api/creation/projects/${projectId}/commands`, {
+        commandId: crypto.randomUUID(), projectId, type: 'canvas.update',
+        payload: {itemId: third, title: 'Edited during remote undo'},
+        expectedVersions: [{objectType: 'canvas_item', id: third, revision: other.revision}],
+      });
+      assert.equal(changed.status, 'applied', JSON.stringify(changed));
+    },
+  });
+  assert.equal(undone.status, 'applied', JSON.stringify(undone));
   await shown(first).waitFor({ state: 'attached' });
   await assertViewRetained(beforeUndo, selectedBeforeUndo, 'undoing a hide must not reveal the restored node');
 
-  await send('history.redo', { targetCommandId: hidden.commandId });
+  assert.equal((await read()).canvasItems.find(item => item.id === third).title, 'Edited during remote undo');
+  await send('history.redo', { targetCommandId: hidden.commandId }, {itemId: first});
   await shown(first).waitFor({ state: 'detached' });
   await assertViewRetained(beforeUndo, selectedBeforeUndo, 'redoing a hide must retain the view');
   // Restoring again after reload also uses the persisted hidden identity.
@@ -196,7 +210,7 @@ try {
   await checkCentered(fresh);
   const entries = await call(`/api/creation/projects/${projectId}/history`);
   const creationId = entries[0].commandId;
-  const undoneCreation = await send('history.undo', { targetCommandId: creationId });
+  const undoneCreation = await send('history.undo', { targetCommandId: creationId }, {itemId: fresh});
   assert.equal(undoneCreation.status, 'applied');
   await shown(fresh).waitFor({ state: 'detached' });
   await page.mouse.move(panX, panY);
@@ -206,7 +220,7 @@ try {
   await page.waitForTimeout(250);
   await editor.fill('重做时不要改变视图');
   const beforeRedo = await transform(), selectedBeforeRedo = await selection();
-  const redone = await send('history.redo', { targetCommandId: creationId });
+  const redone = await send('history.redo', { targetCommandId: creationId }, {itemId: fresh});
   assert.equal(redone.status, 'applied');
   await shown(fresh).waitFor({ state: 'attached' });
   await assertViewRetained(beforeRedo, selectedBeforeRedo, 'redoing creation must not reveal an existing identity');

@@ -1,0 +1,57 @@
+{
+  "projectId": "1680de08-9449-4f0c-8856-116131da1daa",
+  "status": "pending",
+  "cancelledStatus": "cancelled",
+  "generationRequests": 0,
+  "quote": {
+    "count": 1,
+    "inputFingerprint": "de7702841ac2ed3299ebef479b76a9cf026ef9577eb5b9c991f7ee3a860f08a8",
+    "lines": [
+      {
+        "operation": "video.matting",
+        "modelConfigId": "a3128016-9d6d-42e6-bafa-365abc7540ec",
+        "modelId": "facebook/sam3",
+        "providerUrl": "http://127.0.0.1:12345/v1",
+        "source": "connection",
+        "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
+        "price": {
+          "unit": "request",
+          "rate": "0",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0"
+      },
+      {
+        "operation": "video.camera",
+        "modelConfigId": "75d201f7-8d7c-4f0b-b1b4-7fb2f13090cc",
+        "modelId": "depth-anything/DA3-LARGE-1.1",
+        "providerUrl": "http://127.0.0.1:54726/v1",
+        "source": "connection",
+        "sourceVersion": "0e3f8e563e88ec32e4b2a0809ca8f3aa54498b392574a7e2306c3bafe8d52652",
+        "price": {
+          "unit": "request",
+          "rate": "0",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0"
+      },
+      {
+        "operation": "video.body_capture",
+        "modelConfigId": "dc07fc55-5886-49a7-85b0-6e9b0c61aef8",
+        "modelId": "jetjodh/sam-3d-body-dinov3",
+        "providerUrl": "http://127.0.0.1:54726/v1",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": null,
+        "amount": null
+      }
+    ]
+  }
+}
