@@ -1,8 +1,8 @@
 """Localized user-facing errors for the local HTTP boundary.
 
-Domain code keeps its Chinese copy for CLI and Agent traces. The HTTP boundary
-chooses an English message from the stable error code when the caller asks for
-English, so a missing translation never leaks Chinese into an English UI.
+Feature catalogs supply new display copy; older errors still carry their own
+Chinese fallback for CLI and Agent traces. The HTTP boundary chooses English
+from the stable error code when requested, with generic-code fallbacks.
 """
 import re
 
@@ -13,6 +13,7 @@ from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
+from opendirector.domain.creation.impact_messages import IMPACT_ERROR_EN, IMPACT_ERROR_ZH
 from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.capabilities import Capability
 from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
@@ -20,6 +21,7 @@ from opendirector.domain.capability_messages import english_capability_message, 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    'impact_scope_exceeded': IMPACT_ERROR_EN['impact_scope_exceeded'],
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
     'local_h3_not_running': 'The local H3 runtime is not running. Start it before generating.',
     'local_h3_installing': 'The local H3 runtime is already being installed.',
@@ -348,6 +350,8 @@ def localized_error_for_language(
         return specific
     if not wants_english_language(language):
         return chinese
+    if chinese == IMPACT_ERROR_ZH.get(code):
+        return IMPACT_ERROR_EN[code]
     if code == 'tool_model_missing':
         return missing_tool_model_message(required_capability, english=True)
     if code == 'model_list_http_error':

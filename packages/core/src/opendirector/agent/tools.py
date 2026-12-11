@@ -172,7 +172,10 @@ def tools() -> list[dict]:
             definition['properties'].pop(field)
             definition['required'].remove(field)
     result.append(tool_schema('query', f'Query objects, jobs, assets or versions. Valid types: {", ".join(QUERY_TYPES)}. '
-                         'canvas.status waits and needs objectId; asset.preview returns media for native viewing.', query_schema))
+                         'canvas.status waits and needs objectId; asset.preview returns media for native viewing. '
+                         'generation.impact takes rootSpecIds and reports adopted-input reuse, potential downstream impact '
+                         'and retained timeline usages without submitting or modifying anything. Inspect original active jobs; '
+                         'the report does not authorize retries or guarantee remote cache availability.', query_schema))
     command_type = {'type': 'string', 'enum': list(COMMANDS)}
     result.append(tool_schema('command_schema', 'Read command help before the first execute_command call of that type in this turn. '
         'Find commands with read_project. For the first lookup, pass only the exact type, e.g. {"type":"canvas.show"}. '
@@ -761,7 +764,7 @@ class AgentTools:
                 from opendirector.application.creation_generation import CreationGeneration
                 generation = CreationGeneration(self.projects, self.configs, availability=self.availability)
                 generation.voices = self.voices
-            result = await CreationCanvas(self.projects).query(query, generation=generation, availability=self.availability)
+            result = await CreationCanvas(self.projects, availability=self.availability, assets=self.assets).query(query, generation=generation, availability=self.availability)
             if query.type == 'asset.preview' and 'preview' in result:
                 with self.projects.local.transaction() as db:
                     project_directory, _, _ = self.projects._load(db, project_id)

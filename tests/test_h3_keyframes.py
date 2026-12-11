@@ -202,6 +202,12 @@ def test_the_cli_creates_a_video_with_a_keyframe_at_its_time(tmp_path, monkeypat
     stored = sorted((value for value in snapshot['references'] if value['targetSpecId'] == spec['id']), key=lambda value: value['order'])
     assert [(value['source']['id'], value['role'], value.get('frameTimeMs')) for value in stored] == [
         (costume, 'reference', None), (pose, 'keyframe', 1250)]
+    response = api.post(f'/api/creation/projects/{project}/queries', json=dict(
+        type='generation.impact', queryId=str(uuid4()), projectId=project, rootSpecIds=[spec['id']]))
+    assert response.status_code == 200, response.text
+    dependencies = response.json()['dependencies']
+    assert [(edge['sourceItemId'], edge['role'], edge['inputConfirmed']) for edge in dependencies] == [
+        (costume, 'reference', True), (pose, 'keyframe', True)]
 
 
 def fixture(times=(1250, 4583)):
