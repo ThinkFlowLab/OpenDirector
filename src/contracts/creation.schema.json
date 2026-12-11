@@ -4888,7 +4888,7 @@
           },
           "message": {
             "description": "Human-readable issue description.",
-            "maxLength": 500,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Message",
             "type": "string"
@@ -25735,7 +25735,7 @@
           },
           "message": {
             "description": "Human-readable issue description.",
-            "maxLength": 500,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Message",
             "type": "string"

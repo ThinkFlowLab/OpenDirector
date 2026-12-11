@@ -19,6 +19,7 @@ from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_o
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
+from opendirector.domain.creation.contract_messages import version_required_message, version_required_output_revision_message
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
@@ -402,8 +403,12 @@ class CreationCanvas:
                 raise ContractError('invalid_input', '裁剪参数与输出尺寸不一致。', doc.id)
 
         expected = {(v.objectType, v.id): v.revision for v in command.expectedVersions}
-        if old_doc and expected.get(('editor_document', doc.id)) != old_doc.revision:
-            raise ContractError('revision_conflict', '应用编辑需要编辑文档版本。', doc.id)
+        if old_doc:
+            key = ('editor_document', doc.id)
+            if key not in expected:
+                raise ContractError('version_required', version_required_message([key]), doc.id)
+            if expected[key] != old_doc.revision:
+                raise ContractError('revision_conflict', 'Object changed; reread before modifying', doc.id)
         output = self.assets._reference(snapshot, payload.asset)
         if output.kind != 'image' or output.id == current.id:
             raise ContractError('invalid_input', '编辑输出必须是独立图片素材。', output.id)
@@ -499,7 +504,11 @@ class CreationCanvas:
         existing = next((i for i in snapshot.canvasItems if i.id == payload.outputId), None)
         if existing is not None:
             if payload.expectedOutputRevision is None:
-                raise ContractError('revision_conflict', '输出节点已存在，请提供其当前版本。', payload.outputId)
+                raise ContractError(
+                    'version_required',
+                    version_required_output_revision_message(payload.outputId, existing.revision),
+                    payload.outputId,
+                )
             target = self._editable(data, payload.outputId)
             previous = current_asset(snapshot, existing)
             if (existing.kind != 'video' or existing.binding.role != 'material' or previous is None

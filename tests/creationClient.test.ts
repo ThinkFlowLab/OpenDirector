@@ -762,6 +762,43 @@ test("a rejected move rebases over generated dimensions and preserves the genera
   assert.equal(client.snapshot.canvasItems[0]!.binding.role, "material");
 });
 
+test("a version_required rejection does not rebase or retry a batch save", async () => {
+  const { client, projection, document, node } = presentationFixture();
+  const missing = new CreationCommandError({
+    commandId: crypto.randomUUID(),
+    projectId: client.id,
+    inputFingerprint: "a".repeat(64),
+    status: "rejected",
+    changed: [],
+    jobIds: [],
+    eventCursor: 1,
+    issues: [
+      {
+        code: "version_required",
+        message: "expectedVersions missing current versions",
+        objectId: node.id,
+        field: null,
+      },
+    ],
+  });
+  let calls = 0;
+  client.batch = async (operations, versions) => {
+    calls++;
+    client.batches.push({ operations, versions });
+    throw missing;
+  };
+  await assert.rejects(
+    projection.save(
+      {
+        ...document,
+        nodes: [{ ...node, position: { x: 100, y: 25 } }],
+      },
+      { saveView: false },
+    ),
+  );
+  assert.equal(calls, 1);
+});
+
 test("renaming sends only the edited field and rebases over a generated size", async () => {
   const { client, projection, document, basis, item, node, conflict } =
     presentationFixture();
@@ -1370,6 +1407,42 @@ test("cancel compares the same execution after confirmed progress conflicts, nev
       assert.equal(calls, 1);
     }
   }
+});
+
+test("cancel does not retry a missing-version version_required rejection", async () => {
+  const snapshot = JSON.parse(
+    readFileSync(
+      new URL("./fixtures/creation-project.json", import.meta.url),
+      "utf8",
+    ),
+  ) as ProjectSnapshot;
+  const client = new CreationClient(snapshot.project.id);
+  const job = { ...snapshot.jobs[0]!, status: "running" as const };
+  client.install({ ...snapshot, jobs: [job] });
+  client.refresh = async () => client.snapshot;
+  let calls = 0;
+  client.command = async () => {
+    calls++;
+    throw new CreationCommandError({
+      commandId: crypto.randomUUID(),
+      projectId: client.id,
+      inputFingerprint: "a".repeat(64),
+      status: "rejected",
+      changed: [],
+      jobIds: [],
+      issues: [
+        {
+          code: "version_required",
+          message: "expectedVersions missing current versions",
+          objectId: job.id,
+          field: null,
+        },
+      ],
+      eventCursor: 1,
+    });
+  };
+  await assert.rejects(client.control(job.id, "cancel"));
+  assert.equal(calls, 1);
 });
 
 test("an older square audio card projects as the compact control strip", async () => {
