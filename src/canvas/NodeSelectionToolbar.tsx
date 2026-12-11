@@ -27,6 +27,7 @@ export type SelectionEditorMode =
 export interface NodeSelectionToolbarProps {
   node: CanvasNode;
   locked?: boolean;
+  readOnly?: boolean;
   /** The caller owns positioning in screen space, outside the zoomed viewport. */
   style?: CSSProperties;
   className?: string;
@@ -39,6 +40,7 @@ export interface NodeSelectionToolbarProps {
   outputBusy?: boolean;
   onCaptureFrame?: (position: "first" | "last") => void;
   onGridSplit?: (rows: number, columns: number) => void;
+  onShotBreakdown?: () => void;
   onPreview?: () => void;
   onDownload?: () => void;
   onAssistant?: () => void;
@@ -139,7 +141,8 @@ const editLabels: Partial<Record<CanvasNode["type"], MessageKey>> = {
  */
 export function NodeSelectionToolbar({
   node,
-  locked = false,
+  locked: nodeLocked = false,
+  readOnly = false,
   style,
   className = "",
   onTool,
@@ -150,6 +153,7 @@ export function NodeSelectionToolbar({
   outputBusy = false,
   onCaptureFrame,
   onGridSplit,
+  onShotBreakdown,
   onPreview,
   onDownload,
   onAssistant,
@@ -172,6 +176,10 @@ export function NodeSelectionToolbar({
   onGroupColor,
 }: NodeSelectionToolbarProps) {
   const t = useT();
+  const locked = readOnly || nodeLocked;
+  const disabledReason = readOnly ? "canvas.selection.preview"
+    : node.parentId && !node.locked ? "canvas.selection.groupLocked"
+    : "canvas.selection.locked";
   const toolbar = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
@@ -460,6 +468,14 @@ export function NodeSelectionToolbar({
     );
     addTool("video-blockout", t("canvas.selection.videoBlockout"), "subject");
     addEditor("video-trim", t("canvas.selection.trimVideo"), "trim", "trim");
+    if (onShotBreakdown && node.data.backendAssetId)
+      editing.push({
+        id: "shot-breakdown",
+        label: t("editors.shotBreakdown.open"),
+        icon: "clapperboard",
+        run: onShotBreakdown,
+        disabled: locked,
+      });
     addMenu(
       "sound-separation",
       t("canvas.selection.audioSeparation"),
@@ -664,7 +680,7 @@ export function NodeSelectionToolbar({
                 shortcut={action.id === "output" ? (navigator.platform.includes("Mac") ? "⌘ Enter" : "Ctrl Enter") : undefined}
                 label={
                   action.disabled && locked
-                    ? t("canvas.selection.locked", { label: action.label })
+                    ? t(disabledReason, { label: action.label })
                     : action.tooltip ?? action.label
                 }
                 tooltipSide="top"

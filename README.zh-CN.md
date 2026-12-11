@@ -173,6 +173,8 @@ opendirector serve
 
 > 建议用 Chrome 或 Edge 从时间线导出 MP4。导出结束前，保持编辑器打开。
 
+有参考视频时，可以[编辑分镜](docs/guides/user-guide.zh-CN.md#编辑参考视频的分镜)，复核检测切点、调整镜头区间，并将描述保存在项目中。
+
 ## 文档
 
 - [安装与更新](docs/guides/installation.zh-CN.md) — 环境准备、各平台安装、启动与更新。

@@ -223,6 +223,28 @@ class CreationUploads:
             sync_directory(folder)
             return self._info(owner, snapshot)
 
+    def discard_outputs(self, project_id, handles):
+        """Reset service-owned slots under the caller's group lock; a pending publication keeps its bytes."""
+        with self.projects._publication_lock(project_id):
+            journal = self.projects._journal(project_id)
+            if journal.exists():
+                pending = {UUID(write['uploadHandle']) for write in read_json(journal).get('files', ())}
+                if pending.intersection(handles):
+                    return False
+            for handle in handles:
+                folder = upload_directory(self.projects.state_dir, UUID(str(project_id)), handle)
+                if not folder.exists():
+                    continue
+                with self.lock(project_id, handle):
+                    if not child(folder, 'owner.json').exists():
+                        continue
+                    self._owner(folder, project_id, handle, None)
+                    for file in [*folder.glob('.partial-*'), folder / 'content', folder / 'ready.json', folder / 'owner.json']:
+                        child(folder, file.name).unlink(missing_ok=True)
+                    folder.rmdir()
+                    sync_directory(folder.parent)
+            return True
+
 
 class UploadWriter:
     def __init__(self, uploads, folder, owner, lock, trusted):

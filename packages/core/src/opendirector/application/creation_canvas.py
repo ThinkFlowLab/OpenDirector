@@ -315,12 +315,16 @@ class CreationCanvas:
     def execute(self, command, *, session=None, source='ui'):
         return self.projects.commit(command, lambda before: self.apply(before, command), session=session, source=source)
 
-    def apply(self, before, command):
+    def apply(self, before, command, *, generated_suggestions=None, detected_shot_document_id=None):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
+            if operation.type == 'editor.create':
+                document = operation.payload.document
+                if document.kind == 'shot_breakdown' and document.id != detected_shot_document_id:
+                    raise ContractError('role_restricted', '请先通过参考视频分镜工具分析视频。', document.id)
             if operation.type != 'canvas.applyEdit':
-                self._mutate(data, operation.type, operation.payload)
+                self._mutate(data, operation.type, operation.payload, generated_suggestions=generated_suggestions)
         # Publish against the final document in this atomic batch.
         published = set()
         for operation in operations:
@@ -579,7 +583,7 @@ class CreationCanvas:
         for value in resolve_reference(snapshot, reference):
             self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
 
-    def _mutate(self, data, kind, payload):
+    def _mutate(self, data, kind, payload, *, generated_suggestions=None):
         value = payload.model_dump(mode='json', exclude_unset=True)
         if kind in {'editor.create', 'editor.save'} and payload.document.kind == 'timeline':
             self._validate_timeline(payload.document, ProjectSnapshot.model_validate(data))
@@ -624,6 +628,11 @@ class CreationCanvas:
             immutable = ('kind', 'purpose', 'currentResultId') if key == 'spec' else ('kind',)
             if any(obj[field] != old[field] for field in (*immutable, 'projectId')):
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
+            if key == 'document' and obj['kind'] == 'shot_breakdown':
+                from opendirector.domain.creation.editors import ShotBreakdownDocument
+                basis = ShotBreakdownDocument.model_validate(old).data.analysis_basis(generated_suggestions)
+                if payload.document.data.analysis_basis() != basis:
+                    raise ContractError('shot_evidence_immutable', '不能修改原始分镜检测或模型建议。', UUID(obj['id']))
             for item in data['canvasItems']:
                 binding = item['binding']
                 ref = binding.get('objectRef') or binding.get('draftSpec')

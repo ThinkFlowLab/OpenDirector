@@ -8,7 +8,9 @@ test("a write rejected for a lapsed lease renews it and is resent once", async (
   const expired = () =>
     new Response(JSON.stringify({ detail: "会话已过期", code: "session_expired" }), { status: 409 });
   try {
-    let answers = [expired(), new Response(JSON.stringify({ status: "applied" }), { status: 200 })];
+    let answers = [expired(), new Response(JSON.stringify({ status: "applied" }), {
+      status: 200, headers: { "X-OpenDirector-Shot-Stop": "rate_limited" },
+    })];
     globalThis.fetch = (async (url: string) => {
       calls.push(String(url));
       return answers.shift()!;
@@ -17,9 +19,14 @@ test("a write rejected for a lapsed lease renews it and is resent once", async (
       renewed.push(projectId);
       return true;
     });
-    assert.deepEqual(await request("/creation/projects/p1/commands", { method: "POST", body: "{}" }), {
+    const observed: (string | null)[] = [];
+    assert.deepEqual(await request("/creation/projects/p1/commands", {
+      method: "POST", body: "{}",
+      onResponseHeaders: (headers) => observed.push(headers.get("X-OpenDirector-Shot-Stop")),
+    }), {
       status: "applied",
     });
+    assert.deepEqual(observed, ["rate_limited"]);
     assert.deepEqual(renewed, ["p1"]);
     assert.deepEqual(calls, ["/api/creation/projects/p1/commands", "/api/creation/projects/p1/commands"]);
 

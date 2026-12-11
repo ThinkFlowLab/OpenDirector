@@ -920,8 +920,8 @@ class OpenAIChat(ModelAdapter):
                 async with client.stream('POST', endpoint(config['url'], '/chat/completions'), headers=auth_headers(config),
                                          json=payload) as response:
                     value = json.loads(await bounded(response, stage='submit', secrets=(config.get('apiKey', ''),)))
-            return value['choices'][0]['message']['content'] or ''
-        return self.THINKING.sub('', await _call('submit', work)).strip()
+            return self.THINKING.sub('', value['choices'][0]['message']['content'] or '').strip()
+        return await _call('submit', work)
 
 
 class VllmOmniSegmentation(ModelAdapter):

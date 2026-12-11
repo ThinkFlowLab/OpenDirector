@@ -12,6 +12,8 @@ from opendirector.domain.rule_facts import (
 from .assets import AssetRef
 from .base import Contract, Identifier, NonNegative, Number, Point, Positive, PositiveInt, ProjectEntity, unique
 
+ShotTick = Annotated[int, Field(strict=True, ge=0)]
+
 Color = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')]
 Unit = Annotated[float, Field(strict=True, ge=0, le=1)]
 
@@ -639,6 +641,91 @@ class MediaEditDocument(EditorDocumentBase):
     data: MediaEditData = Field(description='Typed editable document contents.')
 
 
+class MeasuredShot(Contract):
+    startPts: ShotTick = Field(description='Detected inclusive start in normalized source ticks.')
+    endPts: PositiveInt = Field(description='Detected exclusive end in normalized source ticks.')
+    representativePts: ShotTick = Field(description='PTS of the selected source frame.')
+    representative: AssetRef = Field(description='Pinned representative image.')
+
+    @model_validator(mode='after')
+    def evidence(self):
+        if self.representative.kind != 'image' or not self.startPts <= self.representativePts < self.endPts:
+            raise ValueError('The representative must be an image inside the detected interval')
+        return self
+
+
+class ShotFrameSuggestion(Contract):
+    modelId: str = Field(min_length=1, description='Model that described the representative frame.')
+    subject: str = Field(min_length=1, max_length=1200, description='Subject visible in the representative frame.')
+    scene: str = Field(min_length=1, max_length=1200, description='Scene visible in the representative frame.')
+    framing: str = Field(min_length=1, max_length=1200, description='Framing visible in the representative frame.')
+
+
+class ShotDraftCut(Contract):
+    startPts: ShotTick = Field(description='Inclusive start of an additional draft shot inside the edited interval.')
+    description: str = Field(default='', max_length=2000, description='Note for the draft shot starting at this cut.')
+
+
+class ShotEdit(Contract):
+    startPts: ShotTick = Field(description='Edited inclusive start in normalized source ticks.')
+    endPts: PositiveInt = Field(description='Edited exclusive end in normalized source ticks.')
+    description: str = Field(default='', max_length=2000, description='Description entered by the user or Agent.')
+    cuts: tuple[ShotDraftCut, ...] = Field(default=(), exclude_if=lambda cuts: not cuts,
+        description='Additional user cuts in strictly increasing source ticks. The first segment uses the outer description.')
+    joinPrevious: StrictBool = Field(default=False, exclude_if=lambda value: not value,
+        description='Remove the cut before this shot in the edited sequence. The preceding and current edited intervals must touch.')
+
+
+class BreakdownShot(Contract):
+    id: Identifier = Field(description='Stable ID within the breakdown.')
+    measured: MeasuredShot = Field(description='Original detector evidence.')
+    frameSuggestion: ShotFrameSuggestion | None = Field(default=None, description='Optional still-frame interpretation.')
+    edit: ShotEdit = Field(description='Editable interval and description.')
+
+
+class ShotBreakdownData(Contract):
+    source: AssetRef = Field(description='Pinned reference video.')
+    timeBase: str = Field(pattern=r'^[1-9][0-9]*/[1-9][0-9]*$', description='Seconds per source tick.')
+    originPts: int = Field(strict=True, description='Stream PTS of the first decoded frame.')
+    durationPts: PositiveInt = Field(description='Exclusive end of the analyzed video in normalized ticks.')
+    shots: tuple[BreakdownShot, ...] = Field(min_length=1, description='Ordered detected shots and their editable versions.')
+
+    @model_validator(mode='after')
+    def evidence(self):
+        unique([shot.id for shot in self.shots], 'shot IDs')
+        if self.source.kind != 'video':
+            raise ValueError('Shot breakdown requires a video source')
+        cursor = 0
+        previous_edit_end = None
+        for shot in self.shots:
+            if shot.measured.startPts != cursor:
+                raise ValueError('Detected intervals must cover the source continuously')
+            cursor = shot.measured.endPts
+            if not shot.edit.startPts < shot.edit.endPts <= self.durationPts:
+                raise ValueError('Edited shot exceeds the analyzed video interval')
+            start = shot.edit.startPts
+            for cut in shot.edit.cuts:
+                if not start < cut.startPts < shot.edit.endPts:
+                    raise ValueError('Draft cuts must be strictly ordered inside the edited shot')
+                start = cut.startPts
+            if shot.edit.joinPrevious and shot.edit.startPts != previous_edit_end:
+                raise ValueError('A shot can only join a contiguous preceding shot')
+            previous_edit_end = shot.edit.endPts
+        if cursor != self.durationPts:
+            raise ValueError('Last measured shot must end at the analyzed video end')
+        return self
+
+    def analysis_basis(self, generated_suggestions=None):
+        generated = generated_suggestions or {}
+        return (self.source, self.timeBase, self.originPts, self.durationPts,
+                tuple((shot.id, shot.measured, shot.frameSuggestion or generated.get(shot.id)) for shot in self.shots))
+
+
+class ShotBreakdownDocument(EditorDocumentBase):
+    kind: Literal['shot_breakdown'] = Field(description='Reference video shot breakdown.')
+    data: ShotBreakdownData = Field(description='Source video, measured evidence, suggestions and user edits.')
+
+
 class MotionInputRef(Contract):
     id: Identifier = Field(description='Stable motion input slot ID.')
     title: str = Field(default='', max_length=255, description='User-visible reference title.')
@@ -771,4 +858,4 @@ class MotionDocument(EditorDocumentBase):
 
 
 EditorDocument = Annotated[TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
-    ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument, Field(discriminator='kind')]
+    ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument | ShotBreakdownDocument, Field(discriminator='kind')]

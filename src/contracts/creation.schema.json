@@ -2031,6 +2031,46 @@
         "title": "BatchPayload",
         "type": "object"
       },
+      "BreakdownShot": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable ID within the breakdown.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "measured": {
+            "$ref": "#/$defs/MeasuredShot",
+            "description": "Original detector evidence."
+          },
+          "frameSuggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ShotFrameSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional still-frame interpretation."
+          },
+          "edit": {
+            "$ref": "#/$defs/ShotEdit",
+            "description": "Editable interval and description."
+          }
+        },
+        "required": [
+          "id",
+          "measured",
+          "edit"
+        ],
+        "title": "BreakdownShot",
+        "type": "object"
+      },
       "CameraFrame": {
         "additionalProperties": false,
         "properties": {
@@ -3678,6 +3718,7 @@
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
                 "motion": "#/$defs/MotionDocument",
+                "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -3712,6 +3753,9 @@
               },
               {
                 "$ref": "#/$defs/MotionDocument"
+              },
+              {
+                "$ref": "#/$defs/ShotBreakdownDocument"
               }
             ],
             "title": "Document"
@@ -4881,7 +4925,8 @@
               "voice_name_taken",
               "voice_provider_quota",
               "model_storage_invalid",
-              "model_storage_incomplete"
+              "model_storage_incomplete",
+              "shot_evidence_immutable"
             ],
             "title": "Code",
             "type": "string"
@@ -5064,6 +5109,7 @@
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
                 "motion": "#/$defs/MotionDocument",
+                "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -5098,6 +5144,9 @@
               },
               {
                 "$ref": "#/$defs/MotionDocument"
+              },
+              {
+                "$ref": "#/$defs/ShotBreakdownDocument"
               }
             ],
             "title": "Editordocument"
@@ -6245,6 +6294,7 @@
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
                 "motion": "#/$defs/MotionDocument",
+                "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -6279,6 +6329,9 @@
               },
               {
                 "$ref": "#/$defs/MotionDocument"
+              },
+              {
+                "$ref": "#/$defs/ShotBreakdownDocument"
               }
             ],
             "title": "Document"
@@ -9860,6 +9913,41 @@
           "objectRef"
         ],
         "title": "MaterialBinding",
+        "type": "object"
+      },
+      "MeasuredShot": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Detected inclusive start in normalized source ticks.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "endPts": {
+            "description": "Detected exclusive end in normalized source ticks.",
+            "minimum": 1,
+            "title": "Endpts",
+            "type": "integer"
+          },
+          "representativePts": {
+            "description": "PTS of the selected source frame.",
+            "minimum": 0,
+            "title": "Representativepts",
+            "type": "integer"
+          },
+          "representative": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Pinned representative image."
+          }
+        },
+        "required": [
+          "startPts",
+          "endPts",
+          "representativePts",
+          "representative"
+        ],
+        "title": "MeasuredShot",
         "type": "object"
       },
       "MediaCanvasItem": {
@@ -14381,6 +14469,7 @@
                   "layers": "#/$defs/LayerDocument",
                   "media_edit": "#/$defs/MediaEditDocument",
                   "motion": "#/$defs/MotionDocument",
+                  "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                   "stack": "#/$defs/StackDocument",
                   "subject": "#/$defs/SubjectDocument",
                   "timeline": "#/$defs/TimelineDocument",
@@ -14415,6 +14504,9 @@
                 },
                 {
                   "$ref": "#/$defs/MotionDocument"
+                },
+                {
+                  "$ref": "#/$defs/ShotBreakdownDocument"
                 }
               ]
             },
@@ -15764,6 +15856,216 @@
           "itemIds"
         ],
         "title": "SelectionPipelineScope",
+        "type": "object"
+      },
+      "ShotBreakdownData": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Pinned reference video."
+          },
+          "timeBase": {
+            "description": "Seconds per source tick.",
+            "pattern": "^[1-9][0-9]*/[1-9][0-9]*$",
+            "title": "Timebase",
+            "type": "string"
+          },
+          "originPts": {
+            "description": "Stream PTS of the first decoded frame.",
+            "title": "Originpts",
+            "type": "integer"
+          },
+          "durationPts": {
+            "description": "Exclusive end of the analyzed video in normalized ticks.",
+            "minimum": 1,
+            "title": "Durationpts",
+            "type": "integer"
+          },
+          "shots": {
+            "description": "Ordered detected shots and their editable versions.",
+            "items": {
+              "$ref": "#/$defs/BreakdownShot"
+            },
+            "minItems": 1,
+            "title": "Shots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "timeBase",
+          "originPts",
+          "durationPts",
+          "shots"
+        ],
+        "title": "ShotBreakdownData",
+        "type": "object"
+      },
+      "ShotBreakdownDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "description": "Record schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "inputConnections": {
+            "default": [],
+            "description": "Persisted connections to source assets.",
+            "items": {
+              "$ref": "#/$defs/EditorInputConnection"
+            },
+            "title": "Inputconnections",
+            "type": "array"
+          },
+          "kind": {
+            "const": "shot_breakdown",
+            "description": "Reference video shot breakdown.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/$defs/ShotBreakdownData",
+            "description": "Source video, measured evidence, suggestions and user edits."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "kind",
+          "data"
+        ],
+        "title": "ShotBreakdownDocument",
+        "type": "object"
+      },
+      "ShotDraftCut": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Inclusive start of an additional draft shot inside the edited interval.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "description": "Note for the draft shot starting at this cut.",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startPts"
+        ],
+        "title": "ShotDraftCut",
+        "type": "object"
+      },
+      "ShotEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Edited inclusive start in normalized source ticks.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "endPts": {
+            "description": "Edited exclusive end in normalized source ticks.",
+            "minimum": 1,
+            "title": "Endpts",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "description": "Description entered by the user or Agent.",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "cuts": {
+            "default": [],
+            "description": "Additional user cuts in strictly increasing source ticks. The first segment uses the outer description.",
+            "items": {
+              "$ref": "#/$defs/ShotDraftCut"
+            },
+            "title": "Cuts",
+            "type": "array"
+          },
+          "joinPrevious": {
+            "default": false,
+            "description": "Remove the cut before this shot in the edited sequence. The preceding and current edited intervals must touch.",
+            "title": "Joinprevious",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "startPts",
+          "endPts"
+        ],
+        "title": "ShotEdit",
+        "type": "object"
+      },
+      "ShotFrameSuggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "modelId": {
+            "description": "Model that described the representative frame.",
+            "minLength": 1,
+            "title": "Modelid",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Subject visible in the representative frame.",
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          },
+          "scene": {
+            "description": "Scene visible in the representative frame.",
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Scene",
+            "type": "string"
+          },
+          "framing": {
+            "description": "Framing visible in the representative frame.",
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Framing",
+            "type": "string"
+          }
+        },
+        "required": [
+          "modelId",
+          "subject",
+          "scene",
+          "framing"
+        ],
+        "title": "ShotFrameSuggestion",
         "type": "object"
       },
       "SpecCreateCommand": {
@@ -20267,6 +20569,7 @@
             "layers": "#/$defs/LayerDocument",
             "media_edit": "#/$defs/MediaEditDocument",
             "motion": "#/$defs/MotionDocument",
+            "shot_breakdown": "#/$defs/ShotBreakdownDocument",
             "stack": "#/$defs/StackDocument",
             "subject": "#/$defs/SubjectDocument",
             "timeline": "#/$defs/TimelineDocument",
@@ -20301,6 +20604,9 @@
           },
           {
             "$ref": "#/$defs/MotionDocument"
+          },
+          {
+            "$ref": "#/$defs/ShotBreakdownDocument"
           }
         ],
         "title": "Editordocument"
@@ -22809,6 +23115,47 @@
         "title": "BatchPayload",
         "type": "object"
       },
+      "BreakdownShot": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable ID within the breakdown.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "measured": {
+            "$ref": "#/$defs/MeasuredShot",
+            "description": "Original detector evidence."
+          },
+          "frameSuggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ShotFrameSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional still-frame interpretation."
+          },
+          "edit": {
+            "$ref": "#/$defs/ShotEdit",
+            "description": "Editable interval and description."
+          }
+        },
+        "required": [
+          "id",
+          "measured",
+          "frameSuggestion",
+          "edit"
+        ],
+        "title": "BreakdownShot",
+        "type": "object"
+      },
       "CameraFrame": {
         "additionalProperties": false,
         "properties": {
@@ -24496,6 +24843,7 @@
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
                 "motion": "#/$defs/MotionDocument",
+                "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -24530,6 +24878,9 @@
               },
               {
                 "$ref": "#/$defs/MotionDocument"
+              },
+              {
+                "$ref": "#/$defs/ShotBreakdownDocument"
               }
             ],
             "title": "Document"
@@ -25728,7 +26079,8 @@
               "voice_name_taken",
               "voice_provider_quota",
               "model_storage_invalid",
-              "model_storage_incomplete"
+              "model_storage_incomplete",
+              "shot_evidence_immutable"
             ],
             "title": "Code",
             "type": "string"
@@ -25913,6 +26265,7 @@
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
                 "motion": "#/$defs/MotionDocument",
+                "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -25947,6 +26300,9 @@
               },
               {
                 "$ref": "#/$defs/MotionDocument"
+              },
+              {
+                "$ref": "#/$defs/ShotBreakdownDocument"
               }
             ],
             "title": "Editordocument"
@@ -27130,6 +27486,7 @@
                 "layers": "#/$defs/LayerDocument",
                 "media_edit": "#/$defs/MediaEditDocument",
                 "motion": "#/$defs/MotionDocument",
+                "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                 "stack": "#/$defs/StackDocument",
                 "subject": "#/$defs/SubjectDocument",
                 "timeline": "#/$defs/TimelineDocument",
@@ -27164,6 +27521,9 @@
               },
               {
                 "$ref": "#/$defs/MotionDocument"
+              },
+              {
+                "$ref": "#/$defs/ShotBreakdownDocument"
               }
             ],
             "title": "Document"
@@ -30895,6 +31255,41 @@
           "objectRef"
         ],
         "title": "MaterialBinding",
+        "type": "object"
+      },
+      "MeasuredShot": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Detected inclusive start in normalized source ticks.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "endPts": {
+            "description": "Detected exclusive end in normalized source ticks.",
+            "minimum": 1,
+            "title": "Endpts",
+            "type": "integer"
+          },
+          "representativePts": {
+            "description": "PTS of the selected source frame.",
+            "minimum": 0,
+            "title": "Representativepts",
+            "type": "integer"
+          },
+          "representative": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Pinned representative image."
+          }
+        },
+        "required": [
+          "startPts",
+          "endPts",
+          "representativePts",
+          "representative"
+        ],
+        "title": "MeasuredShot",
         "type": "object"
       },
       "MediaCanvasItem": {
@@ -35546,6 +35941,7 @@
                   "layers": "#/$defs/LayerDocument",
                   "media_edit": "#/$defs/MediaEditDocument",
                   "motion": "#/$defs/MotionDocument",
+                  "shot_breakdown": "#/$defs/ShotBreakdownDocument",
                   "stack": "#/$defs/StackDocument",
                   "subject": "#/$defs/SubjectDocument",
                   "timeline": "#/$defs/TimelineDocument",
@@ -35580,6 +35976,9 @@
                 },
                 {
                   "$ref": "#/$defs/MotionDocument"
+                },
+                {
+                  "$ref": "#/$defs/ShotBreakdownDocument"
                 }
               ]
             },
@@ -36964,6 +37363,221 @@
           "itemIds"
         ],
         "title": "SelectionPipelineScope",
+        "type": "object"
+      },
+      "ShotBreakdownData": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "$ref": "#/$defs/AssetRef",
+            "description": "Pinned reference video."
+          },
+          "timeBase": {
+            "description": "Seconds per source tick.",
+            "pattern": "^[1-9][0-9]*/[1-9][0-9]*$",
+            "title": "Timebase",
+            "type": "string"
+          },
+          "originPts": {
+            "description": "Stream PTS of the first decoded frame.",
+            "title": "Originpts",
+            "type": "integer"
+          },
+          "durationPts": {
+            "description": "Exclusive end of the analyzed video in normalized ticks.",
+            "minimum": 1,
+            "title": "Durationpts",
+            "type": "integer"
+          },
+          "shots": {
+            "description": "Ordered detected shots and their editable versions.",
+            "items": {
+              "$ref": "#/$defs/BreakdownShot"
+            },
+            "minItems": 1,
+            "title": "Shots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "timeBase",
+          "originPts",
+          "durationPts",
+          "shots"
+        ],
+        "title": "ShotBreakdownData",
+        "type": "object"
+      },
+      "ShotBreakdownDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable identity of this project-owned object.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Current object revision for optimistic concurrency.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "schemaVersion": {
+            "const": 1,
+            "default": 1,
+            "description": "Record schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "inputConnections": {
+            "default": [],
+            "description": "Persisted connections to source assets.",
+            "items": {
+              "$ref": "#/$defs/EditorInputConnection"
+            },
+            "title": "Inputconnections",
+            "type": "array"
+          },
+          "kind": {
+            "const": "shot_breakdown",
+            "description": "Reference video shot breakdown.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/$defs/ShotBreakdownData",
+            "description": "Source video, measured evidence, suggestions and user edits."
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "revision",
+          "schemaVersion",
+          "inputConnections",
+          "kind",
+          "data"
+        ],
+        "title": "ShotBreakdownDocument",
+        "type": "object"
+      },
+      "ShotDraftCut": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Inclusive start of an additional draft shot inside the edited interval.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "description": "Note for the draft shot starting at this cut.",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startPts",
+          "description"
+        ],
+        "title": "ShotDraftCut",
+        "type": "object"
+      },
+      "ShotEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "startPts": {
+            "description": "Edited inclusive start in normalized source ticks.",
+            "minimum": 0,
+            "title": "Startpts",
+            "type": "integer"
+          },
+          "endPts": {
+            "description": "Edited exclusive end in normalized source ticks.",
+            "minimum": 1,
+            "title": "Endpts",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "description": "Description entered by the user or Agent.",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "cuts": {
+            "default": [],
+            "description": "Additional user cuts in strictly increasing source ticks. The first segment uses the outer description.",
+            "items": {
+              "$ref": "#/$defs/ShotDraftCut"
+            },
+            "title": "Cuts",
+            "type": "array"
+          },
+          "joinPrevious": {
+            "default": false,
+            "description": "Remove the cut before this shot in the edited sequence. The preceding and current edited intervals must touch.",
+            "title": "Joinprevious",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "startPts",
+          "endPts",
+          "description"
+        ],
+        "title": "ShotEdit",
+        "type": "object"
+      },
+      "ShotFrameSuggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "modelId": {
+            "description": "Model that described the representative frame.",
+            "minLength": 1,
+            "title": "Modelid",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Subject visible in the representative frame.",
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          },
+          "scene": {
+            "description": "Scene visible in the representative frame.",
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Scene",
+            "type": "string"
+          },
+          "framing": {
+            "description": "Framing visible in the representative frame.",
+            "maxLength": 1200,
+            "minLength": 1,
+            "title": "Framing",
+            "type": "string"
+          }
+        },
+        "required": [
+          "modelId",
+          "subject",
+          "scene",
+          "framing"
+        ],
+        "title": "ShotFrameSuggestion",
         "type": "object"
       },
       "SpecCreateCommand": {
@@ -41662,6 +42276,7 @@
             "layers": "#/$defs/LayerDocument",
             "media_edit": "#/$defs/MediaEditDocument",
             "motion": "#/$defs/MotionDocument",
+            "shot_breakdown": "#/$defs/ShotBreakdownDocument",
             "stack": "#/$defs/StackDocument",
             "subject": "#/$defs/SubjectDocument",
             "timeline": "#/$defs/TimelineDocument",
@@ -41696,6 +42311,9 @@
           },
           {
             "$ref": "#/$defs/MotionDocument"
+          },
+          {
+            "$ref": "#/$defs/ShotBreakdownDocument"
           }
         ],
         "title": "Editordocument"

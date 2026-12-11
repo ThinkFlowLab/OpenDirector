@@ -5,7 +5,7 @@ import logging
 import re
 from urllib.parse import unquote
 
-from opendirector.domain.generation import GenerationError, GenerationFailure
+from opendirector.domain.generation import GenerationError, GenerationFailure, ProviderProtocolError
 from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
 
 
@@ -190,6 +190,6 @@ def protocol_failure(stage, *, message='生成服务返回了无法识别或不�
     context = MODEL_JOB_CONTEXT.get()
     logger.error(f'model.error {json.dumps({"project_id": context[0] if context else None, "job_id": context[1] if context else None, "stage": stage, "error_type": "ProtocolError"})}')
     unknown = stage == 'submit'
-    return GenerationError(GenerationFailure(category='submission_unknown' if unknown else 'protocol', stage=stage,
+    return ProviderProtocolError(GenerationFailure(category='submission_unknown' if unknown else 'protocol', stage=stage,
         message=message,
         suggestion=suggestion or ('请先核对请求是否已被接收，避免重复生成。' if unknown else '请核对原任务状态和接口协议。')))

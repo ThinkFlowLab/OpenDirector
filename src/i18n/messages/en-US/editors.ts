@@ -392,4 +392,137 @@ export const editors = {
   "editors.stage.ui.startSeconds": "Start (s)",
   "editors.stage.ui.durationSeconds": "Duration (s)",
   "editors.stage.ui.previewSuffix": "preview",
+
+  "editors.shotBreakdown.open": "Shot breakdown",
+  "editors.shotBreakdown.title": "Shot breakdown · {title}",
+  "editors.shotBreakdown.subtitle":
+    "Measured cuts, representative frames, and an editable shot draft. Detection and model suggestions are separate from your edits.",
+  "editors.shotBreakdown.startAria": "Start shot analysis",
+  "editors.shotBreakdown.empty.title": "No shot breakdown yet",
+  "editors.shotBreakdown.empty.body":
+    "Analyze a project video to detect cuts and representative frames. Detection runs on the local CPU; no model is called by default.",
+  "editors.shotBreakdown.model.label": "Frame suggestion model (optional)",
+  "editors.shotBreakdown.model.aria": "Frame suggestion model",
+  "editors.shotBreakdown.model.detectionOnly": "Detection only · no model",
+  "editors.shotBreakdown.model.choose": "Choose a model",
+  "editors.shotBreakdown.model.configure":
+    "To add suggestions, configure a chat model that accepts images in Settings, then reopen the breakdown.",
+  "editors.shotBreakdown.model.defaultHint":
+    "Only cut detection runs. No frame is sent to a model.",
+  "editors.shotBreakdown.model.selectedHint":
+    "Local detection runs first. The selected model then receives up to 12 representative JPEGs, one per shot.",
+  "editors.shotBreakdown.analyze": "Analyze shots",
+  "editors.shotBreakdown.analyzeAria": "Analyze shots",
+  "editors.shotBreakdown.analyzing": "Analyzing…",
+  "editors.shotBreakdown.reload": "Reload",
+  "editors.shotBreakdown.reloadAria": "Reload breakdown",
+  "editors.shotBreakdown.save": "Save breakdown",
+  "editors.shotBreakdown.summary.shots": "{count} shots",
+  "editors.shotBreakdown.summary.draftShots": {
+    one: "{count} draft shot",
+    other: "{count} draft shots",
+  },
+  "editors.shotBreakdown.summary.duration": "Duration",
+  "editors.shotBreakdown.summary.timeBase": "Time base",
+  "editors.shotBreakdown.summary.suggestionsMissing": "Model suggestions: {described}/{total} · {missing} missing",
+  "editors.shotBreakdown.summary.suggestionsComplete": "Model suggestions: {described}/{total} · complete",
+  "editors.shotBreakdown.badge.detected": "Detected locally",
+  "editors.shotBreakdown.badge.model": "Model suggestion",
+  "editors.shotBreakdown.badge.draft": "Draft",
+  "editors.shotBreakdown.badge.joined": "Cut removed",
+  "editors.shotBreakdown.videoAria": "Source video",
+  "editors.shotBreakdown.videoUnavailable": "The source video is unavailable.",
+  "editors.shotBreakdown.playhead": "Playhead {seconds} s",
+  "editors.shotBreakdown.listAria": "Detected shots",
+  "editors.shotBreakdown.detailAria": "Shot {number} details",
+  "editors.shotBreakdown.detailHint":
+    "Locate the detected or draft start and end in the same video.",
+  "editors.shotBreakdown.shotAria": "Select shot {number}",
+  "editors.shotBreakdown.shotNumber": "Shot {number}",
+  "editors.shotBreakdown.representativeAria":
+    "Shot {number} representative frame",
+  "editors.shotBreakdown.measured.title": "Detected interval",
+  "editors.shotBreakdown.measured.start": "Detected start",
+  "editors.shotBreakdown.measured.end": "Detected end",
+  "editors.shotBreakdown.measured.representative": "Representative frame",
+  "editors.shotBreakdown.locate.measuredStart": "Detected start",
+  "editors.shotBreakdown.locate.measuredStartAria": "Go to detected start",
+  "editors.shotBreakdown.locate.measuredEnd": "Detected end",
+  "editors.shotBreakdown.locate.measuredEndAria": "Go to detected end",
+  "editors.shotBreakdown.locate.representative": "Representative frame",
+  "editors.shotBreakdown.locate.representativeAria":
+    "Go to representative frame",
+  "editors.shotBreakdown.suggestion.title": "Model suggestion · {model}",
+  "editors.shotBreakdown.suggestion.titleEmpty": "Model suggestion",
+  "editors.shotBreakdown.suggestion.fill": "Fill missing suggestions",
+  "editors.shotBreakdown.suggestion.filling": "Filling suggestions…",
+  "editors.shotBreakdown.suggestion.batchHint":
+    "Each run sends one saved frame per missing suggestion to the selected model, up to 12 frames.",
+  "editors.shotBreakdown.suggestion.saveFirst":
+    "Save your edits with “Save breakdown” before filling suggestions.",
+  "editors.shotBreakdown.suggestion.note":
+    "Model inference about this single frame, not a detected fact or your edit.",
+  "editors.shotBreakdown.suggestion.subject": "Subject",
+  "editors.shotBreakdown.suggestion.scene": "Scene",
+  "editors.shotBreakdown.suggestion.framing": "Framing",
+  "editors.shotBreakdown.suggestion.empty":
+    "This shot has no model suggestion. Detection remains available.",
+  "editors.shotBreakdown.edit.title": "Shot draft",
+  "editors.shotBreakdown.edit.split": "Split at playhead",
+  "editors.shotBreakdown.edit.splitHint": "Move the playhead inside this shot to add a draft cut.",
+  "editors.shotBreakdown.edit.segment": "Draft segment",
+  "editors.shotBreakdown.edit.segmentRange": "Segment {number} · {start}–{end}",
+  "editors.shotBreakdown.edit.removeCut": "Remove this draft cut",
+  "editors.shotBreakdown.edit.removeCutConfirm": "Remove this cut and discard the selected segment’s description? The preceding segment keeps its description.",
+  "editors.shotBreakdown.edit.joinPrevious": "Join previous shot",
+  "editors.shotBreakdown.edit.restoreCut": "Restore cut",
+  "editors.shotBreakdown.edit.joinHint": "Align this start with the previous draft end to join them.",
+  "editors.shotBreakdown.edit.joinedRange": "Joined shots {first}–{last} · {start}–{end}",
+  "editors.shotBreakdown.edit.start": "Draft start (PTS)",
+  "editors.shotBreakdown.edit.startAria": "Shot {number} draft start PTS",
+  "editors.shotBreakdown.edit.end": "Draft end (PTS)",
+  "editors.shotBreakdown.edit.endAria": "Shot {number} draft end PTS",
+  "editors.shotBreakdown.edit.description": "Description",
+  "editors.shotBreakdown.edit.descriptionAria": "Shot {number} description",
+  "editors.shotBreakdown.edit.reset": "Use detected range",
+  "editors.shotBreakdown.edit.resetAria": "Use the detected range",
+  "editors.shotBreakdown.edit.note":
+    "Draft changes are kept while you switch shots. They are saved only when you choose Save breakdown.",
+  "editors.shotBreakdown.locate.editStart": "Draft start",
+  "editors.shotBreakdown.locate.editStartAria": "Go to draft start",
+  "editors.shotBreakdown.locate.editEnd": "Draft end",
+  "editors.shotBreakdown.locate.editEndAria": "Go to draft end",
+  "editors.shotBreakdown.durationLabel": "Total duration (PTS)",
+  "editors.shotBreakdown.durationAria": "Total duration PTS",
+  "editors.shotBreakdown.notice.analyzed": "Shots detected and saved.",
+  "editors.shotBreakdown.notice.partial":
+    "Shots saved. The model completed {described} of {total} descriptions.",
+  "editors.shotBreakdown.notice.rateLimited": "The model reached its rate limit. Try filling the missing suggestions later.",
+  "editors.shotBreakdown.notice.invalidResponse": "The model returned an unreadable suggestion. Try again or select another model.",
+  "editors.shotBreakdown.notice.modelError": "The model request failed. Check the model connection and try again.",
+  "editors.shotBreakdown.notice.noProgress":
+    "No new suggestions were saved. Try again later or choose another model.",
+  "editors.shotBreakdown.notice.batchPartial":
+    "Suggestions saved for {described} of {total} shots. Run another batch to continue.",
+  "editors.shotBreakdown.notice.suggestionsComplete": "All shots now have model suggestions.",
+  "editors.shotBreakdown.notice.reloaded": "Loaded the latest saved breakdown.",
+  "editors.shotBreakdown.notice.empty": "No saved breakdown exists now.",
+  "editors.shotBreakdown.notice.saved": "Shot breakdown saved.",
+  "editors.shotBreakdown.notice.draft": "Unsaved changes",
+  "editors.shotBreakdown.notice.saving": "Saving…",
+  "editors.shotBreakdown.conflict":
+    "The saved version changed. Your draft is kept; choose Reload only when you want the server version.",
+  "editors.shotBreakdown.discardReload":
+    "Discard your unsaved changes and load the latest saved breakdown?",
+  "editors.shotBreakdown.discardClose":
+    "Discard your unsaved changes and close the breakdown?",
+  "editors.shotBreakdown.error.load":
+    "Could not read the shot breakdown: {reason}",
+  "editors.shotBreakdown.error.analyze":
+    "Could not analyze the video: {reason}",
+  "editors.shotBreakdown.error.suggestions": "Could not fill missing suggestions: {reason}",
+  "editors.shotBreakdown.error.save":
+    "Could not save the shot breakdown: {reason}",
+  "editors.shotBreakdown.error.interval":
+    "Check shot {number}. Draft boundaries must be whole PTS values in increasing order within the video.",
 } as const;

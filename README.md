@@ -173,6 +173,8 @@ To use AI chat and generation, configure a service in **Settings → Model conne
 
 > Use Chrome or Edge for browser-side timeline MP4 export, and keep the editor open while rendering.
 
+For a reference video, [edit its shot breakdown](docs/guides/user-guide.md#edit-a-reference-videos-shot-breakdown) to review detected cuts, adjust shot ranges, and save descriptions with the project.
+
 ## Documentation
 
 - [Installation and updates](docs/guides/installation.md) — Prerequisites, platform instructions, startup, and updates.

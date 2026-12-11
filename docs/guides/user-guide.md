@@ -251,6 +251,18 @@ Right-click the canvas, choose **New node → Import video from link**, and past
 - Which sites work depends on the yt-dlp downloader. Some sites block downloads from servers or data centres, and some (such as YouTube) may need extra yt-dlp components. If the import fails, download the file yourself and use **Upload**.
 - Import only videos you have the right to use. The asset is named after the page title; the link itself is not stored in the project.
 
+## Edit a reference video's shot breakdown
+
+Install the optional analyzer in the same Python environment as OpenDirector with `python -m pip install 'opendirector[shot-analysis]'`, or `python -m pip install -e '.[shot-analysis]'` from a source checkout. Make FFmpeg and FFprobe available. Import a video, select its canvas node, and choose **Shot breakdown**. **Analyze shots** detects cuts on the CPU and saves a representative frame for each shot.
+
+Local detection supports videos up to 120 seconds and 48 detected shots. To add suggestions about the subject, scene, and framing, choose a chat model that accepts images. You can choose one before **Analyze shots** or add suggestions to a saved breakdown later. Each run sends the selected model one representative JPEG per shot, for up to 12 shots.
+
+The summary shows how many shots still need a suggestion. Save any draft edits, choose a model, and click **Fill missing suggestions** to process the next batch using the saved frames. The editor tells you when the model rate-limits a request or returns an unreadable answer. After resolving the problem, click **Fill missing suggestions** to resume, even after reopening the video. Each batch keeps the detected cuts, previous suggestions, and your saved edits.
+
+Compare the detected range with the draft in the source video, then use **Save breakdown** to save your edited ranges and descriptions. The detected boundaries, representative frames, and model suggestions remain available when you reopen the same video. Ranges use normalized source timestamps with an exclusive end. To remove an extra cut, select the shot just after it and choose **Join previous shot** when the two draft ranges touch. Use **Restore cut** to bring the cut back. If detection missed a cut, pause the source video at the boundary and choose **Split at playhead**. You can write a different description for each draft segment. A manual split uses the existing video and adds no model calls.
+
+Save your changes before asking the assistant to continue editing. If the assistant saves a newer version while you have unsaved changes, the editor keeps your draft and asks before discarding it on reload.
+
 ## Arrange and export videos
 
 1. Create a timeline node and open its editor.
