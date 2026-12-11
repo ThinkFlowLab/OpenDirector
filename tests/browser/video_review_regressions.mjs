@@ -355,7 +355,8 @@ try {
         name: "poster.png",
         mimeType: "image/png",
         buffer: Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGNsYGhgIAUwkaR6VMOohiGlAQBCPQEgiSD+iQAAAABJRU5ErkJggg==",
+          // 320×256: H3 profiles refuse reference images with an edge under 256 px.
+          "iVBORw0KGgoAAAANSUhEUgAAAUAAAAEACAIAAABNqjiRAAACLklEQVR42u3TAQ0AMAjAsHM1SEQsYtABaSUsWXTlA3b6EoCBAQMDBgYDAwYGDAwYGAwMGBgwMBgYMDBgYMDAYGDAwICBAQODgQEDAwYGAwMGBgwMGBgMDBgYMDBgYDAwYGDAwGBgwMCAgQEDg4EBAwMGBgMDBgYMDBgYDAwYGDAwYGAwMGBgwMBgYMDAgIEBA4OBAQMDBgYMDAYGDAwYGAwMGBgwMGBgMDBgYMDAgIHBwICBAQODgQEDAwYGDAwGBgwMGBgMDBgYMDBgYDAwYGDAwICBwcCAgQEDg4EBAwMGBgwMBgYMDBgYMDAYGDAwYGAwMGBgwMCAgcHAgIEBAwMGBgMDBgYMDAYGDAwYGDAwGBgwMGBgMDBgYMDAgIHBwICBAQMDBgYDAwYGDAwGBgwMGBgwMBgYMDBgYMDAYGDAwICBwcCAgQEDAwYGAwMGBgwMBgYMDBgYMDAYGDAwYGDAwGBgwMCAgcHAgIEBAwMGBgMDBgYMDBgYDAwYGDAwGBgwMGBgwMBgYMDAgIEBA4OBAQMDBgYDAwYGDAwYGAwMGBgwMBgYMDBgYMDAYGDAwICBAQODgQEDAwYGAwMGBgwMGBgMDBgYMDBgYDAwYGDAwGBgwMCAgQEDg4EBAwMGBgwMBgYMDBgYDAwYGDAwYGAwMGBgwMBgYMDAgIEBA4OBAQMDBgYMDAYGDAwYGAwMGBgwMGBgMDBgYMDAgIHBwICBAQODgQEDAwYGDAwXDcbVA3zdjIarAAAAAElFTkSuQmCC",
           "base64",
         ),
       });
@@ -454,6 +455,7 @@ try {
       .waitFor();
     await page.locator(".cw-workspace").focus();
     await page.keyboard.press("Shift+1");
+    await page.locator(`.react-flow__node[data-id="${task.canvas.targetNodeId}"] video.cw-video-preview`).hover();
     await page.waitForFunction((id) => {
       const video = document.querySelector(
         `.react-flow__node[data-id="${id}"] video.cw-video-preview`,
