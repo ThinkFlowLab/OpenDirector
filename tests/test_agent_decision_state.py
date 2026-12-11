@@ -1013,6 +1013,26 @@ def test_plan_revision_preserves_only_unchanged_step_evidence(project, task):
         0, id='markdown-append',
     ),
     pytest.param(
+        {'summary': 'Duration: 8 seconds\n\n- Write storyboard\n- Render\n\nUse the project brief.'},
+        {'summary': 'Duration: 8 seconds\n\n- Write storyboard\n- Render\n- Review\n\nUse the project brief.'},
+        0, id='markdown-append-with-unchanged-prose',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds\n\n- Write storyboard\n- Render'},
+        {'summary': 'Duration: 12 seconds\n\n- Write storyboard\n- Render\n- Review'},
+        None, id='markdown-append-with-changed-prose',
+    ),
+    pytest.param(
+        {'summary': '- Write storyboard\n- Render'},
+        {'summary': '- Write storyboard\n- Render\n- Write storyboard'},
+        None, id='markdown-append-duplicate-step',
+    ),
+    pytest.param(
+        {'summary': '- Write storyboard\n- Render'},
+        {'summary': '- Write storyboard\n- Render\n  - Review'},
+        None, id='markdown-append-nested-step',
+    ),
+    pytest.param(
         {'summary': 'Duration: 8 seconds\n- Write storyboard\n- Render\n\nUse the project brief.'},
         {'summary': 'Duration: 8 seconds\n1. Render\n2. Write storyboard\n\nUse the project brief.'},
         1, id='markdown-reorder',
@@ -1023,6 +1043,26 @@ def test_plan_revision_preserves_only_unchanged_step_evidence(project, task):
         1, id='markdown-indented-bullet-append-and-reorder',
     ),
     pytest.param(
+        {'summary': '- Write storyboard\n- Render'},
+        PlanAdjustInput(planRevision=1, prompt='- Render\n- Write storyboard\n- Review'),
+        1, id='markdown-adjust-append-and-reorder',
+    ),
+    pytest.param(
+        {'summary': '- Write storyboard\n- Render'},
+        {'summary': '- Render\n- Review\n- Write storyboard'},
+        None, id='markdown-reorder-and-insert-middle',
+    ),
+    pytest.param(
+        {'summary': 'Duration: 8 seconds\n\n- Write storyboard\n- Render'},
+        {'summary': 'Duration: 12 seconds\n\n- Render\n- Write storyboard\n- Review'},
+        None, id='markdown-reorder-and-append-with-changed-prose',
+    ),
+    pytest.param(
+        {'summary': '- Write storyboard\n- Set duration to 8 seconds'},
+        {'summary': '- Set duration to 12 seconds\n- Write storyboard\n- Review'},
+        None, id='markdown-reorder-and-append-with-changed-requirement-step',
+    ),
+    pytest.param(
         {'summary': 'Deliverables\n   1) Write storyboard\n   2) Render'},
         {'summary': 'Deliverables\n   1) Render\n   2) Write storyboard'},
         1, id='markdown-indented-numbered-reorder',
@@ -1030,17 +1070,17 @@ def test_plan_revision_preserves_only_unchanged_step_evidence(project, task):
     pytest.param(
         {'summary': '  1. Write storyboard\n  2. Render'},
         {'summary': '  1. Render\n  2. Write storyboard\n  3. Review'},
-        1, id='markdown-legacy-indented-numbered-reorder',
+        1, id='markdown-legacy-indented-numbered-append-and-reorder',
     ),
     pytest.param(
         {'summary': '1. Write storyboard\n2. Render\n3. Review'},
         {'summary': '1. Write storyboard\n2. Review'},
-        0, id='markdown-remove',
+        None, id='markdown-remove',
     ),
     pytest.param(
         {'summary': 'Duration: 8 seconds\n- Write storyboard\n- Render\n- Review\n\nUse the project brief.'},
         {'summary': 'Duration: 8 seconds\n1. Review\n2. Write storyboard\n\nUse the project brief.'},
-        1, id='markdown-remove-and-reorder',
+        None, id='markdown-remove-and-reorder',
     ),
     pytest.param(
         {'summary': 'Duration: 8 seconds', 'steps': ['Write storyboard', 'Render']},
@@ -1147,7 +1187,10 @@ def test_revised_plan_keeps_unambiguous_step_receipt(
         current['plan']['steps'][1]['operationId'] = str(uuid5(tid, 'plan:1:step-2'))
         store._write_raw(directory, data)
 
-    saved = store.save_plan(pid, execution_turn, UpdatePlanInput(**revised))['task']
+    if isinstance(revised, PlanAdjustInput):
+        saved = store.adjust_plan(pid, session, tid, revised)
+    else:
+        saved = store.save_plan(pid, execution_turn, UpdatePlanInput(**revised))['task']
     reopened_projects = CreationProjects(LocalProjects(tmp_path))
     reopened = DecisionStore(reopened_projects).get_task(pid, tid)
     assert reopened == saved
@@ -1167,8 +1210,14 @@ def test_revised_plan_keeps_unambiguous_step_receipt(
             assert 'operationId' not in step
 
 
-@pytest.mark.parametrize('write_state', ['dispatched', 'applied', 'retryable_rejection'])
-def test_adjusted_plan_preserves_operation_with_unresolved_or_committed_write(project, task, tmp_path, write_state):
+@pytest.mark.parametrize(('write_state', 'retained'), [
+    ('dispatched', ['step-1']),
+    ('applied', ['step-1']),
+    ('applied', []),
+    ('applied', None),
+    ('retryable_rejection', None),
+])
+def test_adjusted_plan_retains_only_selected_executed_steps(project, task, tmp_path, write_state, retained):
     projects, pid, session = project
     store, tid = task
     store.save_plan(pid, tid, UpdatePlanInput(summary='- Write storyboard\n- Render'))
@@ -1197,25 +1246,58 @@ def test_adjusted_plan_preserves_operation_with_unresolved_or_committed_write(pr
         current['segmentTurnIds'].append(str(execution_turn))
         journal = 'pendingWrites' if write_state == 'dispatched' else 'acceptedReceipts'
         current[journal].append(entry)
+        if write_state == 'applied':
+            current['plan']['steps'][0].update(status='completed', operationId=operation_id)
         store._write_raw(directory, data)
 
-    revised = store.adjust_plan(
-        pid, session, tid, PlanAdjustInput(planRevision=1, prompt='- Review\n- Render\n- Write storyboard'),
-    )
+    revised = store.adjust_plan(pid, session, tid, PlanAdjustInput(
+        planRevision=1, prompt='- Review\n- Write storyboard', retainStepIds=retained,
+    ))
     reopened_projects = CreationProjects(LocalProjects(tmp_path))
     assert DecisionStore(reopened_projects).get_task(pid, tid) == revised
     assert revised['planRevision'] == 2
     assert revised['stage'] == 'waiting_confirmation'
     assert revised['confirmedPlanRevision'] is None
     assert revised[journal] == [entry]
-    storyboard = revised['plan']['steps'][2]
-    assert storyboard['id'] == 'step-3'
-    assert storyboard['status'] == 'pending'
-    if write_state == 'retryable_rejection':
-        assert 'operationId' not in storyboard
-    else:
+    review, storyboard = revised['plan']['steps']
+    assert review['status'] == 'pending' and 'operationId' not in review
+    assert storyboard['id'] == 'step-2'
+    if retained:
+        assert storyboard['status'] == ('completed' if write_state == 'applied' else 'pending')
         assert storyboard['operationId'] == operation_id
         assert reopened_projects.receipt(pid, command_id) == receipt
+    else:
+        assert storyboard['status'] == 'pending'
+        assert 'operationId' not in storyboard
+        if write_state == 'applied':
+            assert reopened_projects.receipt(pid, command_id) == receipt
+
+
+@pytest.mark.parametrize(('plan_revision', 'retained', 'prompt'), [
+    pytest.param(2, ['step-1'], '- Write storyboard\n- Review', id='stale-revision'),
+    pytest.param(1, ['step-3'], '- Write storyboard\n- Review', id='unknown-id'),
+    pytest.param(1, ['step-1'], '- Write a different storyboard\n- Review', id='changed-step'),
+    pytest.param(1, ['step-1'], '- Write storyboard\n- Write storyboard', id='ambiguous-match'),
+    pytest.param(1, ['step-1', 'step-1'], '- Write storyboard\n- Review', id='duplicate-id'),
+    pytest.param(1, ['step-2'], '- Write storyboard\n- Render', id='missing-evidence'),
+])
+def test_adjusted_plan_rejects_invalid_retained_steps_atomically(project, task, plan_revision, retained, prompt):
+    _, pid, session = project
+    store, tid = task
+    store.save_plan(pid, tid, UpdatePlanInput(summary='- Write storyboard\n- Render'))
+    with store._open_store(pid) as (_, directory, _, data):
+        current = data['tasks'][str(tid)]
+        current.update(stage='executing', confirmedPlanRevision=1)
+        current['plan']['steps'][0].update(status='completed', operationId=str(uuid5(tid, 'plan:1:step-1')))
+        store._write_raw(directory, data)
+    before = store.get_task(pid, tid)
+
+    with pytest.raises(ProjectError) as caught:
+        store.adjust_plan(pid, session, tid, PlanAdjustInput(
+            planRevision=plan_revision, prompt=prompt, retainStepIds=retained,
+        ))
+    assert (caught.value.status, caught.value.code) == (409, 'plan_revision_stale')
+    assert store.get_task(pid, tid) == before
 
 
 @pytest.mark.parametrize('newer_stage', ['completed', 'abandoned', 'waiting_input'])

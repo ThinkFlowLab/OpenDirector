@@ -192,6 +192,10 @@ class PlanAdjustInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     planRevision: int = Field(ge=1)
     prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH)
+    retainStepIds: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = Field(
+        default=None, max_length=50,
+        description='IDs of unaffected executed steps in planRevision. An empty list starts fresh.',
+    )
 
 
 _PLAN_STEP_LINE = re.compile(r'(?P<marker>[-*+]|\d+[.)、])(?P<gap>\s+)(?P<content>.+)')

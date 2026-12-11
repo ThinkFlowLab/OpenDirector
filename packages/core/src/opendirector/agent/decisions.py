@@ -56,8 +56,9 @@ class DecisionStore:
     stepOperationId from taskId, plan.revision and step ID, and owns any persisted
     operationId, pendingWrites and acceptedReceipts used for write/receipt
     recovery. Draft edits retain these journals and the old executionContinuationId.
-    Unambiguously matched completed steps and steps with a successful receipt or
-    unresolved write retain their status and operation ID. The execution layer
+    Unchanged steps with completion or write evidence can retain their status
+    and operation ID. User adjustments can explicitly select unaffected steps
+    when the draft itself cannot establish equivalence. The execution layer
     reconciles receipts and advances execution outcomes.
     ``planRevision`` mirrors ``plan.revision`` (zero before the first draft)
     for question dependency snapshots. Runtime and API imports remain here.
@@ -373,7 +374,10 @@ class DecisionStore:
             for step in steps or extract_plan_steps(summary)
         ]
 
-    def _apply_plan_update_locked(self, task: dict, summary: str, steps: list[PlanStep], turn_id: str, *, force_revision=False) -> dict:
+    def _apply_plan_update_locked(
+        self, task: dict, summary: str, steps: list[PlanStep], turn_id: str, *,
+        force_revision=False, retain_step_ids: list[str] | None = None,
+    ) -> dict:
         cleaned_summary = summary.strip()
         if not cleaned_summary:
             return task.get('plan') or {}
@@ -388,17 +392,23 @@ class DecisionStore:
             return current_plan
 
         previous_by_key = {}
-        if current_plan and not unchanged:
+        keep_by_position = unchanged and retain_step_ids is None
+        if current_plan and not keep_by_position:
             old_counts, counts = Counter(old_keys), Counter(keys)
-            if not same_requirements and (old_counts <= counts or counts <= old_counts):
-                old_context = plan_step_list_context(current_plan['summary'], [content for content, _ in old_keys])
+            same_steps_in_prefix = Counter(keys[:len(old_keys)]) == old_counts
+            if retain_step_ids is None and not same_requirements and same_steps_in_prefix:
+                old_summary = current_plan['summary']
+                old_context = plan_step_list_context(old_summary, [content for content, _ in old_keys])
                 new_context = plan_step_list_context(cleaned_summary, [content for content, _ in keys])
                 same_requirements = old_context is not None and old_context == new_context
-            if same_requirements:
+            if same_requirements or retain_step_ids is not None:
                 previous_by_key = {
                     key: step for key, step in zip(old_keys, old_steps)
                     if old_counts[key] == counts[key] == 1
+                    and (retain_step_ids is None or step['id'] in retain_step_ids)
                 }
+            if retain_step_ids is not None and len(previous_by_key) != len(retain_step_ids):
+                raise ProjectError('计划步骤已变更，请检查保留的步骤。', 409, code='plan_revision_stale')
 
         execution_calls = {
             entry.get('callId') for entry in task.get('acceptedReceipts', [])
@@ -409,7 +419,7 @@ class DecisionStore:
         plan_steps = []
         for index, (key, step) in enumerate(zip(keys, steps), start=1):
             step_id = f'step-{index}'
-            previous = old_steps[index - 1] if unchanged else previous_by_key.get(key)
+            previous = old_steps[index - 1] if keep_by_position else previous_by_key.get(key)
             status = 'pending'
             operation_id = None
             if previous is not None and previous['status'] != 'failed':
@@ -418,8 +428,10 @@ class DecisionStore:
                 ))
                 if previous['status'] == 'completed' or f'cli:{previous_id}' in execution_calls:
                     status, operation_id = previous['status'], previous_id
-                elif unchanged:
+                elif keep_by_position:
                     status, operation_id = previous['status'], previous.get('operationId')
+            if retain_step_ids is not None and previous is not None and operation_id is None:
+                raise ProjectError('保留的步骤缺少执行记录，请检查当前计划。', 409, code='plan_revision_stale')
             plan_steps.append({
                 'id': step_id, **step.model_dump(), 'status': status,
                 **({'operationId': operation_id} if operation_id else {}),
@@ -595,6 +607,7 @@ class DecisionStore:
             steps = extract_plan_steps(summary) if summary else self._plan_step_inputs(plan)
             adjusted = self._apply_plan_update_locked(
                 task, summary or plan['summary'], steps, plan['updatedAtTurnId'], force_revision=True,
+                retain_step_ids=payload.retainStepIds,
             )
             adjusted['modelAuthored'] = False
             task['stage'] = 'waiting_confirmation'
