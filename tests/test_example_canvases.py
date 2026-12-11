@@ -91,6 +91,39 @@ def test_a_redirect_outside_the_catalog_hosts_is_refused(monkeypatch, tmp_path):
         assert client.get("/api/example-canvases/video-canvas/download").status_code == 502
 
 
+@pytest.mark.parametrize("location", [
+    "http://dl-c-sz-u.drive.quark.cn/example.zip",
+    "https://user:secret@dl-c-sz-u.drive.quark.cn/example.zip",
+    "https://dl-c-sz-u.drive.quark.cn:8443/example.zip",
+])
+def test_a_redirect_with_an_unsafe_destination_is_refused(monkeypatch, tmp_path, location):
+    fetched = []
+
+    def handler(request):
+        fetched.append(str(request.url))
+        if len(fetched) == 1:
+            return httpx.Response(302, headers={"location": location})
+        raise AssertionError("the refused redirect must not be fetched")
+
+    mock_transport(monkeypatch, handler)
+    with api(tmp_path) as client:
+        assert client.get("/api/example-canvases/image-canvas/download").status_code == 502
+    assert fetched == ["https://lz.qaiu.top/parser?url=https://pan.quark.cn/s/3e10a6c3591b"]
+
+
+def test_a_redirect_chain_over_the_limit_is_refused(monkeypatch, tmp_path):
+    hops = []
+
+    def handler(request):
+        hops.append(request.url)
+        return httpx.Response(302, headers={"location": "https://drive.quark.cn/hop.zip"})
+
+    mock_transport(monkeypatch, handler)
+    with api(tmp_path) as client:
+        assert client.get("/api/example-canvases/image-canvas/download").status_code == 502
+    assert len(hops) == 5
+
+
 def test_an_unreachable_source_returns_502(monkeypatch, tmp_path):
     def handler(request):
         raise httpx.ConnectError("unreachable", request=request)
