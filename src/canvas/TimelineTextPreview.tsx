@@ -5,7 +5,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import type { TimelineData } from "../providers/model.ts";
+import type { TimelineData } from "./model.ts";
 import {
   drawTimelineText,
   prepareTimelineFonts,

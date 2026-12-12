@@ -1,5 +1,5 @@
-import type { AssistantModelSelection, Conversation } from "../../backend/chat.ts";
-import type { GenerationKind } from "../providers/modelResolution.ts";
+import type { AssistantModelSelection, Conversation } from "../backend/chat.ts";
+import type { GenerationKind } from "./modelResolution.ts";
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 type Selection = Pick<Conversation, "runtime" | "runtimeModel" | "harnessModels" | "builtinModelThinking"> & { agent: string | null };

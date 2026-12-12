@@ -3,13 +3,13 @@ import { ModelSetup } from "./ModelSetup";
 import { ModelLogo } from "./ModelLogo";
 import { providerLabel } from "./providerPresets";
 import { useEffect, useState } from "react";
-import { errorMessage } from "../../backend/api.ts";
-import { MODEL_KINDS, type BackendModels } from "../../backend/models.ts";
-import type { ModelConfig } from "../../backend/rules.ts";
-import { useT } from "../../i18n/I18nProvider";
+import { errorMessage } from "../backend/api.ts";
+import { MODEL_KINDS, type BackendModels } from "../backend/models.ts";
+import type { ModelConfig } from "../backend/rules.ts";
+import { useT } from "../i18n/I18nProvider";
 import { ModelServiceForm, type SettingsModelKind } from "./ModelServiceForm";
-import { LocalModelSettings } from "../canvas/LocalModelSettings";
-import { CanvasIcon } from "../canvas/CanvasIcon";
+import { LocalModelSettings } from "./LocalModelSettings";
+import { CanvasIcon } from "./CanvasIcon";
 import "./model-settings.css";
 
 export function ModelSettings({

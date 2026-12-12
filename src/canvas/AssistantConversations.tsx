@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { ConversationSummary } from "../../backend/chat";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { maskSecrets } from "../canvas/secretText.ts";
-import { TooltipButton } from "../canvas/TooltipButton";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import type { ConversationSummary } from "../backend/chat";
+import { CanvasIcon } from "./CanvasIcon";
+import { maskSecrets } from "./secretText.ts";
+import { TooltipButton } from "./TooltipButton";
+import { useT } from "../i18n/I18nProvider.tsx";
 import type { AssistantLayout } from "./useAssistantLayout";
 
 const dockControls = {

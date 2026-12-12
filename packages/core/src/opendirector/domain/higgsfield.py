@@ -1,5 +1,5 @@
 """MAGI-2 operations and limits published by Higgsfield Open."""
-from ..projects import ProjectError
+from .projects import ProjectError
 
 
 BASE = 'https://api.higgsfield.ai'

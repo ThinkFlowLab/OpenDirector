@@ -5,12 +5,12 @@ import {
   useState,
   type MouseEvent,
 } from "react";
-import type { CanvasNodeData, CanvasResource } from "../providers/model";
-import type { CanvasActions } from "../canvas/CanvasActionsContext";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { useCanvasPlayback } from "../canvas/CanvasMediaPreview";
+import type { CanvasNodeData, CanvasResource } from "./model";
+import type { CanvasActions } from "./CanvasActionsContext";
+import { CanvasIcon } from "./CanvasIcon";
+import { useCanvasPlayback } from "./CanvasMediaPreview";
 import { subjectDescriptionLayout } from "./subjectLayout.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 import { AssetMedia } from "./useAssetMedia.tsx";
 
 /** Subject media is retained content, while the description is a user annotation. */

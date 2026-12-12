@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { VideoReferenceUrl } from "../../contracts/generated.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import type { VideoReferenceUrl } from "../contracts/generated.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 const limits = { image: 10, video: 5, audio: 5 } as const;
 const kinds = ["image", "video", "audio"] as const;

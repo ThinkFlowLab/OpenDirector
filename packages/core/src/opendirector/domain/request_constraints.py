@@ -1,7 +1,7 @@
 """Check explicit constraints against transmitted roles and parameters."""
 from math import isclose
 
-from opendirector.domain.providers.omni_capabilities import RequestConstraints
+from opendirector.domain.omni_capabilities import RequestConstraints
 
 
 INPUT_ROLES = frozenset({'text', 'image', 'video', 'audio', 'instructions', 'voice',

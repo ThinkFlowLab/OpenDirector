@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import openDirectorLogo from "../../assets/open_director_logo.png";
+import openDirectorLogo from "../assets/open_director_logo.png";
 import {
   runtimeModels,
   type AgentRuntime,
@@ -7,31 +7,31 @@ import {
   type ChatAsset,
   type ChatMessage,
   type ModelSelections,
-} from "../../backend/chat";
+} from "../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
 import { assistantFailureText } from "./assistantFailure";
-import { creationClient } from "../../backend/creationClient.ts";
-import { fingerprint } from "../../backend/generation.ts";
-import type { BackendModels } from "../../backend/models";
-import type { Asset } from "../../contracts/generated.ts";
-import { loadReferenceCatalog } from "../../backend/referenceCatalog.ts";
+import { creationClient } from "../backend/creationClient.ts";
+import { fingerprint } from "../backend/generation.ts";
+import type { BackendModels } from "../backend/models";
+import type { Asset } from "../contracts/generated.ts";
+import { loadReferenceCatalog } from "../backend/referenceCatalog.ts";
 import "./assistant-panel.css";
 import "./assistant-experience.css";
 import "./assistant-workspace.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
 import { AssistantReply } from "./AssistantReply";
-import { headingCatalogRuntimes, replyModelLine, type RuntimeCatalogs } from "../canvas/replyHeading.ts";
+import { headingCatalogRuntimes, replyModelLine, type RuntimeCatalogs } from "./replyHeading.ts";
 
 import type { ProjectEditorTarget } from "./assistantResultEditors.ts";
 import { AssistantResultCard, AssistantTimelineResultCard } from "./AssistantResultCard";
 import { useAssistantResults } from "./useAssistantResults.ts";
-import { CreationAssetList } from "../library/CreationAssetList.tsx";
+import { CreationAssetList } from "./CreationAssetList.tsx";
 import { AssistantConversations } from "./AssistantConversations";
 import { AgentPicker } from "./AgentPicker";
 import { ModelPicker } from "./AssistantPickers";
 import { SkillPicker } from "./SkillPicker";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { maskSecrets } from "../canvas/secretText.ts";
+import { CanvasIcon } from "./CanvasIcon";
+import { maskSecrets } from "./secretText.ts";
 import {
   currentReferences,
   fingerprintMatches,
@@ -43,26 +43,26 @@ import {
   ChatReferenceEditor,
   type ChatReferenceEditorHandle,
 } from "./ChatReferenceEditor";
-import { nodeReferenceAsset } from "../canvas/generationReferenceContent.ts";
-import { pinnedReferenceAsset } from "../library/pinnedReferenceAssets.ts";
-import type { CanvasNode } from "../providers/model";
+import { nodeReferenceAsset } from "./generationReferenceContent.ts";
+import { pinnedReferenceAsset } from "./pinnedReferenceAssets.ts";
+import type { CanvasNode } from "./model";
 import {
   pendingCanvasReferences,
   pendingReferenceInsertion,
   sameStagedPendingReferences,
   unreferencedPendingItems,
-} from "../canvas/pendingCanvasReferences.ts";
-import { assetOptionId, referenceCandidates } from "../canvas/referenceCandidates.ts";
-import { type MentionOption } from "../canvas/referenceMentions";
+} from "./pendingCanvasReferences.ts";
+import { assetOptionId, referenceCandidates } from "./referenceCandidates.ts";
+import { type MentionOption } from "./referenceMentions";
 import { useAssistantChat } from "./useAssistantChat";
 import { needsAgentModel } from "./assistantReadiness.ts";
 import type { AssistantLayout } from "./useAssistantLayout";
-import { usePendingCanvasReferences } from "../canvas/usePendingCanvasReferences.ts";
-import { useProjectMentionAssets } from "../library/useProjectMentionAssets";
-import { useReferenceUploads } from "../library/useReferenceUploads.tsx";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
-import { AssetMedia } from "../library/useAssetMedia.tsx";
+import { usePendingCanvasReferences } from "./usePendingCanvasReferences.ts";
+import { useProjectMentionAssets } from "./useProjectMentionAssets";
+import { useReferenceUploads } from "./useReferenceUploads.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
+import { AssetMedia } from "./useAssetMedia.tsx";
 
 const UNUSABLE_RUNTIME = new Set(["not_installed", "needs_login", "needs_configuration", "unsupported_version"]);
 

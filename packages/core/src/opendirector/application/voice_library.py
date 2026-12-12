@@ -10,7 +10,7 @@ import httpx
 
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS, voice_error, voice_library_capabilities, valid_voice_name, voice_incompatibility
-from opendirector.domain.providers.zhipu_speech import ZHIPU_CLONE_MODEL, ZHIPU_CLONE_PREVIEW_TEXT, ZHIPU_PRESET_VOICES
+from opendirector.domain.zhipu_speech import ZHIPU_CLONE_MODEL, ZHIPU_CLONE_PREVIEW_TEXT, ZHIPU_PRESET_VOICES
 from opendirector.integrations.http_settings import auth_headers, public_target_sync, trust_environment
 from opendirector.integrations.volcengine import endpoint
 from opendirector.media.probe import probe_file

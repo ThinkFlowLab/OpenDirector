@@ -1,18 +1,18 @@
-import { availabilitySummary } from "../providers/availabilityPresentation.ts";
-import { VoiceLibrary } from "../library/VoiceLibrary";
+import { availabilitySummary } from "./availabilityPresentation.ts";
+import { VoiceLibrary } from "./VoiceLibrary";
 import { MagiReferenceLinks } from "./MagiReferenceLinks";
-import { modelDescription } from "../providers/modelDescriptions";
+import { modelDescription } from "./modelDescriptions";
 import { SearchableSelect } from "./SearchableSelect";
-import { providerLabel } from "../providers/providerPresets";
+import { providerLabel } from "./providerPresets";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { assetSource } from "../../backend/assetSource.ts";
+import { assetSource } from "../backend/assetSource.ts";
 import {
   assetKind,
   normalizeContent,
   presetOnlyContent,
   type ReferenceContent,
-} from "../assistant/chatReferenceContent.ts";
+} from "./chatReferenceContent.ts";
 import { generationContent } from "./generationReferenceContent.ts";
 import {
   presetImageTitles,
@@ -22,12 +22,12 @@ import {
   supportsFaceEmphasis,
   withPresetPart,
   type PromptSkillPreset,
-} from "../assistant/promptSkill.ts";
-import { translateToolText } from "../media-tools/toolText.ts";
-import type { MessageKey } from "../../i18n/types.ts";
+} from "./promptSkill.ts";
+import { translateToolText } from "./toolText.ts";
+import type { MessageKey } from "../i18n/types.ts";
 
-import type { CanvasNode, CanvasNodeData, GenerationSettings } from "../providers/model";
-import { LOCAL_DEMO_MODEL } from "../providers/model";
+import type { CanvasNode, CanvasNodeData, GenerationSettings } from "./model";
+import { LOCAL_DEMO_MODEL } from "./model";
 import { CanvasIcon } from "./CanvasIcon";
 import { TooltipButton } from "./TooltipButton";
 import { ComposerPopover } from "./ComposerPopover";
@@ -59,8 +59,8 @@ import {
   hasImplicitTextPrompt,
   MUSIC_SECONDS,
   type ModelConfig,
-} from "../../backend/rules.ts";
-import { resolveGenerationModel } from "../providers/modelResolution.ts";
+} from "../backend/rules.ts";
+import { resolveGenerationModel } from "./modelResolution.ts";
 import {
   AUDIO_TASKS,
   DUBBING_LANGUAGES,
@@ -69,14 +69,14 @@ import {
   declaredAudioTasks,
   needsTargetLanguage,
   subtitleChoices,
-} from "../media-tools/audioTask.ts";
+} from "./audioTask.ts";
 import { GenerationComposerShell } from "./GenerationComposerShell";
-import { useI18n } from "../../i18n/I18nProvider";
+import { useI18n } from "../i18n/I18nProvider";
 import {
   generationEditIdentity,
   getNodeGenerationSettings,
 } from "./generationSettings.ts";
-import { AssetMedia } from "../library/useAssetMedia.tsx";
+import { AssetMedia } from "./useAssetMedia.tsx";
 export { getNodeGenerationSettings };
 import {
   GenerationReferenceEditor,

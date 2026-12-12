@@ -5,8 +5,8 @@ from pathlib import Path
 import tempfile
 from uuid import UUID
 
-from opendirector.application.library.creation_assets import CreationAssets
-from opendirector.application.library.library import Library
+from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.library import Library
 from opendirector.domain.creation.library import LibraryOrigin, LibrarySubjectSnapshot
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
@@ -212,7 +212,7 @@ class SubjectLibrary:
                     or any(ref is None or assets[ref.assetId].fingerprint != 'sha256:' + expected[slot]
                            for slot, ref in actual.items())):
                 raise ProjectError('主体导入内容与库中快照不一致。', 422)
-            from opendirector.application.creation.creation_canvas import downstream_kinds
+            from opendirector.application.creation_canvas import downstream_kinds
             for item in after.canvasItems:
                 if item.kind != 'subject' or item.binding.objectRef.id != doc.id:
                     continue

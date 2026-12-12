@@ -5,8 +5,8 @@ from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from uuid import uuid4, uuid5
 
-from opendirector.application.library.creation_assets import CreationAssets
-from opendirector.application.creation.creation_canvas import asset_ref, visible_item_ids
+from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.creation_canvas import asset_ref, visible_item_ids
 from opendirector.domain.creation.assets import Asset, AssetProvenance
 from opendirector.domain.creation.canvas import GroupCanvasItem, TextCanvasItem
 from opendirector.domain.creation.commands import Command, CommandReceipt, GroupPlanDraft

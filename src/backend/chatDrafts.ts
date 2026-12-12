@@ -10,7 +10,7 @@ const pending = new Map<string, Promise<void>>();
  * `activeTurnId` in particular is only present on a conversation read while a
  * reply is running; echoing it back made every autosave fail with a 422.
  */
-export function draftOf(value: Conversation): ChatDraft {
+function draftOf(value: Conversation): ChatDraft {
   return {
     conversationId: value.conversationId,
     draft: value.draft,

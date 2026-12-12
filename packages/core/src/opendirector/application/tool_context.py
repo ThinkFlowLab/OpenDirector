@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from opendirector.domain.providers.capabilities import (
+from opendirector.domain.capabilities import (
     BodyCapture, BodyRequest, CameraRequest, CameraTrack, ChatRequest, CutoutRequest, DepthRequest, ImageRequest,
     SegmentRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest,
 )

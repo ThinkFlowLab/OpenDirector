@@ -8,15 +8,15 @@ import {
   type PointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { useI18n } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
+import { useI18n } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
 import { translateTool, translateToolText } from "./toolText.ts";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { ControlSlider } from "../canvas/ControlSlider";
-import { TooltipButton } from "../canvas/TooltipButton";
-import { SelectionToolbarMenu } from "../canvas/SelectionToolbarMenu";
-import type { CanvasNode } from "../providers/model";
-import type { LinkedMediaResult } from "../canvas/linkedResults";
+import { CanvasIcon } from "./CanvasIcon";
+import { ControlSlider } from "./ControlSlider";
+import { TooltipButton } from "./TooltipButton";
+import { SelectionToolbarMenu } from "./SelectionToolbarMenu";
+import type { CanvasNode } from "./model";
+import type { LinkedMediaResult } from "./linkedResults";
 import {
   CANVAS_TOOLS,
   createCanvasToolTask,
@@ -39,7 +39,7 @@ import {
   type VideoTimeRange,
 } from "./videoActionRuntime";
 import "./video-action-editor.css";
-import { AssetMedia } from "../library/useAssetMedia.tsx";
+import { AssetMedia } from "./useAssetMedia.tsx";
 
 export interface VideoActionEditorProps {
   node: CanvasNode;

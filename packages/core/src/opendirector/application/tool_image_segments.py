@@ -1,7 +1,7 @@
 """Image segmentation recipes for cutout, layer split, and editor previews."""
 from PIL import Image, ImageChops, ImageFilter
 
-from opendirector.application.media_tools.tool_context import ToolContext, _source_image, image_output
+from opendirector.application.tool_context import ToolContext, _source_image, image_output
 from opendirector.domain.projects import ProjectError
 from opendirector.media import processing as media
 

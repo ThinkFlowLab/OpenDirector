@@ -1,8 +1,8 @@
 import { useState, type KeyboardEvent } from "react";
-import { useT } from "../../i18n/I18nProvider";
+import { useT } from "../i18n/I18nProvider";
 import { CanvasIcon } from "./CanvasIcon";
-import { CANVAS_CREATION_TOOLS } from "../media-tools/creationTools";
-import type { CanvasNodeKind } from "../providers/model";
+import { CANVAS_CREATION_TOOLS } from "./creationTools";
+import type { CanvasNodeKind } from "./model";
 import { TooltipButton } from "./TooltipButton";
 
 const nodeTools = CANVAS_CREATION_TOOLS.filter((tool) => !tool.unavailable);

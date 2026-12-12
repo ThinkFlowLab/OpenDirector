@@ -1,9 +1,9 @@
-import type { VideoAdapter, VideoCapabilities } from "../../backend/rules.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import type { VideoAdapter, VideoCapabilities } from "../backend/rules.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
 import {
   videoOutputDrafts,
   type VideoOutputDraft,
-} from "../../backend/videoCapabilities.ts";
+} from "../backend/videoCapabilities.ts";
 
 export interface VideoCapabilityDraft {
   custom: boolean;

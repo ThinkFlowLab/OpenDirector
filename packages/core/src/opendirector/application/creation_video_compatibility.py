@@ -20,8 +20,8 @@ from uuid import UUID, uuid4, uuid5
 
 from pydantic import Field
 
-from opendirector.application.library.creation_assets import CreationAssets
-from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_asset
+from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.creation_canvas import CreationCanvas, asset_ref, current_asset
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.base import Contract
 from opendirector.domain.creation.commands import parse_command

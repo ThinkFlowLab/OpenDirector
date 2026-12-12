@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Asset } from "../../contracts/generated.ts";
-import { creationClient, MEDIA_PRIORITY } from "../../backend/creationClient.ts";
-import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import type { Asset } from "../contracts/generated.ts";
+import { creationClient, MEDIA_PRIORITY } from "../backend/creationClient.ts";
+import { CanvasIcon } from "./CanvasIcon.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 export interface AssetPreview {
   id: string;

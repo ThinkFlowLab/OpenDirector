@@ -7,15 +7,15 @@ name, protocol or endpoint, so swapping or adding models does not touch them.
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
-from opendirector.application.media_tools.tool_context import Output, Source, ToolContext
-from opendirector.application.media_tools.tool_image_edits import (
+from opendirector.application.tool_context import Output, Source, ToolContext
+from opendirector.application.tool_image_edits import (
     dynamic_poster, image_hd, image_presets, inpainting_remove, lighting, multi_size,
     outpaint, panorama, product_replacement, smart_edit, view_control,
 )
-from opendirector.application.media_tools.tool_image_segments import cutout, layer_decompose, select_image_objects
-from opendirector.application.media_tools.tool_video_compression import PRESETS as COMPRESSION_PRESETS, video_compress
-from opendirector.domain.media.image_presets import PRESETS, preset_instructions
-from opendirector.application.media_tools.tool_video_recipes import (
+from opendirector.application.tool_image_segments import cutout, layer_decompose, select_image_objects
+from opendirector.application.tool_video_compression import PRESETS as COMPRESSION_PRESETS, video_compress
+from opendirector.domain.image_presets import PRESETS, preset_instructions
+from opendirector.application.tool_video_recipes import (
     AUDIO_MODES, audio_separation, depth_capture, mask_composite, frame_interpolation, partial_reshoot,
     structure_reference, subtitle_erasure, video_blockout, video_edit, video_matting, video_upscale,
 )

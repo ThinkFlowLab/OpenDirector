@@ -1,4 +1,4 @@
-import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
+import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
 import {
   useEffect,
   useMemo,
@@ -16,15 +16,15 @@ import {
   removeTimelineText,
   reorderTimelineText,
 } from "./timelineText";
-import { ControlSlider } from "../canvas/ControlSlider";
+import { ControlSlider } from "./ControlSlider";
 import type {
   CanvasNode,
   CanvasResource,
   TimelineClip,
   TimelineData,
   TimelineTextSourceView,
-} from "../providers/model";
-import { copyTimeline, timelineError } from "../canvas/dataBoundary";
+} from "./model";
+import { copyTimeline, timelineError } from "./dataBoundary";
 import {
   addAudioTrack,
   addTimelineClip,
@@ -43,27 +43,26 @@ import {
   removeTimelineAsset,
   snapTimelineTime,
   timelineRulerStep,
-  timelineZoomScrollLeft,
   timelineLibraryResources,
   type TimelineLibraryKind,
   type TimelineLibrarySource,
 } from "./timeline";
-import { assertUpload } from "../library/uploadPolicy.ts";
-import { useI18n } from "../../i18n/I18nProvider.tsx";
+import { assertUpload } from "./uploadPolicy.ts";
+import { useI18n } from "../i18n/I18nProvider.tsx";
 import {
   classifyImportFile,
   readEditorResource,
   withMediaDuration,
-} from "../media-tools/editorMedia";
-import { EditorModal } from "../media-tools/EditorModal";
-import { CanvasIcon } from "../canvas/CanvasIcon";
+} from "./editorMedia";
+import { EditorModal } from "./EditorModal";
+import { CanvasIcon } from "./CanvasIcon";
 import "./timeline-editor.css";
-import { downloadFile, downloadFilename } from "../library/assets";
-import { mediaBlobDataUrl } from "../media-tools/localMediaRuntime";
+import { downloadFile, downloadFilename } from "./assets";
+import { mediaBlobDataUrl } from "./localMediaRuntime";
 import { exportTimelineFcpxml, exportTimelinePackage } from "./timelineExport";
-import type { LinkedMediaResult } from "../canvas/linkedResults";
-import { AssetMedia } from "../library/useAssetMedia.tsx";
-import { fetchMediaSource } from "../../backend/creationClient.ts";
+import type { LinkedMediaResult } from "./linkedResults";
+import { AssetMedia } from "./useAssetMedia.tsx";
+import { fetchMediaSource } from "../backend/creationClient.ts";
 
 export interface TimelineEditorProps {
   node: CanvasNode;
@@ -346,15 +345,11 @@ export function TimelineEditor({
     if (!element) return;
     const value = Math.max(0.01, Math.min(800, next));
     const x = anchor ?? Math.max(0, (element.clientWidth - 191) / 2);
-    const nextScrollLeft = timelineZoomScrollLeft(
-      element.scrollLeft,
-      x,
-      pixelsPerSecond,
-      value,
-    );
+    const time = Math.max(0, (element.scrollLeft + x) / pixelsPerSecond);
     setPixelsPerSecond(value);
     requestAnimationFrame(() => {
-      if (scrollRef.current === element) element.scrollLeft = nextScrollLeft;
+      if (scrollRef.current === element)
+        element.scrollLeft = Math.max(0, time * value - x);
     });
   };
   useEffect(() => {
@@ -2087,7 +2082,6 @@ export function TimelineEditor({
           }}
         />
         <div
-          dir="ltr"
           className="cw-timeline-scroll"
           ref={scrollRef}
           style={{ height: trackHeight }}

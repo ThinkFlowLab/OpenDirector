@@ -2,7 +2,7 @@
 import re
 from urllib.parse import urlsplit
 
-from ..projects import ProjectError
+from .projects import ProjectError
 
 
 MOSS_SPEECH_MODELS = frozenset({

@@ -1,12 +1,12 @@
-import { modelDescription } from "../providers/modelDescriptions";
-import { ModelLogo } from "../providers/ModelLogo";
+import { modelDescription } from "./modelDescriptions";
+import { ModelLogo } from "./ModelLogo";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { CanvasIcon as Icon } from "../canvas/CanvasIcon";
-import type { ModelConfig, ModelKind } from "../../backend/rules";
-import { isGenerationModel } from "../../backend/rules";
-import type { ModelSelections } from "../../backend/chat";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
+import { CanvasIcon as Icon } from "./CanvasIcon";
+import type { ModelConfig, ModelKind } from "../backend/rules";
+import { isGenerationModel } from "../backend/rules";
+import type { ModelSelections } from "../backend/chat";
+import { useT } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
 
 // Preserve OpenDirector's keyboard-accessible model and thinking pickers.
 const MODEL_KINDS = [

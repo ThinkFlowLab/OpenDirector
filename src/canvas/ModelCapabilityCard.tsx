@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
-import { errorMessage } from "../../backend/api.ts";
+import { errorMessage } from "../backend/api.ts";
 import {
   readModelCapabilities,
   type ModelConfigInput,
   type ModelOptions,
-} from "../../backend/models.ts";
-import type { ModelConfig, VideoCapabilities } from "../../backend/rules.ts";
-import { createVideoCapabilities } from "../../backend/videoCapabilities.ts";
+} from "../backend/models.ts";
+import type { ModelConfig, VideoCapabilities } from "../backend/rules.ts";
+import { createVideoCapabilities } from "../backend/videoCapabilities.ts";
 import {
   VideoCapabilitiesEditor,
   capabilityDraft,
   type VideoCapabilityDraft,
 } from "./VideoCapabilitiesEditor";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 export function ModelCapabilityCard({
   modelId,

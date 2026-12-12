@@ -6,22 +6,22 @@ import type {
   ObjectVersion,
   ProjectSnapshot,
   Point,
-} from "../../contracts/generated.ts";
+} from "../contracts/generated.ts";
 import {
   assetReference,
   creationClient,
   CreationCommandError,
   creationPath,
   objectVersion,
-} from "../../backend/creationClient.ts";
-import { errorMessage, request } from "../../backend/api.ts";
+} from "../backend/creationClient.ts";
+import { errorMessage, request } from "../backend/api.ts";
 import { CanvasIcon } from "./CanvasIcon";
-import { VideoVersionPreview } from "../media-tools/VideoVersionPreview";
+import { VideoVersionPreview } from "./VideoVersionPreview";
 import { NodeVersionComposer } from "./NodeVersionComposer";
 import "./generation-composer.css";
 import "./node-editors.css";
 import "./node-version-history.css";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 import {
   adoptableVersion,
   artifactNote,

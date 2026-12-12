@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   checkDraftAvailability,
   type ModelConfigInput,
-} from "../../backend/models.ts";
-import type { ModelAvailability } from "../../backend/availability.ts";
-import { errorMessage } from "../../backend/api.ts";
+} from "../backend/models.ts";
+import type { ModelAvailability } from "../backend/availability.ts";
+import { errorMessage } from "../backend/api.ts";
 import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
 
 /** A draft check never publishes an observation into the saved model catalog. */

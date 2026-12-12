@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { Asset, ProjectSnapshot } from "../../contracts/generated.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import type { Asset, ProjectSnapshot } from "../contracts/generated.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
 import { deliveredTimelineState, type DeliveredTimeline, type ProjectEditorTarget, type ProjectTimelineTarget } from "./assistantResultEditors.ts";
 import type { AssistantResult } from "./assistantResults.ts";
-import { AssetThumbnail } from "../library/CreationAssetPreview.tsx";
-import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
-import { assetDisplayName } from "../library/assetNames.ts";
+import { AssetThumbnail } from "./CreationAssetPreview.tsx";
+import { CanvasIcon } from "./CanvasIcon.tsx";
+import { assetDisplayName } from "./assetNames.ts";
 
 function useResultAction() {
   const t = useT();

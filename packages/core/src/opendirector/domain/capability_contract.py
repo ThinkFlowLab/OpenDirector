@@ -2,7 +2,7 @@
 
 `GET /v1/omni/capabilities` (vllm-project/vllm-omni#10007, head `d1104f8`)
 reports what a deployment serves. This module is the one place that turns that
-vocabulary into `opendirector.domain.providers.capabilities` ids. It performs no HTTP and
+vocabulary into `opendirector.domain.capabilities` ids. It performs no HTTP and
 holds no display text: a caller consumes the table, and the presentation layer
 renders reason codes through the message catalogs.
 

@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { creationClient, CreationCommandError } from "../../backend/creationClient.ts";
-import { CreationProjection } from "../../backend/creationProjection.ts";
-import { timelinePublication, timelineOutputItem } from "../../backend/timelinePublication.ts";
-import { errorMessage } from "../../backend/api.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import { NodeFrame } from "../canvas/NodeFrame";
-import { GeneratingOverlay } from "../canvas/GeneratingOverlay";
+import { creationClient, CreationCommandError } from "../backend/creationClient.ts";
+import { CreationProjection } from "../backend/creationProjection.ts";
+import { timelinePublication, timelineOutputItem } from "../backend/timelinePublication.ts";
+import { errorMessage } from "../backend/api.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
+import { NodeFrame } from "./NodeFrame";
+import { GeneratingOverlay } from "./GeneratingOverlay";
 import { timelineDuration } from "./timeline.ts";
-import { mediaBlobDataUrl } from "../media-tools/localMediaRuntime.ts";
-import type { CanvasNode } from "../providers/model.ts";
-import type { LinkedMediaResult } from "../canvas/linkedResults.ts";
+import { mediaBlobDataUrl } from "./localMediaRuntime.ts";
+import type { CanvasNode } from "./model.ts";
+import type { LinkedMediaResult } from "./linkedResults.ts";
 import "./timeline-output.css";
 
 export type TimelineOutputPreview = {

@@ -4,7 +4,7 @@ from uuid import UUID, uuid5
 
 from pydantic import Field
 
-from opendirector.application.creation.creation_canvas import CreationCanvas, current_asset, resolve_reference, visible_item_ids, validate_frame_reference_limit
+from opendirector.application.creation_canvas import CreationCanvas, current_asset, resolve_reference, visible_item_ids, validate_frame_reference_limit
 from opendirector.domain.creation.base import Contract, digest
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.validation import ContractError
@@ -59,7 +59,7 @@ def put(value, path, content):
 
 class CreationHistory:
     def __init__(self, projects, *, assets=None):
-        from opendirector.application.library.creation_assets import CreationAssets
+        from opendirector.application.creation_assets import CreationAssets
         self.projects = projects
         self.assets = assets or CreationAssets(projects)
 
@@ -129,7 +129,7 @@ class CreationHistory:
                 for role, ref in [('main', doc.data.main), *[(f'auxiliary:{index}', ref) for index, ref in enumerate(doc.data.auxiliaries)], ('voice', doc.data.voice)]:
                     if ref:
                         owners.setdefault(ref.assetId, []).append(dict(nodeId=str(item.id), nodeTitle=item.title, sourceRole=role))
-        from opendirector.application.library.creation_assets import CreationAssets
+        from opendirector.application.creation_assets import CreationAssets
         service = self.assets or CreationAssets(self.projects)
         reader = service.snapshot_media_reader(snapshot, resolved_path=path)
         result = []
@@ -183,10 +183,10 @@ class CreationHistory:
             return self._delete(command, session=session, source=source)
         def apply(before, records):
             if command.type == 'canvas.applyVersion':
-                from opendirector.application.creation.creation_node_versions import apply_node_version
+                from opendirector.application.creation_node_versions import apply_node_version
                 return apply_node_version(self, before, command, records)
             if command.type == 'canvas.exportVersion':
-                from opendirector.application.creation.creation_node_versions import export_node_version
+                from opendirector.application.creation_node_versions import export_node_version
                 return export_node_version(self, before, command, records)
             if command.type == 'generationSpec.restore':
                 return self._restore(before, command)
@@ -303,7 +303,7 @@ class CreationHistory:
         return dict(eventCursor=snapshot.eventCursor, counts={str(key): len(value & assets.keys()) for key, value in families.items()})
 
     def node_versions(self, project_id, item_id):
-        from opendirector.application.creation.creation_node_versions import node_versions
+        from opendirector.application.creation_node_versions import node_versions
         return node_versions(self.projects, project_id, item_id, assets=self.assets)
 
     @staticmethod

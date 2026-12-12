@@ -1,8 +1,8 @@
 import { createContext, type MouseEvent } from "react";
-import type { CanvasNode, CanvasNodeData } from "../providers/model";
+import type { CanvasNode, CanvasNodeData } from "./model";
 import type { NodeGenerationActivity } from "./generationActivity";
 import type { TextSelections } from "./TextNodeEditor";
-import type { SubjectMediaSlot } from "../library/subjectMedia.ts";
+import type { SubjectMediaSlot } from "./subjectMedia.ts";
 import type { PipelineStep } from "./workspace/useWorkspaceGeneration.ts";
 
 export interface CanvasActions {

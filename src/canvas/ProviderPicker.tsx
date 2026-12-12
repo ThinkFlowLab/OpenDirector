@@ -1,7 +1,7 @@
-import type { ModelConfig, ModelKind } from "../../backend/rules";
-import { SearchableSelect } from "../canvas/SearchableSelect";
+import type { ModelConfig, ModelKind } from "../backend/rules";
+import { SearchableSelect } from "./SearchableSelect";
 import { providerOptions } from "./providerPresets";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 export function ProviderPicker({
   kind,

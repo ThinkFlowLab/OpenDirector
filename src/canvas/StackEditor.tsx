@@ -1,11 +1,11 @@
 import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
 import { useMemo, useState } from "react";
-import type { CanvasNode, StackData } from "../providers/model";
-import { STACK_MEMBER_KINDS, resourceFromNode } from "../canvas/operations";
+import type { CanvasNode, StackData } from "./model";
+import { STACK_MEMBER_KINDS, resourceFromNode } from "./operations";
 import { EditorModal, ResourcePreview } from "./EditorModal";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { indexNodes, isNodeLocked } from "../canvas/hierarchy";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { CanvasIcon } from "./CanvasIcon";
+import { indexNodes, isNodeLocked } from "./hierarchy";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 export interface StackEditorProps {
   node: CanvasNode;

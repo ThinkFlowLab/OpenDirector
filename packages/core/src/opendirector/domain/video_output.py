@@ -4,7 +4,7 @@ import math
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import VIDEO_ASPECT_RATIOS as RATIOS
-from opendirector.domain.providers.video_capabilities import validate_video_duration
+from opendirector.domain.video_capabilities import validate_video_duration
 
 
 def _ratio(value):

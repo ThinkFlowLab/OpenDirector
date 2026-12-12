@@ -7,14 +7,14 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { useI18n, type Translate } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
+import { useI18n, type Translate } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
+import { defaultTranslate } from "./assistantTranslate.ts";
 import { translateTool } from "./toolText.ts";
 import { useImageMask, type PreviewSelection } from "./useImageMask";
-import { SelectionToolbarMenu } from "../canvas/SelectionToolbarMenu";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { TooltipButton } from "../canvas/TooltipButton";
+import { SelectionToolbarMenu } from "./SelectionToolbarMenu";
+import { CanvasIcon } from "./CanvasIcon";
+import { TooltipButton } from "./TooltipButton";
 import { loadLayerImage } from "./layerRenderer";
 import {
   CANVAS_TOOLS,
@@ -24,8 +24,8 @@ import {
   type CanvasToolTask,
   type ToolParameters,
 } from "./toolCatalog";
-import type { CanvasNode } from "../providers/model";
-import type { LinkedMediaResult } from "../canvas/linkedResults";
+import type { CanvasNode } from "./model";
+import type { LinkedMediaResult } from "./linkedResults";
 import {
   clamp,
   containImage,

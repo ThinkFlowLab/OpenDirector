@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { LinkSafetyModalProps } from "streamdown";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import { CanvasIcon } from "../canvas/CanvasIcon";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import { CanvasIcon } from "./CanvasIcon";
 import "./assistant-link-info.css";
 
 /** A nonmodal source card, kept next to its citation in the reply. */

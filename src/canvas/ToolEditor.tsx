@@ -1,9 +1,9 @@
 import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
 import { useState } from "react";
-import type { CanvasNode, ToolData } from "../providers/model";
-import { toolError } from "../canvas/dataBoundary";
+import type { CanvasNode, ToolData } from "./model";
+import { toolError } from "./dataBoundary";
 import { EditorModal } from "./EditorModal";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 export function ToolEditor({
   node,

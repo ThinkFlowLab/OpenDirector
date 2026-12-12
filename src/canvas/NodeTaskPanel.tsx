@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { CanvasIcon } from "./CanvasIcon";
 import { TooltipButton } from "./TooltipButton";
 import { SelectionToolbarMenu } from "./SelectionToolbarMenu";
-import type { CanvasNode } from "../providers/model";
+import type { CanvasNode } from "./model";
 import {
   CANVAS_TOOLS,
   createCanvasToolTask,
@@ -13,11 +13,11 @@ import {
   type CanvasToolTask,
   type ToolCapability,
   type ToolParameters,
-} from "../media-tools/toolCatalog";
-import { translateTool, translateToolText } from "../media-tools/toolText.ts";
+} from "./toolCatalog";
+import { translateTool, translateToolText } from "./toolText.ts";
 import { displayNodeTitle } from "./nodeTitle.ts";
-import { useI18n } from "../../i18n/I18nProvider";
-import { toolReasonText } from "../media-tools/toolReasonText.ts";
+import { useI18n } from "../i18n/I18nProvider";
+import { toolReasonText } from "./toolReasonText.ts";
 import "./node-task-panel.css";
 
 /** A single source-bound operation using the service's capability catalog. */

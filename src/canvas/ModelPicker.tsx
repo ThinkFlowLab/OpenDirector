@@ -1,7 +1,7 @@
 import { ModelLogo } from "./ModelLogo";
 import { useId, useState, type ReactNode } from "react";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { CanvasIcon } from "./CanvasIcon";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 export interface ModelTestResult {
   status: "running" | "passed" | "failed";

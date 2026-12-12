@@ -1,5 +1,5 @@
-import { useT } from "../../i18n/I18nProvider";
-import type { MessageKey } from "../../i18n/types";
+import { useT } from "../i18n/I18nProvider";
+import type { MessageKey } from "../i18n/types";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { traceCategory, isThinkingTokenEstimate, readableTraceValue } from "./traceCategory.ts";
@@ -10,9 +10,9 @@ import { initialTurn, runtimeName, traceRuntime, traceSources, type Conversation
 import { createTraceCursor, type TraceSnapshot } from "./traceCursor.ts";
 import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
 import TraceTimingOverview from "./TraceTimingOverview.tsx";
-import { downloadFile } from "../library/assets.ts";
+import { downloadFile } from "./assets.ts";
 import { conversationTraceArchive, TraceExportError } from "./traceExport.ts";
-import { maskSecrets } from "../canvas/secretText.ts";
+import { maskSecrets } from "./secretText.ts";
 
 import "./assistant-trace.css";
 

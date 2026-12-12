@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ChatAsset } from "../../backend/chat";
-import { assetSource } from "../../backend/assetSource.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { useCanvasPlayback } from "../canvas/CanvasMediaPreview";
-import { formatMediaTime } from "../canvas/mediaPlayback";
-import { assetDisplayName } from "../library/assetNames";
-import { useAssetMedia } from "../library/useAssetMedia.tsx";
+import type { ChatAsset } from "../backend/chat";
+import { assetSource } from "../backend/assetSource.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
+import { CanvasIcon } from "./CanvasIcon";
+import { useCanvasPlayback } from "./CanvasMediaPreview";
+import { formatMediaTime } from "./mediaPlayback";
+import { assetDisplayName } from "./assetNames";
+import { useAssetMedia } from "./useAssetMedia.tsx";
 
 function mediaKind(asset: ChatAsset) {
   if (asset.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|avif)$/i.test(asset.name)) return "image";

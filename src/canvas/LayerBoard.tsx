@@ -6,12 +6,12 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { EditorModeSwitchContext } from "../canvas/workspace/WorkspaceModeSwitch";
+import { useT } from "../i18n/I18nProvider.tsx";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import { CanvasIcon } from "./CanvasIcon";
+import { EditorModeSwitchContext } from "./workspace/WorkspaceModeSwitch";
 import { classifyImportFile } from "./editorMedia";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
+import { defaultTranslate } from "./assistantTranslate.ts";
 import {
   assertLayerSize,
   createImageLayer,
@@ -40,7 +40,7 @@ import {
   renderLayers,
 } from "./layerRenderer";
 import "./layer-board.css";
-import { AssetMedia } from "../library/useAssetMedia.tsx";
+import { AssetMedia } from "./useAssetMedia.tsx";
 
 export interface LayerBoardProps {
   src?: string;

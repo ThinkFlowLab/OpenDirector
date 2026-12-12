@@ -1,10 +1,10 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { parseAssetSource } from "../../backend/assetSource.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
 import {
   creationClient,
   type VideoConversionTask,
-} from "../../backend/creationClient.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
+} from "../backend/creationClient.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
 import { inspectVideoPlaybackCompatibility } from "./videoCompatibility.ts";
 
 const ACTIVE_STATUSES = new Set(["queued", "running"]);

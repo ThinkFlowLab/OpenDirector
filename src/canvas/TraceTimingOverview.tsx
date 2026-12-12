@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { useT } from "../../i18n/I18nProvider";
+import { useT } from "../i18n/I18nProvider";
 import { barPercent, buildTimingOverview, statusBadgeClass, type OverviewRow } from "./traceTimingOverview.ts";
 import { formatTurnDuration, TURN_STATUS_KEYS } from "./turnTiming.ts";
 import type { ConversationTurn } from "./traceTurns.ts";

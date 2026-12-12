@@ -7,18 +7,18 @@ import {
   useState,
   type PointerEvent,
 } from "react";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import type { CanvasNode } from "../providers/model";
+import { useT } from "../i18n/I18nProvider.tsx";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import type { CanvasNode } from "./model";
 import { LayerBoard } from "./LayerBoard";
-import { EditorModeSwitchContext } from "../canvas/workspace/WorkspaceModeSwitch";
+import { EditorModeSwitchContext } from "./workspace/WorkspaceModeSwitch";
 import type { LayerDocument } from "./layerDocument";
 import "./image-editor.css";
 import { INITIAL_CROP_OPTIONS, type ImageCropState } from "./imageCrop.ts";
-import type { ImageCropOptions as EditOptions } from "../../contracts/generated.ts";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
-import { parseAssetSource } from "../../backend/assetSource.ts";
-import { resolveMediaSource } from "../../backend/creationClient.ts";
+import type { ImageCropOptions as EditOptions } from "../contracts/generated.ts";
+import { defaultTranslate } from "./assistantTranslate.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import { resolveMediaSource } from "../backend/creationClient.ts";
 
 export interface ImageEditorProps {
   node: CanvasNode;

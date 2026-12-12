@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TooltipButton } from "./TooltipButton";
-import { useT } from "../../i18n/I18nProvider";
+import { useT } from "../i18n/I18nProvider";
 
 /** A selection menu lives outside the toolbar's horizontal scroll container. */
 export function SelectionToolbarMenu({

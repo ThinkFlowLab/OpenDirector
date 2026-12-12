@@ -1,7 +1,7 @@
 """BigModel GLM-Image identity and documented text-to-image outputs."""
 from urllib.parse import urlsplit
 
-from ..projects import ProjectError
+from .projects import ProjectError
 
 
 BIGMODEL_IMAGE_OUTPUTS = (

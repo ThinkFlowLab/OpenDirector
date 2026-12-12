@@ -6,9 +6,9 @@ from collections import OrderedDict
 from pathlib import Path
 import tempfile
 
-from opendirector.application.library.creation_assets import CreationAssets
-from opendirector.application.creation.creation_canvas import current_asset, visible_item_ids
-from opendirector.application.library.subject_library import SubjectLibrary
+from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.creation_canvas import current_asset, visible_item_ids
+from opendirector.application.subject_library import SubjectLibrary
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
 
@@ -71,7 +71,7 @@ class CanvasSources:
                 asset = current_asset(snapshot, item)
                 if asset is None:
                     continue
-                from opendirector.application.creation.creation_canvas import asset_ref
+                from opendirector.application.creation_canvas import asset_ref
                 content = dict(main=resource(asset_ref(asset)))
             rows.append(self._row(str(item.id), item.title, item.kind, content))
         return rows, read

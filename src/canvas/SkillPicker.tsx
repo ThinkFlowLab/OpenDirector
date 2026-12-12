@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
-import { chatSkills, type ChatSkill } from "../../backend/chat.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
-import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
+import { chatSkills, type ChatSkill } from "../backend/chat.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
+import { CanvasIcon } from "./CanvasIcon.tsx";
 
 const SOURCE_LABELS: Record<NonNullable<ChatSkill["source"]>, MessageKey> = {
   builtin: "assistant.skills.source.builtin",

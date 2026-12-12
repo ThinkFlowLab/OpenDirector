@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { CanvasNode } from "../providers/model";
+import type { CanvasNode } from "./model";
 import { countNodesByKind, totalNodeCount } from "./nodeStats";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 /** Grace period before closing, so moving from the trigger into the panel
  *  (crossing the 6px gap) does not dismiss it mid-travel. */

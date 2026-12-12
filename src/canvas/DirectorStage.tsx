@@ -2,8 +2,8 @@ import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import type { CanvasNode } from "../providers/model";
-import { ControlSlider } from "../canvas/ControlSlider";
+import type { CanvasNode } from "./model";
+import { ControlSlider } from "./ControlSlider";
 import {
   createLocalStage,
   parseLocalStageValue,
@@ -37,13 +37,13 @@ import {
 import { EditorModal } from "./EditorModal";
 import "./director-stage.css";
 import { STAGE_MOTIONS, sampleJointPose } from "./stageMotion";
-import { encodeMp4 } from "../timeline/mp4Export";
-import { downloadFile, downloadFilename } from "../library/assets";
+import { encodeMp4 } from "./mp4Export";
+import { downloadFile, downloadFilename } from "./assets";
 import { withMediaDuration } from "./editorMedia";
 import { mediaBlobDataUrl } from "./localMediaRuntime";
-import type { LinkedMediaResult } from "../canvas/linkedResults";
-import { useI18n } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
+import type { LinkedMediaResult } from "./linkedResults";
+import { useI18n } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
 
 export interface DirectorStageProps {
   node: CanvasNode;

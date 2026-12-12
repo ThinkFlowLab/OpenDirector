@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { useViewport } from "@xyflow/react";
 import { boundsOfNodes } from "./geometry";
-import type { CanvasNode } from "../providers/model";
+import type { CanvasNode } from "./model";
 import {
   SELECTION_TITLE_SPACE,
   selectionBarPlacement,

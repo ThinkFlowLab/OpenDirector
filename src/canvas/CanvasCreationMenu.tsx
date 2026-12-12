@@ -10,9 +10,9 @@ import { createPortal } from "react-dom";
 import { CanvasContextMenu } from "./CanvasContextMenu";
 import { CanvasIcon } from "./CanvasIcon";
 import { TooltipButton } from "./TooltipButton";
-import { CANVAS_CREATION_TOOLS } from "../media-tools/creationTools";
-import type { CanvasNodeKind } from "../providers/model";
-import { useT } from "../../i18n/I18nProvider";
+import { CANVAS_CREATION_TOOLS } from "./creationTools";
+import type { CanvasNodeKind } from "./model";
+import { useT } from "../i18n/I18nProvider";
 import "./canvas-creation-menu.css";
 
 function menuKeys(event: KeyboardEvent<HTMLDivElement>) {

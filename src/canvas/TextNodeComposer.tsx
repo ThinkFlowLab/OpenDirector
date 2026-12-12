@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/I18nProvider";
-import type { CanvasNode, CanvasNodeData } from "../providers/model";
-import type { ModelConfig } from "../../backend/rules";
-import { modelLabel, referenceBudgetIssue } from "../../backend/rules";
+import { useT } from "../i18n/I18nProvider";
+import type { CanvasNode, CanvasNodeData } from "./model";
+import type { ModelConfig } from "../backend/rules";
+import { modelLabel, referenceBudgetIssue } from "../backend/rules";
 import { agentNodeSettings, agentGenerationBlocker } from "./textGeneration";
 import { GenerationComposerShell } from "./GenerationComposerShell";
 import { ComposerPopover } from "./ComposerPopover";

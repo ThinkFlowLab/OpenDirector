@@ -8,8 +8,8 @@ import {
   type Ref,
 } from "react";
 import { createPortal } from "react-dom";
-import type { ChatAsset } from "../../backend/chat.ts";
-import { CanvasIcon } from "../canvas/CanvasIcon";
+import type { ChatAsset } from "../backend/chat.ts";
+import { CanvasIcon } from "./CanvasIcon";
 import {
   assetKind,
   blankContent,
@@ -44,14 +44,14 @@ import {
   REFERENCE_CATEGORIES,
   type MentionOption,
   type ReferenceCategory,
-} from "../canvas/referenceMentions.ts";
-import "../canvas/reference-mentions.css";
-import { assetDisplayName } from "../library/assetNames.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
-import { AssetMedia, useInViewport } from "../library/useAssetMedia.tsx";
-import { parseAssetSource } from "../../backend/assetSource.ts";
-import { creationClient, resolveMediaSource } from "../../backend/creationClient.ts";
+} from "./referenceMentions.ts";
+import "./reference-mentions.css";
+import { assetDisplayName } from "./assetNames.ts";
+import { useT } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
+import { AssetMedia, useInViewport } from "./useAssetMedia.tsx";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import { creationClient, resolveMediaSource } from "../backend/creationClient.ts";
 
 function MentionVideoPreview({
   source,

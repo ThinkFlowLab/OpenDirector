@@ -1,5 +1,5 @@
-import type { Asset, ProjectSnapshot } from "../contracts/generated.ts";
-import type { LinkedMediaResult } from "../features/canvas/linkedResults.ts";
+import type { ProjectSnapshot } from "../contracts/generated.ts";
+import type { LinkedMediaResult } from "../canvas/linkedResults.ts";
 import { CreationClient, objectVersion } from "./creationClient.ts";
 import { CreationProjection } from "./creationProjection.ts";
 import { tNow } from "../i18n/messages.ts";
@@ -8,21 +8,13 @@ export function timelineOutputItem(snapshot: ProjectSnapshot, itemId: string) {
   const source = snapshot.canvasItems.find((item) => item.id === itemId);
   if (source?.binding.role !== "editor") return undefined;
   const editorId = source.binding.objectRef.id;
-  let firstCandidate = true;
-  let assets: Map<string, Asset> | undefined;
-  for (let index = snapshot.canvasItems.length - 1; index >= 0; index--) {
-    const item = snapshot.canvasItems[index]!;
-    if (item.kind !== "video" || item.binding.role !== "material" || !item.visible) continue;
+  return [...snapshot.canvasItems].reverse().find((item) => {
+    if (item.kind !== "video" || item.binding.role !== "material" || !item.visible) return false;
     const assetId = item.binding.objectRef.assetId;
-    if (!firstCandidate && !assets) {
-      assets = new Map(snapshot.assets.map((asset) => [asset.id, asset]));
-    }
-    const asset = assets ? assets.get(assetId) : snapshot.assets.find((asset) => asset.id === assetId);
-    firstCandidate = false;
-    const origin = asset?.provenance;
-    if (origin?.source === "rendered" && origin.editorDocumentId === editorId &&
-      (!origin.sourceItemId || origin.sourceItemId === itemId)) return item;
-  }
+    const origin = snapshot.assets.find((asset) => asset.id === assetId)?.provenance;
+    return origin?.source === "rendered" && origin.editorDocumentId === editorId &&
+      (!origin.sourceItemId || origin.sourceItemId === itemId);
+  });
 }
 
 /** Captured when rendering starts, independent of subsequent editor changes. */
@@ -38,7 +30,8 @@ export function timelinePublication(
     throw new Error(tNow("errors.backend.timelineSourceMissing"));
   const editorId = item.binding.objectRef.id;
   const editor = snapshot.editorDocuments.find((doc) => doc.id === editorId)!;
-  outputId ??= timelineOutputItem(snapshot, itemId)?.id ?? crypto.randomUUID();
+  const existing = timelineOutputItem(snapshot, itemId);
+  outputId ??= existing?.id ?? crypto.randomUUID();
   const target = snapshot.canvasItems.find((item) => item.id === outputId);
   const projection = new CreationProjection(client);
   const commandId = crypto.randomUUID();

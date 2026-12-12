@@ -9,15 +9,15 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, ValidationError
 
-from opendirector.application.creation.creation_canvas import CreationCanvas
+from opendirector.application.creation_canvas import CreationCanvas
 from opendirector.domain.creation.commands import Query, parse_command
 
-from opendirector.application.motion.motion_web_edit import (
+from opendirector.application.motion_web_edit import (
     _default_empty_web_doc,
     execute_motion_edit,
     sanitize_web_doc,
 )
-from opendirector.application.motion.motion_generation import _normalize_hex_color
+from opendirector.application.motion_generation import _normalize_hex_color
 from opendirector.domain.creation.contract_messages import contract_text
 from opendirector.domain.creation.editors import MotionDocument
 from opendirector.domain.creation.validation import ContractError
@@ -353,7 +353,7 @@ def write_motion_inspect_sheets(
     include_image: bool,
     writer: Callable[[Path, bytes], None],
 ) -> dict[str, Any]:
-    from opendirector.application.motion.motion_reference_assets import decode_image_data_url
+    from opendirector.application.motion_reference_assets import decode_image_data_url
 
     out_copy = dict(inspect_res)
     for url_key, path_key, stem in (
