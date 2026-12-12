@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 export const messages = {
   'en-US': {
     app: 'OpenDirector', startup: 'OpenDirector could not start', retry: 'Retry', quit: 'Quit', cancel: 'Cancel',
@@ -23,5 +24,40 @@ export const messages = {
     collision: '此路径已被占用。如需修复旧版 OpenDirector 的终端命令，请检查并手动移除旧入口，再重新安装。',
     failed: '操作失败', close: '关闭', save: '保存文件',
   },
+  'ar-EG': {
+    app: 'OpenDirector', startup: 'تعذّر بدء OpenDirector', retry: 'حاول مرة أخرى', quit: 'إنهاء', cancel: 'إلغاء',
+    interrupted: 'توقفت الخدمة المحلية. أعد تشغيل OpenDirector لإعادة الاتصال. لن تُلغى المهام البعيدة الحالية تلقائيًا.',
+    running: 'يعمل الوكيل أو مهمة إنشاء أو تصدير، أو تعذّر التحقق من حالتها. سيؤدي الإنهاء إلى مقاطعة العمل المحلي. قد تستمر المهام البعيدة وتترتب عليها رسوم. هل تريد الإنهاء الآن؟',
+    edit: 'تحرير', view: 'عرض', undo: 'تراجع', redo: 'إعادة', cut: 'قص', copy: 'نسخ', paste: 'لصق', selectAll: 'تحديد الكل', fullscreen: 'تبديل ملء الشاشة', devtools: 'أدوات المطوّر',
+    menu: 'ملف', logs: 'فتح مجلد التشخيص', data: 'فتح مجلد البيانات', command: 'إدارة أمر الطرفية',
+    install: 'تثبيت', remove: 'تعليمات الإزالة', commandDone: 'تم تثبيت أمر الطرفية. افتح طرفية جديدة لاستخدامه.',
+    commandAlreadyInstalled: 'أمر الطرفية مثبّت بالفعل.',
+    commandRemoveHelp: 'لإلغاء تثبيت الأمر، افحص الإدخال في هذا المسار وأزله يدويًا إذا كان يخص OpenDirector.',
+    collision: 'هذا المسار قيد الاستخدام بالفعل. لإصلاح تثبيت سابق لـ OpenDirector، افحص إدخاله القديم وأزله يدويًا قبل التثبيت مرة أخرى.',
+    failed: 'فشلت العملية', close: 'إغلاق', save: 'حفظ الملف',
+  },
 };
-export const localeFor = value => value?.startsWith('zh') ? 'zh-CN' : 'en-US';
+export const supportedLocales = ['en-US', 'zh-CN', 'ar-EG'];
+export const isSupportedLocale = value => supportedLocales.includes(value);
+export const localeFor = value => {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  if (normalized.startsWith('zh')) return 'zh-CN';
+  if (normalized.startsWith('ar')) return 'ar-EG';
+  return 'en-US';
+};
+
+/** Persist a locale chosen in the UI; unsupported values are rejected. */
+export function writeLocalePreference(file, value) {
+  if (!isSupportedLocale(value)) return false;
+  writeFileSync(file, value, { mode: 0o600 });
+  return true;
+}
+
+/** Locale to use on (re)launch: the persisted choice, else the system one. */
+export function readLocalePreference(file, systemLocale) {
+  try { return localeFor(readFileSync(file, 'utf8')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return localeFor(systemLocale);
+  }
+}
