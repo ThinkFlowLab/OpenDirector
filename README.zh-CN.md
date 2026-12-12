@@ -66,7 +66,7 @@ OpenDirector 是本地优先的开源 AI 多模态创作工具（Video Harness�
 
 可接入自部署的 vLLM-Omni。支持的云端商业 API 包括 Seedance 2.5、HappyWan、Kling 4.0、MAGI-2 和 MiniMax-H3。
 
-在配有 NVIDIA 显卡（至少 8 GB 显存）的 Windows x64 设备上，可以从 **设置 → 模型接入 → 本地模型**[部署 MiniMax H3 轻量版](docs/development/local-h3-runtime.zh-CN.md)。
+在配有 NVIDIA 显卡（至少 8 GB 显存）的 Windows x64 设备上，可以从 **设置 → 模型接入 → 本地模型**[部署 MiniMax H3 轻量版](https://thinkflowlab.github.io/OpenDirector/zh-cn/guides/local-minimax-h3/)。
 
 你和 Agent 共用一个可编辑的工程。你可以随时切换**对话**和**画布**。任何能运行本机命令的 Agent 都可以调用 [`opendirector` CLI](docs/guides/cli.md)，继续操作这个工程。
 
@@ -81,12 +81,14 @@ OpenDirector 的创作框架（Creative Harness）通过本地 Project Host 连�
 - **模型服务。** 你可以在「模型接入」中配置托管 API，或接入 vLLM-Omni 等自部署服务。Host 按同一套模型能力规则校验这些服务。vLLM-Omni 是可选接入。
 - **数据边界。** 工程、素材、编辑历史与凭证留在本机。每次生成只会把提示词和参考素材发送到你配置的模型服务。退出应用后，已提交的任务可能继续执行和计费。
 
-## 最新动态
+<a name="最新动态"></a>
 
-- **[2026/12/11] [v0.1.8](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.8)** 新增结构参考和视频脱模，重新生成视频时可以参考原片的动作和机位。这个版本还支持本地部署 MiniMax H3 轻量版、在 Motion Studio 中局部修改动效，以及用 Seed Audio 1.5 从文字生成音频。
-- **[2026/12/04] [v0.1.7](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.7)** 新增 **Motion Studio**，支持在网页上编辑声明式动效、无头渲染 MP4 和通过 CLI 操作。这个版本还增加了对话和画布两种模式、从网页链接导入视频、版本对比与导出，以及本地视频压缩。
-- **[2026/11/21] [v0.1.5](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.5)** 发布 macOS（Apple 芯片）和 Windows（x64）桌面安装包，以及可一键导入的官方示例画布。
-- **[2026/11/06] [v0.1.0](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.0)** 是 OpenDirector 的首个版本，支持 AI 生成、在画布上管理素材、编辑媒体，以及从时间线导出。
+## 最新动态 🔥
+
+- [2026/12/11] 我们发布了 [v0.1.8](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.8)，新增结构参考和视频脱模，重新生成视频时可以参考原片的动作和机位。这个版本还支持本地部署 MiniMax H3 轻量版、在 Motion Studio 中局部修改动效，以及用 Seed Audio 1.5 从文字生成音频。
+- [2026/12/04] 我们发布了 [v0.1.7](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.7)，新增 **Motion Studio**，支持在网页上编辑声明式动效、无头渲染 MP4 和通过 CLI 操作。这个版本还增加了对话和画布两种模式、从网页链接导入视频、版本对比与导出，以及本地视频压缩。
+- [2026/11/21] 我们发布了 [v0.1.5](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.5)，提供 macOS（Apple 芯片）和 Windows（x64）桌面安装包，以及可一键导入的官方示例画布。
+- [2026/11/06] 我们发布了 [v0.1.0](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.0)，这是 OpenDirector 的首个版本，支持 AI 生成、在画布上管理素材、编辑媒体，以及从时间线导出。
 
 ## 产品宣传片
 
@@ -104,6 +106,8 @@ https://github.com/user-attachments/assets/2a22030b-fb9b-4043-95cc-1ba88c377fb0
 - 在时间线上编排片段和字幕，在本地导出 MP4。
 
 ## 短片示例：《我们还能赢》
+
+[查看短片制作过程，试用 Creative Harness 工作流。](https://thinkflowlab.github.io/OpenDirector/zh-cn/guides/creative-harness/)
 
 《我们还能赢》是一支关于 Dota 2 中年云玩家的 60 秒短片。OpenDirector 工程里有剧本、六个生成镜头，以及导出成片用的时间线。镜头由部署在 [vLLM-Omni](https://github.com/vllm-project/vllm-omni) 上的 FastH3 生成。
 
