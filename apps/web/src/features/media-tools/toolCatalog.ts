@@ -40,6 +40,7 @@ export type CanvasToolId =
   | "video-blockout"
   | "extract-audio"
   | "audio-separation"
+  | "audio-transcribe"
   | "video-trim"
   | "audio-trim"
   | "video-frame-capture"
@@ -555,6 +556,9 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
       },
     ),
   ),
+  tool("audio-transcribe", translate("zh-CN", "localModels.transcribeTitle"), translate("zh-CN", "localModels.transcribeDescription"), [], {
+    category: "audio", sources: ["audio", "video"], maxSources: 1, parameterCoverage: "verified",
+  }),
   tool("extract-audio", "提取音频", "将视频音轨另存为音频素材。", [], {
     category: "audio",
     sources: ["video"],

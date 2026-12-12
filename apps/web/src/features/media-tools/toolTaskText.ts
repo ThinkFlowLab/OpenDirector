@@ -31,6 +31,7 @@ const CODE: Record<string, MessageKey> = {
 };
 
 const PHASE: Record<string, MessageKey> = {
+  "transcription.running": "localModels.transcribing",
   正在压缩视频: "errors.tools.phase.compressVideo",
   准备素材: "errors.tools.phase.prepare",
   停止处理中: "errors.tools.phase.stopping",

@@ -19,7 +19,7 @@ from typer.testing import CliRunner
 
 from opendirector import cli
 from opendirector.agent.tools import AgentTools
-from opendirector.application.library import creation_assets
+from opendirector.application.library.library import creation_assets
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError

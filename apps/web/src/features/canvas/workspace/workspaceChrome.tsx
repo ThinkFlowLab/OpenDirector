@@ -56,7 +56,7 @@ export const toolOutputKind = (
 ): "image" | "video" | "audio" | null => {
   if (tool === "dynamic-poster") return "video";
   // Separation returns a soundtrack and a silent video in one run.
-  if (tool === "audio-separation") return null;
+  if (tool === "audio-separation" || tool === "audio-transcribe") return null;
   return source === "image" || source === "video" || source === "audio"
     ? source
     : null;
