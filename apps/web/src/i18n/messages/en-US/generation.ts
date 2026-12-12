@@ -139,7 +139,7 @@ export const generation = {
   "generation.videoLink.placeholder":
     "Paste a direct video link or a Bilibili/YouTube page",
   "generation.videoLink.hint":
-    "Ark reads direct links itself; Bilibili, YouTube and other pages are downloaded by the service and re-hosted in object storage. Use a connected video for intranet or local files.",
+    "Ark reads direct links itself; Bilibili, YouTube and other pages are downloaded by the service and re-hosted in object storage, so they need object storage configured. Use a connected video for intranet or local files.",
   "generation.videoLink.requireSource":
     "Dubbing and playable results need a video: connect a video or paste a public link here.",
   "generation.videoLink.connected":

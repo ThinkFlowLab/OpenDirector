@@ -42,6 +42,7 @@ import {
   generationModel,
   generationReferenceIssue,
   generationReferenceRole,
+  outputVideoNeedsStorage,
   GENERATION_RATIOS,
 } from "./generationCatalog.ts";
 import {
@@ -530,10 +531,11 @@ export function NodeComposer({
     quotedSpeech(settings.prompt) !== null;
   const outputVideoAvailable =
     seedAudio && audioTask === "text2audio" && hasVideoSource;
-  const outputVideoStorageMissing =
-    outputVideoAvailable &&
-    Boolean(settings.outputVideo) &&
-    config?.storageReady === false;
+  const outputVideoStorageMissing = outputVideoNeedsStorage(
+    outputVideoAvailable,
+    settings.outputVideo,
+    config?.storageReady,
+  );
   const audioReferenceAttached =
     mode === "audio" &&
     ([...incomingNodes, ...(pinnedPrecheck ?? [])].some(

@@ -130,6 +130,13 @@ class InputRules(Contract):
         return self
 
 
+STORAGE_KEYS = ('accessKey', 'secretKey', 'bucket', 'region')
+
+
+def storage_ready(storage: dict | None) -> bool:
+    return all((storage or {}).get(key) for key in STORAGE_KEYS)
+
+
 class ModelStorage(Contract):
     accessKey: str = Field(default='', max_length=512, description='Object-storage access key ID; blank keeps the stored one.')
     secretKey: str = Field(default='', max_length=512, description='Object-storage secret access key; blank keeps the stored one.')
@@ -272,9 +279,7 @@ class ModelConfigPublic(ModelConnection):
         storage = config.get('storage') or {}
         return cls.model_validate({key: value for key, value in config.items()
                                    if key not in {'apiKey', 'storage', 'nextLabsToken'} and key in fields}
-                                  | {'inputRules': rules,
-                                     'storageReady': all(storage.get(key) for key in
-                                                         ('accessKey', 'secretKey', 'bucket', 'region'))})
+                                  | {'inputRules': rules, 'storageReady': storage_ready(storage)})
 
 
 class ModelConfigWrite(ModelConnection):

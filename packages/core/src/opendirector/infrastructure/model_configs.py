@@ -10,6 +10,7 @@ from filelock import FileLock
 
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.domain.providers.happywan import validate_connection as validate_happywan_connection
+from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.model_connection import connection_fields, model_fields
@@ -19,7 +20,6 @@ from opendirector.installation import legacy_state_file
 
 MODEL_KINDS = ("agent", "image", "video", "audio", "vision")
 LOCAL_CAPABILITIES = ("t2v", "i2v", "flf2v", "r2v")
-STORAGE_KEYS = ("accessKey", "secretKey", "bucket", "region")
 
 
 def _header_text(value):
@@ -117,7 +117,7 @@ class ModelConfigs:
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
-                'storageReady': all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region")),
+                'storageReady': storage_ready(storage),
                 'inputRules': input_rules(item)}
 
     def list(self) -> list[dict]:

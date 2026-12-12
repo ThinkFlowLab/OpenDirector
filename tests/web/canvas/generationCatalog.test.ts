@@ -10,6 +10,7 @@ import {
   generationModelsFor,
   generationReferenceIssue,
   observedGenerationPrice,
+  outputVideoNeedsStorage,
 } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
 
 const image = () =>
@@ -319,4 +320,13 @@ test("audio task switches leave no dubbing-only fields behind", () => {
   const back = changeGenerationSettings(speech, { audioTask: "dubbing" });
   assert.equal(back.targetLanguage, "en");
   assert.equal(back.subtitleAssetId, undefined);
+});
+
+test("output video storage gate blocks only an enabled output with missing storage", () => {
+  assert.equal(outputVideoNeedsStorage(true, true, false), true);
+  assert.equal(outputVideoNeedsStorage(true, false, false), false);
+  assert.equal(outputVideoNeedsStorage(true, undefined, false), false);
+  assert.equal(outputVideoNeedsStorage(true, true, true), false);
+  assert.equal(outputVideoNeedsStorage(true, true, undefined), false);
+  assert.equal(outputVideoNeedsStorage(false, true, false), false);
 });

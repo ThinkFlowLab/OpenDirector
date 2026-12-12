@@ -132,7 +132,7 @@ export const generation = {
   "generation.videoLink.options": "视频链接",
   "generation.videoLink.placeholder": "粘贴视频直链或 B 站等公开视频页面",
   "generation.videoLink.hint":
-    "直链由方舟直接读取；B 站、YouTube 等网页会先由服务端下载并转存到对象存储。内网或本地文件请改用连接的视频素材。",
+    "直链由方舟直接读取；B 站、YouTube 等网页会先由服务端下载并转存到对象存储，使用前需配置对象存储。内网或本地文件请改用连接的视频素材。",
   "generation.videoLink.requireSource":
     "翻配和可播放成片需要一段视频：可连接视频素材，或在这里粘贴公开链接。",
   "generation.videoLink.connected":

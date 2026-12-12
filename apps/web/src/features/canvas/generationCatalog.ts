@@ -502,6 +502,14 @@ export function observedGenerationPrice(
 }
 
 /** Match H3's round-to-even frame conversion, then align upward to 17k+5. */
+export function outputVideoNeedsStorage(
+  available: boolean,
+  outputVideo: boolean | undefined,
+  storageReady: boolean | undefined,
+): boolean {
+  return available && Boolean(outputVideo) && storageReady === false;
+}
+
 export function h3FrameCount(seconds: number): number {
   const frames = seconds * 24;
   const nearest = Math.round(frames);

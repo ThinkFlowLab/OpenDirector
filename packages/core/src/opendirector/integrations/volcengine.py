@@ -13,6 +13,7 @@ import httpx
 from opendirector.integrations.ark_parameters import normalize_ark_parameters
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, public_target, trust_environment
 
+from opendirector.domain.creation.models import storage_ready
 from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationError
@@ -294,7 +295,7 @@ class VolcengineGeneration:
                                            code="audio_dubbing_source")
                     subtitle_url = None
                     if prepared.get("subtitle"):
-                        if not self._storage_ready(config):
+                        if not storage_ready(config.get("storage")):
                             raise ProjectError("字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。", 422,
                                                code="audio_subtitle_transport")
                         subtitle_url = await self._publish_media(config, task["id"], prepared["subtitle"], "srt",
@@ -407,21 +408,17 @@ class VolcengineGeneration:
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
-    def _storage_ready(self, config):
-        storage = config.get("storage") or {}
-        return all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region"))
-
     async def _host_video_source(self, config, task_id, source):
         if source.url:
             return source.url
-        if not self._storage_ready(config):
+        if not storage_ready(config.get("storage")):
             raise ProjectError("网页视频需要先配置对象存储转存，或改用视频直链/上传视频。", 422,
                                code="audio_video_link_storage")
         return await self._publish_media(config, task_id, source.data, source.suffix,
                                          source.content_type, noun="视频")
 
     def _require_storage(self, config):
-        if not self._storage_ready(config):
+        if not storage_ready(config.get("storage")):
             raise ProjectError("该任务需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
                                code="seed_audio_storage")
 
