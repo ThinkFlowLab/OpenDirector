@@ -958,7 +958,7 @@ try {
     await dialog.getByRole("button", { name: "应用到当前节点" }).isEnabled(),
     false,
   );
-  assert.ok((await dialog.locator(".cw-version-entry").count()) > 0);
+  assert.equal(await dialog.locator(".cw-version-entry").count(), 3);
   await dialog.getByRole("button", { name: "关闭历史版本" }).click();
   await page.evaluate(() => window.restoreHistoryBatch());
   await target.getByRole("button", { name: "历史版本，共 3 个" }).click();
