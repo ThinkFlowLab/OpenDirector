@@ -35,6 +35,8 @@ def request(language: str):
      'This turn or plan revision is no longer current. Check the current task status before continuing.'),
     ('plan_confirmation_required', '当前计划不能调整。',
      'Check the current plan status and complete any required confirmation before continuing.'),
+    ('plan_step_reexecution_required', '修订可能重做已执行的写入。请先确认要沿用或重做的步骤。',
+     'This revision may repeat a write. Confirm which executed steps to keep or run again before revising the plan.'),
     ('continuation_status_unknown', '原操作状态待核对，暂不能执行新版计划。',
      'Verify the status of the previous operation before running a revised plan.'),
 ])

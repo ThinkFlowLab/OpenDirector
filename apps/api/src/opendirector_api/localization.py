@@ -270,6 +270,7 @@ ENGLISH_BY_CODE = {
     "decision_version_invalidated": "This question is no longer valid. Check the current task status before continuing.",
     "plan_revision_stale": "This turn or plan revision is no longer current. Check the current task status before continuing.",
     "plan_confirmation_required": "Check the current plan status and complete any required confirmation before continuing.",
+    "plan_step_reexecution_required": "This revision may repeat a write. Confirm which executed steps to keep or run again before revising the plan.",
     "continuation_status_unknown": "Verify the status of the previous operation before running a revised plan.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",

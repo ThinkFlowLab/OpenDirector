@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -191,7 +192,13 @@ class PlanConfirmInput(BaseModel):
 class PlanAdjustInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     planRevision: int = Field(ge=1)
+    expectedTurnId: UUID | None = Field(
+        default=None, description='Current planning or answer continuation turn for an explicit step selection.',
+    )
     prompt: str | None = Field(default=None, max_length=PROMPT_MAX_LENGTH)
+    steps: list[PlanStep] | None = Field(
+        default=None, max_length=50, description='Ordered steps. A string denotes a write step.',
+    )
     retainStepIds: list[Annotated[str, Field(min_length=1, max_length=120)]] | None = Field(
         default=None, max_length=50,
         description='IDs of unaffected executed steps in planRevision. An empty list starts fresh.',
@@ -219,45 +226,6 @@ def extract_plan_steps(text: str) -> list[str]:
         if first_line:
             steps.append(first_line[:500])
     return steps
-
-
-def plan_step_list_context(summary: str, contents: list[str]) -> tuple[list[str], list[str]] | None:
-    """Identify the prose around a flat list matching the steps.
-
-    Adjacent or indented prose may qualify a list item and makes the match ambiguous.
-    """
-    lines = summary.splitlines()
-    items: dict[int, str] = {}
-    previous_content_indent = None
-    for index, line in enumerate(lines):
-        unindented = line.lstrip(' ')
-        indent = len(line) - len(unindented)
-        match = _PLAN_STEP_LINE.fullmatch(unindented) if indent <= 3 else None
-        if match is None:
-            continue
-        gap = match['gap']
-        content = match['content'].strip()
-        if (
-            (previous_content_indent is not None and indent >= previous_content_indent)
-            or gap.strip(' ')
-            or len(gap) > 4
-            or _PLAN_STEP_LINE.fullmatch(content)
-            or content.startswith(('```', '~~~'))
-        ):
-            return None
-        items[index] = content
-        previous_content_indent = indent + len(match['marker']) + len(gap)
-    if not items or list(items.values()) != contents:
-        return None
-    start, end = next(iter(items)), next(reversed(items)) + 1
-    if any(lines[index].strip() and index not in items for index in range(start, end)):
-        return None
-    before, after = lines[:start], lines[end:]
-    if any(line.lstrip().startswith(('```', '~~~')) for line in before):
-        return None
-    if after and (after[0].strip() or next((line for line in after if line.strip()), '').startswith((' ', '\t'))):
-        return None
-    return before, after
 
 
 def _build_default_answer(question: dict, options_by_id: dict[str, dict]) -> dict:

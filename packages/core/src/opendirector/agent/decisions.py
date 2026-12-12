@@ -30,7 +30,6 @@ from opendirector.agent.decision_models import (
     capture_related_versions,
     extract_plan_steps,
     normalize_answers,
-    plan_step_list_context,
     related_versions_valid,
     strip_recommended_marker,
 )
@@ -377,6 +376,7 @@ class DecisionStore:
     def _apply_plan_update_locked(
         self, task: dict, summary: str, steps: list[PlanStep], turn_id: str, *,
         force_revision=False, retain_step_ids: list[str] | None = None,
+        allow_auto_append: bool = False,
     ) -> dict:
         cleaned_summary = summary.strip()
         if not cleaned_summary:
@@ -386,46 +386,75 @@ class DecisionStore:
         old_steps = current_plan['steps'] if current_plan else []
         old_keys = [(step['content'], step.get('kind', 'write')) for step in old_steps]
         keys = [(step.content, step.kind) for step in steps]
-        same_requirements = bool(current_plan and current_plan['summary'] == cleaned_summary)
-        unchanged = same_requirements and old_keys == keys
+        same_summary = bool(current_plan and current_plan['summary'] == cleaned_summary)
+        unchanged = same_summary and old_keys == keys
         if unchanged and not force_revision:
             return current_plan
 
+        appended_steps = keys[len(old_keys):]
+        auto_append = (
+            allow_auto_append and same_summary and bool(appended_steps)
+            and keys[:len(old_keys)] == old_keys and not set(old_keys).intersection(appended_steps)
+        )
+        if (
+            retain_step_ids is None and task['stage'] == 'running'
+            and current_plan and current_plan.get('modelAuthored') is False and not auto_append
+        ):
+            raise ProjectError('此回合已无权更新任务，请查看当前任务状态。', 409, code='plan_revision_stale')
         previous_by_key = {}
-        keep_by_position = unchanged and retain_step_ids is None
-        if current_plan and not keep_by_position:
+        keep_by_position = (unchanged or auto_append) and retain_step_ids is None
+        if retain_step_ids is not None:
             old_counts, counts = Counter(old_keys), Counter(keys)
-            same_steps_in_prefix = Counter(keys[:len(old_keys)]) == old_counts
-            if retain_step_ids is None and not same_requirements and same_steps_in_prefix:
-                old_summary = current_plan['summary']
-                old_context = plan_step_list_context(old_summary, [content for content, _ in old_keys])
-                new_context = plan_step_list_context(cleaned_summary, [content for content, _ in keys])
-                same_requirements = old_context is not None and old_context == new_context
-            if same_requirements or retain_step_ids is not None:
-                previous_by_key = {
-                    key: step for key, step in zip(old_keys, old_steps)
-                    if old_counts[key] == counts[key] == 1
-                    and (retain_step_ids is None or step['id'] in retain_step_ids)
-                }
-            if retain_step_ids is not None and len(previous_by_key) != len(retain_step_ids):
+            previous_by_key = {
+                key: step for key, step in zip(old_keys, old_steps)
+                if old_counts[key] == counts[key] == 1 and step['id'] in retain_step_ids
+            }
+            if len(previous_by_key) != len(retain_step_ids):
                 raise ProjectError('计划步骤已变更，请检查保留的步骤。', 409, code='plan_revision_stale')
 
-        execution_calls = {
-            entry.get('callId') for entry in task.get('acceptedReceipts', [])
-            if entry.get('status') in {'applied', 'accepted', 'noop', 'verified'} and not entry.get('retryable')
-        } | {entry.get('callId') for entry in task.get('pendingWrites', [])}
+        pending_calls = {entry.get('callId') for entry in task.get('pendingWrites', [])}
+        accepted_receipts = [entry for entry in task.get('acceptedReceipts', []) if not entry.get('retryable')]
+        write_calls = {
+            entry.get('callId') for entry in accepted_receipts if entry.get('status') in {'applied', 'accepted', 'noop'}
+        }
+        execution_calls = pending_calls | write_calls | {
+            entry.get('callId') for entry in accepted_receipts if entry.get('status') == 'verified'
+        }
+
+        old_operation_ids = {}
+        drops_executed_write = False
+        for key, previous in zip(old_keys, old_steps):
+            previous_id = previous.get('operationId') or str(uuid5(
+                UUID(task['taskId']), f"plan:{current_plan['revision']}:{previous['id']}",
+            ))
+            old_operation_ids[previous['id']] = previous_id
+            if previous['status'] != 'failed' and (keep_by_position or previous_by_key.get(key) is previous):
+                continue
+            call_id = f'cli:{previous_id}'
+            if call_id in pending_calls:
+                raise ProjectError('原操作状态待核对，暂不能执行新版计划。', 409, code='continuation_status_unknown')
+            if call_id in write_calls or (key[1] == 'write' and previous['status'] == 'completed'):
+                drops_executed_write = True
+
+        has_write_steps = any(step.kind == 'write' for step in steps)
+        old_calls = {f'cli:{operation_id}' for operation_id in old_operation_ids.values()}
+        if has_write_steps and pending_calls - old_calls:
+            raise ProjectError('原操作状态待核对，暂不能执行新版计划。', 409, code='continuation_status_unknown')
+        if retain_step_ids is None and (drops_executed_write or (has_write_steps and write_calls - old_calls)):
+            raise ProjectError(
+                '修订可能重做已执行的写入。请先确认要沿用或重做的步骤。', 409,
+                code='plan_step_reexecution_required',
+            )
 
         next_revision = int(task.get('planRevision', 0)) + 1
         plan_steps = []
         for index, (key, step) in enumerate(zip(keys, steps), start=1):
             step_id = f'step-{index}'
-            previous = old_steps[index - 1] if keep_by_position else previous_by_key.get(key)
+            previous = old_steps[index - 1] if keep_by_position and index <= len(old_steps) else previous_by_key.get(key)
             status = 'pending'
             operation_id = None
             if previous is not None and previous['status'] != 'failed':
-                previous_id = previous.get('operationId') or str(uuid5(
-                    UUID(task['taskId']), f"plan:{current_plan['revision']}:{previous['id']}",
-                ))
+                previous_id = old_operation_ids[previous['id']]
                 if previous['status'] == 'completed' or f'cli:{previous_id}' in execution_calls:
                     status, operation_id = previous['status'], previous_id
                 elif keep_by_position:
@@ -481,6 +510,7 @@ class DecisionStore:
             )
             plan_obj = self._apply_plan_update_locked(
                 task, payload.summary, payload.steps, tid, force_revision=force_revision,
+                allow_auto_append=stage == 'running' and task.get('mode') == 'auto' and not task.get('planOnly'),
             )
             if (
                 (task.get('mode') == 'ask' or bool(task.get('planOnly')))
@@ -588,29 +618,70 @@ class DecisionStore:
 
     def adjust_plan(self, project_id: UUID, session: str, task_id: UUID | str, payload: PlanAdjustInput) -> dict:
         tid = str(task_id)
-        with self._open_store(project_id, session=session, open_project=True) as (_, directory, _, data):
+        explicit_selection = payload.retainStepIds is not None
+        with self._open_store(
+            project_id, session=session, open_project=True, include_snapshot=explicit_selection,
+        ) as (_, directory, snapshot, data):
             task = data['tasks'].get(tid)
             if task is None:
                 raise ProjectError('对话任务不存在。', 404, code='missing_object')
             self._require_current_conversation(directory, task, project_id)
             if payload.planRevision != task['planRevision']:
                 raise ProjectError('计划版本已变更，请按最新版本调整。', 409, code='plan_revision_stale')
-            if task['stage'] not in {'executing', 'waiting_confirmation', 'status_unknown', 'execution_failed'} or not task.get('plan'):
+            stage = task['stage']
+            running_auto = stage == 'running' and task.get('mode') == 'auto' and not task.get('planOnly')
+            resolving_planning = explicit_selection and stage == 'planning'
+            resolving_answer = explicit_selection and stage in {'answer_saved', 'resuming'}
+            bind_to_turn = resolving_planning or resolving_answer
+            resolving_refinement = bind_to_turn or (explicit_selection and running_auto)
+            if not task.get('plan') or (
+                stage not in {'executing', 'waiting_confirmation', 'status_unknown', 'execution_failed'}
+                and not resolving_refinement
+            ):
                 raise ProjectError('当前计划不能调整。', 409, code='plan_confirmation_required')
             plan = task['plan']
-            if task['stage'] == 'status_unknown' and (
+            if stage == 'status_unknown' and (
                 task.get('pendingWrites') or not any(step['status'] == 'completed' for step in plan['steps'])
             ):
                 raise ProjectError('原操作状态待核对，暂不能执行新版计划。', 409, code='continuation_status_unknown')
+            adjusted_turn = task['latestTurnId'] if resolving_planning else plan['updatedAtTurnId']
+            decision = None
+            if resolving_answer:
+                decision = data['decisions'].get(task.get('activeDecisionId'))
+                eligible_statuses = {'resuming'} if stage == 'resuming' else {'answer_saved', 'resume_failed'}
+                if (
+                    decision is None or decision['taskId'] != tid or decision['status'] not in eligible_statuses
+                    or decision.get('answers') is None or not decision.get('continuationId')
+                    or decision['continuationId'] != task.get('pendingContinuationId')
+                ):
+                    raise ProjectError('当前计划不能调整。', 409, code='plan_confirmation_required')
+                if (
+                    decision['planRevision'] != task['planRevision']
+                    or not self._decision_is_current(snapshot.model_dump(mode='json'), task, decision)
+                ):
+                    raise ProjectError('该问题已失效。请查看当前任务状态后再继续。', 409, code='decision_version_invalidated')
+                adjusted_turn = decision['continuationId']
+
+            expected_turn = str(payload.expectedTurnId) if payload.expectedTurnId is not None else None
+            if expected_turn != (adjusted_turn if bind_to_turn else None):
+                raise ProjectError('此回合已无权更新任务，请查看当前任务状态。', 409, code='plan_revision_stale')
+
             task['confirmedPlanRevision'] = None
             summary = payload.prompt.strip() if payload.prompt else ''
-            steps = extract_plan_steps(summary) if summary else self._plan_step_inputs(plan)
+            steps = payload.steps
+            if steps is None:
+                steps = extract_plan_steps(summary) if summary else self._plan_step_inputs(plan)
             adjusted = self._apply_plan_update_locked(
-                task, summary or plan['summary'], steps, plan['updatedAtTurnId'], force_revision=True,
+                task, summary or plan['summary'], steps, adjusted_turn, force_revision=True,
                 retain_step_ids=payload.retainStepIds,
             )
+            if decision is not None:
+                decision.update(status='completed', error=None, errorCode=None)
+                task.update(activeDecisionId=None, pendingContinuationId=None)
+                if task.get('pendingModelTurnId') == adjusted_turn:
+                    task.pop('pendingModelTurnId')
             adjusted['modelAuthored'] = False
-            task['stage'] = 'waiting_confirmation'
+            task['stage'] = 'running' if running_auto else 'waiting_confirmation'
             self._write_raw(directory, data)
             return task
 
