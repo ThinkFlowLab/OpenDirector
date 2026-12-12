@@ -4,19 +4,19 @@ import {
   createDocument,
   createNode,
   applyCommand,
-} from "../src/canvas/model.ts";
+} from "../../../apps/web/src/features/providers/model.ts";
 import {
   copyTimeline,
   timelineError,
   nodeResources,
-} from "../src/canvas/dataBoundary.ts";
-import { serializeDocument, parseDocument } from "../src/canvas/storage.ts";
+} from "../../../apps/web/src/features/canvas/dataBoundary.ts";
+import { serializeDocument, parseDocument } from "../../../apps/web/src/features/canvas/storage.ts";
 import {
   createHistory,
   recordChange,
   undo,
   redo,
-} from "../src/canvas/history.ts";
+} from "../../../apps/web/src/features/canvas/history.ts";
 import {
   addTimelineClip,
   removeTimelineClip,
@@ -25,7 +25,7 @@ import {
   snapTimelineTime,
   timelineRulerStep,
   timelineLibraryResources,
-} from "../src/canvas/timeline.ts";
+} from "../../../apps/web/src/features/timeline/timeline.ts";
 
 const picture = {
   id: "picture",

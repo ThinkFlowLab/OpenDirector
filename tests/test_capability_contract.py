@@ -32,9 +32,9 @@ from typing import get_args
 
 import pytest
 
-from opendirector.domain.capabilities import Capability
-from opendirector.domain import capability_contract as contract
-from opendirector.domain.capability_contract import (ABSENT, AVAILABLE, BY_PAIR, EMPTY, ENDPOINT, MALFORMED_ROUTE,
+from opendirector.domain.providers.capabilities import Capability
+from opendirector.domain.providers import capability_contract as contract
+from opendirector.domain.providers.capability_contract import (ABSENT, AVAILABLE, BY_PAIR, EMPTY, ENDPOINT, MALFORMED_ROUTE,
                                                      MALFORMED_MODEL, MALFORMED_OPERATION, MALFORMED_PROFILE, MISSING,
                                                      MISSING_REASONS, ENDPOINT_DISABLED_REASON,
                                                      NO_LOCAL_CAPABILITY, NO_ROUTE_DECLARED, EXPOSURE_UNKNOWN,
@@ -51,8 +51,8 @@ from opendirector.domain.capability_contract import (ABSENT, AVAILABLE, BY_PAIR,
 
 pytestmark = pytest.mark.cpu
 
-FIXTURES = Path(__file__).parent / 'fixtures' / 'omni-capabilities'
-CONTRACT_DOC = Path(__file__).resolve().parents[1] / 'docs' / 'architecture' / 'capability-contract.md'
+FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures' / 'omni-capabilities'
+CONTRACT_DOC = Path(__file__).resolve().parents[3] / 'docs' / 'architecture' / 'capability-contract.md'
 CONTRACT_RULE = FIXTURES / 'contract-rule.txt'
 # The two sections of the contract document that state this module's rules, from
 # their headings to the next one. Pinned whole so prose and resolver cannot drift
@@ -352,7 +352,7 @@ def test_postable_routes_are_the_route_each_local_adapter_posts():
                              ('websocket', 'WEBSOCKET', '/v1/realtime/video'))}
 
     # The adapter source is the evidence for "this is the route we post".
-    source = (Path(__file__).resolve().parents[1]
+    source = (Path(__file__).resolve().parents[3]
               / 'packages/core/src/opendirector/integrations/model_adapters.py').read_text(encoding='utf-8')
     upstream_only = {'audio_generation'}
     assert upstream_only < set(POSTABLE_ROUTES)

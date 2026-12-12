@@ -15,7 +15,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 
 pytestmark = pytest.mark.cpu
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'scripts/bench_creation_projects.py'
 
 spec = importlib.util.spec_from_file_location('bench_creation_projects', SCRIPT)

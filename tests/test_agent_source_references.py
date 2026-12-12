@@ -112,7 +112,7 @@ class ImageProvider:
 def project(tmp_path, monkeypatch):
     python_cli(tmp_path / 'dsh', ACP_PEER)
     monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[3]
     monkeypatch.setenv('PYTHONPATH', os.pathsep.join(str(root / path) for path in ('packages/core/src', 'apps/api/src')))
     local = LocalProjects(tmp_path / 'app')
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'app'))

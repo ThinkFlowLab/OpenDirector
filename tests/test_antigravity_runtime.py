@@ -470,7 +470,7 @@ def test_native_rows_never_carry_the_bridge_token():
     assert 'tok-' not in json.dumps(row) and 'key-9' not in json.dumps(row)
 
 
-RECORDED = Path(__file__).parent / 'fixtures' / 'antigravity'
+RECORDED = Path(__file__).resolve().parents[2] / 'fixtures' / 'antigravity'
 
 
 def replay(name):

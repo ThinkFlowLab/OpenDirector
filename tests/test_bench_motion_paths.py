@@ -15,7 +15,7 @@ import pytest
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 
-SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "bench_motion_paths.py"
+SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "bench_motion_paths.py"
 SPEC = importlib.util.spec_from_file_location("bench_motion_paths", SCRIPT_PATH)
 assert SPEC is not None and SPEC.loader is not None
 bench = importlib.util.module_from_spec(SPEC)
@@ -412,7 +412,7 @@ def _create_motion_node(projects, project_id: UUID, session: str, editor_id: UUI
 
 
 def test_verify_project_deliverables_checks_motion_document_and_published_video(tmp_path, monkeypatch):
-    from opendirector.application.creation_media_publication import publish_rendered_motion_mp4
+    from opendirector.application.creation.creation_media_publication import publish_rendered_motion_mp4
     from opendirector.domain.creation.commands import parse_command
     from opendirector.infrastructure.creation_projects import CreationProjects
     from opendirector.infrastructure.local_projects import LocalProjects

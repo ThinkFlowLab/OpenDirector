@@ -10,7 +10,7 @@ import {
   loadExampleCatalog,
   parseExampleCatalog,
   parseExampleEntry,
-} from "../src/canvas/workspace/example/exampleCatalog.ts";
+} from "../../../apps/web/src/features/canvas/workspace/example/exampleCatalog.ts";
 
 const validItem = {
   id: "image-canvas",
@@ -33,6 +33,14 @@ test("the shipped catalog is valid and offers both samples", () => {
     ["image-canvas", "video-canvas"],
   );
   assert.equal(exampleById(parsed.catalog, "video-canvas")?.contentKind, "zip-wrapper");
+});
+
+test("the shipped catalog carries Arabic titles and summaries", () => {
+  const parsed = parseExampleCatalog(BUILTIN_EXAMPLE_CATALOG);
+  for (const item of parsed.catalog.items) {
+    assert.ok(item.title["ar-EG"]?.trim(), `${item.id} title ar-EG`);
+    assert.ok(item.summary?.["ar-EG"]?.trim(), `${item.id} summary ar-EG`);
+  }
 });
 
 test("only https on an allowed host is downloadable", () => {

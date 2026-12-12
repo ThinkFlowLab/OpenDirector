@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import routing from '../scripts/github/reviewer-routing.cjs';
+import routing from '../../../scripts/github/reviewer-routing.cjs';
 const { selectReviewers, run } = routing;
 
 test('reviewer workflow action references use full 40-character commit pins', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/reviewer-routing.yml', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('../../../.github/workflows/reviewer-routing.yml', import.meta.url), 'utf8');
   const pins = [...workflow.matchAll(/uses:\s+actions\/[\w-]+@(\S+)/g)];
   assert.equal(pins.length, 3);
   for (const [, pin] of pins) assert.match(pin, /^[0-9a-f]{40}$/);
@@ -70,7 +70,7 @@ test('label sync creates only missing labels and preserves existing ones', async
     createLabel: async ({name}) => { created.push(name); },
   };
   await run(f.args);
-  assert.deepEqual(created, ['area:performance', 'area:desktop']);
+  assert.deepEqual(created, ['area:performance', 'area:desktop', 'area:ux']);
   assert.deepEqual(f.calls, []);
 });
 test('permission errors remain failures instead of silently dropping reviewers', async () => {

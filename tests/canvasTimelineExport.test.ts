@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { crc32 } from "node:zlib";
 import { readFileSync } from "node:fs";
-import { createNode } from "../src/canvas/model.ts";
-import { addTimelineClip, updateTimelineClip } from "../src/canvas/timeline.ts";
+import { createNode } from "../../../apps/web/src/features/providers/model.ts";
+import { addTimelineClip, updateTimelineClip } from "../../../apps/web/src/features/timeline/timeline.ts";
 import {
   createTimelineZip,
   exportTimelineFcpxml,
   exportTimelinePackage,
   fcpxmlTime,
   timelineExportAssets,
-} from "../src/canvas/timelineExport.ts";
+} from "../../../apps/web/src/features/timeline/timelineExport.ts";
 
 function timeline() {
   let data = createNode("timeline").data.timeline!;
@@ -46,7 +46,7 @@ function timeline() {
 
 test("HEIF timeline packages keep original bytes and matching file extensions", async () => {
   for (const suffix of ["heic", "heif"]) {
-    const bytes = readFileSync(new URL(`./fixtures/heif/oriented.${suffix}`, import.meta.url));
+    const bytes = readFileSync(new URL(`../../fixtures/heif/oriented.${suffix}`, import.meta.url));
     const data = addTimelineClip(createNode("timeline").data.timeline!, {
       id: "photo", title: "Photo", kind: "image", width: 192, height: 320,
       mimeType: `image/${suffix}`, src: `data:image/${suffix};base64,${bytes.toString("base64")}`,

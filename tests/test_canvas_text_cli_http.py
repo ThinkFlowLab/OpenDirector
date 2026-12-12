@@ -179,6 +179,6 @@ def test_empty_http_failure_has_status_and_url(body, monkeypatch, capsys):
         assert exit.value.code == 1
         payload = json.loads(capsys.readouterr().out)
         assert payload['error'].strip(), payload
-        assert '502' in payload['error'] and 'http://api.test/' in payload['error']
+        assert '502' in payload['error'] and any(part.startswith('http://api.test/') for part in payload['error'].split())
         if body.startswith(b'{'):
             assert payload['code'] == 'proxy_error'

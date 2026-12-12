@@ -1,28 +1,28 @@
-import { generationEditIdentity } from "../src/canvas/generationSettings.ts";
+import { generationEditIdentity } from "../../../apps/web/src/features/canvas/generationSettings.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fingerprint } from "../src/backend/generation.ts";
-import { uploadReferenceFile } from "../src/backend/referenceUploads.ts";
+import { fingerprint } from "../../../apps/web/src/backend/generation.ts";
+import { uploadReferenceFile } from "../../../apps/web/src/backend/referenceUploads.ts";
 import {
   referenceBudgetIssue,
   type ModelConfig,
-} from "../src/backend/rules.ts";
+} from "../../../apps/web/src/backend/rules.ts";
 import {
   currentReferences,
   referencePart,
-} from "../src/canvas/chatReferenceContent.ts";
+} from "../../../apps/web/src/features/assistant/chatReferenceContent.ts";
 import {
   classifyImportFile,
   readEditorResource,
-} from "../src/canvas/editorMedia.ts";
-import { referenceContentCommand } from "../src/canvas/generationReferenceEdit.ts";
-import { createDocument, createNode } from "../src/canvas/model.ts";
+} from "../../../apps/web/src/features/media-tools/editorMedia.ts";
+import { referenceContentCommand } from "../../../apps/web/src/features/canvas/generationReferenceEdit.ts";
+import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
 import {
   assetOptionId,
   referenceCandidates,
-} from "../src/canvas/referenceCandidates.ts";
-import { parseDocument, serializeDocument } from "../src/canvas/storage.ts";
-import { uploadIssue } from "../src/canvas/uploadPolicy.ts";
+} from "../../../apps/web/src/features/canvas/referenceCandidates.ts";
+import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
+import { uploadIssue } from "../../../apps/web/src/features/library/uploadPolicy.ts";
 
 test("direct replacement preserves type; global, subject and timeline uploads use their own rules", () => {
   for (const target of ["image", "video", "audio", "text"] as const)

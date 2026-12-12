@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDocument, createNode } from "../src/canvas/model.ts";
-import { assistantReferences } from "../src/canvas/assistantReferences.ts";
-import { subjectReferenceNodes } from "../src/canvas/subjectReferences.ts";
+import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
+import { assistantReferences } from "../../../apps/web/src/features/assistant/assistantReferences.ts";
+import { subjectReferenceNodes } from "../../../apps/web/src/features/library/subjectReferences.ts";
 import {
   canSourceReference,
   referenceMaterial,
-} from "../src/canvas/connectionPolicy.ts";
-import { nodeReferenceAsset } from "../src/canvas/generationReferenceContent.ts";
+} from "../../../apps/web/src/features/canvas/connectionPolicy.ts";
+import { nodeReferenceAsset } from "../../../apps/web/src/features/canvas/generationReferenceContent.ts";
 import {
   pendingCanvasReferences,
   samePendingReferences,
-} from "../src/canvas/pendingCanvasReferences.ts";
-import { parseDocument, serializeDocument } from "../src/canvas/storage.ts";
+} from "../../../apps/web/src/features/canvas/pendingCanvasReferences.ts";
+import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
 
 function subject() {
   return createNode("subject", undefined, {

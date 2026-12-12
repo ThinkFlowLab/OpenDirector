@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { CreationClient, type CreationOperation } from "../src/backend/creationClient.ts";
-import { CreationProjection } from "../src/backend/creationProjection.ts";
+import { CreationClient, type CreationOperation } from "../../../apps/web/src/backend/creationClient.ts";
+import { CreationProjection } from "../../../apps/web/src/backend/creationProjection.ts";
 import {
   canvasReferenceFrameTime,
   canvasReferenceRole,
   keyframeFrame,
   pinnedFrameSeconds,
-} from "../src/backend/rules.ts";
-import { mapSettingsNodeReferences } from "../src/canvas/model.ts";
-import { continuesOwnClip } from "../src/canvas/nodeActionWorkflow.ts";
-import type { CanvasItem, GenerationSpec, ProjectSnapshot } from "../src/contracts/generated.ts";
+} from "../../../apps/web/src/backend/rules.ts";
+import { mapSettingsNodeReferences } from "../../../apps/web/src/features/providers/model.ts";
+import { continuesOwnClip } from "../../../apps/web/src/features/canvas/nodeActionWorkflow.ts";
+import type { CanvasItem, GenerationSpec, ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 
 const follow = (id: string) => ({ binding: "follow_current", role: "reference", source: { id } });
 
@@ -101,7 +101,7 @@ test("a node switched to another model after generating does not continue the ol
 
 test("a canvas save rewrites a changed keyframe time and leaves a pinned-asset keyframe alone", async () => {
   const base = JSON.parse(
-    readFileSync(new URL("./fixtures/creation-project.json", import.meta.url), "utf8"),
+    readFileSync(new URL("../../fixtures/creation-project.json", import.meta.url), "utf8"),
   ) as ProjectSnapshot;
   const picture = {
     ...base.canvasItems.find((item) => item.kind === "image" && item.binding.role === "material")!,

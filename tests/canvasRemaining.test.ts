@@ -1,24 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assistantReferences } from "../src/canvas/assistantReferences.ts";
+import { assistantReferences } from "../../../apps/web/src/features/assistant/assistantReferences.ts";
 import {
   changeGenerationSettings,
   generationBlocker,
   generationDefaults,
-} from "../src/canvas/generationCatalog.ts";
+} from "../../../apps/web/src/features/canvas/generationCatalog.ts";
 import {
   parseGenerationJob,
   reconcileGenerationJobs,
-} from "../src/canvas/generationHistory.ts";
-import { readImportBatch } from "../src/canvas/importBatch.ts";
-import { createDocument, createNode } from "../src/canvas/model.ts";
+} from "../../../apps/web/src/features/canvas/generationHistory.ts";
+import { readImportBatch } from "../../../apps/web/src/features/library/importBatch.ts";
+import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
 import {
   cutSelection,
   pasteFragment,
   stackSelection,
-} from "../src/canvas/operations.ts";
-import { persistCurrentDocument } from "../src/canvas/projectManagement.ts";
-import { visibleSelectionIds } from "../src/canvas/stackProjection.ts";
+} from "../../../apps/web/src/features/canvas/operations.ts";
+import { persistCurrentDocument } from "../../../apps/web/src/features/canvas/projectManagement.ts";
+import { visibleSelectionIds } from "../../../apps/web/src/features/media-tools/stackProjection.ts";
 
 test("mixed batch imports preserve success order and original replacement index", async () => {
   const files = ["first.png", "broken.png", "last.png"].map(
