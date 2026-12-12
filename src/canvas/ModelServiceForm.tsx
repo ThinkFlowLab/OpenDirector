@@ -41,8 +41,12 @@ import {
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
 import { useT } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/types";
 import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
+import { PROTOCOL_OPTIONS } from "./modelProtocols";
+import {
+  ModelConnectionForm,
+  type ConnectionKindDraft,
+} from "./ModelConnectionForm";
 
 export type SettingsModelKind = Exclude<ModelKind, "vision">;
 
@@ -51,37 +55,6 @@ const NO_STORAGE: ModelStorageInput = {
   secretKey: "",
   bucket: "",
   region: "",
-};
-const PROTOCOLS: Record<
-  SettingsModelKind,
-  readonly [ModelConfigInput["protocol"], MessageKey][]
-> = {
-  agent: [["openai", "models.protocolOption.openaiAgent"]],
-  image: [
-    ["openai", "models.protocolOption.openaiImage"],
-    ["volcengine", "models.protocolOption.volcengine"],
-    ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
-  ],
-  video: [
-    ["comfyui", "models.protocolOption.comfyuiLocal"],
-    ["vllm_omni", "models.protocolOption.videos"],
-    ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
-    ["happywan_video", "models.protocolOption.happywanVideo"],
-    ["kling_video", "models.protocolOption.klingVideo"],
-    ["higgsfield_open", "models.protocolOption.higgsfieldOpen"],
-    ["opendev_magi", "models.protocolOption.opendevMagi"],
-    ["bigmodel_video", "models.protocolOption.bigmodelVideo"],
-    ["volcengine", "models.protocolOption.volcengine"],
-    ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
-    ["vllm_omni_depth", "models.protocolOption.depth"],
-    ["vllm_omni_bodies", "models.protocolOption.bodies"],
-  ],
-  audio: [
-    ["openai", "models.protocolOption.tts"],
-    ["volcengine", "models.protocolOption.volcengineAudio"],
-    ["vllm_omni_music", "models.protocolOption.music"],
-    ["vllm_omni_score", "models.protocolOption.score"],
-  ],
 };
 
 export function ModelServiceForm({
@@ -93,6 +66,7 @@ export function ModelServiceForm({
   onSaved,
   cancelButtonRef,
   onLockChange,
+  multiModal,
 }: {
   kind: SettingsModelKind;
   existing?: ModelConfig;
@@ -102,11 +76,12 @@ export function ModelServiceForm({
   onSaved?: (models: ModelConfig[]) => void;
   cancelButtonRef?: Ref<HTMLButtonElement>;
   onLockChange?: (capability: FirstRunCapability, locked: boolean) => void;
+  multiModal?: boolean;
 }) {
   const t = useT();
   const connectionFieldId = useId();
   const audioPreset = capability === "lyrics_to_music" ? "vllm-omni-music" : "vllm-omni-speech";
-  const initialProtocol = capability === "lyrics_to_music" ? "vllm_omni_music" : PROTOCOLS[kind][0][0];
+  const initialProtocol = capability === "lyrics_to_music" ? "vllm_omni_music" : PROTOCOL_OPTIONS[kind][0][0];
   const [connection, setConnection] = useState(existing);
   const [presetId, setPresetId] = useState(
     existing
@@ -169,6 +144,7 @@ export function ModelServiceForm({
   const [storageConfigured, setStorageConfigured] = useState(false);
   const [storageLoading, setStorageLoading] = useState(Boolean(connection?.id));
   const [storageOpen, setStorageOpen] = useState(false);
+  const [multi, setMulti] = useState(false);
   const locked = busy || discovering || testing;
   useLayoutEffect(() => {
     if (!capability) return;
@@ -391,7 +367,7 @@ export function ModelServiceForm({
       apiKey: "",
       videoAdapter: "auto",
       url: preset?.url ?? "",
-      protocol: preset?.protocol ?? PROTOCOLS[kind][0][0],
+      protocol: preset?.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
       connectionType: preset?.connectionType ?? "self_hosted",
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
@@ -409,7 +385,7 @@ export function ModelServiceForm({
       inputModalities: model.inputModalities,
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
-      protocol: model.protocol ?? PROTOCOLS[kind][0][0],
+      protocol: model.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",
@@ -448,6 +424,37 @@ export function ModelServiceForm({
       inputModalities: saved ? saved.inputModalities ?? ["text"] : ["text", "image"],
       ...modelOptions[id],
     };
+  }
+  if (!existing && multiModal && multi) {
+    const draft: Partial<Record<SettingsModelKind, ConnectionKindDraft>> = {
+      [kind]: {
+        enabled: true,
+        protocol: value.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
+        models: modelIds.length ? modelIds : selectedModels,
+        selected: selectedModels,
+      },
+    };
+    return (
+      <ModelConnectionForm
+        catalog={catalog}
+        initial={{
+          url: value.url,
+          apiKey: value.apiKey,
+          authMode: value.authMode,
+          connectionType: value.connectionType,
+          proxyMode: value.proxyMode,
+          capabilityAutoCheck:
+            value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
+        }}
+        initialKinds={draft}
+        onClose={() => setMulti(false)}
+        onSaved={(receipt) => {
+          const saved = receipt.saved.filter((model) => model.kind === kind);
+          if (onSaved) onSaved(saved);
+          else onClose();
+        }}
+      />
+    );
   }
   return (
     <form
@@ -845,6 +852,22 @@ export function ModelServiceForm({
                   })
                 : t("models.service.selectAtLeastOne"))}
         </div>
+        {!existing && multiModal && (
+          <button
+            type="button"
+            className="cw-settings-button"
+            disabled={locked}
+            onClick={() => {
+              if (fetchPrerequisite) {
+                setError(t(fetchPrerequisite));
+                return;
+              }
+              setMulti(true);
+            }}
+          >
+            {t("models.connection.configureOthers")}
+          </button>
+        )}
         <button
           ref={cancelButtonRef}
           className="cw-settings-button"

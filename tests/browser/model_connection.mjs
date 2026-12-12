@@ -1,0 +1,570 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { launchBrowser } from "./engine.mjs";
+
+const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
+const output = process.env.MODEL_CONNECTION_SCREENSHOT_DIR;
+if (output) await mkdir(output, { recursive: true });
+const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
+const health = await fetch(base + "/api/creation-test-health", { headers });
+assert.ok(health.ok && (await health.json()).isolated, "Requires an isolated creation API");
+
+const projectId = crypto.randomUUID();
+const projectPath = `/api/creation/projects/${projectId}`;
+const create = await fetch(base + projectPath + "/commands", {
+  method: "POST", headers,
+  body: JSON.stringify({
+    projectId, commandId: crypto.randomUUID(), type: "project.create",
+    payload: { name: `Connection journey ${projectId.slice(0, 8)}` },
+  }),
+});
+assert.ok(create.ok, await create.text());
+
+const suffix = projectId.slice(0, 8);
+const chatModels = [`connection-chat-a-${suffix}`, `connection-chat-b-${suffix}`];
+const imageModel = `connection-image-${suffix}`;
+const rejectedVideoModel = `cogvideox-unknown-${suffix}`;
+const retriedVideoModel = "MiniMax-H3";
+const ttsModel = `cosyvoice3-0.5b-${suffix}`;
+const connectionUrl = `http://127.0.0.1:12345/v1/${suffix}`;
+const ttsUrl = `http://127.0.0.1:12345/tts/${suffix}`;
+const higgsfieldUrl = "https://api.higgsfield.ai";
+const minimaxUrl = "https://api.minimax.cn/v1";
+const rejectedSpeechModel = `speech-unknown-${suffix}`;
+const before = await (await fetch(base + "/api/model-configs", { headers })).json();
+const beforeIds = new Set(before.map((item) => item.id));
+const createdIds = [];
+const browser = await launchBrowser();
+try {
+  const page = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  await page.addInitScript(() => {
+    try { localStorage.setItem("opendirector.modelSetup.v1", "dismissed"); } catch {}
+  });
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  let discoveryCalls = 0;
+  await page.route("**/api/model-configs/discover-many", async (route) => {
+    discoveryCalls += 1;
+    const { kinds, url } = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        results: kinds.map(({ kind, protocol }) => kind === "video"
+          ? { kind, protocol, error: null,
+              models: protocol === "bigmodel_video"
+                ? [rejectedVideoModel]
+                : url.replace(/\/+$/, "") === higgsfieldUrl
+                  ? [retriedVideoModel, "sand/magi-2"]
+                  : [retriedVideoModel] }
+          : { kind, protocol, error: null,
+              models: kind === "agent"
+                ? chatModels
+                : kind === "audio"
+                  ? url === minimaxUrl ? [rejectedSpeechModel] : [ttsModel]
+                  : [imageModel] }),
+      },
+    });
+  });
+
+  await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?setup=models`);
+  const dialog = page.locator("dialog");
+  async function openConnectionForm(url, { connectionType, key } = {}) {
+    const service = dialog.getByRole("form", { name: "Add service" });
+    const add = dialog.getByRole("button", { name: "Add service", exact: true });
+    const row = dialog.locator(".cw-model-setup-row").filter({ hasText: "Text model" });
+    if (!(await service.count())) {
+      await row.or(add).first().waitFor({ state: "visible" });
+      if (await row.count()) await row.getByRole("button").first().click();
+      await service.or(add).first().waitFor({ state: "visible" });
+      if (!(await service.count())) await add.click();
+    }
+    const form = dialog.getByRole("form", { name: "Add service" });
+    await form.getByLabel("Service URL (Base URL)").fill(url);
+    if (key) {
+      await form.getByRole("checkbox", { name: "No key required" }).uncheck();
+      await form.getByLabel("API Key", { exact: true }).fill(key);
+    } else {
+      await form.getByRole("checkbox", { name: "No key required" }).check();
+    }
+    await form.getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+    const multi = dialog.getByRole("form", { name: "Add a connection" });
+    if (connectionType)
+      await multi.getByRole("combobox", { name: "Connection type" }).selectOption(connectionType);
+    return multi;
+  }
+  async function uncheckModels(form, names) {
+    for (const name of names) {
+      const box = form.getByRole("checkbox", { name, exact: true });
+      if (await box.count()) await box.uncheck();
+    }
+  }
+  async function backToServiceList(url) {
+    await dialog.getByRole("form", { name: "Add a connection" })
+      .getByRole("button", { name: "Back to the service form", exact: true }).click();
+    const service = dialog.getByRole("form", { name: "Add service" });
+    assert.equal(await service.getByLabel("Service URL (Base URL)").inputValue(), url,
+      "going back keeps the address entered for the service");
+    await service.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  const form = await openConnectionForm(connectionUrl);
+  assert.equal(
+    await form.getByRole("region", { name: "Chat agent" })
+      .getByRole("combobox", { name: "Protocol" }).count(),
+    0,
+    "a modality with a single protocol shows no choice",
+  );
+  await form.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await form.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  await form.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await form.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  const protocolLabels = (name) => form.getByRole("region", { name })
+    .getByRole("combobox", { name: "Protocol" }).locator("option").allInnerTexts();
+  assert.deepEqual(await protocolLabels("Image generation"), [
+    "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
+    "Volcengine Ark / Agent Plan",
+    "vLLM-Omni segmentation API (SAM 3)",
+  ]);
+  const videoLabels = await protocolLabels("Video generation");
+  assert.equal(new Set(videoLabels).size, videoLabels.length, "video protocol labels are distinct");
+  assert.ok(videoLabels.includes("vLLM-Omni 3D body API (SAM 3D Body)"));
+  await form.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await form.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
+  assert.deepEqual(await protocolLabels("Audio generation"), [
+    "OpenAI-compatible speech synthesis (including vLLM-Omni TTS)",
+    "Volcengine Speech / Agent Plan",
+    "vLLM-Omni music generation (MiniMax Music 3, YuE2)",
+    "vLLM-Omni transcription API (SheetSage2)",
+  ]);
+  await form.getByRole("checkbox", { name: "Audio generation", exact: true }).uncheck();
+  const videoRegion = form.getByRole("region", { name: "Video generation" });
+  await videoRegion.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
+  await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
+  await form.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await form.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  assert.ok(discoveryCalls > 1,
+    "enabling a modality or switching its protocol fetches models without pressing Fetch");
+  assert.equal(await form.getByRole("checkbox", { name: imageModel, exact: true }).count(), 1);
+  assert.equal(await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).count(), 1);
+
+  await form.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await form.getByRole("checkbox", { name: chatModels[1], exact: true }).check();
+  await form.getByRole("checkbox", { name: imageModel, exact: true }).check();
+  await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
+  await form.getByRole("button", { name: "Save connection", exact: true }).click();
+  await form.getByText("Saved 2 modalities", { exact: true }).waitFor();
+  await form.getByText("Video generation was not saved", { exact: false }).waitFor();
+  assert.ok(await form.getByRole("button", { name: "Retry failed modalities", exact: true }).isVisible());
+
+  const partial = await (await fetch(base + "/api/model-configs", { headers })).json();
+  const added = partial.filter((item) => chatModels.includes(item.modelId) || item.modelId === imageModel);
+  assert.deepEqual([...new Set(added.map((item) => item.kind))].sort(), ["agent", "image"]);
+  assert.equal(added.filter((item) => item.kind === "agent").length, 2);
+  assert.equal(new Set(added.map((item) => item.providerId)).size, 1);
+  assert.ok(added.every((item) => item.providerId));
+  const providerId = added[0].providerId;
+  for (const item of added.filter((row) => row.kind === "agent")) {
+    assert.deepEqual(
+      item.inputModalities,
+      ["text", "image"],
+      "a chat model saved through the connection form keeps image input",
+    );
+  }
+  createdIds.push(...added.map((item) => item.id));
+
+  await videoRegion.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "MiniMax official video V2" });
+  await form.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await form.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const retryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await form.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const retried = (await retryRequest).postDataJSON();
+  assert.deepEqual(retried.entries.map((entry) => entry.kind), ["video"]);
+  assert.equal(retried.providerId, providerId);
+  await form.waitFor({ state: "hidden" });
+
+  const listed = await (await fetch(base + "/api/model-configs", { headers })).json();
+  const connection = listed.filter((item) => item.providerId === providerId);
+  assert.deepEqual([...new Set(connection.map((item) => item.kind))].sort(), ["agent", "image", "video"]);
+  createdIds.push(...connection.map((item) => item.id));
+
+  const savedForm = await openConnectionForm(connectionUrl);
+  await savedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  assert.equal(
+    await savedForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "minimax_video_v2",
+    "an existing service preselects the protocol already saved for that modality",
+  );
+  await backToServiceList(connectionUrl);
+
+  const presetUrl = "https://open.bigmodel.cn/api/paas/v4";
+  const presetForm = await openConnectionForm(presetUrl);
+  await presetForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  assert.equal(
+    await presetForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "bigmodel_video",
+    "a known provider address preselects the protocol for the modality",
+  );
+  await presetForm.getByLabel("Service URL (Base URL)").fill("https://api.minimax.cn/v2");
+  assert.equal(
+    await presetForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "minimax_video_v2",
+    "editing the address re-matches a protocol the user did not choose",
+  );
+  await presetForm.getByLabel("Service URL (Base URL)").fill("http://127.0.0.1:19876/v1/unmatched");
+  assert.equal(
+    await presetForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "comfyui",
+    "an address with no match returns the modality to its default protocol",
+  );
+  await backToServiceList(presetUrl);
+
+  const videoV2Url = "https://api.minimax.cn/v2";
+  const splitForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await splitForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await splitForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await splitForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await splitForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  await splitForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  const splitVideo = splitForm.getByRole("region", { name: "Video generation" });
+  assert.equal(
+    await splitVideo.getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "minimax_video_v2",
+    "enabling video on a known provider address selects its protocol without a manual pick",
+  );
+  for (const id of [imageModel, retriedVideoModel])
+    assert.ok(
+      await splitForm.getByRole("checkbox", { name: id, exact: true }).isChecked(),
+      `${id} returned by discovery is selected by default`,
+    );
+  for (const id of [
+    "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
+    "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max",
+  ])
+    assert.equal(
+      await splitForm.getByRole("checkbox", { name: id, exact: true }).isChecked(),
+      false,
+      `${id} is listed from the preset without being selected`,
+    );
+  assert.match(
+    await splitVideo.innerText(),
+    /Saved as a separate service at https:\/\/api\.minimax\.cn\/v2/,
+    "a modality that needs another address shows where it will be saved",
+  );
+  assert.doesNotMatch(
+    await splitForm.getByRole("region", { name: "Image generation" }).innerText(),
+    /Saved as a separate service/,
+    "a modality that stays at the entered address shows no separate address",
+  );
+  await splitForm.getByRole("checkbox", { name: imageModel, exact: true }).check();
+  await splitForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await splitForm.waitFor({ state: "hidden" });
+  const splitRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !beforeIds.has(item.id) && ((item.url === minimaxUrl && item.modelId === imageModel)
+      || (item.url === videoV2Url && item.modelId === retriedVideoModel)));
+  assert.equal(splitRows.length, 2, "one save pass stored each modality at its own address");
+  assert.equal(new Set(splitRows.map((item) => item.providerId)).size, 2,
+    "modalities at different addresses become separate connections");
+  createdIds.push(...splitRows.map((item) => item.id));
+
+  const retryBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
+    .map((item) => item.id));
+  const retryForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await retryForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await retryForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await retryForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  await uncheckModels(retryForm, ["MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"]);
+  await retryForm.getByRole("checkbox", { name: imageModel, exact: true }).check();
+  await retryForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await page.route("**/api/model-configs/connections", (route) => {
+    const { url } = route.request().postDataJSON();
+    return url === videoV2Url
+      ? route.fulfill({
+        status: 400,
+        json: { detail: "no models saved", code: "connection_entries_rejected" },
+      })
+      : route.continue();
+  });
+  await retryForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  const failedRetryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  const failedRetry = page.waitForResponse(
+    (response) => response.url().endsWith("/api/model-configs/connections")
+      && response.request().method() === "POST" && response.status() === 400,
+  );
+  await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const failedRetryBody = (await failedRetryRequest).postDataJSON();
+  assert.equal(failedRetryBody.url, videoV2Url);
+  assert.equal(failedRetryBody.providerId, undefined,
+    "a retry of an address that never saved sends no connection id");
+  await failedRetry;
+  await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  const retryVideo = retryForm.getByRole("region", { name: "Video generation" });
+  await retryVideo.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Local H3 (ComfyUI)" });
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const recoveredRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const recoveredBody = (await recoveredRequest).postDataJSON();
+  assert.equal(recoveredBody.url, minimaxUrl);
+  assert.ok(recoveredBody.providerId,
+    "a retry that resolves to the saved address joins its connection");
+  await retryForm.waitFor({ state: "hidden" });
+  await page.unroute("**/api/model-configs/connections");
+  const retryRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !retryBefore.has(item.id));
+  assert.deepEqual(retryRows.map((item) => [item.url, item.modelId]),
+    [[minimaxUrl, imageModel], [minimaxUrl, retriedVideoModel]],
+    "a successful retry clears the rejection of the address that failed");
+  assert.equal(new Set(retryRows.map((item) => item.providerId)).size, 1,
+    "the retried modality joins the connection that already saved");
+  createdIds.push(...retryRows.map((item) => item.id));
+
+  const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
+  await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  const rejectedVideoRegion = rejectedForm.getByRole("region", { name: "Video generation" });
+  await rejectedVideoRegion.getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Higgsfield Open API" });
+  await rejectedForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await rejectedForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await rejectedForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await rejectedForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  await rejectedForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await rejectedForm.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  const higgsfieldRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !beforeIds.has(item.id) && item.url === higgsfieldUrl);
+  createdIds.push(...higgsfieldRows.map((item) => item.id));
+  await backToServiceList(higgsfieldUrl);
+
+  const speechForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await speechForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await speechForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await speechForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
+  await uncheckModels(speechForm, [
+    "MiniMax-M4", "MiniMax-M3.1-Flash", "speech-2.8-hd", "speech-2.8-turbo",
+  ]);
+  await speechForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await speechForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).check();
+  await speechForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await speechForm.getByText(
+    "Audio generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  assert.doesNotMatch(await speechForm.locator(".cw-connection-receipt").innerText(),
+    /[㐀-鿿]/, "an English receipt does not leak the server's Chinese diagnostic");
+  if (output) {
+    const receipt = speechForm.locator(".cw-connection-receipt");
+    await receipt.scrollIntoViewIfNeeded();
+    await receipt.screenshot({ path: `${output}/mapped-rejection-en.png` });
+  }
+  await backToServiceList(minimaxUrl);
+
+  const genericForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await genericForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await genericForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await genericForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
+  await uncheckModels(genericForm, ["MiniMax-M4", "MiniMax-M3.1-Flash", "speech-2.8-hd", "speech-2.8-turbo"]);
+  await genericForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).check();
+  await page.route("**/api/model-configs/connections", (route) => route.fulfill({
+    json: { providerId: "unmapped-provider", saved: [], rejected: [
+      { kind: "audio", code: "provider_code_from_the_future", message: "服务端的中文诊断" },
+    ] },
+  }));
+  await genericForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await genericForm.getByText(
+    "Audio generation was not saved: the service rejected the configuration",
+    { exact: false },
+  ).waitFor();
+  assert.doesNotMatch(await genericForm.locator(".cw-connection-receipt").innerText(),
+    /[㐀-鿿]/, "an unmapped code falls back to the localized generic reason");
+  if (output) {
+    const receipt = genericForm.locator(".cw-connection-receipt");
+    await receipt.scrollIntoViewIfNeeded();
+    await receipt.screenshot({ path: `${output}/unmapped-rejection-en.png` });
+  }
+  await page.unroute("**/api/model-configs/connections");
+  await backToServiceList(minimaxUrl);
+
+  const presetMergeForm = await openConnectionForm(minimaxUrl);
+  const chatToggle = presetMergeForm.getByRole("checkbox", { name: "Chat agent", exact: true });
+  await chatToggle.uncheck();
+  await chatToggle.check();
+  for (const name of ["Image generation", "Audio generation"]) {
+    const kind = presetMergeForm.getByRole("checkbox", { name, exact: true });
+    assert.equal(await kind.isChecked(), false, `${name} starts unchecked`);
+    await kind.check();
+  }
+  await presetMergeForm.getByRole("checkbox", { name: "MiniMax-M4", exact: true }).waitFor();
+  await presetMergeForm.getByRole("checkbox", { name: "speech-2.8-hd", exact: true }).waitFor();
+  for (const name of [
+    "MiniMax-M4", "MiniMax-M3.1-Flash",
+    "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed",
+    "speech-2.8-hd", "speech-2.8-turbo",
+  ]) {
+    const presetModel = presetMergeForm.getByRole("checkbox", { name, exact: true });
+    assert.equal(
+      await presetModel.isChecked(),
+      false,
+      `${name} is listed from the provider preset without being selected`,
+    );
+    assert.match(
+      await presetMergeForm.locator(`.cw-connection-model-row[data-model-id="${name}"]`).innerText(),
+      /Unverified/,
+      `${name} is marked as not returned by this discovery`,
+    );
+  }
+  for (const id of [...chatModels, imageModel, rejectedSpeechModel]) {
+    const discovered = presetMergeForm.getByRole("checkbox", { name: id, exact: true });
+    assert.ok(await discovered.count(), `${id} from discovery stays listed`);
+    assert.ok(await discovered.isChecked(), `${id} returned by this discovery is selected by default`);
+    assert.doesNotMatch(
+      await presetMergeForm.locator(`.cw-connection-model-row[data-model-id="${id}"]`).innerText(),
+      /Unverified/,
+      `${id} returned by this discovery is not marked unverified`,
+    );
+  }
+  await backToServiceList(minimaxUrl);
+
+  const soleForm = await openConnectionForm(higgsfieldUrl, {
+    connectionType: "api",
+    key: "fixture-only",
+  });
+  await soleForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await soleForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await soleForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Higgsfield Open API" });
+  await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const soleSave = page.waitForResponse(
+    (response) => response.url().endsWith("/api/model-configs/connections")
+      && response.request().method() === "POST",
+  );
+  await soleForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  assert.equal((await soleSave).status(), 400, "a group with no saved entry answers with an error");
+  await soleForm.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  assert.ok(await soleForm.getByRole("button", { name: "Retry failed modalities", exact: true }).isVisible(),
+    "a fully rejected group stays retryable without a server receipt");
+  assert.equal(await soleForm.getByText(/^Saved \d+ modalit/, { exact: false }).count(), 0,
+    "a pass that saved nothing does not claim saved modalities");
+  assert.doesNotMatch(await soleForm.locator(".cw-connection-receipt").innerText(), /[㐀-鿿]/);
+  await soleForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).uncheck();
+  await soleForm.getByRole("checkbox", { name: "sand/magi-2", exact: true }).check();
+  const soleRetry = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await soleForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const soleRetryBody = (await soleRetry).postDataJSON();
+  assert.equal(soleRetryBody.providerId, undefined,
+    "a retry of an unsaved address omits the connection id");
+  assert.deepEqual(soleRetryBody.entries.map((entry) => entry.kind), ["video"]);
+  await soleForm.waitFor({ state: "hidden" });
+  const soleRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !beforeIds.has(item.id)
+      && item.url === higgsfieldUrl && item.modelId === "sand/magi-2");
+  assert.equal(soleRows.length, 1, "the corrected model saves under the rejected address");
+  createdIds.push(...soleRows.map((item) => item.id));
+
+  const ttsForm = await openConnectionForm(ttsUrl, { connectionType: "self_hosted" });
+  await ttsForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await ttsForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
+  await ttsForm.getByRole("combobox", { name: "Network connection mode", exact: true })
+    .selectOption("system");
+  assert.equal(await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).count(), 0,
+    "changing the proxy clears results fetched over another route");
+  await ttsForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
+  await ttsForm.getByRole("checkbox", { name: ttsModel, exact: true }).check();
+  await ttsForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await ttsForm.waitFor({ state: "hidden" });
+  const ttsRow = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .find((item) => item.url === ttsUrl);
+  assert.ok(ttsRow, "the TTS connection saved");
+  assert.equal(ttsRow.connectionType, "self_hosted");
+  assert.ok(ttsRow.inputRules.voiceLibrary, "a self-hosted vLLM TTS model exposes the voice library");
+  createdIds.push(ttsRow.id);
+
+  assert.deepEqual(errors, []);
+
+  await dialog.getByRole("button", { name: "Overview", exact: true }).click();
+  const videoRow = dialog.locator(".cw-model-setup-row").filter({ hasText: "Video model" });
+  await videoRow.getByRole("button").first().click();
+  const service = dialog.locator(".cw-model-service").filter({ hasText: connectionUrl });
+  for (const [category, modelId] of [["Video", retriedVideoModel], ["Chat", chatModels[0]], ["Image", imageModel]]) {
+    await dialog.getByRole("button", { name: category, exact: true }).click();
+    await service.first().waitFor();
+    assert.equal(await service.count(), 1);
+    const row = await service.first().innerText();
+    assert.ok(row.includes(modelId), row);
+  }
+  const wizardProjectId = crypto.randomUUID();
+  const wizardCreate = await fetch(`${base}/api/creation/projects/${wizardProjectId}/commands`, {
+    method: "POST", headers,
+    body: JSON.stringify({
+      projectId: wizardProjectId, commandId: crypto.randomUUID(), type: "project.create",
+      payload: { name: `Wizard journey ${wizardProjectId.slice(0, 8)}` },
+    }),
+  });
+  assert.ok(wizardCreate.ok, await wizardCreate.text());
+  const firstRun = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  try {
+    const wizard = firstRun.locator("dialog");
+    await firstRun.goto(`${base}/ai-tool/ai-canvas/${wizardProjectId}`);
+    await wizard.getByRole("button", { name: "Get started", exact: true }).click();
+    await wizard.getByRole("button", { name: "Set up a language model", exact: true }).click();
+    await wizard.getByRole("button", { name: "Add a language model", exact: true }).click();
+    await wizard.getByRole("button", { name: "Save and continue", exact: true }).waitFor();
+    assert.equal(
+      await wizard.getByRole("button", { name: "Configure other modalities too", exact: true }).count(),
+      0,
+      "the first-run wizard keeps its single-kind form",
+    );
+  } finally {
+    await firstRun.close();
+  }
+
+  console.log("Multimodal connection saved two modalities, then retried only the rejected one");
+} finally {
+  await browser.close();
+  for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2"];
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const after = await (await fetch(base + "/api/model-configs", { headers })).json();
+    const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));
+    if (!ours.length) break;
+    for (const item of ours) await fetch(base + "/api/model-configs/" + item.id, { method: "DELETE", headers });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const remaining = await (await fetch(base + "/api/model-configs", { headers })).json();
+  assert.deepEqual(remaining.filter((item) => urls.includes(item.url) && !beforeIds.has(item.id)), []);
+}

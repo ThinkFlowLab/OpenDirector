@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  availabilityBatches,
   availabilityBlocker,
   availabilityInputLimit,
   availabilityDelay,
@@ -416,4 +417,13 @@ test("service limits disappear on failure and do not include application constra
     failedAvailability(value).operations[0].declaration?.status,
     "unknown",
   );
+});
+
+test("availability refreshes split saved ids into endpoint-sized batches", () => {
+  const ids = Array.from({ length: 450 }, (_, index) => `config-${index}`);
+  const batches = availabilityBatches(ids);
+  assert.deepEqual(batches.map((batch) => batch.length), [200, 200, 50]);
+  assert.deepEqual(batches.flat(), ids);
+  assert.deepEqual(availabilityBatches([]), []);
+  assert.deepEqual(availabilityBatches(["a", "b"], 1), [["a"], ["b"]]);
 });

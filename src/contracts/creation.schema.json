@@ -19919,6 +19919,19 @@
             "title": "Connectionid",
             "type": "string"
           },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
+          },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",
             "title": "Requirestranscript",
@@ -41306,6 +41319,19 @@
             "minLength": 1,
             "title": "Connectionid",
             "type": "string"
+          },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",

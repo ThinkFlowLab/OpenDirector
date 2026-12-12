@@ -248,6 +248,18 @@ export function availabilityBlocker(
     : null;
 }
 
+export const AVAILABILITY_BATCH_SIZE = 200;
+
+export function availabilityBatches(
+  ids: readonly string[],
+  size = AVAILABILITY_BATCH_SIZE,
+): string[][] {
+  const batches: string[][] = [];
+  for (let start = 0; start < ids.length; start += size)
+    batches.push(ids.slice(start, start + size));
+  return batches;
+}
+
 /** Service limits are temporary observations, never saved input rules. */
 export function availabilityInputLimit(
   model: ModelConfig | undefined,

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
 from .minimax_speech import MINIMAX_SPEECH_MODELS, is_minimax_speech
@@ -100,17 +101,58 @@ def voice_library_capabilities(config):
                 minSeconds=None if moss else 1, maxSeconds=30))
 
 
-def _scoped(config, provider, capabilities):
+_CONNECTION_SALT = b'opendirector.voice-connection'
+_CONNECTION_ITERATIONS = 100_000
+
+
+@lru_cache(maxsize=256)
+def _connection_identity(provider: str, service_id: str, endpoint: str, auth_mode: str,
+                         api_key: str) -> str:
+    """Comparison key for a stored voice's connection; a deliberately slow KDF makes an offline key guess expensive."""
+    material = json.dumps([provider, service_id, endpoint, auth_mode, api_key],
+                          separators=(',', ':'))
+    return hashlib.pbkdf2_hmac(
+        'sha256', material.encode(), _CONNECTION_SALT, _CONNECTION_ITERATIONS).hex()
+
+
+def _endpoint(config):
     parsed = urlsplit(config['url'])
     host = parsed.hostname.lower()
     if ':' in host: host = '[' + host + ']'
     port = parsed.port
     if port and (parsed.scheme, port) not in {('https', 443), ('http', 80)}: host += ':' + str(port)
-    endpoint = urlunsplit((parsed.scheme.lower(), host, parsed.path.rstrip('/'), '', ''))
-    account = hashlib.sha256((config.get('apiKey', '') if config.get('authMode') != 'none' else '').encode()).hexdigest()
-    identity = [provider, config.get('providerId') or config.get('id'), endpoint, config.get('authMode', 'none'), account]
-    connection = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
-    return dict(provider=provider, connectionId=connection, **capabilities)
+    return urlunsplit((parsed.scheme.lower(), host, parsed.path.rstrip('/'), '', ''))
+
+
+def _scoped(config, provider, capabilities):
+    endpoint = _endpoint(config)
+    api_key = config.get('apiKey', '') if config.get('authMode') != 'none' else ''
+    connection = _connection_identity(
+        provider, config.get('providerId') or config.get('id'), endpoint,
+        config.get('authMode', 'none'), api_key)
+    return dict(provider=provider, connectionId=connection,
+                legacyConnectionId=legacy_connection_id(config, provider), **capabilities)
+
+
+_LEGACY_EMPTY_ACCOUNT = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+
+
+def legacy_connection_id(config, provider):
+    """The exact pre-KDF id for a keyless connection; keyed old ids cannot be verified without exposing the key hash."""
+    api_key = config.get('apiKey', '') if config.get('authMode') != 'none' else ''
+    if api_key:
+        return None
+    identity = [provider, config.get('providerId') or config.get('id'), _endpoint(config),
+                config.get('authMode', 'none'), _LEGACY_EMPTY_ACCOUNT]
+    return hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+
+
+def connection_matches(capabilities, connection_id, config=None):
+    """Accept the current id, or a legacy id recomputed from the same connection."""
+    if connection_id == capabilities['connectionId']:
+        return True
+    legacy = legacy_connection_id(config, capabilities['provider']) if config is not None else None
+    return legacy is not None and connection_id == legacy
 
 
 def valid_voice_name(value):
