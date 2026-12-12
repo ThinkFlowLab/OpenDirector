@@ -26,7 +26,7 @@ from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status
 from opendirector.agent.skills import skills
 from opendirector.agent import timing as agent_timing
-from opendirector.application.model_availability import requests_for
+from opendirector.application.providers.model_availability import requests_for
 from opendirector.domain.creation.base import agent_command_id
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, REFERENCE_CONTENT_PARTS
@@ -1006,6 +1006,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         sources: dict = {}
         previous_sources: dict = {}
         steps = None
+        reported_model = None
         run_session = plan['run_session']
         timing: dict = {}
         turn_started = time.monotonic()
@@ -1079,6 +1080,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     for ref in reply.get('turnReferences', [])))
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
+                    if event['type'] == 'model':
+                        reported_model = reported_model or event['model']
+                        continue
                     if event['type'] == 'delta':
                         text += event['text']
                         inherited = ([source for source in referenced_sources(text, previous_sources)
@@ -1135,6 +1139,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 saved = await asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'model': plan['model'], 'modelIsCliDefault': plan.get('model_is_cli_default', False),
+                    **({'reportedModel': reported_model}
+                       if reported_model and plan.get('model_is_cli_default') else {}),
                     'runtime': message['runtime'], 'thinking': plan['thinking'], 'tools': activities,
                     'sources': list(sources.values()),
                     **({'plan': steps} if steps is not None else {}),

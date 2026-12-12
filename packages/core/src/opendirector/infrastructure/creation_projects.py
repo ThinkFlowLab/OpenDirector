@@ -259,7 +259,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         name = project_name(command.payload.name)
         with self.local.transaction() as db:
             self._recover()
-            grouped, _, _, _, _, _ = self._scan()
+            grouped, _, _, _, _, _, read_errors = self._scan()
             if str(command.projectId) in self._blocked:
                 self._find(db, command.projectId)
             if str(command.projectId) in grouped:
@@ -268,6 +268,8 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                 if replay:
                     return replay
                 raise ProjectError('该工程标识已经使用。', 409, code='command_conflict')
+            if read_errors:
+                raise read_errors[0]
             if command.expectedVersions:
                 raise ProjectError('新工程不能声明已有对象版本。')
             self.root.mkdir(exist_ok=True)

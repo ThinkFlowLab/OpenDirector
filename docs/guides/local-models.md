@@ -152,7 +152,7 @@ parent control pipe terminates the model's process group, including workers.
 Run the focused checks with:
 
 ```sh
-.venv/bin/python -m pytest tests/test_local_models.py tests/test_local_inference_transport.py tests/test_speech_transcription.py -q
+.venv/bin/python -m pytest tests/python/providers/test_local_models.py tests/python/providers/test_local_inference_transport.py tests/python/providers/test_speech_transcription.py -q
 npm run build
 npm run check:i18n
 .venv/bin/python scripts/generate_contracts.py --check

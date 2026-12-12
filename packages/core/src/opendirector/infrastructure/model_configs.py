@@ -9,11 +9,11 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from filelock import FileLock
 
 from opendirector.domain.projects import ProjectError, identifier
-from opendirector.domain.happywan import validate_connection as validate_happywan_connection
+from opendirector.domain.providers.happywan import validate_connection as validate_happywan_connection
 from opendirector.domain.input_rules import input_rules
-from opendirector.domain.capabilities import agent_input_modalities
-from opendirector.domain.model_connection import connection_fields, model_fields
-from opendirector.domain.video_capabilities import check_video_config
+from opendirector.domain.providers.capabilities import agent_input_modalities
+from opendirector.domain.providers.model_connection import connection_fields, model_fields
+from opendirector.domain.providers.video_capabilities import check_video_config
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
 
@@ -73,7 +73,7 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
@@ -90,6 +90,7 @@ class ModelConfigs:
                 if 'videoAdapter' not in item:
                     item['videoAdapter'] = ('minimax_h3' if item['modelId'].rsplit('/', 1)[-1].lower() == 'minimax-h3'
                                             else 'fasth3') if item['kind'] == 'video' and item['protocol'] == 'vllm_omni' else 'auto'
+                ModelConfigs._upload_token(item, None, item.get('nextLabsToken'))
                 item['inputModalities'] = agent_input_modalities(item['kind'], item.get('inputModalities'))
                 item['videoCapabilities'] = check_video_config(item['kind'], item['protocol'], item['videoAdapter'], item.get('videoCapabilities'))
                 if 'localCapabilities' in item:
@@ -138,7 +139,17 @@ class ModelConfigs:
             self.running_check(config_id)
         return result
 
-    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, local_capabilities=None, _create=False) -> dict:
+    @staticmethod
+    def _upload_token(item, existing, supplied):
+        if item['protocol'] != 'opendev_magi':
+            return
+        token = supplied if supplied is not None else (existing or {}).get('nextLabsToken', '')
+        if not isinstance(token, str) or len(token) > 8192 or any(char.isspace() or ord(char) < 32 for char in token):
+            raise ProjectError('NextLabs 上传令牌格式无效。', 422, code='nextlabs_token')
+        if token:
+            item['nextLabsToken'] = token
+
+    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False) -> dict:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS:
@@ -166,6 +177,7 @@ class ModelConfigs:
                     raise ProjectError('请填写 API Key，或将鉴权方式设为无需鉴权。')
                 fields['apiKey'] = existing['apiKey']
             item = {'id': config_id or str(uuid4()), 'kind': kind, **fields, **connection}
+            self._upload_token(item, existing, next_labs_token)
             auto_check = capability_auto_check if capability_auto_check is not None else (existing or {}).get('capabilityAutoCheck')
             if auto_check is not None:
                 item['capabilityAutoCheck'] = auto_check
@@ -261,7 +273,7 @@ class ModelConfigs:
 
     def save_many(self, kind: str, url: str, model_ids: list[str], api_key: str,
                   config_id: str | None = None, *, connection_type='api', protocol=None,
-                  auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, input_modalities=None, model_options=None, capabilities_supplied=False, capability_auto_check=None, storage=None) -> list[dict]:
+                  auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, input_modalities=None, model_options=None, capabilities_supplied=False, capability_auto_check=None, storage=None, next_labs_token=None) -> list[dict]:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS or not 1 <= len(model_ids) <= 200:
@@ -309,6 +321,7 @@ class ModelConfigs:
                     old = existing
                 item = {'id': old['id'] if old else str(uuid4()), 'kind': kind, **field, **connection,
                         'apiKey': key, 'providerId': provider_id, 'videoAdapter': video_adapter or 'auto'}
+                self._upload_token(item, old or existing, next_labs_token)
                 if auto_check is not None:
                     item['capabilityAutoCheck'] = auto_check
                 if storage_values is not None:

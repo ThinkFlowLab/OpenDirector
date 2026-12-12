@@ -22,7 +22,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 import uvicorn
 
-from opendirector.domain.local_models import ERRORS, local_error
+from opendirector.domain.providers.local_models import ERRORS, local_error
 
 
 WORKER = Path(__file__).with_name('local_model_worker.py')

@@ -2,7 +2,7 @@
 import json
 import math
 
-from opendirector.domain.capabilities import TranscriptionRequest
+from opendirector.domain.providers.capabilities import TranscriptionRequest
 from opendirector.integrations.http_settings import auth_headers
 from opendirector.integrations.model_adapters import ModelAdapter, _call, _client
 from opendirector.integrations.volcengine import bounded, endpoint

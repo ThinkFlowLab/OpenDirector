@@ -9,18 +9,19 @@ import httpx
 
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 
-from opendirector.domain.assets import MAX_ASSET_BYTES
+from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.input_rules import input_rules
-from opendirector.domain.video_capabilities import validate_video_duration
-from opendirector.domain.minimax_speech import is_minimax_speech
+from opendirector.domain.providers.video_capabilities import validate_video_duration
+from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.projects import ProjectError
-from opendirector.integrations.reference_inputs import generation_references, references, image_type
+from opendirector.integrations.reference_inputs import generation_references, references
 from opendirector.integrations.volcengine import VolcengineGeneration, bounded, endpoint
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.minimax_video import MinimaxVideoGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.happywan_video import HappyWanVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
+from opendirector.integrations.opendev_magi import OpenDevMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
@@ -28,7 +29,7 @@ from opendirector.integrations.comfyui import ComfyLocalGeneration
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
 from opendirector.integrations.model_adapters import (BigModelImages, MinimaxH3Images, MinimaxSpeech, MossImages, MossSpeech, OpenAISpeech,
                                                     VllmOmniMusic, VllmOmniScore, ZhipuSpeech, image_parts)
-from opendirector.domain.capabilities import ImageRequest, MusicRequest, ScoreRequest, SpeechRequest
+from opendirector.domain.providers.capabilities import ImageRequest, MusicRequest, ScoreRequest, SpeechRequest
 from opendirector.media.probe import require_ffprobe
 
 
@@ -60,6 +61,7 @@ class GenerationProviders(VolcengineGeneration):
         self.happywan_video = HappyWanVideoGeneration(store, transport, retry_delays=retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
         self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
+        self.opendev_magi = OpenDevMagiGeneration(store, transport, 5, (5, 5))
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval, retry_delays)
         self.comfyui = ComfyLocalGeneration(store, transport, poll_interval)
         self.vllm_omni_image = VllmOmniImageGeneration(store, transport, poll_interval)
@@ -71,6 +73,8 @@ class GenerationProviders(VolcengineGeneration):
         self.zhipu_speech = ZhipuSpeech(transport, poll_interval)
 
     def _profile_adapter(self, config):
+        if config and config.get('protocol') == 'opendev_magi':
+            return self.opendev_magi
         if config and config.get('protocol') == 'comfyui':
             return self.comfyui
         if config and config.get('protocol') == 'happywan_video':
@@ -176,6 +180,8 @@ class GenerationProviders(VolcengineGeneration):
             return await self.happywan_video.generate(config, task, submitted, result_ready=result_ready, extra_ready=extra_ready)
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
+        if config.get('protocol') == 'opendev_magi':
+            return await self.opendev_magi.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if input_rules(config)['profile'] == 'bigmodel-glm-image':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
             width, height = map(int, task['parameters']['size'].split('x'))
@@ -230,20 +236,9 @@ class GenerationProviders(VolcengineGeneration):
                             files = [('input_references', _upload(image, 'first_frame' if index == 0 else 'last_frame'))
                                      for index, image in zip(frame_indices, prepared['images'], strict=True)]
                         else:
-                            continuing = task.get('videoMode') == 'continuation'
-                            roles = {}
-                            for value in task.get('referenceRoles') or []:
-                                roles.setdefault(str(value['assetId']), set()).add(value['role'])
-                            for data, meta, source_kind in references(self.store, task['projectId'], task['referenceIds']):
-                                if continuing and source_kind == 'video':
-                                    continue
-                                if roles.get(str(meta['id'])) == {'keyframe'}:
-                                    continue
-                                if fast and str(meta['id']) == str(prepared.get('control')):
-                                    # FastH3 + ControlNet: the structure video conditions every frame, not as a reference clip.
-                                    files.append(('control_reference', (meta['name'], data, meta['type'])))
-                                elif source_kind in {'image', 'video', 'audio'}:
-                                    files.append(('input_references' if fast else 'input_reference', (meta['name'], data, image_type(data) if source_kind == 'image' else meta['type'])))
+                            for upload in prepared['uploads']:
+                                field = 'control_reference' if fast and str(upload['assetId']) == str(prepared.get('control')) else ('input_references' if fast else 'input_reference')
+                                files.append((field, (upload['name'], upload['data'], upload['mime'])))
                         parameters = task['parameters']
                         form = {'model': config['modelId'], 'prompt': prepared['prompt']}
                         if not fast and 'duration' in parameters:
@@ -348,6 +343,8 @@ class GenerationProviders(VolcengineGeneration):
             data, meta['name'], melody_only=params['score_mode'] == 'melody'))
 
     async def cancel(self, config, external_id, *, recovery_cache=None):
+        if config.get('protocol') == 'opendev_magi':
+            return await self.opendev_magi.cancel(config, external_id)
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.cancel(config, external_id, recovery_cache=recovery_cache)
         adapter = self._profile_adapter(config)

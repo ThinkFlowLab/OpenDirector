@@ -13,20 +13,20 @@ from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, co
 from opendirector.installation import data_root, web_root
 from opendirector.wiring import configure_runtime
 from opendirector.domain.projects import ProjectError, identifier
-from opendirector.domain.capability_messages import MissingToolModelError
+from opendirector.domain.providers.capability_messages import MissingToolModelError
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.settings import GeneralSettings, GeneralSettingsPatch
-from opendirector.application.creation_generation import CreationGeneration
-from opendirector.application.creation_pipeline import PipelineExecutor
-from opendirector.application.model_catalog import ModelCatalog
-from opendirector.application.local_models import LocalModels
-from opendirector.application.model_availability import ModelAvailability
+from opendirector.application.creation.creation_generation import CreationGeneration
+from opendirector.application.creation.creation_pipeline import PipelineExecutor
+from opendirector.application.providers.model_catalog import ModelCatalog
+from opendirector.application.providers.model_availability import ModelAvailability
+from opendirector.application.providers.local_models import LocalModels
 from opendirector.application.preferences import Preferences
 from opendirector.application.prompt_optimization import PromptOptimization
-from opendirector.application.motion_generation import MotionGeneration
-from opendirector.application.motion_web_render import motion_web_render_manager
-from opendirector.application.tool_tasks import ToolTasks
-from opendirector.application.creation_tool_assets import CreationToolAssets
+from opendirector.application.motion.motion_generation import MotionGeneration
+from opendirector.application.motion.motion_web_render import motion_web_render_manager
+from opendirector.application.media_tools.tool_tasks import ToolTasks
+from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -123,7 +123,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                     finally:
                         await asyncio.to_thread(local_h3.shutdown)
 
-    app = FastAPI(title="OpenDirector Local API", version="0.1.7", lifespan=lifespan)
+    app = FastAPI(title="OpenDirector Local API", version="0.1.8", lifespan=lifespan)
     app.include_router(creation_routes(creation_projects, creation_generation,
         PromptOptimization(creation_projects, model_configs, chat_provider or ChatCompletions(),
             cli_rewrite=_cli_prompt_rewrite)))
@@ -316,6 +316,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                                  video_capabilities=video_capabilities(value), input_modalities=value.inputModalities,
                                  model_options=model_options(value),
                                  capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
+                                 next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
                                  storage=value.storage.model_dump() if value.storage is not None else None)
 
     @app.post('/api/model-configs/discover')
@@ -338,7 +339,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
-                            capability_auto_check=value.capabilityAutoCheck)
+                            capability_auto_check=value.capabilityAutoCheck,
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
 
     @app.post('/api/model-configs/capabilities')
     async def model_capabilities(value: ModelCapabilityRequest):
@@ -354,7 +356,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), str(config_id), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
-                            capability_auto_check=value.capabilityAutoCheck)
+                            capability_auto_check=value.capabilityAutoCheck,
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
 
     @app.delete("/api/model-configs/{config_id}", status_code=204)
     def delete_model_config(config_id: UUID):

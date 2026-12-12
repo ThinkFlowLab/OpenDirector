@@ -10,15 +10,15 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
-from opendirector.domain.url_import import url_import_message
+from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
 from opendirector.domain.creation.contract_messages import contract_message
-from opendirector.domain.capabilities import Capability
-from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
+from opendirector.domain.providers.capabilities import Capability
+from opendirector.domain.providers.capability_messages import english_capability_message, missing_tool_model_message
 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
-from opendirector.domain.local_models import ERRORS as LOCAL_MODEL_ERRORS
+from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
@@ -73,6 +73,14 @@ ENGLISH_BY_CODE = {
     'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
     'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
+    'nextlabs_token': 'The NextLabs upload token is invalid.',
+    'opendev_magi_model': 'Choose OpenDev MAGI-2 with the official API address.',
+    'opendev_magi_key': 'Enter your OpenDev API key.',
+    'opendev_magi_prompt': 'Enter a MAGI-2 prompt of up to 15,000 characters.',
+    'opendev_magi_url': 'Enter a public HTTPS media URL readable without signing in.',
+    'opendev_magi_reference_count': 'MAGI-2 accepts up to 10 images (local images and links combined), 5 video links, and 5 audio links.',
+    'opendev_magi_local_reference': 'Configure a NextLabs upload token in the model service for local images. Use public links for video and audio references.',
+    'opendev_magi_reference_model': 'This video model does not support media links.',
     'prompt_optimization_empty': 'Enter a prompt to optimize.',
     'prompt_optimization_refs': 'Prompt references changed. Try again.',
     'prompt_optimization_node': 'Select an image or video node.',
@@ -86,6 +94,11 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
+    'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',
+    'reference_image_ratio': 'A reference image is too elongated: scaling it to the service maximum would leave its short edge below the minimum. Crop it first.',
+    'reference_image_unreadable': 'A reference image could not be read, so it was not scaled. Check that the file is intact.',
+    'reference_image_bytes': 'A reference image is still over the size limit after scaling. Use a smaller image.',
+    'reference_image_format': 'A reference image needs scaling before it can be sent, but its format cannot be scaled. Convert it to PNG, JPEG or WEBP.',
     'audio_mode_required': 'Seed Audio needs the all-purpose dubbing mode.',
     'audio_task_unsupported': 'This Seed Audio adapter does not implement that audio task yet.',
     'seed_audio_base_url': 'Seed Audio 1.5 needs the Ark content-generation base URL ending in /api/v3. Add the Seed Audio preset instead.',
