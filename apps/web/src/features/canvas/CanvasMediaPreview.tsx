@@ -258,8 +258,13 @@ export function CanvasVideoPreview({
 
   const toggleFullscreen = () => {
     const media = element.current;
-    const target = frame.current ?? media;
-    if (!media || !target) return;
+    if (!media) return;
+    // Captions are overlaid inside the frame, so fullscreen the frame while a
+    // subtitle is enabled; otherwise the video itself stays the fullscreen
+    // element, as it was before captions existed.
+    const target = captionsEnabled && cues.length > 0
+      ? (frame.current ?? media)
+      : media;
     if (document.fullscreenElement === target) {
       void document.exitFullscreen().catch(() => {});
       return;
@@ -292,7 +297,9 @@ export function CanvasVideoPreview({
       onPointerLeave={(event) => {
         // Dragging the node keeps the pointer captured, so a leave only matters
         // when the node itself is no longer hovered.
-        if (event.pointerType === "touch" || document.fullscreenElement === element.current ||
+        if (event.pointerType === "touch" ||
+            document.fullscreenElement === element.current ||
+            document.fullscreenElement === frame.current ||
             element.current?.parentElement?.contains(event.relatedTarget as Node)) {
           return;
         }
