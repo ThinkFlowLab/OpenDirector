@@ -101,6 +101,8 @@ export const generation = {
   "generation.outputVideo.short": "输出成片",
   "generation.outputVideo.hint":
     "把配音合成到视频里，输出可播放的成片；关闭时只输出音频。",
+  "generation.outputVideo.storageRequired":
+    "合成输出成片需要配置对象存储；请先在服务设置中配置，或关闭此选项。",
   "generation.field.seedVoicePlaceholder": "默认音色，或选择预置/自有音色 ID",
   "generation.voice.seed.zh_female_vv_uranus_bigtts": "Vivi（中文女声）",
   "generation.voice.seed.zh_female_xiaohe_uranus_bigtts": "小何（中文女声）",

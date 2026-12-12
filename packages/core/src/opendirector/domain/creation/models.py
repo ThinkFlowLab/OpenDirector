@@ -262,15 +262,19 @@ class ModelConfigPublic(ModelConnection):
     inputRules: InputRules = Field(description='Verified model input limits and output choices.')
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None,
         description='Service preference; omitted defaults to automatic for self-hosted connections.')
+    storageReady: bool = Field(default=True, description='Whether object-storage credentials are complete for this connection.')
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Ephemeral observation, never persisted in project snapshots.')
 
     @classmethod
     def from_service(cls, config: dict, rules: InputRules) -> 'ModelConfigPublic':
         fields = set(cls.model_fields)
+        storage = config.get('storage') or {}
         return cls.model_validate({key: value for key, value in config.items()
                                    if key not in {'apiKey', 'storage', 'nextLabsToken'} and key in fields}
-                                  | {'inputRules': rules})
+                                  | {'inputRules': rules,
+                                     'storageReady': all(storage.get(key) for key in
+                                                         ('accessKey', 'secretKey', 'bucket', 'region'))})
 
 
 class ModelConfigWrite(ModelConnection):

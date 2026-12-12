@@ -637,6 +637,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         if spec.parameters.taskType == 'dubbing' and not spec.parameters.videoUrl and not source_videos:
             raise ProjectError('翻配需要引用一段视频，或粘贴方舟可访问的公开视频链接。', 422,
                                code='audio_dubbing_source')
+        if spec.parameters.outputVideo and not model.storageReady:
+            raise ProjectError('可播放配音成片需要先配置对象存储。', 422, code='seed_audio_storage')
     elif spec.kind == 'audio' and (spec.parameters.creationType != 'audio' or spec.parameters.mode != 'tts'):
         raise ValueError('当前语音服务仅支持文本朗读。')
     if (spec.kind == 'audio' and spec.parameters.taskType != 'dubbing'

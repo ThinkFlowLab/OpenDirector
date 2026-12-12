@@ -81,6 +81,7 @@ export interface InputRules {
 export interface ModelConfig {
   capabilityAutoCheck?: boolean | null;
   availability?: ModelAvailability | null;
+  storageReady?: boolean;
   providerId?: string | null;
   id: string;
   kind: ModelKind;

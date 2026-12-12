@@ -530,6 +530,10 @@ export function NodeComposer({
     quotedSpeech(settings.prompt) !== null;
   const outputVideoAvailable =
     seedAudio && audioTask === "text2audio" && hasVideoSource;
+  const outputVideoStorageMissing =
+    outputVideoAvailable &&
+    Boolean(settings.outputVideo) &&
+    config?.storageReady === false;
   const audioReferenceAttached =
     mode === "audio" &&
     ([...incomingNodes, ...(pinnedPrecheck ?? [])].some(
@@ -565,7 +569,9 @@ export function NodeComposer({
         ? t("generation.dubbing.audioReferenceConflict")
         : subtitleMismatchMessage
           ? subtitleMismatchMessage
-          : backend
+          : outputVideoStorageMissing
+            ? t("generation.outputVideo.storageRequired")
+            : backend
             ? backendBlocker(
                 checkedSettings,
                 incomingNodes,
@@ -2167,7 +2173,11 @@ export function NodeComposer({
                 />
               </label>
               <p className="cw-parameter-note">
-                {t("generation.outputVideo.hint")}
+                {t(
+                  config?.storageReady === false
+                    ? "generation.outputVideo.storageRequired"
+                    : "generation.outputVideo.hint",
+                )}
               </p>
             </div>
           )}

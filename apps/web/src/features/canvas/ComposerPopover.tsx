@@ -49,11 +49,7 @@ export function ComposerPopover({
         frame = requestAnimationFrame(place);
         return;
       }
-      // A responsive layout can hide the canvas without moving the anchor out
-      // of the viewport; keep the popover for that hide so switching layouts
-      // back restores the open panel instead of closing it.
       if (!anchorInViewport(anchorRect, bounds) && !anchor.closest("[inert]")) {
-        // Let a viewport resize settle before treating the anchor as gone.
         closeTimer ??= window.setTimeout(() => closeRef.current(), 150);
       } else {
         window.clearTimeout(closeTimer);

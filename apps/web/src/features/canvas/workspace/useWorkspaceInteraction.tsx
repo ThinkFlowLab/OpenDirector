@@ -565,8 +565,6 @@ export function useWorkspaceInteraction(
     single?.id === composerNode.id &&
     ["text", "image", "video", "audio"].includes(composerNode.type) &&
     (composerNode.type === "text" || composerNode.data.mediaRole !== "asset") &&
-    // Imported subtitle files stay editable but take no generation; other text
-    // material (notes, Markdown) keeps the composer it has always had.
     !(
       composerNode.type === "text" &&
       (composerNode.data.mimeType ?? "")

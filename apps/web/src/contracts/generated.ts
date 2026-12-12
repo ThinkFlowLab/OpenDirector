@@ -1037,6 +1037,7 @@ export interface ModelConfigPublicInput extends ModelConnectionInput {
   readonly providerId?: string | null;
   readonly inputRules: InputRulesInput;
   readonly capabilityAutoCheck?: boolean | null;
+  readonly storageReady?: boolean;
   readonly availability?: ModelAvailabilityInput | null;
 }
 
@@ -3160,6 +3161,7 @@ export interface ModelConfigPublic extends ModelConnection {
   readonly id: string;
   readonly inputRules: InputRules;
   readonly capabilityAutoCheck?: boolean | null;
+  readonly storageReady: boolean;
   readonly availability?: ModelAvailability | null;
 }
 

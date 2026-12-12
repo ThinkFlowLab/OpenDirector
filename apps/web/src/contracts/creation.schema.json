@@ -10694,6 +10694,12 @@
             "description": "Service preference; omitted defaults to automatic for self-hosted connections.",
             "title": "Capabilityautocheck"
           },
+          "storageReady": {
+            "default": true,
+            "description": "Whether object-storage credentials are complete for this connection.",
+            "title": "Storageready",
+            "type": "boolean"
+          },
           "availability": {
             "anyOf": [
               {
@@ -31774,6 +31780,12 @@
             "description": "Service preference; omitted defaults to automatic for self-hosted connections.",
             "title": "Capabilityautocheck"
           },
+          "storageReady": {
+            "default": true,
+            "description": "Whether object-storage credentials are complete for this connection.",
+            "title": "Storageready",
+            "type": "boolean"
+          },
           "availability": {
             "anyOf": [
               {
@@ -31799,7 +31811,8 @@
           "videoAdapter",
           "videoCapabilities",
           "id",
-          "inputRules"
+          "inputRules",
+          "storageReady"
         ],
         "title": "ModelConfigPublic",
         "type": "object"

@@ -13,6 +13,7 @@ import { VideoControls } from "./CanvasVideoControls";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import { VideoCompatibilityTip } from "../providers/VideoCompatibilityTip";
 import { useAssetMedia, useAssetText } from "../library/useAssetMedia.tsx";
+import { videoFullscreenAction } from "./mediaPlayback";
 import { cueAt, parseSrt } from "./subtitles";
 
 /** Milliseconds a pointer must rest on a node before preview playback starts. */
@@ -259,17 +260,18 @@ export function CanvasVideoPreview({
   const toggleFullscreen = () => {
     const media = element.current;
     if (!media) return;
-    // Captions are overlaid inside the frame, so fullscreen the frame while a
-    // subtitle is enabled; otherwise the video itself stays the fullscreen
-    // element, as it was before captions existed.
-    const target = captionsEnabled && cues.length > 0
-      ? (frame.current ?? media)
-      : media;
-    if (document.fullscreenElement === target) {
+    const action = videoFullscreenAction(
+      document.fullscreenElement,
+      frame.current,
+      media,
+      captionsEnabled && cues.length > 0,
+    );
+    if (action.exit) {
       void document.exitFullscreen().catch(() => {});
       return;
     }
-    void target
+    if (!action.target) return;
+    void action.target
       .requestFullscreen()
       .then(() => {
         if (element.current !== media) return;

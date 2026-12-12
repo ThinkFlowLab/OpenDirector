@@ -117,6 +117,42 @@ def test_agent_plan_base_is_refused_before_any_request():
     provider.validate('audio', {**config(), 'apiKey': 'key'})
 
 
+def test_output_video_is_refused_before_submission_without_storage():
+    ready = audio_spec(outputVideo=True, videoUrl='https://cdn.example/clip.mp4')
+    validate_generation(ready, seed_model())
+    model = public_model('audio', protocol='volcengine', url=CONTENT_BASE, modelId=MODEL,
+                         connectionType='api', authMode='bearer', storageReady=False)
+    with pytest.raises(ProjectError) as caught:
+        validate_generation(ready, model)
+    assert caught.value.code == 'seed_audio_storage'
+
+
+def test_public_seed_model_reports_storage_readiness():
+    base = {**config(), 'id': str(MODEL_ID)}
+    rules = input_rules(base)
+    assert ModelConfigPublic.from_service(base, rules).storageReady is False
+    storage = {'accessKey': 'a', 'secretKey': 's', 'bucket': 'b', 'region': 'r'}
+    assert ModelConfigPublic.from_service({**base, 'storage': storage}, rules).storageReady is True
+
+
+@pytest.mark.anyio
+async def test_a_playable_output_is_rejected_at_submission_without_storage(project):
+    def handler(request):
+        pytest.fail('A no-TOS output video request must not reach the provider')
+
+    runner, item, spec_id = setup(project, 'audio', dict(
+        mode='unified', creationType='audio',
+        videoUrl='https://cdn.example/clip.mp4', outputVideo=True,
+    ), handler, model=MODEL, protocol='volcengine', url=CONTENT_BASE, connection_type='api')
+    try:
+        _, receipt = await submit(project, runner, item, spec_id)
+        assert receipt.status == 'rejected', receipt
+        assert receipt.issues[0].code == 'seed_audio_storage'
+        assert not project[0].snapshot(project[1]).jobs
+    finally:
+        await runner.close()
+
+
 def test_unified_mode_is_accepted_only_for_the_unified_profile():
     validate_generation(audio_spec(), seed_model())
     for parameters, code in [({'mode': 'tts'}, 'audio_mode_required'),

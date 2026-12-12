@@ -154,7 +154,7 @@ def test_segmentation_protocol_serves_both_tools_without_generation(api, kind):
     assert saved['inputRules']['allowedKinds'] == [] and saved['inputRules']['videoModes'] == []
     assert ModelConfigs(store.repository).list() == [saved]
     public = ModelConfigPublic.model_validate(saved)
-    ModelSnapshot(modelConfigId=public.id, **public.model_dump(exclude={'id', 'providerId', 'authMode', 'videoCapabilities'}))
+    ModelSnapshot(modelConfigId=public.id, **public.model_dump(exclude={'id', 'providerId', 'authMode', 'videoCapabilities', 'storageReady'}))
     private = ModelConfigs(store.repository).resolve(saved['id'], kind)
     assert capabilities_of(private) == {'image.segment', 'video.matting'}
     with pytest.raises(ProjectError, match='视觉分割模型'):

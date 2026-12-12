@@ -105,6 +105,8 @@ export const generation = {
   "generation.outputVideo.short": "Video output",
   "generation.outputVideo.hint":
     "Render the voice into the video and output a playable clip; off outputs audio only.",
+  "generation.outputVideo.storageRequired":
+    "Compositing the output video needs object storage; configure it in the service settings or turn this off.",
   "generation.field.seedVoicePlaceholder":
     "Default voice, or pick a preset / registered voice ID",
   "generation.voice.seed.zh_female_vv_uranus_bigtts": "Vivi (Chinese female)",
