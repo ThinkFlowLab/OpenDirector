@@ -69,6 +69,16 @@ def version_family(item, snapshot, bindings):
     return family
 
 
+def primary_result_kinds(snapshot):
+    return {str(result.jobId): result.asset.kind
+            for result in snapshot.results if result.role == 'primary'}
+
+
+def companion_artifact(item, parent, asset, primary_kind):
+    return (parent is not None and parent.role != 'primary'
+            and (asset.kind != item.kind or primary_kind != item.kind))
+
+
 def media_item(snapshot, item_id):
     item_id = UUID(str(item_id))
     item = next((i for i in snapshot.canvasItems if i.id == item_id), None)
@@ -121,6 +131,7 @@ def node_versions(projects, project_id, item_id, *, assets):
     snapshot, facts, path = projects.snapshot_with_history_facts(project_id)
     item = media_item(snapshot, item_id)
     family = version_family(item, snapshot, indexed_bindings(facts))
+    primary_kinds = primary_result_kinds(snapshot)
     read_media = assets.snapshot_media_reader(snapshot, resolved_path=path) if item.kind != 'video' else None
     models = {}
     rows, artifacts = [], []
@@ -154,7 +165,8 @@ def node_versions(projects, project_id, item_id, *, assets):
             targetLanguage=getattr(job.inputSnapshot.spec.parameters, 'targetLanguage', None) if job else None,
             modelAvailable=models[key] if job else None,
             currentReferencesDiffer=bool(job and not evidence['retained'] and current_references_differ(snapshot, job.inputSnapshot)))
-        if parent is not None and parent.role != 'primary' and asset.kind != item.kind:
+        if companion_artifact(item, parent, asset,
+                              primary_kinds.get(str(job.id), item.kind) if job else item.kind):
             row['inputSnapshot'] = None
             artifacts.append(row)
         else:

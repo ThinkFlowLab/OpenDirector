@@ -12,7 +12,8 @@ import {
 import { VideoControls } from "./CanvasVideoControls";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import { VideoCompatibilityTip } from "../providers/VideoCompatibilityTip";
-import { useAssetMedia } from "../library/useAssetMedia.tsx";
+import { useAssetMedia, useAssetText } from "../library/useAssetMedia.tsx";
+import { cueAt, parseSrt } from "./subtitles";
 
 /** Milliseconds a pointer must rest on a node before preview playback starts. */
 const HOVER_PLAY_DELAY_MS = 300;
@@ -73,6 +74,8 @@ export type CanvasVideoPreviewProps = ComponentProps<"video"> & {
   locked?: boolean;
   /** Whether the canvas is currently read-only. */
   readOnly?: boolean;
+  subtitleSrc?: string;
+  subtitleLanguage?: string;
 };
 
 /**
@@ -94,6 +97,8 @@ export function CanvasVideoPreview({
   readOnly = false,
   posterFirst = false,
   initialDuration = 0,
+  subtitleSrc,
+  subtitleLanguage,
   ...props
 }: CanvasVideoPreviewProps) {
   const t = useT();
@@ -103,7 +108,13 @@ export function CanvasVideoPreview({
   const [hoverReady, setHoverReady] = useState(false);
   const resolved = useAssetMedia(props.src, !posterFirst || requested);
   const poster = useAssetMedia(posterFirst ? props.src : undefined, undefined, "thumbnail");
+  const subtitle = useAssetText(subtitleSrc);
+  const cues = useMemo(
+    () => (subtitle.text ? parseSrt(subtitle.text) : []),
+    [subtitle.text],
+  );
   const element = useRef<HTMLVideoElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const requestedSeek = useRef<number | undefined>(undefined);
   const mutedRef = useRef(false);
   const playIntent = useRef(false);
@@ -116,6 +127,7 @@ export function CanvasVideoPreview({
   const [currentTime, setCurrentTime] = useState(0);
   const [muted, setMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const [playbackError, setPlaybackError] = useState(false);
   const controlsVisible = hovered || selected;
   const mayHoverPlay = hovered && !playback.blocked && !userPaused;
@@ -183,13 +195,15 @@ export function CanvasVideoPreview({
 
   // Track fullscreen transitions triggered by any means, including Escape.
   useEffect(() => {
-    const media = element.current;
-    if (!media) return;
-    const sync = () => setFullscreen(document.fullscreenElement === media);
+    const sync = () =>
+      setFullscreen(
+        document.fullscreenElement === frame.current ||
+          document.fullscreenElement === element.current,
+      );
     document.addEventListener("fullscreenchange", sync);
     return () => {
       document.removeEventListener("fullscreenchange", sync);
-      media.pause();
+      element.current?.pause();
     };
   }, []);
 
@@ -244,15 +258,16 @@ export function CanvasVideoPreview({
 
   const toggleFullscreen = () => {
     const media = element.current;
-    if (!media) return;
-    if (document.fullscreenElement === media) {
+    const target = frame.current ?? media;
+    if (!media || !target) return;
+    if (document.fullscreenElement === target) {
       void document.exitFullscreen().catch(() => {});
       return;
     }
-    void media
+    void target
       .requestFullscreen()
       .then(() => {
-        if (element.current !== media || playback.blocked) return;
+        if (element.current !== media) return;
         playback.claim(media);
         setRequested(true);
         setUserPaused(false);
@@ -261,13 +276,16 @@ export function CanvasVideoPreview({
       .catch(() => {});
   };
 
+  const caption = captionsEnabled ? cueAt(cues, currentTime) : undefined;
+
   const loadingOriginal = posterFirst && requested && resolved.state === "loading";
   const failedOriginal = requested && resolved.state === "failed";
   const failedPoster = posterFirst && poster.state === "failed" && !requested;
 
   return (
     <div
-      className={`cw-video-frame${controlsVisible ? " is-controls-visible" : ""}`}
+      ref={frame}
+      className={`cw-video-frame${controlsVisible ? " is-controls-visible" : ""}${fullscreen ? " is-fullscreen" : ""}`}
       onPointerEnter={(event) => {
         if (event.pointerType !== "touch") setHovered(true);
       }}
@@ -376,6 +394,15 @@ export function CanvasVideoPreview({
         readOnly={readOnly}
         playbackError={playbackError}
       />
+      {caption && (
+        <div
+          className="cw-video-captions"
+          lang={subtitleLanguage}
+          aria-live="off"
+        >
+          {caption.text}
+        </div>
+      )}
       {controlsVisible && (
         <VideoControls
           media={element.current}
@@ -388,6 +415,10 @@ export function CanvasVideoPreview({
           onToggleMute={toggleMute}
           onToggleFullscreen={toggleFullscreen}
           fullscreen={fullscreen}
+          captionsAvailable={cues.length > 0}
+          captionsEnabled={captionsEnabled}
+          captionsLanguage={subtitleLanguage}
+          onToggleCaptions={() => setCaptionsEnabled((enabled) => !enabled)}
         />
       )}
     </div>

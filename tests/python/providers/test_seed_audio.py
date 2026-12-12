@@ -18,7 +18,7 @@ from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.generation_results import GenerationResults
 from opendirector.integrations.seed_audio import (audio_artifacts, dubbing_artifacts, dubbing_body,
-    request_body, video_type)
+    quoted_speech, request_body, video_type)
 from opendirector.integrations.volcengine import VolcengineGeneration
 from test_creation_contracts import entity, model as public_model
 from test_creation_canvas_service import project  # noqa: F401
@@ -47,6 +47,17 @@ def audio_spec(**parameters):
 
 def seed_model(url=CONTENT_BASE):
     return public_model('audio', protocol='volcengine', url=url, modelId=MODEL, connectionType='api', authMode='bearer')
+
+
+def test_a_public_video_url_must_be_public_http():
+    accepted = audio_spec(videoUrl=' https://cdn.example/clip.mp4 ')
+    assert accepted.parameters.videoUrl == 'https://cdn.example/clip.mp4'
+    for value in ('rtmp://cdn.example/live', 'https://user:secret@cdn.example/clip.mp4',
+                  'file:///tmp/clip.mp4', 'https://cdn example/clip.mp4', 'cd.example/clip.mp4'):
+        with pytest.raises(ValueError):
+            audio_spec(videoUrl=value)
+    with pytest.raises(ValueError, match='Separation'):
+        audio_spec(taskType='separation', videoUrl='https://cdn.example/clip.mp4')
 
 
 def test_adapter_publishes_only_the_verified_operation():
@@ -235,6 +246,16 @@ def test_image_and_voice_references_cannot_be_mixed(tmp_path):
     store, owner, image, voice, _ = reference_store(tmp_path)
     with pytest.raises(ProjectError) as failure:
         prepared(store, owner, [image, voice])
+    assert failure.value.code == 'audio_reference_mix'
+
+
+def test_an_image_reference_cannot_take_a_preset_voice(tmp_path):
+    from opendirector.integrations.reference_inputs import generation_references
+    store, owner, image, _, _ = reference_store(tmp_path)
+    task = store_task(owner, [image])
+    task['parameters'].update(taskType='text2audio', voice='zh_female_xiaohe_uranus_bigtts')
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
     assert failure.value.code == 'audio_reference_mix'
 
 
@@ -463,6 +484,21 @@ def test_a_subtitle_outside_dubbing_is_refused(tmp_path):
     assert failure.value.code == 'audio_subtitle_scope'
 
 
+def test_a_video_link_caps_the_custom_subtitle_without_a_known_duration(tmp_path):
+    store, owner, _ = dubbing_store(tmp_path, 6000)
+    srt = {'id': str(UUID(int=63)), 'name': '台词.srt', 'type': 'application/x-subrip', 'kind': 'text',
+           'fingerprint': 'fixture'}
+    original = store.asset
+    store.asset = lambda project_id, asset_id: (
+        b'1\n00:00:00,000 --> 00:06:30,000\n', srt) if asset_id == srt['id'] else original(project_id, asset_id)
+    task = dubbing_task(owner, [], video_url='https://cdn.example/clip.mp4',
+                        subtitleAssetId=srt['id'])
+    from opendirector.integrations.reference_inputs import generation_references
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
+    assert failure.value.code == 'audio_subtitle_range'
+
+
 def test_a_subtitle_that_is_not_srt_is_refused(tmp_path):
     store, owner, video = dubbing_store(tmp_path, 6000)
     bad = {'id': str(UUID(int=62)), 'name': '台词.txt', 'type': 'text/plain', 'kind': 'text', 'fingerprint': 'x'}
@@ -538,11 +574,28 @@ def test_a_playable_revoice_video_needs_a_video_reference(tmp_path):
     assert failure.value.code == 'audio_output_video_scope'
 
 
+def test_a_generated_source_transcript_cannot_be_the_dubbing_subtitle():
+    from types import SimpleNamespace
+    from opendirector.application.creation.creation_generation import reject_source_subtitle
+    from opendirector.domain.creation.validation import ContractError
+    subtitle_id = uuid4()
+    spec = SimpleNamespace(id=uuid4(), parameters=SimpleNamespace(subtitleAssetId=subtitle_id))
+    source = SimpleNamespace(asset=SimpleNamespace(assetId=subtitle_id), role='subtitle', variant='source_srt')
+    with pytest.raises(ContractError) as failure:
+        reject_source_subtitle(SimpleNamespace(results=[source]), spec)
+    assert failure.value.issue.code == 'audio_subtitle_source'
+    target = SimpleNamespace(asset=SimpleNamespace(assetId=subtitle_id), role='subtitle', variant='target_srt')
+    reject_source_subtitle(SimpleNamespace(results=[target]), spec)
+    reject_source_subtitle(SimpleNamespace(results=[source]),
+                           SimpleNamespace(id=spec.id, parameters=SimpleNamespace(subtitleAssetId=None)))
+
+
 def test_input_refusals_keep_their_specific_code_at_the_command_boundary():
     from opendirector.domain.creation.commands import ContractIssue
     from opendirector.domain.creation.validation import ContractError
     for code in ('audio_subtitle_encoding', 'audio_subtitle_format', 'audio_subtitle_order',
-                 'audio_subtitle_range', 'audio_voice_scope', 'audio_output_video_scope'):
+                 'audio_subtitle_range', 'audio_subtitle_source', 'audio_video_source',
+                 'audio_voice_scope', 'audio_output_video_scope'):
         assert ContractIssue(code=code, message='refused').code == code
         assert ContractError.from_error(ProjectError('refused', 422, code=code)).issue.code == code
 
@@ -662,6 +715,14 @@ def ffmpeg_bytes(*arguments):
     return subprocess.run(['ffmpeg', '-v', 'error', *arguments], capture_output=True, check=True).stdout
 
 
+def test_quoted_speech_is_told_apart_from_a_sound_design_prompt():
+    assert quoted_speech('参考样音中的女声音色说：“欢迎来到课堂。”语速自然。') == '欢迎来到课堂。'
+    assert quoted_speech('Say "Hello there." warmly.') == 'Hello there.'
+    assert quoted_speech('说：“第一句。”然后说：“第二句。”') == '第一句。\n第二句。'
+    assert quoted_speech('跟着画面配一段动效声。') is None
+    assert quoted_speech(None) is None
+
+
 def test_a_voice_reference_uses_the_registered_scheme():
     assert request_body(config(), '台词', {'output_format': 'mp3'},
                         voice='zh_female_vv_uranus_bigtts')['content'][1] == {
@@ -673,7 +734,7 @@ def test_a_voice_reference_uses_the_registered_scheme():
 
 
 @pytest.mark.anyio
-async def test_a_video_reference_can_return_a_playable_revoice(tmp_path, monkeypatch):
+async def test_a_scripted_revoice_keeps_the_video_out_of_speech_generation(tmp_path, monkeypatch):
     from opendirector.integrations import volcengine as module
     path = tmp_path / 'clip.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=160x90:d=1',
@@ -708,7 +769,7 @@ async def test_a_video_reference_can_return_a_playable_revoice(tmp_path, monkeyp
                 'taskType': 'text2audio', 'output_format': 'mp3', 'output_video': True}}
     produced = await provider.generate_all({**config(), 'apiKey': 'fixture-key'}, task,
                                            lambda external_id: None)
-    assert published == [('mp4', 'video/mp4'), ('mp4', 'video/mp4')]
+    assert published == [('mp4', 'video/mp4')]
     assert [(item.suffix, item.role, item.track) for item in produced] == [
         ('mp4', 'primary', None), ('mp3', 'audio_track', 'composite:0')]
     revoiced = tmp_path / 'revoiced.mp4'
@@ -716,7 +777,7 @@ async def test_a_video_reference_can_return_a_playable_revoice(tmp_path, monkeyp
     probe = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type',
                             '-of', 'json', str(revoiced)], capture_output=True, check=True)
     assert {stream['codec_type'] for stream in json.loads(probe.stdout)['streams']} == {'video', 'audio'}
-    assert posted[0]['content'][1]['type'] == 'video_url'
+    assert [entry['type'] for entry in posted[0]['content']] == ['text']
 
 
 @pytest.mark.anyio
@@ -931,3 +992,292 @@ async def test_dubbing_refuses_before_any_request_without_an_account(tmp_path, m
         await provider.generate(configs.resolve(saved['id'], 'audio'), seed_dubbing_task(), lambda external_id: None)
     assert failure.value.code == 'seed_audio_storage'
     assert posted == []
+
+
+def test_a_public_video_url_replaces_a_connected_dubbing_video(tmp_path):
+    store, owner, _ = dubbing_store(tmp_path, 6000)
+    ready = dubbing_ready(store, owner, [], video_url='https://cdn.example/clip.mp4')
+    assert ready['videos'] == [] and ready['images'] == [] and ready['audios'] == []
+    assert ready['videoUrls'] == ['https://cdn.example/clip.mp4']
+    assert ready['manifest'] == [{'kind': 'video', 'transmission': 'url',
+                                  'url': 'https://cdn.example/clip.mp4', 'role': 'dubbing_video'}]
+
+
+def test_a_connected_video_and_a_public_link_are_mutually_exclusive(tmp_path):
+    store, owner, video = dubbing_store(tmp_path, 6000)
+    with pytest.raises(ProjectError) as failure:
+        dubbing_ready(store, owner, [video], video_url='https://cdn.example/clip.mp4')
+    assert failure.value.code == 'audio_video_source'
+
+
+def test_separation_refuses_a_public_video_url(tmp_path):
+    from opendirector.integrations.reference_inputs import generation_references
+    store, owner, _, voice, _ = reference_store(tmp_path)
+    task = store_task(owner, [voice])
+    task['parameters'].update(taskType='separation', video_url='https://cdn.example/clip.mp4')
+    with pytest.raises(ProjectError) as failure:
+        generation_references(store, task, config())
+    assert failure.value.code == 'audio_separation_video'
+
+
+def test_a_public_link_can_carry_a_dubbing_subtitle(tmp_path):
+    from opendirector.integrations.reference_inputs import generation_references
+    store, owner, _ = dubbing_store(tmp_path, 6000)
+    srt = {'id': str(UUID(int=61)), 'name': '台词.srt', 'type': 'text/plain', 'kind': 'text',
+           'fingerprint': 'fixture'}
+    original = store.asset
+    body = b'1\n00:00:00,000 --> 00:00:02,000\n\n'
+    store.asset = lambda project_id, asset_id: (body, srt) if asset_id == srt['id'] else original(project_id, asset_id)
+    task = dubbing_task(owner, [], video_url='https://cdn.example/clip.mp4')
+    task['parameters']['subtitleAssetId'] = srt['id']
+    ready = generation_references(store, task, config())
+    assert ready['subtitle'] == body
+    assert [entry['role'] for entry in ready['manifest']] == ['dubbing_video', 'custom_subtitle']
+
+
+@pytest.mark.anyio
+async def test_a_public_video_url_lets_dubbing_skip_object_storage(tmp_path, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.integrations import video_ingest
+    from opendirector.integrations import volcengine as module
+
+    async def head(client, url, *, secrets=()):
+        return 'video/mp4'
+
+    monkeypatch.setattr(video_ingest, '_head_content_type', head)
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('audio', CONTENT_BASE, MODEL, 'fixture-key', protocol='volcengine', auth_mode='bearer')
+    ready = seed_dubbing_ready()
+    ready['videos'] = []
+    ready['videoUrls'] = ['https://cdn.example/clip.mp4']
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: ready)
+    dubbed = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                             'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                             '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                            capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=dubbed, headers={'content-type': 'video/mp4'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'content': {'video_url': 'http://fixture.invalid/api/v3/dubbed.mp4',
+            'audios': [{'url': 'http://fixture.invalid/api/v3/mix.mp3', 'type': 'composite'}]}})
+
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    suffix, _ = await provider.generate(configs.resolve(saved['id'], 'audio'), seed_dubbing_task(),
+                                       lambda external_id: None)
+    assert suffix == 'mp4'
+    assert posted[0]['content'] == [{'type': 'video_url', 'role': 'dubbing_video',
+                                     'video_url': {'url': 'https://cdn.example/clip.mp4'}}]
+
+
+@pytest.mark.anyio
+async def test_direct_media_links_are_checked_but_used_as_is(monkeypatch):
+    from opendirector.integrations import video_ingest
+
+    async def head(client, url, *, secrets=()):
+        return 'video/mp4'
+
+    def fail(*args, **kwargs):
+        raise AssertionError('a direct media link must not be downloaded locally')
+
+    monkeypatch.setattr(video_ingest, '_head_content_type', head)
+    monkeypatch.setattr(video_ingest, 'download_video', fail)
+    source = await video_ingest.ark_video_source(None, 'https://cdn.example/clip.mp4?token=1')
+    assert (source.url, source.data, source.suffix) == (
+        'https://cdn.example/clip.mp4?token=1', None, 'mp4')
+
+
+@pytest.mark.anyio
+async def test_a_link_serving_media_is_used_as_is(monkeypatch):
+    from opendirector.integrations import video_ingest
+
+    async def head(client, url, *, secrets=()):
+        return 'video/mp4'
+
+    monkeypatch.setattr(video_ingest, '_head_content_type', head)
+    source = await video_ingest.ark_video_source(None, 'https://example.com/watch?v=1')
+    assert (source.url, source.data) == ('https://example.com/watch?v=1', None)
+
+
+@pytest.mark.anyio
+async def test_web_pages_are_downloaded_for_rehosting(monkeypatch):
+    from opendirector.integrations import video_ingest
+
+    async def head(client, url, *, secrets=()):
+        return 'text/html'
+
+    monkeypatch.setattr(video_ingest, '_head_content_type', head)
+    monkeypatch.setattr(video_ingest, '_download_page_video', lambda url: video_ingest.VideoSource(
+        None, b'page-video', 'mp4', 'video/mp4'))
+    source = await video_ingest.ark_video_source(None, 'https://www.bilibili.com/video/BV1x')
+    assert source.url is None
+    assert source.data == b'page-video'
+
+
+def test_page_links_use_the_hardened_downloader_with_their_own_bounds(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from opendirector.integrations import video_ingest
+
+    target = tmp_path / 'video.mp4'
+    target.write_bytes(b'page-video')
+    calls = []
+
+    def download(url, folder, **options):
+        calls.append((url, folder, options))
+        return SimpleNamespace(path=target, duration=19.8)
+
+    monkeypatch.setattr(video_ingest, 'download_video', download)
+    source = video_ingest._download_page_video('https://www.bilibili.com/video/BV1x')
+    assert source == video_ingest.VideoSource(None, b'page-video', 'mp4', 'video/mp4')
+    assert calls[0][0] == 'https://www.bilibili.com/video/BV1x'
+    assert calls[0][2] == {'max_bytes': video_ingest.MAX_ASSET_BYTES,
+                           'max_seconds': video_ingest.MAX_VIDEO_SECONDS}
+
+
+def test_a_page_link_outside_the_dubbing_duration_is_refused(monkeypatch):
+    from types import SimpleNamespace
+    from opendirector.integrations import video_ingest
+
+    monkeypatch.setattr(video_ingest, 'download_video',
+                        lambda *args, **kwargs: SimpleNamespace(duration=600))
+    with pytest.raises(ProjectError) as failure:
+        video_ingest._download_page_video('https://www.bilibili.com/video/BV1x')
+    assert failure.value.code == 'audio_video_link_duration'
+
+
+def test_download_rejections_keep_their_public_status(monkeypatch):
+    from opendirector.integrations import video_ingest
+    from opendirector.media.downloads import rejection
+
+    for code, expected in [('url_import_private', 'audio_video_link_url'),
+                           ('url_import_too_large', 'audio_video_link_size'),
+                           ('url_import_unsupported', 'audio_video_link_unsupported'),
+                           ('url_import_timeout', 'audio_video_link_download')]:
+        monkeypatch.setattr(video_ingest, 'download_video',
+                            lambda *args, __code=code, **kwargs: (_ for _ in ()).throw(rejection(__code)))
+        with pytest.raises(ProjectError) as failure:
+            video_ingest._download_page_video('https://www.bilibili.com/video/BV1x')
+        assert failure.value.code == expected
+
+
+@pytest.mark.anyio
+async def test_a_video_page_link_is_downloaded_and_rehosted_for_dubbing(tmp_path, monkeypatch):
+    from opendirector.integrations import video_ingest
+    from opendirector.integrations import volcengine as module
+    configuration, uploaded = configured_storage(tmp_path, monkeypatch)
+    ready = seed_dubbing_ready()
+    ready['videos'] = []
+    ready['videoUrls'] = ['https://www.bilibili.com/video/BV1x']
+    monkeypatch.setattr(module, 'generation_references', lambda *args: ready)
+
+    async def ingest(client, url, *, secrets=()):
+        return video_ingest.VideoSource(None, b'page-video-bytes', 'mp4', 'video/mp4')
+
+    monkeypatch.setattr(video_ingest, 'ark_video_source', ingest)
+    dubbed = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                             'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                             '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                            capture_output=True, check=True).stdout
+    posted = []
+
+    def handler(request):
+        if request.method == 'GET':
+            return httpx.Response(200, content=dubbed, headers={'content-type': 'video/mp4'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'content': {'video_url': 'http://fixture.invalid/api/v3/dubbed.mp4',
+            'audios': [{'url': 'http://fixture.invalid/api/v3/mix.mp3', 'type': 'composite'}]}})
+
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    await provider.generate(configuration, seed_dubbing_task(), lambda external_id: None)
+    assert [key.rsplit('.', 1)[-1] for _, key in uploaded] == ['mp4']
+    host = posted[0]['content'][0]['video_url']['url']
+    assert host.startswith('https://tos.example/')
+    assert host.endswith('.mp4')
+
+
+@pytest.mark.anyio
+async def test_a_video_page_link_needs_storage_when_it_must_be_rehosted(tmp_path, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.integrations import video_ingest
+    from opendirector.integrations import volcengine as module
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('audio', CONTENT_BASE, MODEL, 'fixture-key', protocol='volcengine', auth_mode='bearer')
+    ready = seed_dubbing_ready()
+    ready['videos'] = []
+    ready['videoUrls'] = ['https://www.bilibili.com/video/BV1x']
+    monkeypatch.setattr(module, 'generation_references', lambda *args: ready)
+
+    async def ingest(client, url, *, secrets=()):
+        return video_ingest.VideoSource(None, b'page-video-bytes', 'mp4', 'video/mp4')
+
+    monkeypatch.setattr(video_ingest, 'ark_video_source', ingest)
+    posted = []
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(
+        lambda request: posted.append(request)), poll_interval=0)
+    with pytest.raises(ProjectError) as failure:
+        await provider.generate(configs.resolve(saved['id'], 'audio'), seed_dubbing_task(),
+                                lambda external_id: None)
+    assert failure.value.code == 'audio_video_link_storage'
+    assert posted == []
+
+
+@pytest.mark.anyio
+async def test_output_video_is_muxed_from_a_public_video_url(tmp_path, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.integrations import video_ingest
+    from opendirector.integrations import volcengine as module
+
+    async def head(client, url, *, secrets=()):
+        return 'video/mp4'
+
+    monkeypatch.setattr(video_ingest, '_head_content_type', head)
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('audio', CONTENT_BASE, MODEL, 'fixture-key', protocol='volcengine', auth_mode='bearer')
+    configs.save_storage(saved['id'], {'accessKey': 'ak', 'secretKey': 'sk', 'bucket': 'bucket-a',
+                                       'region': 'cn-beijing'})
+    ready = {'prompt': '朗读一段旁白。', 'images': [], 'audios': [], 'videos': [],
+             'videoUrls': ['https://cdn.example/clip.mp4'], 'manifest': [], 'subtitle': None,
+             'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [],
+             'audio_role': 'reference_audio', 'rules': input_rules({**config(), 'kind': 'audio'})}
+    monkeypatch.setattr(module, 'generation_references', lambda store, task, configuration: ready)
+
+    async def public(url):
+        return url, {}, {}
+
+    monkeypatch.setattr(module, '_public_result_url', public)
+    monkeypatch.setattr(module.tos_transfer, 'put',
+                        lambda configuration, bucket, region, key, path, access_key, secret_key, **kwargs: None)
+    monkeypatch.setattr(module.tos_transfer, 'presign',
+                        lambda bucket, region, key, access_key, secret_key, expires=0: f'https://tos.example/{key}')
+    video = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'color=c=teal:s=64x48:d=0.2', '-c:v', 'libx264',
+                            '-pix_fmt', 'yuv420p', '-movflags', 'frag_keyframe+empty_moov',
+                            '-f', 'mp4', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    audio = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                            'sine=frequency=440:sample_rate=44100', '-t', '0.2',
+                            '-threads', '1', '-f', 'mp3', 'pipe:1'],
+                           capture_output=True, check=True).stdout
+    fetched, posted = [], []
+
+    def handler(request):
+        if request.method == 'GET':
+            fetched.append(request.url.path)
+            if request.url.path.endswith('clip.mp4'):
+                return httpx.Response(200, content=video, headers={'content-type': 'video/mp4'})
+            return httpx.Response(200, content=audio, headers={'content-type': 'audio/mpeg'})
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'content': {'audios': [
+            {'url': 'http://fixture.invalid/api/v3/speech.mp3'}]}})
+
+    task = {'kind': 'audio', 'projectId': 'p', 'id': 'job', 'prompt': '朗读一段旁白。',
+            'parameters': {'taskType': 'text2audio', 'output_format': 'mp3', 'output_video': True}}
+    provider = VolcengineGeneration(None, transport=httpx.MockTransport(handler), poll_interval=0)
+    suffix, _ = await provider.generate(configs.resolve(saved['id'], 'audio'), task,
+                                       lambda external_id: None)
+    assert suffix == 'mp4'
+    assert posted[0]['content'][-1] == {'type': 'video_url', 'role': 'reference_video',
+                                        'video_url': {'url': 'https://cdn.example/clip.mp4'}}
+    assert '/clip.mp4' in fetched

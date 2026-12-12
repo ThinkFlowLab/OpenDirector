@@ -347,3 +347,56 @@ test("an archive whose clip outlived a regenerated source imports without the st
       : [];
   assert.equal(clips.length, 1, "the clip itself survives");
 });
+
+test("a dubbing result exposes its target subtitle on the projected node", async () => {
+  const { client, snapshot } = emptyProject();
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL("../../fixtures/creation-project.json", import.meta.url),
+      "utf8",
+    ),
+  ) as ProjectSnapshot;
+  const item = fixture.canvasItems.find(
+    (entry) => entry.binding.role === "generation",
+  )!;
+  const asset = fixture.assets.find(
+    (entry) => entry.id === fixture.results[0]!.asset.assetId,
+  )!;
+  const job = fixture.jobs[0]!;
+  const subtitle = {
+    ...asset,
+    id: "00000000-0000-4000-8000-0000000000aa",
+    kind: "text" as const,
+    name: "dub-subtitle-target_srt.srt",
+    metadata: { ...asset.metadata, mimeType: "application/x-subrip" },
+  };
+  const result = fixture.results[0]!;
+  const wired: ProjectSnapshot = {
+    ...snapshot,
+    canvasItems: [item],
+    assets: [asset, subtitle],
+    generationSpecs: fixture.generationSpecs,
+    jobs: [
+      {
+        ...job,
+        execution: { kind: "audio", targetLanguage: "en" },
+      } as never,
+    ],
+    results: [
+      result,
+      {
+        ...result,
+        id: "00000000-0000-4000-8000-0000000000ab",
+        role: "subtitle",
+        variant: "target_srt",
+        asset: { ...result.asset, assetId: subtitle.id, kind: "text" },
+      } as never,
+    ],
+  };
+  client.install(wired);
+  const projection = new CreationProjection(client);
+  const document = await projection.read();
+  const node = document.nodes.find((entry) => entry.id === item.id)!;
+  assert.ok(node.data.subtitleSrc?.endsWith(`/${subtitle.id}`));
+  assert.equal(node.data.subtitleLanguage, "en");
+});

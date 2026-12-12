@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createNode } from "../../../apps/web/src/features/providers/model.ts";
+import { createNode, type GenerationSettings } from "../../../apps/web/src/features/providers/model.ts";
 import {
   h3FrameCount,
   changeGenerationSettings,
@@ -298,4 +298,25 @@ test("H3 output preview matches upward frame alignment and round-to-even ties", 
   for (const [seconds, frames] of [[4, 107], [107 / 24, 107], [4.5, 124], [5, 124], [15, 362], [124.5 / 24, 124]]) {
     assert.equal(h3FrameCount(seconds), frames);
   }
+});
+
+test("audio task switches leave no dubbing-only fields behind", () => {
+  const dubbing: GenerationSettings = {
+    ...generationDefaults("audio"),
+    audioTask: "dubbing",
+    targetLanguage: "it",
+    sourceLanguage: "en",
+    subtitleAssetId: crypto.randomUUID(),
+  };
+  const speech = changeGenerationSettings(dubbing, { audioTask: "text2audio" });
+  assert.equal(speech.targetLanguage, undefined);
+  assert.equal(speech.sourceLanguage, undefined);
+  assert.equal(speech.subtitleAssetId, undefined);
+  assert.equal(
+    changeGenerationSettings(speech, { audioTask: "separation" }).outputVideo,
+    undefined,
+  );
+  const back = changeGenerationSettings(speech, { audioTask: "dubbing" });
+  assert.equal(back.targetLanguage, "en");
+  assert.equal(back.subtitleAssetId, undefined);
 });

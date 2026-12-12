@@ -788,6 +788,57 @@ test("renaming sends only the edited field and rebases over a generated size", a
   assert.equal(client.batches[1]!.versions[0]!.revision, 2);
 });
 
+test("a settings-only edit does not gate the save on the canvas item", async () => {
+  const { client, projection, document, node } = presentationFixture();
+  client.batch = async (operations, versions) => {
+    client.batches.push({ operations, versions });
+    return undefined;
+  };
+  await projection.save(
+    { ...document, nodes: [{ ...node, data: { ...node.data, prompt: "new prompt" } }] },
+    { saveView: false },
+  );
+  assert.ok(
+    client.batches[0]!.operations.every((operation) =>
+      operation.type.startsWith("generationSpec."),
+    ),
+  );
+  assert.deepEqual(
+    client.batches[0]!.versions.map((version) => version.objectType),
+    ["generation_spec"],
+  );
+});
+
+test("a draft that needs no command still reports reconciliation", async () => {
+  const { client, projection, document, node } = presentationFixture();
+  client.batch = async (operations, versions) => {
+    client.batches.push({ operations, versions });
+    return undefined;
+  };
+  const edited = {
+    ...document,
+    nodes: [
+      {
+        ...node,
+        data: {
+          ...node.data,
+          settings: {
+            mode: "image" as const,
+            model: "",
+            aspectRatio: "auto",
+            durationSeconds: 5,
+            resolution: "1024",
+            prompt: "",
+            count: 2,
+          },
+        },
+      },
+    ],
+  };
+  assert.equal(await projection.save(edited, { saveView: false }), true);
+  assert.deepEqual(client.batches[0]?.operations ?? [], []);
+});
+
 for (const [label, change] of [
   ["position", { position: { x: 999, y: 999 } }],
   ["lock", { locked: true }],
