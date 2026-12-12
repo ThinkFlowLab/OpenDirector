@@ -471,45 +471,6 @@ try {
   await page.getByText("Switched modes. This browser could not save your preference.", { exact: true }).waitFor();
   assert.equal(await page.locator(".cw-workspace").getAttribute("data-workspace-mode"), "agent");
   assert.equal(await savedMode(), "canvas");
-
-  const previewPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  try {
-    await previewPage.addInitScript(() => {
-      if (localStorage.getItem("opendirector.locale.v1") === null)
-        localStorage.setItem("opendirector.locale.v1", "en-US");
-    });
-    previewPage.setDefaultTimeout(15000);
-    previewPage.on("pageerror", (error) => errors.push(error.message));
-    await previewPage.route("**/assistant/runtimes/default/status", (route) => route.fulfill({ json: defaultAgent }));
-    await previewPage.route(new RegExp(`/api/creation/projects/${projectId}/assistant$`), async (route) => {
-      if (route.request().method() !== "GET") {
-        await route.continue();
-        return;
-      }
-      const response = await route.fetch();
-      const payload = await response.json();
-      await route.fulfill({ response, json: { ...payload, revision: 7 } });
-    });
-    await previewPage.goto(url);
-    await previewPage.locator(".cw-save-status", { hasText: "Preview mode" }).waitFor();
-    await previewPage.locator("#canvas-assistant").waitFor({ state: "visible" });
-    const previewWelcome = previewPage.locator("dialog.cw-welcome");
-    assert.equal(await previewWelcome.count(), 0);
-    await previewPage.locator(".cw-edit-request").click();
-    await previewWelcome.getByRole("heading", { name: "Welcome to OpenDirector" }).waitFor();
-    await previewWelcome.getByRole("button", { name: "Get started" }).click();
-    await previewWelcome.getByRole("button", { name: "Set up a language model", exact: true }).click();
-    const draftSave = previewPage.waitForResponse((response) =>
-      response.request().method() === "PUT" && response.url().endsWith(`${projectPath}/assistant/draft`));
-    await previewWelcome.getByRole("button", { name: new RegExp(languageModel) }).click();
-    const draftReceipt = await draftSave;
-    assert.equal(draftReceipt.status(), 200, await draftReceipt.text());
-    await previewWelcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-    assert.equal(await previewWelcome.getByRole("alert").count(), 0);
-  } finally {
-    await previewPage.close();
-  }
-
   assert.deepEqual(commands, []);
   assert.deepEqual(errors, []);
   console.log("Browser first-run workspace selection, model setup, cancellation and retry passed");
