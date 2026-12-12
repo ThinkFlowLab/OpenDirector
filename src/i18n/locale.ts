@@ -5,7 +5,7 @@ export const LOCALE_KEY = "opendirector.locale.v1";
 export const DEFAULT_LOCALE: Locale = "zh-CN";
 
 export function isLocale(value: unknown): value is Locale {
-  return value === "zh-CN" || value === "en-US" || value === "ar-EG";
+  return value === "zh-CN" || value === "en-US";
 }
 
 function browserLanguage(): string {
@@ -21,10 +21,7 @@ export function detectLocale(): Locale {
   } catch {
     // Private mode can reject storage; detection still works.
   }
-  const lang = browserLanguage();
-  if (/^zh\b/i.test(lang)) return "zh-CN";
-  if (/^ar\b/i.test(lang)) return "ar-EG";
-  return "en-US";
+  return /^zh\b/i.test(browserLanguage()) ? "zh-CN" : "en-US";
 }
 
 export function writeLocale(locale: Locale): void {
@@ -39,5 +36,5 @@ export function applyDocumentLocale(locale: Locale): void {
   if (typeof document === "undefined") return;
   document.documentElement.lang = locale;
   document.documentElement.dataset.locale = locale;
-  document.documentElement.dir = locale === "ar-EG" ? "rtl" : "ltr";
+  document.documentElement.dir = "ltr";
 }
