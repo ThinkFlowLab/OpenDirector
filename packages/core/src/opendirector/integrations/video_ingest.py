@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from opendirector.domain.assets import MAX_ASSET_BYTES
+from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.http_settings import public_target
 from opendirector.media.downloads import download_video

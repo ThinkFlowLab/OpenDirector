@@ -15,9 +15,8 @@ from opendirector.agent.tools import AgentTools, parse_query, tools
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS, CanvasStatusQuery, JobStatusQuery
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
-from opendirector.domain.rule_facts import MAX_REFERENCES
 
-REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1, max_length=MAX_REFERENCES)])
+REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1)])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -234,7 +233,7 @@ class ToolGateway:
                         still_active=lambda: not self.closed,
                     )
                 if name == 'motion_inspect' and self.motion_inspect_session is None:
-                    from opendirector.application.motion_web_render import MotionInspectSession
+                    from opendirector.application.motion.motion_web_render import MotionInspectSession
                     self.motion_inspect_session = MotionInspectSession()
                 value = await self.business.execute(self.run.project_id, self.run.turn_id, self.run.session,
                     call_id, name, forwarded, self.roots, self.run.config,

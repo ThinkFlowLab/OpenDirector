@@ -7,7 +7,7 @@ import re
 import tempfile
 from urllib.parse import urlsplit
 
-from opendirector.domain.assets import MAX_ASSET_BYTES
+from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 
@@ -17,7 +17,7 @@ def _submission_digest(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
-ARTIFACT_SUFFIXES = frozenset({'mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'mov', 'webm', 'srt', 'jsonl'})
+ARTIFACT_SUFFIXES = frozenset({'mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4', 'mov', 'webm', 'srt', 'jsonl', 'jpg'})
 
 
 def _artifact_key(role, variant, track):

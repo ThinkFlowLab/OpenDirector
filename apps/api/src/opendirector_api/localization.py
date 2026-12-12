@@ -10,16 +10,36 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
-from opendirector.domain.url_import import url_import_message
+from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
 from opendirector.domain.creation.contract_messages import contract_message
-from opendirector.domain.capabilities import Capability
-from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
+from opendirector.domain.providers.capabilities import Capability
+from opendirector.domain.providers.capability_messages import english_capability_message, missing_tool_model_message
 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
+    'local_h3_not_running': 'The local H3 runtime is not running. Start it before generating.',
+    'local_h3_installing': 'The local H3 runtime is already being installed.',
+    'local_h3_license': 'Installing downloads and runs ComfyUI (GPL-3.0) and the MiniMax H3 weights. Confirm the license first.',
+    'local_h3_platform': 'The local H3 runtime only supports Windows x64.',
+    'local_h3_space': 'Not enough free disk space for the local H3 runtime.',
+    'local_h3_start': 'The local H3 runtime failed to start. Check the runtime log.',
+    'local_h3_timeout': 'The local H3 runtime did not become ready in time.',
+    'local_h3_kind': 'The local H3 runtime only generates videos.',
+    'local_h3_resume': 'Local results stay on this machine and cannot be resumed from a remote URL.',
+    'local_h3_download': 'A model file could not be downloaded. Check the connection and retry.',
+    'local_h3_integrity': 'A downloaded model file failed verification and was removed.',
+    'local_h3_source': 'The ComfyUI source could not be obtained. Check the connection and retry.',
+    'local_h3_python': 'The local Python environment could not be prepared.',
+    'local_h3_prompt': 'ComfyUI rejected the generation request.',
+    'local_h3_generation': 'Local H3 generation failed.',
+    'local_h3_capabilities': 'The selected local H3 capabilities are invalid.',
+    'local_h3_uninstall_empty': 'Select at least one local model item to remove.',
+    'local_h3_path': 'That install path cannot be used. Choose an empty absolute folder.',
+    'local_h3_folder_picker': 'The folder picker could not be opened.',
     'model_storage_invalid': 'The object storage settings are not valid. Check the access key, secret key, bucket and region.',
     'model_storage_incomplete': 'Object storage needs an access key, secret key, bucket and region. Fill in all four or leave them empty.',
     'video_compression_preset': 'Choose a valid compression preset.',
@@ -49,7 +69,14 @@ ENGLISH_BY_CODE = {
     'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
     'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
-    "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
+    'nextlabs_token': 'The NextLabs upload token is invalid.',
+    'opendev_magi_model': 'Choose OpenDev MAGI-2 with the official API address.',
+    'opendev_magi_key': 'Enter your OpenDev API key.',
+    'opendev_magi_prompt': 'Enter a MAGI-2 prompt of up to 15,000 characters.',
+    'opendev_magi_url': 'Enter a public HTTPS media URL readable without signing in.',
+    'opendev_magi_reference_count': 'MAGI-2 accepts up to 10 images (local images and links combined), 5 video links, and 5 audio links.',
+    'opendev_magi_local_reference': 'Configure a NextLabs upload token in the model service for local images. Use public links for video and audio references.',
+    'opendev_magi_reference_model': 'This video model does not support media links.',
     'prompt_optimization_empty': 'Enter a prompt to optimize.',
     'prompt_optimization_refs': 'Prompt references changed. Try again.',
     'prompt_optimization_node': 'Select an image or video node.',
@@ -63,6 +90,11 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
+    'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',
+    'reference_image_ratio': 'A reference image is too elongated: scaling it to the service maximum would leave its short edge below the minimum. Crop it first.',
+    'reference_image_unreadable': 'A reference image could not be read, so it was not scaled. Check that the file is intact.',
+    'reference_image_bytes': 'A reference image is still over the size limit after scaling. Use a smaller image.',
+    'reference_image_format': 'A reference image needs scaling before it can be sent, but its format cannot be scaled. Convert it to PNG, JPEG or WEBP.',
     'audio_mode_required': 'Seed Audio needs the all-purpose dubbing mode.',
     'audio_task_unsupported': 'This Seed Audio adapter does not implement that audio task yet.',
     'seed_audio_base_url': 'Seed Audio 1.5 needs the Ark content-generation base URL ending in /api/v3. Add the Seed Audio preset instead.',
@@ -87,12 +119,11 @@ ENGLISH_BY_CODE = {
     'seed_audio_storage_timeout': 'The object storage upload timed out. Check the network and try again.',
     'seed_audio_storage_unreachable': 'Object storage could not be reached. Check the endpoint, network and proxy settings.',
     'audio_voice_scope': 'Voice selection applies to speech or voice-reference generation only. Dubbing keeps the source voice and separation has no voice.',
-    'audio_video_source': 'Seed Audio takes either a connected video or a public video link, not both.',
+    'audio_video_source': 'A public video link is Seed Audio only and cannot be combined with a connected video.',
     'audio_video_link_url': 'The video link must be a public http(s) address that does not point at a private network.',
     'audio_video_link_download': 'The video could not be downloaded. Check that the page is public and playable, then try again.',
     'audio_video_link_unsupported': 'This page cannot be converted into a video file. Use a direct video link or upload the video.',
     'audio_video_link_duration': 'The video link must point to a 4-second to 6-minute video.',
-    'audio_video_link_too_long': 'The video is longer than 15 minutes. Use a shorter clip or upload the video.',
     'audio_video_link_size': 'The downloaded video is over 50 MB. Use a shorter clip or upload the video.',
     'audio_video_link_storage': 'Converting a web-page link needs object storage. Configure it, or use a direct video link or an uploaded video.',
     'audio_output_video_scope': 'A playable re-voiced video needs a referenced video with speech or voice-reference generation.',
@@ -110,6 +141,13 @@ ENGLISH_BY_CODE = {
     'kling_prompt': 'Enter a Kling prompt. English allows 26,000 characters and other text 11,000 characters; mixed text shares these limits proportionally.',
     'kling_aspect': 'Kling keyframe generation follows the image framing. Choose Auto for frames, or a supported ratio for text and image references.',
     'kling_output': 'Choose an output resolution and integer duration supported by the selected Kling model.',
+    'happywan_connection': 'Enter a valid Model Studio workspace ID and use an API key from the same region.',
+    'happywan_model': 'Choose HappyWan Standard or HappyWan Prime.',
+    'happywan_options': 'The selected duration, aspect ratio or output options are unavailable for this model and mode.',
+    'happywan_source': 'Video editing and extension require a single source video.',
+    'happywan_duration': 'Each HappyWan reference video or audio clip must be 2–45 seconds. Each media type is limited to 45 seconds in total.',
+    'happywan_media': 'Check the reference file format, dimensions, length and the model reference limits.',
+    'happywan_prompt': 'Enter a HappyWan prompt or reference. Editing and extension require an instruction of up to 25,000 characters.',
     'kling_cancel': 'Remote Kling cancellation is not connected. The task may continue running and incur charges.',
     'capability_unavailable': 'This request is not supported.',
     'capability_paused': 'Service paused. Resume it and try again.',
@@ -342,6 +380,10 @@ def localized_error_for_language(
         return 'This trim is already running. Wait for its result.'
     if status == 409 and chinese == '此动效发布正在进行，请等待结果。':
         return 'This motion publication is already running. Wait for its result.'
+    if status == 409 and chinese == '这条对话正在删除，请稍后重试。':
+        return 'This conversation is being deleted. Try again in a moment.'
+    if status == 409 and chinese == '对话正在生成，请稍后重试。':
+        return 'This conversation is still generating. Try again after it stops.'
     if code == 'reference_invalid':
         chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
         if chat:
