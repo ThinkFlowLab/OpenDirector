@@ -26,10 +26,14 @@ import {
 } from "../../backend/rules.ts";
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
 import {
+  LOCAL_OMNI_PRESET_ID,
   PROVIDER_PRESETS,
   matchingConnections,
   needsObjectStorage,
+  presetProtocol,
+  presetStages,
   providerPresetFor,
+  type ProviderPreset,
 } from "./providerPresets";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import {
@@ -105,36 +109,43 @@ export function ModelServiceForm({
 }) {
   const t = useT();
   const connectionFieldId = useId();
-  const audioPreset = capability === "lyrics_to_music" ? "vllm-omni-music" : "vllm-omni-speech";
   const initialProtocol = capability === "lyrics_to_music" ? "vllm_omni_music" : PROTOCOLS[kind][0][0];
   const [connection, setConnection] = useState(existing);
-  const [presetId, setPresetId] = useState(
-    existing
-      ? providerPresetFor(existing)
-      : kind === "video"
-        ? "vllm-omni-video"
-        : kind === "image"
-          ? "vllm-omni-image"
-          : kind === "audio"
-            ? audioPreset
-            : "custom",
+  const initialPresetId = existing
+    ? providerPresetFor(existing)
+    : kind === "video" || kind === "image" || kind === "audio"
+      ? LOCAL_OMNI_PRESET_ID
+      : "custom";
+  const initialPreset = PROVIDER_PRESETS.find(
+    (item) => item.id === initialPresetId,
   );
+  const initialDefaults =
+    initialPreset?.connectionType === "self_hosted" ? initialPreset : undefined;
+  const [presetId, setPresetId] = useState(initialPresetId);
   const [modelOptions, setModelOptions] = useState<
     Record<string, ModelOptions>
   >({});
   const [modelErrors, setModelErrors] = useState<Record<string, string>>({});
   const [value, setValue] = useState<ModelConfigInput>({
     kind,
-    url: existing?.url ?? "",
+    url: existing?.url ?? initialDefaults?.url ?? "",
     modelId: existing?.modelId ?? "",
     apiKey: "",
-    connectionType: existing?.connectionType ?? "self_hosted",
+    connectionType:
+      existing?.connectionType ??
+      initialDefaults?.connectionType ??
+      "self_hosted",
     capabilityAutoCheck: existing?.capabilityAutoCheck,
+    presetId: initialPresetId === "custom" ? null : initialPresetId,
     protocol:
       existing && isSegmentationModel(existing)
         ? "vllm_omni_segmentation"
-        : (existing?.protocol ?? initialProtocol),
-    authMode: existing?.authMode ?? "none",
+        : (existing?.protocol ??
+          (capability === "lyrics_to_music"
+            ? "vllm_omni_music"
+            : presetProtocol(initialDefaults, kind)) ??
+          initialProtocol),
+    authMode: existing?.authMode ?? initialDefaults?.authMode ?? "none",
     proxyMode: existing ? (existing.proxyMode ?? "system") : "direct",
     videoAdapter: existing?.videoAdapter ?? "auto",
     inputModalities:
@@ -205,6 +216,16 @@ export function ModelServiceForm({
   const preset = PROVIDER_PRESETS.find((item) => item.id === presetId);
   const mediaPresetModels = kind === "agent" ? undefined : preset?.modelsByKind?.[kind];
   const bailian = value.protocol === "happywan_video";
+  const stages = presetStages(preset, kind);
+  const activeStage = stages.find(
+    (stage) => stage.protocol === value.protocol,
+  );
+  const protocolLabel = (protocol: ModelConfigInput["protocol"]) => {
+    const option = PROTOCOLS[kind].find(
+      ([candidate]) => candidate === protocol,
+    );
+    return option ? t(option[1]) : protocol;
+  };
   const hasSavedKey = Boolean(
     connection &&
     connection.authMode === "bearer" &&
@@ -266,15 +287,12 @@ export function ModelServiceForm({
       patch.capabilityAutoCheck !== undefined
     ) setResults({});
     if (patch.protocol !== undefined && patch.protocol !== value.protocol) {
-      setModelOptions(
-        Object.fromEntries(
-          selectedModels.map((id) => [
-            id,
-            { videoAdapter: "auto", videoCapabilities: null },
-          ]),
-        ),
-      );
+      setSelectedModels([]);
+      setModelIds([]);
+      setSelectionEdited(false);
+      setModelOptions({});
       setModelErrors({});
+      setResults({});
     }
     setError("");
   };
@@ -367,6 +385,12 @@ export function ModelServiceForm({
       setBusy(false);
     }
   };
+  const stageAllowed = (protocol: ModelConfigInput["protocol"]) =>
+    !capability || firstRunModelKind({ kind, protocol }, capability);
+  const preferredProtocol = (preset: ProviderPreset | undefined) =>
+    presetStages(preset, kind).find((stage) => stageAllowed(stage.protocol))?.protocol ??
+    presetProtocol(preset, kind) ??
+    PROTOCOLS[kind][0][0];
   const chooseProvider = (id: string) => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
@@ -391,7 +415,8 @@ export function ModelServiceForm({
       apiKey: "",
       videoAdapter: "auto",
       url: preset?.url ?? "",
-      protocol: preset?.protocol ?? PROTOCOLS[kind][0][0],
+      presetId: id === "custom" ? null : id,
+      protocol: preferredProtocol(preset),
       connectionType: preset?.connectionType ?? "self_hosted",
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
@@ -410,6 +435,7 @@ export function ModelServiceForm({
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
       protocol: model.protocol ?? PROTOCOLS[kind][0][0],
+      presetId: model.presetId ?? null,
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",
@@ -485,6 +511,41 @@ export function ModelServiceForm({
           disabled={locked}
           onChange={chooseProvider}
         />
+        {stages.filter((stage) => stageAllowed(stage.protocol)).length > 1 && (
+          <fieldset
+            className="cw-model-connection cw-provider-stage"
+            disabled={locked}
+            aria-label={t("models.service.stage")}
+          >
+            <div className="cw-model-connection-field">
+              <label>
+                {t("models.service.stage")}
+                <select
+                  value={value.protocol}
+                  onChange={(event) =>
+                    update({
+                      protocol: event.target
+                        .value as ModelConfigInput["protocol"],
+                    })
+                  }
+                >
+                  {stages.filter((stage) => stageAllowed(stage.protocol)).map((stage) => (
+                    <option key={stage.protocol} value={stage.protocol}>
+                      {protocolLabel(stage.protocol)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {activeStage && (
+                <p className="cw-model-note">
+                  {t("models.service.stageEndpoints", {
+                    paths: activeStage.paths.join(", "),
+                  })}
+                </p>
+              )}
+            </div>
+          </fieldset>
+        )}
         {!connection && connections.length > 0 && (
           <div className="cw-provider-reuse">
             <span>{t("models.service.existingConnections")}</span>

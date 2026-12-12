@@ -693,3 +693,51 @@ def test_magi_migration_preserves_private_upload_token_and_source(tmp_path, exis
     assert 'nlab_fixture_upload' not in json.dumps(public)
     assert 'fixture-model-key' not in json.dumps(public)
     assert source.path.read_bytes() == original
+
+def test_batch_save_keeps_and_clears_the_saved_preset_identity(api):
+    client, _ = api
+    body = {
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "m", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["m"], "modelOptions": {},
+        "configId": None, "storage": None,
+    }
+    saved = client.post("/api/model-configs/batch", json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()[0]["presetId"] == "vllm-omni-local"
+    listed = client.get("/api/model-configs")
+    assert listed.status_code == 200, listed.text
+    assert [model.get("presetId") for model in listed.json()] == ["vllm-omni-local"]
+
+    cleared = client.post("/api/model-configs/batch", json={
+        **body, "presetId": None, "url": "https://api.example/v1",
+        "modelIds": ["m2"], "modelId": "m2",
+        "configId": saved.json()[0]["id"],
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()[0]["id"] == saved.json()[0]["id"]
+    assert "presetId" not in cleared.json()[0]
+    listed = client.get("/api/model-configs")
+    assert len(listed.json()) == 1 and "presetId" not in listed.json()[0]
+
+def test_single_save_route_keeps_and_clears_the_preset_identity(api):
+    client, _ = api
+    body = {
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "single",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "openai",
+        "authMode": "none", "presetId": "vllm-omni-local",
+    }
+    created = client.post("/api/model-configs", json=body)
+    assert created.status_code == 200, created.text
+    assert created.json()["presetId"] == "vllm-omni-local"
+    config_id = created.json()["id"]
+
+    updated = client.patch(f"/api/model-configs/{config_id}", json={**body, "presetId": "custom-clear"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["presetId"] == "custom-clear"
+
+    cleared = client.patch(f"/api/model-configs/{config_id}", json={**body, "presetId": None})
+    assert cleared.status_code == 200, cleared.text
+    assert "presetId" not in cleared.json()
+    listed = client.get("/api/model-configs")
+    assert len(listed.json()) == 1 and "presetId" not in listed.json()[0]

@@ -33,6 +33,7 @@ class ModelConnection(Model):
     authMode: Literal['none', 'bearer'] | None = None
     proxyMode: Literal['system', 'direct'] | None = None
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
+    presetId: str | None = Field(default=None, max_length=64)
 
 
 class AvailabilityRefresh(Model):
@@ -83,6 +84,7 @@ class ModelCapabilityRequest(ModelConfigInput):
 
 
 class ModelConfigPublic(ModelConnection):
+    presetId: str | None = Field(default=None, exclude_if=lambda value: value is None)
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None)
     providerId: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     videoAdapter: VideoAdapter = 'auto'
