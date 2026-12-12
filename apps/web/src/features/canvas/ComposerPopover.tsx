@@ -33,6 +33,7 @@ export function ComposerPopover({
     if (!panel || !anchor || !composer) return;
     let frame = 0;
     let previous = "";
+    let closeTimer: number | undefined;
     const place = () => {
       const visual = window.visualViewport;
       const left = visual?.offsetLeft ?? 0;
@@ -44,9 +45,19 @@ export function ComposerPopover({
         bottom: top + (visual?.height ?? window.innerHeight),
       };
       const anchorRect = anchor.getBoundingClientRect();
-      if (!anchorInViewport(anchorRect, bounds)) {
-        closeRef.current();
+      if (anchorRect.width === 0 && anchorRect.height === 0) {
+        frame = requestAnimationFrame(place);
         return;
+      }
+      // A responsive layout can hide the canvas without moving the anchor out
+      // of the viewport; keep the popover for that hide so switching layouts
+      // back restores the open panel instead of closing it.
+      if (!anchorInViewport(anchorRect, bounds) && !anchor.closest("[inert]")) {
+        // Let a viewport resize settle before treating the anchor as gone.
+        closeTimer ??= window.setTimeout(() => closeRef.current(), 150);
+      } else {
+        window.clearTimeout(closeTimer);
+        closeTimer = undefined;
       }
       const composerRect = composer.getBoundingClientRect();
       const scale = composer.offsetWidth
@@ -105,6 +116,7 @@ export function ComposerPopover({
     document.addEventListener("keydown", escape, true);
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(closeTimer);
       document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("keydown", escape, true);
     };

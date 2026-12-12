@@ -1,11 +1,5 @@
 import { availabilitySummary } from "../providers/availabilityPresentation.ts";
 import { VoiceLibrary } from "../library/VoiceLibrary";
-import {
-  listVoices,
-  VOICE_PAGE_SIZE,
-  voiceSelection as toVoiceSelection,
-  type VoiceRecord,
-} from "../../backend/voices";
 import { MagiReferenceLinks } from "./MagiReferenceLinks";
 import { modelDescription } from "../providers/modelDescriptions";
 import { SearchableSelect } from "./SearchableSelect";
@@ -104,9 +98,6 @@ import {
   frameImageLimitMessage,
 } from "./frameReferences.ts";
 import { composerReferenceVisibility } from "./composerReferenceVisibility.ts";
-
-const voiceCatalogCache = new Map<string, VoiceRecord[]>();
-const QUICK_VOICE_LIMIT = 8;
 
 export interface NodeComposerProps {
   selectedNode: CanvasNode | null;
@@ -227,32 +218,6 @@ export function NodeComposer({
     .filter((item) => item.kind === selectedNode?.data.kind)
     .map((item) => item.id)
     .join(",");
-  const voiceCatalogKey = selectedNode
-    ? (() => {
-        const nodeConfig = backendModel(
-          getNodeGenerationSettings(selectedNode, backendModels),
-          backendModels,
-        );
-        const library = nodeConfig?.inputRules.voiceLibrary;
-        return nodeConfig && library
-          ? `${nodeConfig.id}:${library.connectionId}`
-          : "";
-      })()
-    : "";
-  const [voiceCatalog, setVoiceCatalog] = useState<VoiceRecord[] | null>(() =>
-    voiceCatalogKey ? (voiceCatalogCache.get(voiceCatalogKey) ?? null) : null,
-  );
-  const [voiceCatalogLoading, setVoiceCatalogLoading] = useState(false);
-  const voiceCatalogRequest = useRef<AbortController | null>(null);
-  useEffect(() => {
-    voiceCatalogRequest.current?.abort();
-    voiceCatalogRequest.current = null;
-    setVoiceCatalogLoading(false);
-    setVoiceCatalog(
-      voiceCatalogKey ? (voiceCatalogCache.get(voiceCatalogKey) ?? null) : null,
-    );
-  }, [voiceCatalogKey]);
-  useEffect(() => () => voiceCatalogRequest.current?.abort(), []);
   useEffect(() => {
     if (selectedNode && visibleModelIds)
       void onCheckModels?.(visibleModelIds.split(","));
@@ -635,56 +600,6 @@ export function NodeComposer({
     !music &&
     !config?.inputRules.audioTasks?.length &&
     (backend || settings.audioMode === "tts");
-  const quickVoices = voiceCatalog?.slice(0, QUICK_VOICE_LIMIT) ?? [];
-  const currentVoiceId = settings.voiceSelection?.voiceId ?? "";
-  const currentVoiceLabel =
-    settings.voiceSelection?.name ?? settings.voiceName ?? "";
-  const readingVoiceOptions: SeedVoiceOption[] = reading
-    ? [
-        ...(currentVoiceLabel &&
-        !quickVoices.some(
-          (voice) =>
-            voice.voiceId === currentVoiceId ||
-            voice.voiceId === settings.voiceName,
-        )
-          ? [
-              {
-                id: currentVoiceId || settings.voiceName!,
-                label: currentVoiceLabel,
-                selected: true,
-              },
-            ]
-          : []),
-        ...quickVoices.map((voice) => ({
-          id: voice.voiceId,
-          label: voice.name,
-          selected: voice.voiceId === currentVoiceId,
-        })),
-        ...(voiceCatalog === null && voiceCatalogLoading
-          ? [
-              {
-                id: "__loading__",
-                label: t("voiceLibrary.loading"),
-                selected: false,
-                disabled: true,
-              },
-            ]
-          : []),
-        {
-          id: "__library__",
-          label: t("generation.voice.libraryChoice"),
-          selected: false,
-        },
-      ]
-    : [];
-  const chooseReadingVoice = (id: string) => {
-    const voice = voiceCatalog?.find((item) => item.voiceId === id);
-    if (!voice) return;
-    updateSettings({
-      voiceName: voice.voiceId,
-      voiceSelection: toVoiceSelection(voice),
-    });
-  };
   // YuE2-style music models can follow one connected recording.
   const musicReferences =
     music && Boolean(config?.inputRules.allowedKinds.includes("audio"));
@@ -906,36 +821,6 @@ export function NodeComposer({
     next: "task" | "dubbing" | "videoLink" | "voiceMenu",
     open: boolean,
   ) => setPanel((current) => (open ? next : current === next ? null : current));
-  const loadVoiceCatalog = () => {
-    if (
-      !voiceCatalogKey ||
-      voiceCatalog ||
-      voiceCatalogRequest.current ||
-      !config ||
-      !voiceLibrary
-    )
-      return;
-    const controller = new AbortController();
-    voiceCatalogRequest.current = controller;
-    setVoiceCatalogLoading(true);
-    listVoices(config.id, controller.signal, {
-      connectionId: voiceLibrary.connectionId,
-      page: { size: VOICE_PAGE_SIZE },
-    })
-      .then((data) => {
-        voiceCatalogCache.set(voiceCatalogKey, data.voices);
-        setVoiceCatalog(data.voices);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setVoiceCatalog([]);
-      })
-      .finally(() => {
-        if (voiceCatalogRequest.current === controller) {
-          voiceCatalogRequest.current = null;
-          setVoiceCatalogLoading(false);
-        }
-      });
-  };
   const setAudioTask = (next: AudioTask) => {
     updateSettings({
       audioTask: next,
@@ -1861,27 +1746,23 @@ export function NodeComposer({
                   }
                 />
               )}
-            {reading && !seedAudio && (!backend || voiceLibrary) && (
-              <div
-                className="cw-voice-choice"
-                title={t("generation.field.voiceLibrary")}
+            {reading && (!backend || voiceLibrary) && (
+              <button
+                type="button"
+                className="cw-voice-trigger"
+                aria-label={t("generation.field.voiceLibrary")}
+                disabled={running || optimizing}
+                aria-expanded={panel === "voices"}
+                onClick={(event) => togglePanel("voices", event.currentTarget)}
               >
-                <CanvasIcon name="audio" size={14} />
-                <span>{t("generation.field.voiceLibrary")}</span>
-                <SeedVoicePicker
-                  composer={rootRef.current}
-                  label={t("generation.field.voiceLibrary")}
-                  options={readingVoiceOptions}
-                  disabled={running || optimizing}
-                  open={panel === "voiceMenu"}
-                  onOpenChange={(open) => {
-                    if (open) loadVoiceCatalog();
-                    setFloatingPanel("voiceMenu", open);
-                  }}
-                  onSelect={chooseReadingVoice}
-                  onOpenLibrary={(anchor) => togglePanel("voices", anchor)}
-                />
-              </div>
+                <CanvasIcon name="audio" size={15} />
+                <span>
+                  {settings.voiceSelection?.name ||
+                    (!voiceLibrary && settings.voiceName) ||
+                    t("generation.field.voiceLibrary")}
+                </span>
+                <CanvasIcon name="chevronDown" size={12} />
+              </button>
             )}
           </div>
           {referenceVisibility.showEmptyAdd && (
