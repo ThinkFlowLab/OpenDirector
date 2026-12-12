@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { prepareCanvasReferences, renderCanvasReferences } from "../src/canvas/canvasReferences.ts";
-import { canvasLinkAction } from "../src/canvas/assistantCanvasLink.ts";
-import type { ChatCanvasLink } from "../src/backend/chat.ts";
+import { prepareCanvasReferences, renderCanvasReferences } from "../../../apps/web/src/features/assistant/canvasReferences.ts";
+import { canvasLinkAction } from "../../../apps/web/src/features/assistant/assistantCanvasLink.ts";
+import type { ChatCanvasLink } from "../../../apps/web/src/backend/chat.ts";
 
 type HastText = { type: "text"; value: string };
 type HastElement = {

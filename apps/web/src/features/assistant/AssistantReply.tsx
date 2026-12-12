@@ -12,12 +12,12 @@ import type { ToolDisplayStatus } from "./assistantActivity.ts";
 import { assistantToolText } from "./assistantToolText.ts";
 import { assistantCitationFormatter } from "./assistantCitations.ts";
 import { assistantFailureText } from "./assistantFailure";
-import { canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction } from "./assistantCanvasLink";
+import { canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction, type CanvasNodeState } from "./assistantCanvasLink";
 import { prepareCanvasReferences, renderCanvasReferences } from "./canvasReferences.ts";
 import { renderCanvasMentions } from "./assistantCanvasMentions.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { chatTurnTiming } from "./turnTiming.ts";
-import { workspaceProjectPath } from "../backend/workspace.ts";
+import { workspaceProjectPath } from "../../backend/workspace.ts";
 import { hidePartialSuggestionMarker, parseSuggestedReplies } from "./suggestedReplies.ts";
 
 const STATUS: Record<ToolDisplayStatus, MessageKey> = {
@@ -84,7 +84,7 @@ export const AssistantReply = memo(function AssistantReply({
   message: ChatMessage;
   thinking: boolean;
   onSuggestion?: (text: string) => void;
-  onFocusCanvasNode?: (nodeId: string) => boolean | void;
+  onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
   onRevealCanvasNode?: (nodeId: string) => void;
   onMaterializeCanvasAsset?: (assetId: string) => void;
   /** Injected by the panel; standalone mounts fall back to the active locale. */
@@ -110,9 +110,13 @@ export const AssistantReply = memo(function AssistantReply({
           event.preventDefault();
           const action = canvasLinkAction(link);
           setCanvasAction(null);
-          if (action.kind === "focus") {
-            if (onFocusCanvasNode?.(action.nodeId) === false)
+          if (action.kind === "focus" || action.kind === "reveal") {
+            const state = onFocusCanvasNode?.(action.nodeId)
+              ?? (action.kind === "focus" ? "visible" : "hidden");
+            if (state === "hidden")
               setCanvasAction({ kind: "reveal", nodeId: action.nodeId });
+            else if (state === "missing")
+              setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" });
             return;
           }
           setCanvasAction(action);
@@ -128,9 +132,15 @@ export const AssistantReply = memo(function AssistantReply({
     return { components, rehypePlugins };
   }, [message.canvasLinks, message.status, onFocusCanvasNode]);
   const canvasChoice = (candidate: NonNullable<CanvasLinkAction & { kind: "choose" }>["candidates"][number]) => {
-    if (candidate.nodeId && !candidate.hidden) onFocusCanvasNode?.(candidate.nodeId);
-    else if (candidate.nodeId) onRevealCanvasNode?.(candidate.nodeId);
-    else if (candidate.assetId) onMaterializeCanvasAsset?.(candidate.assetId);
+    if (candidate.nodeId) {
+      const state = onFocusCanvasNode?.(candidate.nodeId)
+        ?? (candidate.hidden ? "hidden" : "visible");
+      if (state === "hidden") onRevealCanvasNode?.(candidate.nodeId);
+      else if (state === "missing")
+        setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" });
+      return;
+    }
+    if (candidate.assetId) onMaterializeCanvasAsset?.(candidate.assetId);
   };
   const copyLabel =
     copyState === "copied"
@@ -192,7 +202,10 @@ export const AssistantReply = memo(function AssistantReply({
         <div className="cw-chat-canvas-link" role="group" aria-label={t("assistant.reply.canvasLink.actions")}>
           <p role="status">
             {t(canvasLinkHintKey(canvasAction)!)}
-            {canvasAction.kind === "notice" && canvasAction.projectId ? ` · ${canvasAction.projectId}` : ""}
+            {(canvasAction.kind === "notice" || canvasAction.kind === "open-project") &&
+              canvasAction.projectId
+              ? ` · ${canvasAction.projectId}`
+              : ""}
           </p>
           {canvasAction.kind === "reveal" && (
             <button type="button" onClick={() => {
@@ -202,8 +215,15 @@ export const AssistantReply = memo(function AssistantReply({
           )}
           {canvasAction.kind === "open-project" && (
             <button type="button" onClick={() => {
+              const path = workspaceProjectPath(canvasAction.projectId);
               setCanvasAction(null);
-              window.open(workspaceProjectPath(canvasAction.projectId), "_blank", "noopener,noreferrer");
+              window.open(
+                canvasAction.nodeId
+                  ? `${path}?focus=${encodeURIComponent(canvasAction.nodeId)}`
+                  : path,
+                "_blank",
+                "noopener,noreferrer",
+              );
             }}>{t("assistant.reply.canvasLink.openProject")}</button>
           )}
           {canvasAction.kind === "materialize" && (

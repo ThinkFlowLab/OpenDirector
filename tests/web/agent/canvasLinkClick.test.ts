@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canvasLinkAction, canvasLinkHintKey } from "../src/canvas/assistantCanvasLink.ts";
-import { canvasLabel } from "../src/canvas/assistantCanvasLink.ts";
-import type { ChatCanvasLinkCandidate } from "../src/backend/chat.ts";
-import type { ChatCanvasLink } from "../src/backend/chat.ts";
+import { canvasLinkAction, canvasLinkHintKey } from "../../../apps/web/src/features/assistant/assistantCanvasLink.ts";
+import { canvasLabel } from "../../../apps/web/src/features/assistant/assistantCanvasLink.ts";
+import type { ChatCanvasLinkCandidate } from "../../../apps/web/src/backend/chat.ts";
+import type { ChatCanvasLink } from "../../../apps/web/src/backend/chat.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -55,6 +55,11 @@ test("ambiguous links offer every candidate instead of a bare hint", () => {
 test("a link without a usable identity reports a translated notice", () => {
   const projectId = "33333333-3333-4333-8333-333333333333";
   assert.deepEqual(canvasLinkAction(link({ status: "cross-project", nodeId: id, projectId })), {
+    kind: "open-project",
+    projectId,
+    nodeId: id,
+  });
+  assert.deepEqual(canvasLinkAction(link({ status: "cross-project", projectId })), {
     kind: "open-project",
     projectId,
   });
