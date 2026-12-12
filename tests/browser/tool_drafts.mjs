@@ -1,5 +1,5 @@
-import { addCanvasNode } from "./canvas_creation.mjs";
-import { chooseGenerationModel } from "./model_picker.mjs";
+import { addCanvasNode } from "../canvas_creation.mjs";
+import { chooseGenerationModel } from "../providers/model_picker.mjs";
 /** Saved parameters and real PNG mask -> fixed tool input -> editable output. */
 import assert from "node:assert/strict";
 const { chromium } = await import(

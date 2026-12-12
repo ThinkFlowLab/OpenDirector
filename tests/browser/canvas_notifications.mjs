@@ -1,5 +1,5 @@
 /** Isolated UI regression: missing models and independent notification lifetimes. */
-import { addCanvasNode } from "./canvas_creation.mjs";
+import { addCanvasNode } from "../canvas_creation.mjs";
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"

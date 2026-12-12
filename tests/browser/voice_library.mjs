@@ -1,9 +1,9 @@
 /** Full bilingual voice-library UI with real storage/media and mocked provider HTTP. */
-import { addCanvasNode } from "./canvas_creation.mjs";
+import { addCanvasNode } from "../canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8030";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5190";
 const output =

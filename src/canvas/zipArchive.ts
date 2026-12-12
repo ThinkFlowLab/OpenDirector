@@ -2,7 +2,7 @@
  * deflated entries, no ZIP64. Media bytes are already compressed by their
  * codec, so only text entries ask for deflate. */
 
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export interface ZipEntry {
   /** Forward-slash path inside the archive. */

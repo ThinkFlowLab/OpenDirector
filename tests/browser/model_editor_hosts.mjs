@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 
 /**
  * The model service editor is rendered by two hosts: the settings dialog and

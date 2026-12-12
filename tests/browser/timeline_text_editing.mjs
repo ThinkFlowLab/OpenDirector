@@ -1,10 +1,10 @@
-import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath } from "./host.mjs";
+import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath } from "../host.mjs";
 /** Real isolated UI / editor.save / Agent / reopen acceptance for timed text. */
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const root = await mkdtemp(join(tmpdir(), "opendirector-creation-text-edit-"));
 const apiPort = process.env.TEXT_EDIT_API_PORT ?? "8047",
   webPort = process.env.TEXT_EDIT_WEB_PORT ?? "5197";
@@ -85,7 +85,7 @@ try {
   );
   await page.goto(base + "/");
   const f = await page.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/canvas/model.ts");
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
     const { importWorkspaceDocument } =
       await import("/src/backend/workspace.ts");
     const n = createNode(

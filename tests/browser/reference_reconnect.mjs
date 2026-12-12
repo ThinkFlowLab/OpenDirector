@@ -1,6 +1,6 @@
 /** Run against tests/browser/creation_server.py; no real model calls. */
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const browser = await launchBrowser();
 const page = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
@@ -29,7 +29,7 @@ try {
     const fixture = await page.evaluate(async () => {
       const { request, json } = await import("/src/backend/api.ts");
       const { createDocument, createNode } =
-        await import("/src/canvas/model.ts");
+        await import("/src/features/providers/model.ts");
       const { importWorkspaceDocument } =
         await import("/src/backend/workspace.ts");
       const { releaseBackendProject } =

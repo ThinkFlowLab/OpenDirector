@@ -1,7 +1,7 @@
 /** Selection owns canvas shortcuts; only explicit editing owns text input. */
-import { addCanvasNode } from "./canvas_creation.mjs";
+import { addCanvasNode } from "../canvas_creation.mjs";
 import assert from "node:assert/strict";
-import { chooseGenerationModel } from "./model_picker.mjs";
+import { chooseGenerationModel } from "../providers/model_picker.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );

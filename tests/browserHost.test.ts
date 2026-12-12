@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import type { OwnedProcess } from "./browser/host.mjs";
+import type { OwnedProcess } from "../../browser/host.mjs";
 import {
   executable,
   installedServerEnv,
@@ -16,7 +16,7 @@ import {
   sourcePythonPath,
   spawnOwned,
   stopOwned,
-} from "./browser/host.mjs";
+} from "../../browser/host.mjs";
 
 function line<T>(child: OwnedProcess): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -70,7 +70,7 @@ test("Python discovery supports PATH-only installs and preserves explicit and ve
   for (const key of Object.keys(env))
     if (key.toUpperCase() === "PATH" && key !== "PATH") delete env[key];
   const script = `
-    import { pythonExecutable } from ${JSON.stringify(new URL("./browser/host.mjs", import.meta.url).href)};
+    import { pythonExecutable } from ${JSON.stringify(new URL("../../browser/host.mjs", import.meta.url).href)};
     import { execFileSync } from 'node:child_process';
     const python = pythonExecutable();
     const prefix = execFileSync(python, ['-c', 'import sys; print(sys.prefix)'], {encoding:'utf8'}).trim();

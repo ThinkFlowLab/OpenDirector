@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { launchBrowser } from "./engine.mjs";
-import { playDownloadedMp4 } from "./play_downloaded_mp4.mjs";
+import { launchBrowser } from "../engine.mjs";
+import { playDownloadedMp4 } from "../play_downloaded_mp4.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
@@ -25,7 +25,7 @@ assert.equal((await api(root + "/commands", {
   payload: { name: "Local editing " + projectId.slice(0, 8) },
 })).status, "applied");
 const name = "Local shot.mp4";
-const buffer = await readFile(new URL("../fixtures/timeline-text/visual-a.mp4", import.meta.url));
+const buffer = await readFile(new URL("../../fixtures/timeline-text/visual-a.mp4", import.meta.url));
 const fingerprint = "sha256:" + createHash("sha256").update(buffer).digest("hex");
 const browser = await launchBrowser();
 try {

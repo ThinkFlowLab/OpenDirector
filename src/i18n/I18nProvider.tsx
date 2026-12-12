@@ -1,4 +1,10 @@
 import "../desktop.ts";
+
+declare module "../desktop.ts" {
+  interface DesktopBridge {
+    setLocale(locale: "zh-CN" | "en-US" | "ar-EG"): void;
+  }
+}
 /** React binding for the locale catalog. */
 import {
   createContext,

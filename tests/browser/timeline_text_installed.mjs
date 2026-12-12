@@ -1,5 +1,5 @@
-import { addCanvasNode } from "./canvas_creation.mjs";
-import { spawnOwned as spawn, stopOwned, installedServerEnv } from "./host.mjs";
+import { addCanvasNode } from "../canvas_creation.mjs";
+import { spawnOwned as spawn, stopOwned, installedServerEnv } from "../host.mjs";
 /** Actual installed-wheel UI; no Vite, repository imports, models, or user projects. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve, isAbsolute } from "node:path";
 import { createServer } from "node:net";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const python = process.env.OPENDIRECTOR_INSTALLED_PYTHON ?? process.env.PYTHON;
 assert(
   python && isAbsolute(python),

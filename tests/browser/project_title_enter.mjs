@@ -1,6 +1,6 @@
 /** A held Enter must save the inline project title without reopening its editor. */
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };

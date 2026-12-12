@@ -1,10 +1,10 @@
 /** Isolated model double + real project storage: copy media between canvases (#69). */
-import { addCanvasNode } from "./canvas_creation.mjs";
+import { addCanvasNode } from "../canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { launchBrowser } from "./engine.mjs";
-import { chooseGenerationModel } from "./model_picker.mjs";
+import { launchBrowser } from "../engine.mjs";
+import { chooseGenerationModel } from "../providers/model_picker.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
 const modifier = process.platform === "darwin" ? "Meta" : "Control";

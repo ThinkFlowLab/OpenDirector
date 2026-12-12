@@ -1,5 +1,5 @@
 /** Real UI copy/paste and history against an isolated creation server. */
-import { addCanvasNode } from "./canvas_creation.mjs";
+import { addCanvasNode } from "../canvas_creation.mjs";
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"

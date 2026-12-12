@@ -1,6 +1,6 @@
 /** Direct canvas timeline output uses real browser MP4 rendering and versioned publication. */
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? base;
 const headers = { "X-OpenDirector-Request": "1" };
@@ -20,8 +20,8 @@ try {
   await page.route(bootstrap, (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
   await page.goto(base + "/");
   const fixture = await page.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/canvas/model.ts");
-    const { addTimelineClip } = await import("/src/canvas/timeline.ts");
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+    const { addTimelineClip } = await import("/src/features/timeline/timeline.ts");
     const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
     const canvas = document.createElement("canvas");
     canvas.width = 160; canvas.height = 96;
@@ -223,7 +223,7 @@ try {
   const identicalOutputs = await page.evaluate(async ({ id, item }) => {
     const { creationClient } = await import("/src/backend/creationClient.ts");
     const { timelinePublication, timelineOutputItem } = await import("/src/backend/timelinePublication.ts");
-    const { mediaBlobDataUrl } = await import("/src/canvas/localMediaRuntime.ts");
+    const { mediaBlobDataUrl } = await import("/src/features/media-tools/localMediaRuntime.ts");
     const client = creationClient(id);
     const output = timelineOutputItem(client.snapshot, item);
     const originalId = output.binding.objectRef.assetId;

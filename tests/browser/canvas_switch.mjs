@@ -1,7 +1,7 @@
 /** Measure warm project switches against the isolated creation fixture. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 
 const web = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";

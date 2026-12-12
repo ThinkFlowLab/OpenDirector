@@ -1,7 +1,7 @@
 /** #513: a selected node's toolbar must never cover the top bar's project switcher.
  * Real pointer input only: drag near the top, manual pan and several zoom levels. */
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1" };
@@ -19,7 +19,7 @@ async function seed(browser, zoom) {
     route.fulfill({ contentType: "text/html", body: "<html><body></body></html>" }));
   await page.goto(`${base}/`);
   const fixture = await page.evaluate(async (zoom) => {
-    const { createDocument, createNode } = await import("/src/canvas/model.ts");
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
     const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
     const { releaseBackendProject } = await import("/src/backend/projects.ts");
     const { creationClient } = await import("/src/backend/creationClient.ts");

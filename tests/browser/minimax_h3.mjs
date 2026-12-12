@@ -1,7 +1,7 @@
-import { chooseGenerationModel } from "./model_picker.mjs";
+import { chooseGenerationModel } from "../providers/model_picker.mjs";
 /** Official provider configuration and first/last frame edits; no remote generation. */
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
 const headers = {

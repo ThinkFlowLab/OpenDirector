@@ -6,9 +6,11 @@
  * page like a blocked share link does.
  */
 import assert from "node:assert/strict";
-import { buildCanvasArchive } from "../../src/canvas/canvasArchive.ts";
-import { createDocument, createNode } from "../../src/canvas/model.ts";
-import { createZip } from "../../src/canvas/zipArchive.ts";
+import { createHash } from "node:crypto";
+import catalog from "../../../apps/api/src/opendirector_api/example-canvases.json" with { type: "json" };
+import { buildCanvasArchive } from "../../../apps/web/src/features/library/canvasArchive.ts";
+import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
+import { createZip } from "../../../apps/web/src/features/library/zipArchive.ts";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright-core");
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
@@ -41,10 +43,19 @@ const archive = await buildCanvasArchive(document, {
     throw new Error("the fixture has no media");
   },
 });
-const wrapper = await createZip([
-  { path: `${document.title}.canvas`, data: new Uint8Array(await archive.blob.arrayBuffer()) },
-]);
+const canvasEntry = `${document.title}.canvas`;
+const canvasBytes = new Uint8Array(await archive.blob.arrayBuffer());
+const wrapper = await createZip([{ path: canvasEntry, data: canvasBytes }]);
 const wrapperBytes = Buffer.from(await wrapper.arrayBuffer());
+const inner = { entry: canvasEntry, sha256: createHash("sha256").update(canvasBytes).digest("hex") };
+const fixtureCatalog = {
+  ...catalog,
+  items: catalog.items.map((entry) => ({
+    ...entry,
+    bytes: wrapperBytes.byteLength,
+    inner,
+  })),
+};
 
 const samplePattern = "**/api/example-canvases/image-canvas/download";
 const served = (contentType = "application/octet-stream") => ({
@@ -76,6 +87,14 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+
+  await page.route(
+    (url) => url.pathname.endsWith("/apps/api/src/opendirector_api/example-canvases.json"),
+    (route) => route.fulfill({
+      contentType: "application/javascript",
+      body: `export default ${JSON.stringify(fixtureCatalog)};`,
+    }),
+  );
 
   // A short delay makes the streaming progress observable on a ~1 KB fixture.
   await page.route(samplePattern, async (route) => {

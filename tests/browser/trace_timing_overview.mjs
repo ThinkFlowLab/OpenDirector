@@ -11,8 +11,8 @@
  */
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
-import { launchBrowser } from "./engine.mjs";
-import { formatTurnDuration } from "../../src/canvas/turnTiming.ts";
+import { launchBrowser } from "../engine.mjs";
+import { formatTurnDuration } from "../../../apps/web/src/features/assistant/turnTiming.ts";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const shots = process.env.SCREENSHOT_DIR;

@@ -3,7 +3,7 @@
  * Set PLAYWRIGHT_MODULE, CHROMIUM_PATH and CREATION_WEB_URL when needed.
  */
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 const web = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 
 const browser = await launchBrowser();
@@ -107,7 +107,7 @@ try {
         },
       ],
     };
-    const { renderTimelineMp4 } = await import("/src/canvas/timelineRender.ts");
+    const { renderTimelineMp4 } = await import("/src/features/timeline/timelineRender.ts");
     const progress = [];
     const blob = await renderTimelineMp4(timeline, new AbortController().signal, (fraction) =>
       progress.push(fraction),

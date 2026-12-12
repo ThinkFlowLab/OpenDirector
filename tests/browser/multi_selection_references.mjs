@@ -1,6 +1,6 @@
 /** Isolated fixture + Vite: selection geometry and real batch reference writes. */
 import assert from "node:assert/strict";
-import { collapseCanvasAssistant } from "./canvas_creation.mjs";
+import { collapseCanvasAssistant } from "../canvas_creation.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );
@@ -40,7 +40,7 @@ try {
   );
   await page.goto(base);
   const f = await page.evaluate(async (vertical) => {
-    const { createDocument, createNode } = await import("/src/canvas/model.ts");
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
     const { importWorkspaceDocument } =
       await import("/src/backend/workspace.ts");
     const canvas = document.createElement("canvas");

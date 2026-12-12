@@ -1,8 +1,8 @@
 /** Real HEIF bytes through the UI and project storage; generation uses the fixture provider. */
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
-import { readZip } from "../../src/canvas/zipArchive.ts";
-import { launchBrowser } from "./engine.mjs";
+import { readZip } from "../../../apps/web/src/features/library/zipArchive.ts";
+import { launchBrowser } from "../engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
@@ -32,8 +32,8 @@ for (const modelId of ["MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"])
   models.push((await call("/api/model-configs")).find(model => model.modelId === modelId) ??
     await call("/api/model-configs", { kind: "image", url: "https://api.minimax.cn/v1", modelId,
       apiKey: "fixture-only", protocol: "openai", connectionType: "api", authMode: "bearer" }));
-const heic = await readFile(new URL("../fixtures/heif/oriented.heic", import.meta.url));
-const heif = await readFile(new URL("../fixtures/heif/oriented.heif", import.meta.url));
+const heic = await readFile(new URL("../../fixtures/heif/oriented.heic", import.meta.url));
+const heif = await readFile(new URL("../../fixtures/heif/oriented.heif", import.meta.url));
 const projectId = crypto.randomUUID();
 const project = `/api/creation/projects/${projectId}`;
 await call(project + "/commands", { commandId: crypto.randomUUID(), projectId,
@@ -264,14 +264,16 @@ try {
     value => value.canvasItems.length === 1 && value.assets.length === 1, "HEIF cross-project paste");
   const pastedBytes = await fetch(`${api}/api/creation/projects/${targetId}/assets/${pasted.assets[0].id}/content`, { headers });
   assert.deepEqual(Buffer.from(await pastedBytes.arrayBuffer()), heic);
-  const copiedImage = page.locator(".react-flow__node img.cw-image-preview");
+  const pastedNode = await reveal(pasted.canvasItems[0].id);
+  const copiedImage = pastedNode.locator("img.cw-image-preview");
   assert.deepEqual(await copiedImage.evaluate(async image => {
     await image.decode(); return [image.naturalWidth, image.naturalHeight];
   }), [192, 320]);
   await page.locator('input[type="file"][accept=".canvas,application/zip"]').setInputFiles(archiveFile);
   await page.waitForFunction(() => document.querySelectorAll(".react-flow__node").length === 5);
   for (const node of imported.canvasItems.slice(0, 2)) {
-    const image = page.locator(`.react-flow__node[data-id="${node.id}"] img.cw-image-preview`);
+    const revealed = await reveal(node.id);
+    const image = revealed.locator("img.cw-image-preview");
     assert.deepEqual(await image.evaluate(async image => {
       await image.decode(); return [image.naturalWidth, image.naturalHeight];
     }), [192, 320]);
