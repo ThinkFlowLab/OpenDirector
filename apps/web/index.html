@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link
+      rel="icon"
+      type="image/png"
+      href="/src/assets/open_director_logo.png"
+    />
+    <script>
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("opendirector.theme.v1") === "light"
+            ? "light"
+            : "dark";
+      } catch {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <meta
+      name="description"
+      content="本地创作画布：组织素材、编辑图像、编排时间线与导演预演。"
+    />
+    <title>OpenDirector · 创作画布</title>
+    <script>
+      try {
+        const key = "opendirector.locale.v1";
+        const saved = localStorage.getItem(key);
+        const language = navigator.languages?.[0] ?? navigator.language ?? "";
+        const locale =
+          saved === "en-US" || saved === "zh-CN" || saved === "ar-EG"
+            ? saved
+            : /^zh\b/i.test(language)
+              ? "zh-CN"
+              : /^ar\b/i.test(language)
+                ? "ar-EG"
+                : "en-US";
+        document.documentElement.lang = locale;
+        document.documentElement.dataset.locale = locale;
+        document.documentElement.dir = locale === "ar-EG" ? "rtl" : "ltr";
+        if (locale === "en-US") {
+          document.title = "OpenDirector · Creation Canvas";
+          document
+            .querySelector('meta[name="description"]')
+            ?.setAttribute(
+              "content",
+              "A local creation canvas for organizing assets, editing images, arranging timelines and previewing scenes.",
+            );
+        } else if (locale === "ar-EG") {
+          document.title = "OpenDirector · لوحة الإنشاء";
+          document
+            .querySelector('meta[name="description"]')
+            ?.setAttribute(
+              "content",
+              "لوحة إنشاء محلية لتنظيم الأصول وتحرير الصور وترتيب الخطوط الزمنية ومعاينة المشاهد.",
+            );
+        }
+      } catch {
+        // Storage or navigator can be unavailable; the React provider re-applies.
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
