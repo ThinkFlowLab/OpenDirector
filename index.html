@@ -29,13 +29,16 @@
         const saved = localStorage.getItem(key);
         const language = navigator.languages?.[0] ?? navigator.language ?? "";
         const locale =
-          saved === "en-US" || saved === "zh-CN"
+          saved === "en-US" || saved === "zh-CN" || saved === "ar-EG"
             ? saved
             : /^zh\b/i.test(language)
               ? "zh-CN"
-              : "en-US";
+              : /^ar\b/i.test(language)
+                ? "ar-EG"
+                : "en-US";
         document.documentElement.lang = locale;
         document.documentElement.dataset.locale = locale;
+        document.documentElement.dir = locale === "ar-EG" ? "rtl" : "ltr";
         if (locale === "en-US") {
           document.title = "OpenDirector · Creation Canvas";
           document
