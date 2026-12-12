@@ -692,7 +692,7 @@ def test_finished_turn_persists_canvas_links_across_move_rename_and_reopen(tmp_p
         assert events[-1]['type'] == 'end' and events[-1]['error'] is None
         saved = events[-1]['conversation']['messages'][-1]
         assert saved['id'] == str(uuid5(turn_id, 'assistant'))
-        schema = json.loads((Path(__file__).resolve().parents[1] / 'src/contracts/creation.schema.json').read_text(encoding='utf-8'))
+        schema = json.loads((Path(__file__).resolve().parents[3] / 'apps/web/src/contracts/creation.schema.json').read_text(encoding='utf-8'))
         assert set(saved['canvasLinks'][0]) >= set(schema['output']['$defs']['ChatCanvasLink']['required'])
         from opendirector.domain.creation.chat import ChatCanvasLink
         assert saved['canvasLinks'] == [ChatCanvasLink(target=f'canvas:{item_id}', status='focused',

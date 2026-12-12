@@ -9,6 +9,7 @@ import {
   type ModelSelections,
 } from "../../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
+import type { CanvasNodeState } from "./assistantCanvasLink";
 import { assistantFailureText } from "./assistantFailure";
 import { creationClient } from "../../backend/creationClient.ts";
 import { fingerprint } from "../../backend/generation.ts";
@@ -131,7 +132,7 @@ export function AssistantPanel({
   onPreviewResult: (asset: Asset) => void;
   onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
   onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
-  onFocusCanvasNode?: (nodeId: string) => boolean | void;
+  onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
   onRevealCanvasNode?: (nodeId: string) => void;
   onMaterializeCanvasAsset?: (assetId: string) => void;
 }) {

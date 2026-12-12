@@ -229,7 +229,7 @@ Assistant replies can link to project content, including `@` mentions of an item
 - A link to a hidden item shows **This link points to a hidden canvas item.** Select **Show it on the canvas** to apply the normal canvas show operation; version and permission checks still apply.
 - A link to a project asset that has no canvas item shows **This item is not on the canvas yet.** Select **Add it to the canvas** to place the asset the same way as **View on canvas** on a result card.
 - A destination that matches more than one canvas item shows **This link matches several canvas items.** and lists every candidate. Select the one you meant.
-- A missing destination shows **This linked item is not in the project.** A destination in another project shows **This link points to another project.** followed by the destination project ID and an **Open project** button. The link does not switch projects by itself; choosing the button opens the destination project.
+- A missing destination shows **This linked item is not in the project.** This includes a saved link whose item has since been removed; the state is checked again when you select the link. A destination in another project shows **This link points to another project.** followed by the destination project ID and an **Open project** button. The link does not switch projects by itself; choosing the button opens the destination project and selects the linked item there when it is visible.
 - Web links outside the project are not canvas links and keep the usual external-link card.
 
 ### Download the original trace

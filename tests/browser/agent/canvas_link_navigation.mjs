@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { launchBrowser } from "./engine.mjs";
+import { launchBrowser } from "../engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
@@ -47,10 +47,18 @@ await page.route(bootstrap, (route) =>
 await page.goto(base + "/");
 
 const fixture = await page.evaluate(async () => {
-  const { createDocument, createNode } = await import("/src/canvas/model.ts");
+  const { createDocument, createNode } = await import("/src/features/providers/model.ts");
   const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
   const { releaseBackendProject } = await import("/src/backend/projects.ts");
   const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+  const destinationNode = createNode("text", { x: 120, y: 140 }, { title: "Destination item" });
+  const destination = await importWorkspaceDocument({
+    ...createDocument("Destination project"),
+    nodes: [destinationNode],
+    hiddenNodes: [],
+    edges: [],
+  });
+  await releaseBackendProject();
   const first = createNode("text", { x: 120, y: 140 }, { title: "Finished note" });
   const saved = await importWorkspaceDocument({
     ...createDocument("Canvas links"),
@@ -71,7 +79,13 @@ const fixture = await page.evaluate(async () => {
     [objectVersion("canvas_item", item)],
   );
   await releaseBackendProject();
-  return { id: saved.id, itemId: item.id, assetId: asset.id };
+  return {
+    id: saved.id,
+    itemId: item.id,
+    assetId: asset.id,
+    destinationId: destination.id,
+    destinationItemId: destinationNode.id,
+  };
 });
 await page.unroute(bootstrap);
 
@@ -85,6 +99,7 @@ const visible = async () =>
   ).visible;
 const send = async (text) => {
   await openChat();
+  await panel.getByText("fixture-agent").first().waitFor();
   const before = await panel.locator(".cw-chat-markdown a, .cw-chat-markdown canvas-reference").count();
   const composer = panel.locator("[contenteditable=true]").first();
   await composer.fill(text);
@@ -138,7 +153,6 @@ try {
     await client.command("canvas.hide", { itemId }, [objectVersion("canvas_item", item)]);
   }, { projectId: fixture.id, itemId: fixture.itemId });
 
-  await send("Canvas link: notes.md");
   assert.equal(await node.count(), 0, "the target starts hidden");
   await lastLink().click();
   await actions.waitFor();
@@ -155,7 +169,7 @@ try {
   await shot("04-revealed-en");
 
   await page.evaluate(async ({ projectId, assetId }) => {
-    const { createNode } = await import("/src/canvas/model.ts");
+    const { createNode } = await import("/src/features/providers/model.ts");
     const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
     const client = creationClient(projectId);
     await client.refresh();
@@ -194,6 +208,43 @@ try {
   await actions.getByRole("button", { name: "Second copy" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".react-flow__node.selected").length === 1);
 
+  const removedNodeId = crypto.randomUUID();
+  const conversationRoute = `**/api/creation/projects/${fixture.id}/assistant`;
+  await page.route(conversationRoute, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const message of body.messages ?? []) {
+      if (message.role !== "assistant" || !message.canvasLinks?.length) continue;
+      message.canvasLinks = message.canvasLinks.map((link) => ({
+        ...link,
+        status: "focused",
+        nodeId: removedNodeId,
+        assetId: null,
+        projectId: null,
+        candidates: null,
+        action: null,
+      }));
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await page.getByText("Saved on this device", { exact: true }).waitFor();
+  await openChat();
+  await lastLink().click();
+  await actions.waitFor();
+  assert.equal(
+    await actions.getByRole("status").innerText(),
+    "This linked item is not in the project.",
+    "a removed target reports Missing without asking for a reveal",
+  );
+  assert.equal(await actions.getByRole("button").count(), 0);
+  await shot("08-missing-en");
+  await page.unroute(conversationRoute);
+  await page.reload();
+  await page.getByText("Saved on this device", { exact: true }).waitFor();
+  await openChat();
+  await lastLink().waitFor();
+
   await page.evaluate(async ({ projectId }) => {
     const { creationClient } = await import("/src/backend/creationClient.ts");
     const client = creationClient(projectId);
@@ -226,7 +277,7 @@ try {
   assert.equal(await actions.count(), 0);
 
   await page.evaluate(async ({ projectId }) => {
-    const { createNode } = await import("/src/canvas/model.ts");
+    const { createNode } = await import("/src/features/providers/model.ts");
     const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
     const client = creationClient(projectId);
     await client.refresh();
@@ -251,33 +302,36 @@ try {
     }
   }, { projectId: fixture.id });
 
-  const otherProjectId = crypto.randomUUID();
-  await call(`/api/creation/projects/${otherProjectId}/commands`, {
-    commandId: crypto.randomUUID(),
-    projectId: otherProjectId,
-    type: "project.create",
-    payload: { name: "Destination project" },
-  });
-  const crossProject = `project:${otherProjectId}/canvas:00000000-0000-4000-8000-000000000001`;
+  const crossProject = `project:${fixture.destinationId}/canvas:${fixture.destinationItemId}`;
   await send(`Canvas link: ${crossProject}`);
   await lastLink().click();
   await actions.waitFor();
   assert.equal(
     await actions.getByRole("status").innerText(),
-    "This link points to another project.",
+    `This link points to another project. · ${fixture.destinationId}`,
   );
+  await shot("07a-open-project-hint-en");
   const popup = page.waitForEvent("popup");
   await actions.getByRole("button", { name: "Open project" }).click();
   const opened = await popup;
   await opened.waitForLoadState("domcontentloaded");
-  assert.equal(opened.url(), `${base}/projects/${otherProjectId}`);
   await opened.getByText("Saved on this device", { exact: true }).waitFor();
-  await opened.screenshot({ path: `${evidence}/07-open-project-en.png` });
+  await opened
+    .locator(`.react-flow__node.selected[data-id="${fixture.destinationItemId}"]`)
+    .waitFor();
+  const destinationUrl = new URL(opened.url());
+  assert.equal(destinationUrl.pathname, `/projects/${fixture.destinationId}`);
+  assert.equal(
+    destinationUrl.searchParams.get("focus"),
+    null,
+    "the routed focus is consumed once",
+  );
+  if (evidence) await opened.screenshot({ path: `${evidence}/07-open-project-en.png` });
   await opened.close();
 
   assert.deepEqual(errors, [], "the flow must not raise page errors");
   const chineseProject = await page.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/canvas/model.ts");
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
     const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
     const { releaseBackendProject } = await import("/src/backend/projects.ts");
     const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
@@ -326,6 +380,7 @@ try {
     }
     const chinesePanel = chinese.locator(".cw-assistant-panel:not([hidden])");
     await chinesePanel.waitFor();
+    await chinesePanel.getByText("fixture-agent").first().waitFor();
     const chineseComposer = chinesePanel.locator("[contenteditable=true]").first();
     await chineseComposer.fill("Canvas link: notes.md");
     await chinesePanel.getByRole("button", { name: "发送消息" }).click();

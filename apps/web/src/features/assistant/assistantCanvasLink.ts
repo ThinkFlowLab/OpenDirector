@@ -1,12 +1,14 @@
 import type { ChatCanvasLink, ChatCanvasLinkCandidate } from "../../backend/chat";
 import type { MessageKey } from "../../i18n/types";
 
+export type CanvasNodeState = "visible" | "hidden" | "missing";
+
 export type CanvasLinkAction =
   | { kind: "focus"; nodeId: string }
   | { kind: "reveal"; nodeId: string }
   | { kind: "materialize"; assetId: string }
   | { kind: "choose"; candidates: ChatCanvasLinkCandidate[] }
-  | { kind: "open-project"; projectId: string }
+  | { kind: "open-project"; projectId: string; nodeId?: string }
   | { kind: "notice"; hintKey: MessageKey; projectId?: string };
 
 const NOTICES: Record<string, MessageKey> = {
@@ -31,7 +33,11 @@ export function canvasLinkAction(link: ChatCanvasLink): CanvasLinkAction {
     return { kind: "choose", candidates: [...link.candidates] };
   }
   if (link.status === "cross-project" && link.projectId) {
-    return { kind: "open-project", projectId: link.projectId };
+    return {
+      kind: "open-project",
+      projectId: link.projectId,
+      ...(link.nodeId ? { nodeId: link.nodeId } : {}),
+    };
   }
   return {
     kind: "notice",

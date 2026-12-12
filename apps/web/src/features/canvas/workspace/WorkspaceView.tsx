@@ -40,6 +40,7 @@ import {
 import { useExampleImport } from "./example/useExampleImport.ts";
 
 import { AssistantPanel } from "../../assistant/AssistantPanel";
+import type { CanvasNodeState } from "../../assistant/assistantCanvasLink";
 import { AssetMediaActive } from "../../library/useAssetMedia.tsx";
 import { CanvasActionsContext } from "../CanvasActionsContext";
 import { CanvasConnectionLine, CanvasConnectionPreview, CanvasInteractionOverlay } from "../CanvasConnections";
@@ -423,6 +424,19 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }),
       );
     })().catch((error) => notify(errorMessage(error)));
+
+  const routedFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || routedFocus.current === doc.id) return;
+    routedFocus.current = doc.id;
+    const target = new URLSearchParams(window.location.search).get("focus");
+    if (!target) return;
+    const node = doc.nodes.find((candidate) => candidate.id === target);
+    if (node) requestAnimationFrame(() => selectAndFocus(node));
+    const url = new URL(window.location.href);
+    url.searchParams.delete("focus");
+    window.history.replaceState(window.history.state, "", url);
+  }, [doc.id, doc.nodes, ready, selectAndFocus]);
 
   const [exampleEntries, setExampleEntries] = useState<ExampleEntry[] | null>(null);
   const [welcomeExampleId, setWelcomeExampleId] = useState<string | null>(null);
@@ -2773,11 +2787,16 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onPreviewResult={setPreview}
           onViewResultOnCanvas={viewChatResult}
           onEditResult={rt.openProjectEditor}
-          onFocusCanvasNode={(id) => {
-            const node = doc.nodes.find((candidate) => candidate.id === id);
-            if (!node) return false;
-            selectAndFocus(node);
-            return true;
+          onFocusCanvasNode={(id): CanvasNodeState => {
+            const current = historyRef.current.present;
+            const node = current.nodes.find((candidate) => candidate.id === id);
+            if (node) {
+              rt.selectAndFocus(node);
+              return "visible";
+            }
+            return current.hiddenNodes?.some((candidate) => candidate.id === id)
+              ? "hidden"
+              : "missing";
           }}
           onRevealCanvasNode={(id) => revealCanvasItem(id)}
           onMaterializeCanvasAsset={(assetId) => {
