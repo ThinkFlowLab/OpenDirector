@@ -1,13 +1,13 @@
 /** Mode changes preserve the same workspace and running work (#386).
  * Requires creation_server.py --assistant-fixture; no real models are used.
  */
-import { addCanvasNode } from "../canvas_creation.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { launchBrowser } from "../engine.mjs";
-import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { launchBrowser } from "./engine.mjs";
+import { chooseGenerationModel } from "./model_picker.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5180";
 const headers = {

@@ -1,4 +1,4 @@
-import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath, executable } from "../host.mjs";
+import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath, executable } from "./host.mjs";
 /** Real isolated UI / editor.save / Agent / reopen acceptance for timed text. */
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 const root = await mkdtemp(join(tmpdir(), "opendirector-creation-text-edit-"));
 const evidence = process.env.TIMELINE_TEXT_EVIDENCE ?? join(process.cwd(), "test-results/issue87/archive");
 await mkdir(evidence, { recursive: true });
@@ -90,7 +90,7 @@ try {
   );
   await page.goto(base + "/");
   let f = await page.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+    const { createDocument, createNode } = await import("/src/canvas/model.ts");
     const { importWorkspaceDocument } =
       await import("/src/backend/workspace.ts");
     const n = createNode(
@@ -292,7 +292,7 @@ try {
   );
   await page.goto(base + "/");
   f = await page.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+    const { createDocument, createNode } = await import("/src/canvas/model.ts");
     const node = createNode(
       "timeline",
       { x: 100, y: 100 },

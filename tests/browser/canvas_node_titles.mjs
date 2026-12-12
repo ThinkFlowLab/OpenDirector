@@ -1,5 +1,5 @@
 /** Isolated API/Vite: hidden sources reserve default node numbers. */
-import { addCanvasNode, canvasNodeButton } from "../canvas_creation.mjs";
+import { addCanvasNode, canvasNodeButton } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
@@ -33,7 +33,7 @@ try {
   );
   await page.goto(base);
   const fixture = await page.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+    const { createDocument, createNode } = await import("/src/canvas/model.ts");
     const { importWorkspaceDocument } =
       await import("/src/backend/workspace.ts");
     const { creationClient, objectVersion } =

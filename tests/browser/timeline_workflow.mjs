@@ -1,8 +1,8 @@
-import { addCanvasNode } from "../canvas_creation.mjs";
-import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath, executable } from "../host.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
+import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath, executable } from "./host.mjs";
 /** Owns isolated API/Vite processes; restarts the API over the SAME project root. */
 import assert from "node:assert/strict";
-import { creationJourney } from "../creation/creation_journey.mjs";
+import { creationJourney } from "./creation_journey.mjs";
 const full = process.argv.includes("--full-creation");
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

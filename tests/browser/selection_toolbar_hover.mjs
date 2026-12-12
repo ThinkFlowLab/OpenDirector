@@ -1,6 +1,6 @@
 /** Isolated fixture only: pointing at a labelled toolbar action opens its menu without a click. */
 import assert from "node:assert/strict";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1" };
@@ -22,7 +22,7 @@ try {
     route.fulfill({ contentType: "text/html", body: "<html><body></body></html>" }));
   await seed.goto(`${base}/`);
   const fixture = await seed.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+    const { createDocument, createNode } = await import("/src/canvas/model.ts");
     const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
     const { releaseBackendProject } = await import("/src/backend/projects.ts");
     const canvas = document.createElement("canvas");

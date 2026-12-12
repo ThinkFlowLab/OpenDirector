@@ -1,4 +1,4 @@
-import { addCanvasNode } from "../canvas_creation.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -329,7 +329,7 @@ try {
     "base64",
   );
   const mp4Bytes = await readFile(
-    new URL("../../fixtures/timeline-text/visual-a.mp4", import.meta.url),
+    new URL("../fixtures/timeline-text/visual-a.mp4", import.meta.url),
   );
 
   const importTestAsset = async (bytes, name, kind, contentType) => {

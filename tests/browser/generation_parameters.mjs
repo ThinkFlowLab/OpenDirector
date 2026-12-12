@@ -1,5 +1,5 @@
-import { addCanvasNode } from "../canvas_creation.mjs";
-import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
+import { chooseGenerationModel } from "./model_picker.mjs";
 /** UI -> saved intent -> frozen request -> real media -> reload, with isolated models. */
 import assert from "node:assert/strict";
 const { chromium } = await import(

@@ -12,7 +12,7 @@ import { appendFile, mkdir, open, readdir, readFile, rename, writeFile } from "n
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const evidence = process.env.TRACE_EXPORT_EVIDENCE_DIR;

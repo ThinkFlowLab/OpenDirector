@@ -1,6 +1,6 @@
 import { type Connection, type Edge, type NodeChange, type OnConnectEnd } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
-import { errorMessage } from "../../../backend/api.ts";
+import { errorMessage } from "../../backend/api.ts";
 
 import { CanvasContextMenu } from "../CanvasContextMenu";
 import { CanvasIcon } from "../CanvasIcon";
@@ -10,16 +10,16 @@ import { batchCreationKinds, multiSelectionGeometry, planReferenceBatch, sourceR
 import { toolProvenanceEdges } from "../generationHistory";
 import { absolutePosition, boundsOfNodes } from "../geometry";
 import { executeCommand } from "../history";
-import { createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
+import { createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../model";
 import { orderNodesForCanvas, stackSelection, updateStack } from "../operations";
 
 import { persistCurrentDocument } from "../projectManagement";
 import { referencePresentation } from "../referenceEvidence";
-import { projectCanvasStacks } from "../../media-tools/stackProjection";
+import { projectCanvasStacks } from "../stackProjection";
 
-import { subjectDescriptionLayout } from "../../library/subjectLayout.ts";
-import { subjectImportSelection, subjectTargetIdentity } from "../../library/subjectLibraryImport.ts";
-import { type SubjectMediaSlot } from "../../library/subjectMedia.ts";
+import { subjectDescriptionLayout } from "../subjectLayout.ts";
+import { subjectImportSelection, subjectTargetIdentity } from "../subjectLibraryImport.ts";
+import { type SubjectMediaSlot } from "../subjectMedia.ts";
 import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragReleased, droppedConnectionTarget, mergeFlowSelection, placeCreatedNode } from "../workspaceInteraction.ts";
 import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 

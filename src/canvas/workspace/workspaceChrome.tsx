@@ -7,16 +7,16 @@ import { CanvasNodeView } from "../CanvasNodeView";
 import { type ActiveGeneration } from "../generationActivity";
 
 import { incomingReferenceNodes } from "../generationReferenceContent.ts";
-import { type CanvasDocument, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
+import { type CanvasDocument, type CanvasNodeData, type CanvasNodeKind, type Point } from "../model";
 
-import type { MessageKey } from "../../../i18n/types";
-import { type CanvasToolId } from "../../media-tools/toolCatalog";
+import type { MessageKey } from "../../i18n/types";
+import { type CanvasToolId } from "../toolCatalog";
 import { TooltipButton } from "../TooltipButton";
 import { type PortSide } from "../useCanvasReferences";
 
 
 export const DirectorStage = lazy(() =>
-  import("../../media-tools/DirectorStage").then((module) => ({
+  import("../DirectorStage").then((module) => ({
     default: module.DirectorStage,
   })),
 );

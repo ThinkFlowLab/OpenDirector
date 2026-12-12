@@ -1,13 +1,13 @@
 /** HEIF upload failures and save acknowledgements, including the production build. */
-import { addCanvasNode } from "../canvas_creation.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
-const file = process.env.HEIF_REVIEW_FILE ?? new URL("../../fixtures/heif/oriented.heic", import.meta.url);
+const file = process.env.HEIF_REVIEW_FILE ?? new URL("../fixtures/heif/oriented.heic", import.meta.url);
 const name = typeof file === "string" ? basename(file) : "oriented.heic";
 const bytes = await readFile(file);
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };

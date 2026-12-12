@@ -2,7 +2,7 @@
  * a production preview and an isolated creation API. No model calls.
  */
 import assert from "node:assert/strict";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };

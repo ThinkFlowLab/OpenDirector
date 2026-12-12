@@ -1,12 +1,12 @@
 /** Search/history preserve chat visibility and work alongside it (#118).
  * Run against creation_server.py --assistant-fixture; no real models are used.
  */
-import { addCanvasNode } from "../canvas_creation.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { launchBrowser } from "../engine.mjs";
-import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { launchBrowser } from "./engine.mjs";
+import { chooseGenerationModel } from "./model_picker.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = {

@@ -5,13 +5,13 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 import {
   startZhipuCatalog,
   zhipuBaseURL as canonicalURL,
   zhipuFixtureKey as fixtureKey,
   zhipuModelsPath,
-} from "../zhipu_catalog_fixture.mjs";
+} from "./zhipu_catalog_fixture.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5189";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8029";

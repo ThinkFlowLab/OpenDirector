@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import classifier from '../../../scripts/github/auto-labels.cjs';
+import classifier from '../scripts/github/auto-labels.cjs';
 const { validate, fallback, inputFor, run } = classifier;
 const catalog = [{name:'area:ci'}, {name:'type:ci'}, {name:'type:bug'}, {name:'priority:p0'}];
 test('only existing permitted confident labels are applied, preserving manual type', () => {

@@ -1,6 +1,6 @@
 /** Run against tests/browser/creation_server.py; exercise real canvas gestures. */
 import assert from "node:assert/strict";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const browser = await launchBrowser();
 const page = await browser.newPage({ locale: "en-US", viewport: { width: 1500, height: 1000 } });
@@ -29,7 +29,7 @@ try {
     await page.goto(base + "/" + mode);
     const fixture = await page.evaluate(async () => {
       const { createDocument, createNode } =
-        await import("/src/features/providers/model.ts");
+        await import("/src/canvas/model.ts");
       const { importWorkspaceDocument } =
         await import("/src/backend/workspace.ts");
       const { releaseBackendProject } =

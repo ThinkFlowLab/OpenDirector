@@ -2,10 +2,10 @@
  * both frame slots when the model declares a last frame (#83).
  * Uses the isolated creation_server.py; no remote generation.
  */
-import { addCanvasNode, collapseCanvasAssistant } from "../canvas_creation.mjs";
+import { addCanvasNode, collapseCanvasAssistant } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
-import { launchBrowser } from "../engine.mjs";
-import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { launchBrowser } from "./engine.mjs";
+import { chooseGenerationModel } from "./model_picker.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";

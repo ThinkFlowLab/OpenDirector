@@ -1,4 +1,4 @@
-import type { GenerationRequest, ReferenceInput } from "../../backend/generation.ts";
+import type { GenerationRequest, ReferenceInput } from "../backend/generation.ts";
 import {
   backendBlocker,
   backendModel,
@@ -6,13 +6,13 @@ import {
   backendVideoMode,
   serviceVoice,
   type ModelConfig,
-} from "../../backend/rules.ts";
-import { tNow } from "../../i18n/messages.ts";
-import { assistantReferences } from "../assistant/assistantReferences.ts";
+} from "../backend/rules.ts";
+import { tNow } from "../i18n/messages.ts";
+import { assistantReferences } from "./assistantReferences.ts";
 import type { PortSide } from "./connectionPorts.ts";
 import { getNodeGenerationSettings } from "./generationSettings.ts";
 import { generationContent } from "./generationReferenceContent.ts";
-import { promptWithPreset } from "../assistant/promptSkill.ts";
+import { promptWithPreset } from "./promptSkill.ts";
 import type { ResultSource } from "./linkedResults.ts";
 import {
   createNode,
@@ -20,7 +20,7 @@ import {
   type CanvasDocument,
   type CanvasNode,
   type Point,
-} from "../providers/model.ts";
+} from "./model.ts";
 import { referenceSnapshot } from "./referenceEvidence.ts";
 import { agentGenerationBlocker, agentNodeSettings } from "./textGeneration.ts";
 

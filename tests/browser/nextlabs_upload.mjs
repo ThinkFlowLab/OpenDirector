@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { launchBrowser } from "../engine.mjs";
-import { acceptanceRecord } from "../support/nextlabsAcceptance.ts";
+import { launchBrowser } from "./engine.mjs";
+import { acceptanceRecord } from "./support/nextlabsAcceptance.ts";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5507";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8507";

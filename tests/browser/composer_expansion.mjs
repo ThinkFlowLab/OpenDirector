@@ -1,8 +1,8 @@
 /** Isolated fixture only: compact spacing and an expanded editor keep one draft. */
-import { addCanvasNode, collapseCanvasAssistant } from "../canvas_creation.mjs";
+import { addCanvasNode, collapseCanvasAssistant } from "./canvas_creation.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { chooseGenerationModel } from "./model_picker.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );

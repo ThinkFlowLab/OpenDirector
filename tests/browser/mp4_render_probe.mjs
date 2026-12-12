@@ -8,17 +8,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { promisify } from "node:util";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const execFileAsync = promisify(execFile);
 const web = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
-const tempDir = process.env.RENDER_PROBE_OUTPUT
-  ? null
-  : await fs.mkdtemp(path.join(os.tmpdir(), "opendirector-render-probe-"));
-const output = process.env.RENDER_PROBE_OUTPUT ?? path.join(tempDir, "probe.mp4");
+const output = process.env.RENDER_PROBE_OUTPUT ?? "/tmp/opendirector-render-probe.mp4";
 
 const browser = await launchBrowser();
 const page = await browser.newPage({ locale: "en-US" });
@@ -122,7 +117,7 @@ try {
         },
       ],
     };
-    const { renderTimelineMp4 } = await import("/src/features/timeline/timelineRender.ts");
+    const { renderTimelineMp4 } = await import("/src/canvas/timelineRender.ts");
     const progress = [];
     const started = performance.now();
     const blob = await renderTimelineMp4(timeline, new AbortController().signal, (fraction) =>

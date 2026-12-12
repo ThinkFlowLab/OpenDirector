@@ -4,21 +4,21 @@ import test from "node:test";
 import {
   CreationClient,
   type CreationOperation,
-} from "../../../apps/web/src/backend/creationClient.ts";
-import { CreationProjection } from "../../../apps/web/src/backend/creationProjection.ts";
-import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
-import { assembleNode } from "../../../apps/web/src/features/media-tools/editorAssembly.ts";
+} from "../src/backend/creationClient.ts";
+import { CreationProjection } from "../src/backend/creationProjection.ts";
+import { createDocument, createNode } from "../src/canvas/model.ts";
+import { assembleNode } from "../src/canvas/editorAssembly.ts";
 import type {
   ObjectVersion,
   ProjectSnapshot,
-} from "../../../apps/web/src/contracts/generated.ts";
-import type { CanvasDocument } from "../../../apps/web/src/features/providers/model.ts";
+} from "../src/contracts/generated.ts";
+import type { CanvasDocument } from "../src/canvas/model.ts";
 
 /** An empty project that an archive is about to be imported into. */
 function emptyProject() {
   const source = JSON.parse(
     readFileSync(
-      new URL("../../fixtures/creation-project.json", import.meta.url),
+      new URL("./fixtures/creation-project.json", import.meta.url),
       "utf8",
     ),
   ) as ProjectSnapshot;

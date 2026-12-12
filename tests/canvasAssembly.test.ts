@@ -5,26 +5,26 @@ import {
   createDocument,
   createNode,
   type CanvasNode,
-} from "../../../apps/web/src/features/providers/model.ts";
+} from "../src/canvas/model.ts";
 import {
   connectedCreationKinds,
   referenceIssue,
-} from "../../../apps/web/src/features/canvas/connectionPolicy.ts";
-import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
-import { assembleNode, assemblyIssue } from "../../../apps/web/src/features/media-tools/editorAssembly.ts";
-import { subjectWithResource } from "../../../apps/web/src/features/library/subjectMedia.ts";
-import { subjectError } from "../../../apps/web/src/features/canvas/dataBoundary.ts";
-import { copySelection, pasteFragment } from "../../../apps/web/src/features/canvas/operations.ts";
+} from "../src/canvas/connectionPolicy.ts";
+import { parseDocument, serializeDocument } from "../src/canvas/storage.ts";
+import { assembleNode, assemblyIssue } from "../src/canvas/editorAssembly.ts";
+import { subjectWithResource } from "../src/canvas/subjectMedia.ts";
+import { subjectError } from "../src/canvas/dataBoundary.ts";
+import { copySelection, pasteFragment } from "../src/canvas/operations.ts";
 import {
   createHistory,
   recordChange,
   undo,
   redo,
-} from "../../../apps/web/src/features/canvas/history.ts";
+} from "../src/canvas/history.ts";
 import {
   backendReferenceIssue,
   type ModelConfig,
-} from "../../../apps/web/src/backend/rules.ts";
+} from "../src/backend/rules.ts";
 
 function media(kind: "image" | "video" | "audio", seconds = 5) {
   return createNode(kind, undefined, {

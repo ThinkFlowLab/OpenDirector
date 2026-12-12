@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import {
   buildCanvasArchive,
   readCanvasArchive,
-} from "../../../apps/web/src/features/library/canvasArchive.ts";
-import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
-import { crc32, createZip, readZip } from "../../../apps/web/src/features/library/zipArchive.ts";
+} from "../src/canvas/canvasArchive.ts";
+import { createDocument, createNode } from "../src/canvas/model.ts";
+import { crc32, createZip, readZip } from "../src/canvas/zipArchive.ts";
 
 interface Entry {
   name: string;
@@ -701,9 +701,9 @@ test("canvas text resources must have bytes and fail on missing or damaged bundl
 
 test("restored same-byte logical sources register distinct target identities and reuse them on repeated projection", async () => {
   const { readFileSync } = await import("node:fs");
-  const { CreationClient } = await import("../../../apps/web/src/backend/creationClient.ts");
+  const { CreationClient } = await import("../src/backend/creationClient.ts");
   const { CreationProjection } =
-    await import("../../../apps/web/src/backend/creationProjection.ts");
+    await import("../src/backend/creationProjection.ts");
   const source = textDocument();
   // A third slot intentionally shares the first logical resource.
   source.nodes[0]!.data.timeline!.fonts!.push({
@@ -715,7 +715,7 @@ test("restored same-byte logical sources register distinct target identities and
   ).document;
   const snapshot = JSON.parse(
     readFileSync(
-      new URL("../../fixtures/creation-project.json", import.meta.url),
+      new URL("./fixtures/creation-project.json", import.meta.url),
       "utf8",
     ),
   );

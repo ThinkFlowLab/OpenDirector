@@ -3,7 +3,7 @@
  * Start creation_server.py with --assistant-fixture before running this check.
  */
 import assert from "node:assert/strict";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = {

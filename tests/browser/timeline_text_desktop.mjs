@@ -1,4 +1,4 @@
-import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath, executable, sampleProcessRss, rssDefinition } from "../host.mjs";
+import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath, executable, sampleProcessRss, rssDefinition } from "./host.mjs";
 /** Headed, isolated desktop H.264 acceptance and reproducible 2,000-cue measurements.
  * Test inputs are generated locally. HTTP stays in the loopback Vite/API
  * fixtures; no user profile, project, model, or credentials are accessed.
@@ -178,9 +178,9 @@ try {
     await writeFile(join(evidence, name), Buffer.from(encoded, "base64"));
   });
   const results = await page.evaluate(async () => {
-    const { renderTimelineMp4 } = await import("/src/features/timeline/timelineRender.ts");
+    const { renderTimelineMp4 } = await import("/src/canvas/timelineRender.ts");
     const { prepareTimelineFonts, drawTimelineText } =
-      await import("/src/features/timeline/timelineTextRenderer.ts");
+      await import("/src/canvas/timelineTextRenderer.ts");
     const font = {
       id: "noto",
       title: "Noto Sans CJK SC",

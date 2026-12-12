@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const web = new URL(process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179");
 assert.ok(["http:", "https:"].includes(web.protocol) && ["127.0.0.1", "[::1]", "localhost"].includes(web.hostname),

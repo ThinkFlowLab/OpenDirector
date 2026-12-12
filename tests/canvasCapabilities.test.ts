@@ -7,27 +7,27 @@ import {
   createNode,
   type CanvasDocument,
   type CanvasEdge,
-} from "../../../apps/web/src/features/providers/model.ts";
+} from "../src/canvas/model.ts";
 import {
   nodePorts,
   referenceIssue,
   connectedCreationKinds,
-} from "../../../apps/web/src/features/canvas/connectionPolicy.ts";
+} from "../src/canvas/connectionPolicy.ts";
 import {
   copySelection,
   pasteFragment,
   stackSelection,
   updateStack,
   unstackSelection,
-} from "../../../apps/web/src/features/canvas/operations.ts";
-import { projectCanvasStacks } from "../../../apps/web/src/features/media-tools/stackProjection.ts";
-import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
+} from "../src/canvas/operations.ts";
+import { projectCanvasStacks } from "../src/canvas/stackProjection.ts";
+import { parseDocument, serializeDocument } from "../src/canvas/storage.ts";
 import {
   createHistory,
   recordChange,
   undo,
   redo,
-} from "../../../apps/web/src/features/canvas/history.ts";
+} from "../src/canvas/history.ts";
 
 test("interactive reference policy enforces ports and source capabilities while allowing cycles", () => {
   const kinds = [

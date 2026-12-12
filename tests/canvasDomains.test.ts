@@ -1,32 +1,32 @@
-import { createLayerDocument } from "../../../apps/web/src/features/media-tools/layerDocument.ts";
+import { createLayerDocument } from "../src/canvas/layerDocument.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyCommand,
   createDocument,
   createNode,
-} from "../../../apps/web/src/features/providers/model.ts";
-import type { CanvasResource } from "../../../apps/web/src/features/providers/model.ts";
-import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
+} from "../src/canvas/model.ts";
+import type { CanvasResource } from "../src/canvas/model.ts";
+import { parseDocument, serializeDocument } from "../src/canvas/storage.ts";
 import {
   copySelection,
   pasteFragment,
   resourceFromNode,
   stackSelection,
-} from "../../../apps/web/src/features/canvas/operations.ts";
+} from "../src/canvas/operations.ts";
 import {
   createHistory,
   recordChange,
   undo,
   redo,
-} from "../../../apps/web/src/features/canvas/history.ts";
-import { createLocalStage } from "../../../apps/web/src/features/media-tools/stageDocument.ts";
-import { addTimelineClip } from "../../../apps/web/src/features/timeline/timeline.ts";
+} from "../src/canvas/history.ts";
+import { createLocalStage } from "../src/canvas/stageDocument.ts";
+import { addTimelineClip } from "../src/canvas/timeline.ts";
 import {
   subjectError,
   timelineError,
   toolError,
-} from "../../../apps/web/src/features/canvas/dataBoundary.ts";
+} from "../src/canvas/dataBoundary.ts";
 
 const image: CanvasResource = {
   id: "retained",

@@ -6,8 +6,8 @@ import { once } from "node:events";
 import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { launchBrowser } from "../engine.mjs";
-import { fastH3CapabilityFlow } from "../fasth3_capability_flow.mjs";
+import { launchBrowser } from "./engine.mjs";
+import { fastH3CapabilityFlow } from "./fasth3_capability_flow.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const api = process.env.CREATION_API_URL ?? "http://127.0.0.1:8019";
@@ -455,7 +455,6 @@ try {
       .waitFor();
     await page.locator(".cw-workspace").focus();
     await page.keyboard.press("Shift+1");
-    await page.locator(`.react-flow__node[data-id="${task.canvas.targetNodeId}"] video.cw-video-preview`).hover();
     await page.waitForFunction((id) => {
       const video = document.querySelector(
         `.react-flow__node[data-id="${id}"] video.cw-video-preview`,

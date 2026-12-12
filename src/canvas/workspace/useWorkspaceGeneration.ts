@@ -1,30 +1,30 @@
-import { getEditingState } from "../../../backend/editSession.ts";
+import { getEditingState } from "../../backend/editSession.ts";
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, json, storageRequest } from "../../../backend/api.ts";
-import { creationClient, creationPath } from "../../../backend/creationClient.ts";
-import { type GenerationRequest } from "../../../backend/generation.ts";
-import { readDelay, resilientRead } from "../../../backend/resilientRead.ts";
-import { sameJsonValue } from "../../../backend/sameJsonValue.ts";
-import { backendModel, modelLabel } from "../../../backend/rules.ts";
-import { workspaceProjection } from "../../../backend/workspace.ts";
+import { errorMessage, json, storageRequest } from "../../backend/api.ts";
+import { creationClient, creationPath } from "../../backend/creationClient.ts";
+import { type GenerationRequest } from "../../backend/generation.ts";
+import { readDelay, resilientRead } from "../../backend/resilientRead.ts";
+import { sameJsonValue } from "../../backend/sameJsonValue.ts";
+import { backendModel, modelLabel } from "../../backend/rules.ts";
+import { workspaceProjection } from "../../backend/workspace.ts";
 import type {
   PipelineExecutionQuery,
   PipelineExecutionsQuery,
-} from "../../../contracts/generated.ts";
+} from "../../contracts/generated.ts";
 
-import { deliverTool, pendingToolDelivery } from "../../../backend/toolDeliveries";
+import { deliverTool, pendingToolDelivery } from "../../backend/toolDeliveries";
 import {
   acknowledgeToolPlacement,
   cancelToolTask,
   submitToolTask,
   ToolSubmissionError,
-} from "../../../backend/tools.ts";
+} from "../../backend/tools.ts";
 
 import { expectedDuration, recordDuration } from "../generationDurations";
 import { type GenerationJob as Job } from "../generationHistory";
 
 import { lockedNodeIds } from "../hierarchy";
-import { imageAnnotationPayload } from "../../media-tools/imageActionPayload";
+import { imageAnnotationPayload } from "../imageActionPayload";
 import {
   appendPendingResult,
   removePendingResult,
@@ -33,7 +33,7 @@ import {
   type LinkedMediaResult,
   type ResultSource,
 } from "../linkedResults";
-import { type CanvasNode } from "../../providers/model";
+import { type CanvasNode } from "../model";
 import { incomingReferenceNodes } from "../generationReferenceContent.ts";
 import { getNodeGenerationSettings } from "../NodeComposer";
 import {
@@ -43,10 +43,10 @@ import {
 } from "../workspaceInteraction.ts";
 import { generationPrepareBlock } from "./entryPoints.ts";
 import { JobFailureNotifications } from "./jobFailureNotifications.ts";
-import { CANVAS_TOOLS, type CanvasToolTask } from "../../media-tools/toolCatalog";
+import { CANVAS_TOOLS, type CanvasToolTask } from "../toolCatalog";
 
-import { translateToolText } from "../../media-tools/toolText.ts";
-import { imagePresetsFromFields, presetImageTitles, presetSkillText } from "../../assistant/promptSkill.ts";
+import { translateToolText } from "../toolText.ts";
+import { imagePresetsFromFields, presetImageTitles, presetSkillText } from "../promptSkill.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { toolOutputKind, jobTime, incomingNodes } from "./workspaceChrome.tsx";
 import type { ServiceRun } from "./workspaceChrome.tsx";

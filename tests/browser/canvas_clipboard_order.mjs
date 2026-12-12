@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const browser = await launchBrowser();
@@ -11,8 +11,8 @@ try {
     const page = await context.newPage();
     await page.goto(fixture);
     await page.evaluate(async () => {
-      const clipboard = await import("/src/features/canvas/sharedCanvasClipboard.ts");
-      const { createNode } = await import("/src/features/providers/model.ts");
+      const clipboard = await import("/src/canvas/sharedCanvasClipboard.ts");
+      const { createNode } = await import("/src/canvas/model.ts");
       window.copyNode = (id, text, blobs = new Map()) => clipboard.writeSharedCanvasClipboard({
         id,
         fragment: { nodes: [createNode("text", undefined, { text })], edges: [] },

@@ -1,8 +1,8 @@
-import { addCanvasNode } from "../canvas_creation.mjs";
-import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
+import { chooseGenerationModel } from "./model_picker.mjs";
 /** Real image/layer editing against the isolated creation fixture; no model calls. */
 import assert from "node:assert/strict";
-import { applyLayers } from "../layerApply.mjs";
+import { applyLayers } from "./layerApply.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ?? "playwright-core"
 );

@@ -1,11 +1,11 @@
-import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath } from "../host.mjs";
+import { spawnOwned as spawn, stopOwned, pythonExecutable, sourcePythonPath } from "./host.mjs";
 /** Actual draft coverage, Inspector measurement, and independent font consumers. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchBrowser } from "../engine.mjs";
+import { launchBrowser } from "./engine.mjs";
 const root = await mkdtemp(
   join(tmpdir(), "opendirector-creation-text-coverage-"),
 );
@@ -91,7 +91,7 @@ try {
       `
 import base64, runpy, tempfile
 from pathlib import Path
-m = runpy.run_path('tests/python/timeline/test_timeline_fonts.py')
+m = runpy.run_path('tests/test_timeline_fonts.py')
 with tempfile.TemporaryDirectory() as d:
  print(base64.b64encode(m['tiny_font'](Path(d) / 'latin.ttf', characters='A ').read_bytes()).decode())
 `,
@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as d:
     {
       env: {
         ...process.env,
-        PYTHONPATH: sourcePythonPath("tests", "tests/support", "tests/python/creation", "tests/python/timeline"),
+        PYTHONPATH: sourcePythonPath("tests"),
       },
     },
   )
@@ -116,12 +116,12 @@ with tempfile.TemporaryDirectory() as d:
       await import("/node_modules/.vite/deps/react-dom_client.js")
     ).default;
     const { TimelineTextPreview } =
-      await import("/src/features/timeline/TimelineTextPreview.tsx");
+      await import("/src/canvas/TimelineTextPreview.tsx");
     const { TimelineTextInspector } =
-      await import("/src/features/timeline/TimelineTextInspector.tsx");
+      await import("/src/canvas/TimelineTextInspector.tsx");
     const { I18nProvider } = await import("/src/i18n/I18nProvider.tsx");
     const { setActiveLocale } = await import("/src/i18n/messages.ts");
-    const { updateTimelineText } = await import("/src/features/timeline/timelineText.ts");
+    const { updateTimelineText } = await import("/src/canvas/timelineText.ts");
     const delay = () => new Promise((r) => setTimeout(r, 30));
     const settle = async (predicate) => {
       for (let n = 0; n < 200; n++) {
@@ -342,7 +342,7 @@ with tempfile.TemporaryDirectory() as d:
   });
   const cancellation = await consumers.evaluate(async (latin) => {
     const { prepareTimelineFonts } =
-      await import("/src/features/timeline/timelineTextRenderer.ts");
+      await import("/src/canvas/timelineTextRenderer.ts");
     const t = {
       fonts: [
         {
@@ -403,7 +403,7 @@ with tempfile.TemporaryDirectory() as d:
   });
   const retried = await retry.evaluate(async (latin) => {
     const { prepareTimelineFonts } =
-      await import("/src/features/timeline/timelineTextRenderer.ts");
+      await import("/src/canvas/timelineTextRenderer.ts");
     const t = {
       fonts: [
         {

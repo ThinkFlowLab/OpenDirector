@@ -1,5 +1,5 @@
-import { addCanvasNode } from "../canvas_creation.mjs";
-import { chooseGenerationModel } from "../providers/model_picker.mjs";
+import { addCanvasNode } from "./canvas_creation.mjs";
+import { chooseGenerationModel } from "./model_picker.mjs";
 /** Shared full-workflow prelude: genuine UI upload, reference, candidate and layers. */
 import assert from "node:assert/strict";
 export async function creationJourney(
