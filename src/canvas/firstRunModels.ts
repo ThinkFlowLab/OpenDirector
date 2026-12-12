@@ -1,7 +1,7 @@
-import { availabilityBlocker } from "../../backend/availability.ts";
-import { isGenerationModel, isMusicModel, type ModelConfig } from "../../backend/rules.ts";
-import { effectiveVideoMode } from "../../contracts/ruleFacts.generated.ts";
-import { tNow } from "../../i18n/messages.ts";
+import { availabilityBlocker } from "../backend/availability.ts";
+import { isGenerationModel, isMusicModel, type ModelConfig } from "../backend/rules.ts";
+import { effectiveVideoMode } from "../contracts/ruleFacts.generated.ts";
+import { tNow } from "../i18n/messages.ts";
 
 export const firstRunCapabilities = {
   text_response: "agent",

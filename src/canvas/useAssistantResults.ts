@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { creationClient } from "../../backend/creationClient";
-import type { ChatMessage } from "../../backend/chat";
+import { creationClient } from "../backend/creationClient";
+import type { ChatMessage } from "../backend/chat";
 import { timelinesForResultAssets } from "./assistantResultEditors.ts";
 import { assistantResultsByTurn, withPublishedAssistantResults } from "./assistantResults";
 

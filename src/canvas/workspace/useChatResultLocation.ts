@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { getEditingState } from "../../../backend/editSession.ts";
-import type { Asset } from "../../../contracts/generated.ts";
-import { creationClient, currentAsset, visibleItems } from "../../../backend/creationClient.ts";
+import { getEditingState } from "../../backend/editSession.ts";
+import type { Asset } from "../../contracts/generated.ts";
+import { creationClient, currentAsset, visibleItems } from "../../backend/creationClient.ts";
 import { findAssetItem, showExistingItem, showNewAssetItem } from "../canvasAssetPlacement.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 

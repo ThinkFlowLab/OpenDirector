@@ -1,4 +1,4 @@
-import { tNow } from "../../i18n/messages.ts";
+import { tNow } from "../i18n/messages.ts";
 import type { ClipboardMedia } from "./clipboardMedia.ts";
 import type { CanvasFragment } from "./operations.ts";
 

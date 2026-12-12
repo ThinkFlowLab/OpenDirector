@@ -4,9 +4,9 @@ import {
   canvasSourceMedia,
   type CanvasSource,
 } from "../../backend/canvasSources";
-import { CanvasIcon } from "../canvas/CanvasIcon";
+import { CanvasIcon } from "../CanvasIcon";
 import { MediaCard } from "./MediaCard";
-import { useAssetMedia } from "./useAssetMedia.tsx";
+import { useAssetMedia } from "../useAssetMedia.tsx";
 
 export function CanvasSourceCard({
   item,

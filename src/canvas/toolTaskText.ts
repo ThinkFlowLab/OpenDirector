@@ -1,10 +1,10 @@
 /** Localize persisted tool-task progress and errors for the UI. */
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey, MessageParams } from "../../i18n/types.ts";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
-import { getActiveLocale } from "../../i18n/messages.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import type { MessageKey, MessageParams } from "../i18n/types.ts";
+import { defaultTranslate } from "./assistantTranslate.ts";
+import { getActiveLocale } from "../i18n/messages.ts";
 import { translateToolText } from "./toolText.ts";
-import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
+import { capabilityErrorText } from "./capabilityErrorText.ts";
 
 const CJK = /[\u3400-\u9fff]/;
 

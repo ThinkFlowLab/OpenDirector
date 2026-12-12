@@ -1,4 +1,4 @@
-import type { ModelStorageInput } from "../../backend/models.ts";
+import type { ModelStorageInput } from "../backend/models.ts";
 
 export interface LoadedModelStorage {
   bucket?: string | null;

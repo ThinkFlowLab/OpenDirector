@@ -1,7 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
-import type { ChatSource } from "../../backend/chat.ts";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
+import type { ChatSource } from "../backend/chat.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
 import { defaultTranslate } from "./assistantTranslate.ts";
 
 // Complete envelopes first; partial ASCII protocol tails stop before prose.

@@ -1,8 +1,8 @@
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
-import type { CanvasResource } from "../providers/model";
-import { parseAssetSource } from "../../backend/assetSource.ts";
-import { resolveMediaSource } from "../../backend/creationClient.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import { defaultTranslate } from "./assistantTranslate.ts";
+import type { CanvasResource } from "./model";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import { resolveMediaSource } from "../backend/creationClient.ts";
 
 const aborted = (t: Translate) =>
   new DOMException(t("editors.media.error.aborted"), "AbortError");

@@ -1,4 +1,4 @@
-import type { Rect, Viewport } from "../providers/model.ts";
+import type { Rect, Viewport } from "./model.ts";
 
 export type ScreenSize = { width: number; height: number };
 export type SelectionChrome = {

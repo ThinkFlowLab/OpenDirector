@@ -1,5 +1,5 @@
-import type { MessageKey } from "../../i18n/types";
-import type { CanvasNodeKind } from "../providers/model.ts";
+import type { MessageKey } from "../i18n/types";
+import type { CanvasNodeKind } from "./model.ts";
 
 /** Shared node types and labels for canvas creation menus. */
 export const CANVAS_CREATION_TOOLS: readonly {

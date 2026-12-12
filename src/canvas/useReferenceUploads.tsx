@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { uploadReferenceFile } from "../../backend/referenceUploads.ts";
-import type { ReferenceAsset } from "../assistant/chatReferenceContent.ts";
-import { useI18n } from "../../i18n/I18nProvider.tsx";
+import { uploadReferenceFile } from "../backend/referenceUploads.ts";
+import type { ReferenceAsset } from "./chatReferenceContent.ts";
+import { useI18n } from "../i18n/I18nProvider.tsx";
 
 export function useReferenceUploads(projectId: string) {
   const { t } = useI18n();

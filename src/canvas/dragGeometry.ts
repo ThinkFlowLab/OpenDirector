@@ -1,5 +1,5 @@
 import { ancestors, indexNodes } from "./hierarchy.ts";
-import type { CanvasNode, Rect } from "../providers/model.ts";
+import type { CanvasNode, Rect } from "./model.ts";
 import type { NodePosition } from "./snapping.ts";
 
 /** Retain source data and resolve only bounds affected by a transient move. */

@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { errorMessage } from "../../../backend/api.ts";
-import { creationClient } from "../../../backend/creationClient.ts";
-import type { Asset } from "../../../contracts/generated.ts";
-import { useT } from "../../../i18n/I18nProvider.tsx";
-import { downloadFile, downloadFilename } from "../../library/assets.ts";
-import type { CanvasNode } from "../../providers/model.ts";
-import { AssetMedia } from "../../library/useAssetMedia.tsx";
+import { errorMessage } from "../../backend/api.ts";
+import { creationClient } from "../../backend/creationClient.ts";
+import type { Asset } from "../../contracts/generated.ts";
+import { useT } from "../../i18n/I18nProvider.tsx";
+import { downloadFile, downloadFilename } from "../assets.ts";
+import type { CanvasNode } from "../model.ts";
+import { AssetMedia } from "../useAssetMedia.tsx";
 import { IconButton } from "./workspaceChrome.tsx";
 
 export function WorkspacePreview({ preview, onClose, onDownloadNode }: {

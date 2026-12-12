@@ -1,6 +1,6 @@
 /** Original articulated mannequin motions, sampled in seconds independently of frame rate. */
-import type { MessageKey } from "../../i18n/types.ts";
-import { tNow } from "../../i18n/messages.ts";
+import type { MessageKey } from "../i18n/types.ts";
+import { tNow } from "../i18n/messages.ts";
 
 export const STAGE_MOTIONS = {
   idle: "errors.stage.motionIdle",

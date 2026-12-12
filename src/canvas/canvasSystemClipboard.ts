@@ -1,5 +1,5 @@
 import { defaultTreeAdapter, html as htmlTree, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
-import { downloadFilename } from "../library/assets.ts";
+import { downloadFilename } from "./assets.ts";
 
 const MARKER = "data-opendirector-clipboard";
 const HTML_WRAPPERS = new Set(["html", "body", "div", "p", "span"]);

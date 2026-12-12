@@ -1,6 +1,6 @@
 /** A bounded frame/audio-chunk encoder shared by local composition tools. */
 import { prepareSoftwareAac } from "./softwareAac.ts";
-import { tNow } from "../../i18n/messages.ts";
+import { tNow } from "../i18n/messages.ts";
 
 // Summed times can sit just to either side of an exact frame boundary.
 export const frameAtOrAfter = (time: number, fps: number) =>

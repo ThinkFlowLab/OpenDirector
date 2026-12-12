@@ -1,6 +1,6 @@
-import { displayedAssetId, visibleItems } from "../../backend/creationClient.ts";
-import type { ChatMessage } from "../../backend/chat.ts";
-import type { Asset, ProjectSnapshot } from "../../contracts/generated.ts";
+import { displayedAssetId, visibleItems } from "../backend/creationClient.ts";
+import type { ChatMessage } from "../backend/chat.ts";
+import type { Asset, ProjectSnapshot } from "../contracts/generated.ts";
 
 export interface AssistantResult {
   assetId: string;

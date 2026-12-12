@@ -5,17 +5,17 @@ import {
   type CanvasDocument,
   type SubjectData,
   type Point,
-} from "../providers/model.ts";
-import { isNodeLocked, indexNodes } from "../canvas/hierarchy.ts";
-import { referenceTypeAllowed } from "../canvas/connectionPolicy.ts";
-import { subjectError } from "../canvas/dataBoundary.ts";
-import { tNow } from "../../i18n/messages.ts";
-import type { Translate } from "../../i18n/I18nProvider";
+} from "./model.ts";
+import { isNodeLocked, indexNodes } from "./hierarchy.ts";
+import { referenceTypeAllowed } from "./connectionPolicy.ts";
+import { subjectError } from "./dataBoundary.ts";
+import { tNow } from "../i18n/messages.ts";
+import type { Translate } from "../i18n/I18nProvider";
 import type {
   MessageDescriptor,
   MessageKey,
   MessageParams,
-} from "../../i18n/types";
+} from "../i18n/types";
 
 /** Module-level fallback for helpers that cannot call React hooks. */
 const nowTranslate: Translate = (
@@ -27,8 +27,8 @@ const nowTranslate: Translate = (
     : tNow(input.key, input.params);
 
 /** Preview URLs can change after rehydration; owned asset identity cannot. */
-export function subjectTargetIdentity(node: import("../providers/model.ts").CanvasNode) {
-  const resource = (value: import("../providers/model.ts").CanvasResource | undefined) =>
+export function subjectTargetIdentity(node: import("./model.ts").CanvasNode) {
+  const resource = (value: import("./model.ts").CanvasResource | undefined) =>
     value
       ? {
           kind: value.kind,

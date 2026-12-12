@@ -4,8 +4,8 @@ import {
   currentAvailability,
   type ModelAvailability,
   type OperationAvailability,
-} from "../../backend/availability.ts";
-import { hasMessage, tNow } from "../../i18n/messages.ts";
+} from "../backend/availability.ts";
+import { hasMessage, tNow } from "../i18n/messages.ts";
 
 const SHARED_REASONS = new Set([
   "not_checked",

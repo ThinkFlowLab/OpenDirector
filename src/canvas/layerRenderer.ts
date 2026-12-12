@@ -4,9 +4,9 @@ import {
   type LayerDocument,
   type MaskStroke,
 } from "./layerDocument.ts";
-import { parseAssetSource } from "../../backend/assetSource.ts";
-import { resolveMediaSource } from "../../backend/creationClient.ts";
-import { tNow } from "../../i18n/messages.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import { resolveMediaSource } from "../backend/creationClient.ts";
+import { tNow } from "../i18n/messages.ts";
 
 export function localLayerSource(src: string): boolean {
   if (/^data:image\//i.test(src)) return true;

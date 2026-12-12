@@ -1,11 +1,11 @@
-import type { ChatMessage } from "../../backend/chat.ts";
-import type { Asset, AssetRef, CanvasItem, ProjectSnapshot } from "../../contracts/generated.ts";
-import { pendingPlacement } from "../../backend/pendingMediaPlacement.ts";
-import { currentAsset, type CreationClient } from "../../backend/creationClient.ts";
-import { findAssetItem, newAssetItem, showExistingItem, showTimelineEditorItem } from "../canvas/canvasAssetPlacement.ts";
-import { indexNodes, isNodeLocked } from "../canvas/hierarchy.ts";
-import type { Point } from "../providers/model.ts";
-import { tNow } from "../../i18n/messages.ts";
+import type { ChatMessage } from "../backend/chat.ts";
+import type { Asset, AssetRef, CanvasItem, ProjectSnapshot } from "../contracts/generated.ts";
+import { pendingPlacement } from "../backend/pendingMediaPlacement.ts";
+import { currentAsset, type CreationClient } from "../backend/creationClient.ts";
+import { findAssetItem, newAssetItem, showExistingItem, showTimelineEditorItem } from "./canvasAssetPlacement.ts";
+import { indexNodes, isNodeLocked } from "./hierarchy.ts";
+import type { Point } from "./model.ts";
+import { tNow } from "../i18n/messages.ts";
 
 export interface ProjectTimelineTarget {
   kind: "timeline";

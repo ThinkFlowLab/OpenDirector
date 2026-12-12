@@ -1,6 +1,6 @@
-import { assetReference, displayedAssetId, objectVersion, visibleItems, type CreationClient } from "../../backend/creationClient.ts";
-import type { Asset, CanvasItem, ProjectSnapshot } from "../../contracts/generated.ts";
-import { createNode, type Point } from "../providers/model.ts";
+import { assetReference, displayedAssetId, objectVersion, visibleItems, type CreationClient } from "../backend/creationClient.ts";
+import type { Asset, CanvasItem, ProjectSnapshot } from "../contracts/generated.ts";
+import { createNode, type Point } from "./model.ts";
 
 /** Prefer the original binding, then a visible item showing the same asset. */
 export function findAssetItem(snapshot: ProjectSnapshot, assetId: string, preferredId?: string | null) {

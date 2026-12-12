@@ -1,5 +1,5 @@
 import { boundsOfNodes } from "./geometry.ts";
-import type { CanvasNode, Rect } from "../providers/model.ts";
+import type { CanvasNode, Rect } from "./model.ts";
 
 /** At most this many ripples start at once, so a large paste stays cheap. */
 export const MAX_CREATION_RIPPLES = 8;

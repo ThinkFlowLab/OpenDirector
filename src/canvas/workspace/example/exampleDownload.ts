@@ -3,7 +3,7 @@
  * archive. The served file is frequently a ZIP that wraps a single `.canvas`,
  * so the bytes — not the file name — decide what was downloaded.
  */
-import { readZip } from "../../../library/zipArchive.ts";
+import { readZip } from "../../zipArchive.ts";
 import { exampleUrlAllowed, type ExampleEntry } from "./exampleCatalog.ts";
 
 export type ExampleErrorCode =

@@ -14,7 +14,7 @@ import type {
   MessageKey,
   MessageParams,
 } from "../../i18n/types";
-import type { CanvasResource } from "../providers/model";
+import type { CanvasResource } from "../model";
 import { fetchMediaSource } from "../../backend/creationClient.ts";
 
 export type LibraryKind = "asset" | "subject";

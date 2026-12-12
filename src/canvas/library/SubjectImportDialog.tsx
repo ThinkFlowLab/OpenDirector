@@ -8,8 +8,8 @@ import {
 import { type LibraryItem } from "./libraryClient";
 import { MediaCard } from "./MediaCard";
 import { CanvasSourceCard } from "./CanvasSourceCard";
-import { CanvasIcon } from "../canvas/CanvasIcon";
-import { subjectChoiceIssue, type SubjectMediaSlot } from "./subjectMedia";
+import { CanvasIcon } from "../CanvasIcon";
+import { subjectChoiceIssue, type SubjectMediaSlot } from "../subjectMedia";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/messages";
 

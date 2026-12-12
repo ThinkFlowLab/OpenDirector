@@ -1,15 +1,15 @@
 import type { CanvasToolId, ToolParameters } from "./toolCatalog.ts";
-import type { LinkedMediaResult } from "../canvas/linkedResults.ts";
+import type { LinkedMediaResult } from "./linkedResults.ts";
 import { encodePcmWav } from "./localAudio.ts";
 import {
   mediaBlobDataUrl,
   recordLocalVideoRange,
 } from "./localMediaRuntime.ts";
 import { withMediaDuration } from "./editorMedia.ts";
-import { tNow } from "../../i18n/messages.ts";
+import { tNow } from "../i18n/messages.ts";
 import type { VideoCrop } from "./videoCrop.ts";
-import { fetchMediaSource } from "../../backend/creationClient.ts";
-import { prepareSoftwareAac } from "../timeline/softwareAac.ts";
+import { fetchMediaSource } from "../backend/creationClient.ts";
+import { prepareSoftwareAac } from "./softwareAac.ts";
 
 export interface VideoTimeRange {
   start: number;

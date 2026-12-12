@@ -1,6 +1,6 @@
-import type { CanvasNode, CanvasNodeKind } from "../providers/model";
-import { tNow } from "../../i18n/messages.ts";
-import type { MessageKey } from "../../i18n/types.ts";
+import type { CanvasNode, CanvasNodeKind } from "./model";
+import { tNow } from "../i18n/messages.ts";
+import type { MessageKey } from "../i18n/types.ts";
 
 export interface NodeStatEntry {
   kind: CanvasNodeKind;

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
-import type { LinkedMediaResult } from "../canvas/linkedResults.ts";
-import type { CanvasNode } from "../providers/model.ts";
-import { displayNodeTitle } from "../canvas/nodeTitle.ts";
+import type { LinkedMediaResult } from "../linkedResults.ts";
+import type { CanvasNode } from "../model.ts";
+import { displayNodeTitle } from "../nodeTitle.ts";
 import { loadLocalSystemFonts } from "./localFonts.ts";
 import {
   compileMotionPreviewAudioPlan,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AssetMedia } from "../library/useAssetMedia.tsx";
+import { AssetMedia } from "../useAssetMedia.tsx";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import {

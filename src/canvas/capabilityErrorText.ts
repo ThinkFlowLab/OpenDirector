@@ -1,7 +1,7 @@
 /** Translate stored diagnostics without discarding their operation, input, or count. */
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
+import { defaultTranslate } from "./assistantTranslate.ts";
 
 const EXACT: Record<string, string> = {
   "服务已暂停，请恢复后重试。": "paused",

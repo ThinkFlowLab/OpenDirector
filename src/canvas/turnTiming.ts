@@ -1,6 +1,6 @@
 /** One duration format and status label for an assistant turn, shared by Chat and the Trace page. */
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
 
 export type TurnStatus = "streaming" | "complete" | "stopped" | "interrupted";
 

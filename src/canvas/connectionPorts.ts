@@ -1,5 +1,5 @@
 import { canSourceReference } from "./connectionPolicy.ts";
-import type { CanvasNode, Point, Rect } from "../providers/model.ts";
+import type { CanvasNode, Point, Rect } from "./model.ts";
 
 export type PortSide = "top" | "right" | "bottom" | "left";
 /** Which ways references can travel from the node these ports surround. */

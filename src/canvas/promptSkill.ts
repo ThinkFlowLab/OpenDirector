@@ -1,9 +1,9 @@
 import type { ContentPart, ReferenceContent } from "./chatReferenceContent.ts";
-import { translate } from "../../i18n/messages.ts";
-import { backendReferences, type ModelConfig } from "../../backend/rules.ts";
-import { generationReferenceIssue } from "../canvas/generationCatalog.ts";
-import type { CanvasNode, GenerationSettings } from "../providers/model.ts";
-import type { ToolField } from "../media-tools/toolCatalog.ts";
+import { translate } from "../i18n/messages.ts";
+import { backendReferences, type ModelConfig } from "../backend/rules.ts";
+import { generationReferenceIssue } from "./generationCatalog.ts";
+import type { CanvasNode, GenerationSettings } from "./model.ts";
+import type { ToolField } from "./toolCatalog.ts";
 
 /** One selectable image preset, as published by the tool catalog. */
 export interface PromptSkillPreset {

@@ -9,12 +9,12 @@ import {
   type CanvasNodeData,
   type CanvasNodeKind,
   type GenerationSettings,
-} from "../providers/model.ts";
-import { tNow } from "../../i18n/messages.ts";
+} from "./model.ts";
+import { tNow } from "../i18n/messages.ts";
 import { absolutePosition } from "./geometry.ts";
 import { indexNodes, isNodeLocked } from "./hierarchy.ts";
 import { sameNodeData } from "./dataBoundary.ts";
-import type { CanvasToolTask } from "../media-tools/toolCatalog.ts";
+import type { CanvasToolTask } from "./toolCatalog.ts";
 export interface ResultSource {
   documentId: string;
   nodeId: string;

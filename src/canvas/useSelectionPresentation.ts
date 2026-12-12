@@ -6,7 +6,7 @@ import {
   type RefObject,
 } from "react";
 import { useReactFlow, useStore, useViewport } from "@xyflow/react";
-import type { Rect, Viewport } from "../providers/model";
+import type { Rect, Viewport } from "./model";
 import {
   centeredViewport,
   projectSelectionRect,

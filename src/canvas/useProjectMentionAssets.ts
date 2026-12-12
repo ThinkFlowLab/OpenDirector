@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage } from "../../backend/api";
-import { loadReferenceCatalog } from "../../backend/referenceCatalog.ts";
-import type { ReferenceAsset } from "../assistant/chatReferenceContent.ts";
+import { errorMessage } from "../backend/api";
+import { loadReferenceCatalog } from "../backend/referenceCatalog.ts";
+import type { ReferenceAsset } from "./chatReferenceContent.ts";
 
 /** Keep catalog metadata for this project; visible canvas candidates are local.
  * Reopening during a read reuses it instead of cancelling and starting over.

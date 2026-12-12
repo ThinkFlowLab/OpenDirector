@@ -1,4 +1,4 @@
-import { desktopExportStarted } from "../../desktop.ts";
+import { desktopExportStarted } from "../desktop.ts";
 import {
   AudioBufferSink,
   BlobSource,
@@ -7,9 +7,9 @@ import {
   ALL_FORMATS,
 } from "mediabunny";
 import type { WrappedCanvas } from "mediabunny";
-import { tNow } from "../../i18n/messages.ts";
-import { copyTimeline, timelineError } from "../canvas/dataBoundary";
-import type { TimelineData } from "../providers/model";
+import { tNow } from "../i18n/messages.ts";
+import { copyTimeline, timelineError } from "./dataBoundary";
+import type { TimelineData } from "./model";
 import {
   timelineDuration,
   timelineSegments,
@@ -21,7 +21,7 @@ import {
   drawTimelineText,
   type TimelineFontSession,
 } from "./timelineTextRenderer.ts";
-import { fetchMediaSource } from "../../backend/creationClient.ts";
+import { fetchMediaSource } from "../backend/creationClient.ts";
 
 /** Source trims, speed, offset, mute and volume share the editor's timeline semantics. */
 export async function renderTimelineMp4(

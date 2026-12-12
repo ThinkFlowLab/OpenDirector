@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CanvasNode } from "../providers/model.ts";
+import type { CanvasNode } from "./model.ts";
 import {
   pendingCanvasReferences,
   samePendingReferences,

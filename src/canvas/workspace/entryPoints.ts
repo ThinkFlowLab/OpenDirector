@@ -1,5 +1,5 @@
-import type { SubjectMediaSlot } from "../../library/subjectMedia.ts";
-import type { CanvasNode } from "../../providers/model.ts";
+import type { SubjectMediaSlot } from "../subjectMedia.ts";
+import type { CanvasNode } from "../model.ts";
 import { sameNodeData } from "../dataBoundary.ts";
 import { generationEditSettings } from "../generationSettings.ts";
 

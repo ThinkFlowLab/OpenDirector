@@ -1,6 +1,6 @@
-import type { BackendTask } from "../../backend/generation.ts";
+import type { BackendTask } from "../backend/generation.ts";
 import type { GenerationJob } from "./generationHistory.ts";
-import type { CanvasNode } from "../providers/model.ts";
+import type { CanvasNode } from "./model.ts";
 import { expectedDuration } from "./generationDurations.ts";
 
 /** Display ownership may differ from the source retained by task/history APIs. */
@@ -60,7 +60,7 @@ export type GenerationPhase =
   | "generating"
   | "finishing";
 
-import type { MessageKey } from "../../i18n/types.ts";
+import type { MessageKey } from "../i18n/types.ts";
 
 export const GENERATION_LABELS: Record<GenerationPhase, MessageKey> = {
   preparing: "generation.activity.preparing",

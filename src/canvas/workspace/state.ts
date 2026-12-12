@@ -6,18 +6,18 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import type { ModelSelections } from "../../../backend/chat.ts";
-import type { Asset } from "../../../contracts/generated.ts";
-import { readAssistantLayoutPreference } from "../../assistant/assistantLayoutPreference.ts";
+import type { ModelSelections } from "../../backend/chat.ts";
+import type { Asset } from "../../contracts/generated.ts";
+import { readAssistantLayoutPreference } from "../assistantLayoutPreference.ts";
 import type { ActiveGeneration } from "../generationActivity.ts";
 import { createHistory, type CanvasHistory } from "../history.ts";
 import type { ResultSource } from "../linkedResults.ts";
-import { createDocument, type CanvasNode, type Point } from "../../providers/model.ts";
-import type { SubjectMediaSlot } from "../../library/subjectMedia.ts";
-import type { CanvasToolId, ToolParameters } from "../../media-tools/toolCatalog.ts";
-import type { SubjectImportTab } from "../../library/SubjectImportDialog.tsx";
+import { createDocument, type CanvasNode, type Point } from "../model.ts";
+import type { SubjectMediaSlot } from "../subjectMedia.ts";
+import type { CanvasToolId, ToolParameters } from "../toolCatalog.ts";
+import type { SubjectImportTab } from "../library/SubjectImportDialog.tsx";
 import type { PortSide } from "../connectionPorts.ts";
-import type { SettingsModelKind } from "../../providers/ModelServiceForm.tsx";
+import type { SettingsModelKind } from "../ModelServiceForm.tsx";
 
 export type WorkspacePanel = "assets" | "search" | "history" | null;
 

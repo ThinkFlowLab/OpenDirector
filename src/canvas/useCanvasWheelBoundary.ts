@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { MIN_ZOOM, MAX_ZOOM } from "../providers/model.ts";
+import { MIN_ZOOM, MAX_ZOOM } from "./model.ts";
 
 /** Ctrl/pinch wheels zoom the canvas, never the browser or floating controls. */
 export function useCanvasWheelBoundary(

@@ -1,4 +1,4 @@
-import type { TimelineTextOverlayView } from "../providers/model.ts";
+import type { TimelineTextOverlayView } from "./model.ts";
 export interface TimelineTextLayout {
   lines: { text: string; x: number; baseline: number; width: number }[];
   background?: {

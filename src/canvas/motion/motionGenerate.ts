@@ -268,7 +268,7 @@ export async function streamMotionDirectorChat(
     messages: Array<{ role: "user" | "assistant"; content: string }>;
     modelId?: string;
     thinking?: MotionThinkingEffort;
-    language?: "zh-CN" | "en-US" | "ar-EG";
+    language?: "zh-CN" | "en-US";
     width: number;
     height: number;
     fps: number;

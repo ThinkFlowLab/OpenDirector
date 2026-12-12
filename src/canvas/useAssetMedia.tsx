@@ -7,8 +7,8 @@ import {
   type ComponentProps,
   type ElementType,
 } from "react";
-import { parseAssetSource } from "../../backend/assetSource.ts";
-import { creationClient, MEDIA_PRIORITY } from "../../backend/creationClient.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import { creationClient, MEDIA_PRIORITY } from "../backend/creationClient.ts";
 
 export type AssetMediaState = "loading" | "ready" | "failed";
 
@@ -52,14 +52,12 @@ export function useInViewport<T extends Element>() {
 export function useAssetMedia(
   source: string | null | undefined,
   active?: boolean,
-  rendition: "original" | "thumbnail" = "original",
 ): { src?: string; state: AssetMediaState; retry: () => void } {
   const inherited = useContext(AssetMediaActive);
   const enabled = inherited && (active ?? true);
   const asset = parseAssetSource(source);
   const [loaded, setLoaded] = useState<{
     source: string;
-    rendition: "original" | "thumbnail";
     src?: string;
   }>();
   const [attempt, setAttempt] = useState(0);
@@ -68,27 +66,27 @@ export function useAssetMedia(
   useEffect(() => {
     if (!projectId || !assetId || !enabled) return;
     const controller = new AbortController();
-    const client = creationClient(projectId);
-    const signal = controller.signal;
-    const read = rendition === "thumbnail"
-      ? client.thumbnailUrl(assetId, signal)
-      : client.mediaUrl(assetId, { signal, priority: MEDIA_PRIORITY.visible });
-    void read.then((src) => {
-        if (!controller.signal.aborted) setLoaded({ source: source!, rendition, src });
+    creationClient(projectId)
+      .mediaUrl(assetId, {
+        signal: controller.signal,
+        priority: MEDIA_PRIORITY.visible,
+      })
+      .then((src) => {
+        if (!controller.signal.aborted) setLoaded({ source: source!, src });
       })
       .catch((error) => {
         if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError"))
-          setLoaded({ source: source!, rendition });
+          setLoaded({ source: source! });
       });
     return () => controller.abort();
-  }, [source, projectId, assetId, enabled, attempt, rendition]);
+  }, [source, projectId, assetId, enabled, attempt]);
   const retry = useCallback(() => {
     setLoaded(undefined);
     setAttempt((value) => value + 1);
   }, []);
   if (!asset)
     return { src: source ?? undefined, state: "ready", retry };
-  if (!loaded || loaded.source !== source || loaded.rendition !== rendition) return { state: "loading", retry };
+  if (!loaded || loaded.source !== source) return { state: "loading", retry };
   return loaded.src
     ? { src: loaded.src, state: "ready", retry }
     : { state: "failed", retry };

@@ -1,6 +1,6 @@
-import type { ChatAsset } from "../../backend/chat.ts";
-import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
+import type { ChatAsset } from "../backend/chat.ts";
+import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
 import { defaultTranslate } from "./assistantTranslate.ts";
 
 export type ContentPart =

@@ -1,9 +1,9 @@
 /** Localize persisted generation failures from their stable category and text. */
-import type { GenerationFailure } from "../../contracts/generated.ts";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
-import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
+import type { GenerationFailure } from "../contracts/generated.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
+import { defaultTranslate } from "./assistantTranslate.ts";
+import { capabilityErrorText } from "./capabilityErrorText.ts";
 
 /**
  * The backend stores Chinese diagnostics in the job record. Known messages map

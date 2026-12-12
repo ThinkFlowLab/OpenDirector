@@ -1,5 +1,5 @@
 /** Localize download and import failures for the example picker and first-run setup. */
-import type { Translate } from "../../../../i18n/I18nProvider.tsx";
+import type { Translate } from "../../../i18n/I18nProvider.tsx";
 import type { ExampleStatus } from "./useExampleImport.ts";
 
 export function exampleFailureText(t: Translate, status: ExampleStatus): string {

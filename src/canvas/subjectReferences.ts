@@ -1,4 +1,4 @@
-import type { CanvasNode } from "../providers/model.ts";
+import type { CanvasNode } from "./model.ts";
 
 /** Descriptions are user annotations, never a subject media/reference slot. */
 export function subjectMediaReferences(node: CanvasNode) {

@@ -1,30 +1,30 @@
 import { useEffect, useMemo, useRef } from "react";
 
-import { currentAsset } from "../../../backend/creationClient";
-import { creationClient } from "../../../backend/creationClient.ts";
-import { getEditingState } from "../../../backend/editSession.ts";
+import { currentAsset } from "../../backend/creationClient";
+import { creationClient } from "../../backend/creationClient.ts";
+import { getEditingState } from "../../backend/editSession.ts";
 
-import { CreationProjection } from "../../../backend/creationProjection";
-import { CreationEditorSession } from "../../../backend/creationEditorSession";
-import { MediaPublication } from "../../../backend/mediaPublication";
-import { backendModel } from "../../../backend/rules.ts";
-import { workspaceProjection } from "../../../backend/workspace";
+import { CreationProjection } from "../../backend/creationProjection";
+import { CreationEditorSession } from "../../backend/creationEditorSession";
+import { MediaPublication } from "../../backend/mediaPublication";
+import { backendModel } from "../../backend/rules.ts";
+import { workspaceProjection } from "../../backend/workspace";
 
-import { prepareProjectEditorItem, resolveProjectEditorItem, type ProjectEditorTarget } from "../../assistant/assistantResultEditors.ts";
-import type { CanvasItem, ProjectSnapshot } from "../../../contracts/generated.ts";
+import { prepareProjectEditorItem, resolveProjectEditorItem, type ProjectEditorTarget } from "../assistantResultEditors.ts";
+import type { CanvasItem, ProjectSnapshot } from "../../contracts/generated.ts";
 import { lockedNodeIds } from "../hierarchy";
 import { captureEditorSource, validateNodeActionSource, type LinkedMediaResult, type ResultSource } from "../linkedResults";
-import { type CanvasDocument, type CanvasNode, type CanvasNodeData, type MotionData } from "../../providers/model";
+import { type CanvasDocument, type CanvasNode, type CanvasNodeData, type MotionData } from "../model";
 import {
   abortMotionRunsMissingNodes,
   abortMotionRunsNotInProject,
-} from "../../motion/motionRunStore.ts";
+} from "../motion/motionRunStore.ts";
 import { continuesOwnClip, createVideoExtensionDraft } from "../nodeActionWorkflow";
 import { getNodeGenerationSettings } from "../NodeComposer";
 import { resourceFromNode } from "../operations";
 
 import { persistCurrentDocument } from "../projectManagement";
-import { createCanvasToolTask, type CanvasToolId, type CanvasToolTask, type ToolParameters } from "../../media-tools/toolCatalog";
+import { createCanvasToolTask, type CanvasToolId, type CanvasToolTask, type ToolParameters } from "../toolCatalog";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import type { EditorMode } from "./workspaceChrome.tsx";
 

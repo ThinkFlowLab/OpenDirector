@@ -4,7 +4,7 @@ import type {
   Conversation,
   ModelSelections,
   Thinking,
-} from "../../backend/chat.ts";
+} from "../backend/chat.ts";
 import type { ReferenceContent } from "./chatReferenceContent";
 
 export interface ChatEditing {

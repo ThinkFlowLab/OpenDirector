@@ -3,11 +3,11 @@ import {
   type CanvasCommand,
   type CanvasDocument,
   type CanvasNode,
-} from "../providers/model.ts";
+} from "./model.ts";
 import { referenceIssue, referenceIssueText } from "./connectionPolicy.ts";
 import { generationEditorPatch } from "./generationReferenceContent.ts";
-import type { ReferenceContent } from "../assistant/chatReferenceContent.ts";
-import { tNow } from "../../i18n/messages.ts";
+import type { ReferenceContent } from "./chatReferenceContent.ts";
+import { tNow } from "../i18n/messages.ts";
 
 /** Prepare a complete relationship + document edit before publishing any part. */
 export function referenceContentCommand(

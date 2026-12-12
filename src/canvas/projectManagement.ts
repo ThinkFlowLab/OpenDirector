@@ -1,6 +1,6 @@
-import type { ProjectSnapshot } from "../../contracts/generated.ts";
-import type { WorkspaceProject } from "../../backend/workspace.ts";
-import type { CanvasDocument } from "../providers/model.ts";
+import type { ProjectSnapshot } from "../contracts/generated.ts";
+import type { WorkspaceProject } from "../backend/workspace.ts";
+import type { CanvasDocument } from "./model.ts";
 
 /** Flush until the saved snapshot is the one still on screen; async generated
  * results may arrive while a project is saving for a switch. */

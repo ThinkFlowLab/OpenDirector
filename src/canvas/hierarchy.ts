@@ -1,4 +1,4 @@
-import { tNow } from "../../i18n/messages.ts";
+import { tNow } from "../i18n/messages.ts";
 
 interface HierarchyNode {
   id: string;

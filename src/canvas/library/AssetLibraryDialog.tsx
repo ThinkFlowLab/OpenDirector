@@ -1,6 +1,6 @@
 /** Global library: every import creates independent canvas nodes. */
 import { useCallback, useEffect, useState } from "react";
-import { CanvasIcon } from "../canvas/CanvasIcon";
+import { CanvasIcon } from "../CanvasIcon";
 import { AssetsPanel } from "./AssetsPanel";
 import { SubjectsPanel } from "./SubjectsPanel";
 import { CanvasesPanel } from "./CanvasesPanel";

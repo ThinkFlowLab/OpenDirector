@@ -1,7 +1,7 @@
 /** Default node names are generated copy; translate them when the UI locale changes. */
-import type { Locale, MessageKey } from "../../i18n/types.ts";
-import { getActiveLocale, translate } from "../../i18n/messages.ts";
-import type { CanvasNodeKind } from "../providers/model.ts";
+import type { Locale, MessageKey } from "../i18n/types.ts";
+import { getActiveLocale, translate } from "../i18n/messages.ts";
+import type { CanvasNodeKind } from "./model.ts";
 
 const KIND_LABELS: Record<CanvasNodeKind, MessageKey> = {
   image: "canvasNodes.kind.image",

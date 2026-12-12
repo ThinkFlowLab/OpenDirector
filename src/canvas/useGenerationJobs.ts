@@ -5,16 +5,16 @@ import {
   useState,
   type SetStateAction,
 } from "react";
-import { creationClient } from "../../backend/creationClient.ts";
+import { creationClient } from "../backend/creationClient.ts";
 import {
   applyCreationPreview,
   creationJobPreview,
   creationJobs,
-} from "../../backend/creationJobs.ts";
-import { abortable } from "../../backend/resilientRead.ts";
-import { toolHistoryJobs } from "../../backend/tools.ts";
+} from "../backend/creationJobs.ts";
+import { abortable } from "../backend/resilientRead.ts";
+import { toolHistoryJobs } from "../backend/tools.ts";
 import { type GenerationJob } from "./generationHistory";
-import { useI18n } from "../../i18n/I18nProvider.tsx";
+import { useI18n } from "../i18n/I18nProvider.tsx";
 
 /** Each callback retains its project owner, including a service result arriving after switching. */
 export function useGenerationJobs(

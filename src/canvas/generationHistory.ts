@@ -6,14 +6,14 @@ import {
   type ResultSource,
   type ServiceResult,
 } from "./linkedResults.ts";
-import { tNow } from "../../i18n/messages.ts";
+import { tNow } from "../i18n/messages.ts";
 import type {
   CanvasDocument,
   CanvasEdge,
   GenerationSettings,
-} from "../providers/model.ts";
+} from "./model.ts";
 import { applyTextGenerationResult } from "./textGeneration.ts";
-import type { CanvasToolTask } from "../media-tools/toolCatalog.ts";
+import type { CanvasToolTask } from "./toolCatalog.ts";
 
 export interface GenerationJob {
   id: string;

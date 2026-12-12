@@ -1,7 +1,7 @@
 /** Local, editable pixel layers. This document is independent of AI task results. */
-import { parseAssetSource } from "../../backend/assetSource.ts";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import { defaultTranslate } from "../assistant/assistantTranslate.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import { defaultTranslate } from "./assistantTranslate.ts";
 
 export interface LayerPoint {
   x: number;

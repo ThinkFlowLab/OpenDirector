@@ -1,4 +1,4 @@
-import type { GenerationSettings } from "../providers/model";
+import type { GenerationSettings } from "./model";
 
 export const AUDIO_TASKS = [
   "text2audio",

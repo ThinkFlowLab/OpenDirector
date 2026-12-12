@@ -1,13 +1,13 @@
-import type { CanvasResource, TimelineData } from "../providers/model.ts";
-import { timelineError, timelineImportedAssets } from "../canvas/dataBoundary.ts";
+import type { CanvasResource, TimelineData } from "./model.ts";
+import { timelineError, timelineImportedAssets } from "./dataBoundary.ts";
 import {
   timelineDuration,
   timelineSegments,
   timelineHasTextResources,
 } from "./timeline.ts";
-import { tNow } from "../../i18n/messages.ts";
-import { parseAssetSource } from "../../backend/assetSource.ts";
-import { fetchMediaSource } from "../../backend/creationClient.ts";
+import { tNow } from "../i18n/messages.ts";
+import { parseAssetSource } from "../backend/assetSource.ts";
+import { fetchMediaSource } from "../backend/creationClient.ts";
 
 export interface TimelineExportAsset {
   resource: CanvasResource;

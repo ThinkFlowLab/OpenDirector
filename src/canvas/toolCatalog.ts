@@ -1,7 +1,7 @@
 /** Authored local task contract. These descriptors are not a private API client.
  * Unverified dynamic model, price, distance, brightness and resolution options require capabilities.
  */
-import { getActiveLocale, tNow, translate } from "../../i18n/messages.ts";
+import { getActiveLocale, tNow, translate } from "../i18n/messages.ts";
 import { translateToolText } from "./toolText.ts";
 
 export type CanvasToolId =

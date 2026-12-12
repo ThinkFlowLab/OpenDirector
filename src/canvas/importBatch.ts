@@ -1,5 +1,5 @@
 /** Retain successful reads in selection order. Cancellation never yields a partial commit. */
-import { tNow } from "../../i18n/messages.ts";
+import { tNow } from "../i18n/messages.ts";
 export async function readImportBatch<T>(
   files: readonly File[],
   read: (file: File, signal: AbortSignal) => Promise<T>,

@@ -1,8 +1,8 @@
 /** Display fields for the Jobs a Turn submitted, shown on the Trace page. */
-import type { AssetRef, GenerationFailure } from "../../contracts/generated.ts";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
-import { generationFailureMessage } from "../canvas/generationFailureText.ts";
+import type { AssetRef, GenerationFailure } from "../contracts/generated.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../i18n/types.ts";
+import { generationFailureMessage } from "./generationFailureText.ts";
 
 export type TurnJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 

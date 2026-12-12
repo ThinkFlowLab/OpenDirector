@@ -1,7 +1,7 @@
-import { availabilityBlocker } from "../../backend/availability.ts";
+import { availabilityBlocker } from "../backend/availability.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
-import { errorMessage } from "../../backend/api";
+import { errorMessage } from "../backend/api";
 import {
   attachChat,
   ChatTurnEnded,
@@ -24,13 +24,13 @@ import {
   type ChatMessage,
   type ModelSelections,
   conversationIsEmpty,
-} from "../../backend/chat";
-import { flushChatDraft, rememberChat } from "../../backend/chatDrafts";
-import { getActiveLocale } from "../../i18n/messages.ts";
-import type { BackendModels } from "../../backend/models";
-import { loadNodeReferences } from "../../backend/referenceCatalog.ts";
-import { isGenerationModel } from "../../backend/rules";
-import { resolveGenerationModel } from "../providers/modelResolution.ts";
+} from "../backend/chat";
+import { flushChatDraft, rememberChat } from "../backend/chatDrafts";
+import { getActiveLocale } from "../i18n/messages.ts";
+import type { BackendModels } from "../backend/models";
+import { loadNodeReferences } from "../backend/referenceCatalog.ts";
+import { isGenerationModel } from "../backend/rules";
+import { resolveGenerationModel } from "./modelResolution.ts";
 import {
   contentText,
   referenceContent,
@@ -38,9 +38,9 @@ import {
   type ReferenceAsset,
   type ReferenceContent,
 } from "./chatReferenceContent.ts";
-import type { CanvasNode } from "../providers/model";
-import { pendingCanvasReferences } from "../canvas/pendingCanvasReferences.ts";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
+import type { CanvasNode } from "./model";
+import { pendingCanvasReferences } from "./pendingCanvasReferences.ts";
+import type { Translate } from "../i18n/I18nProvider.tsx";
 import { turnRequest, type ChatEditing } from "./chatTurnRequest.ts";
 
 export interface ProjectChatAsset extends ReferenceAsset {
@@ -125,7 +125,7 @@ export function useAssistantChat(
   const switching = useRef(false);
   const [error, setError] = useState("");
   const displayError = (text: string) =>
-    getActiveLocale() !== "zh-CN" && /[\u3400-\u9fff]/.test(text)
+    getActiveLocale() === "en-US" && /[\u3400-\u9fff]/.test(text)
       ? t("assistant.error.replyFailed")
       : text;
   const alive = useRef(false);

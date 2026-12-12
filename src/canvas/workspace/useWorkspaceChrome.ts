@@ -1,7 +1,7 @@
 /** Panels, assistant shortcut, menus, and welcome. */
-import { doubleShiftDetector } from "../../assistant/doubleShift.ts";
+import { doubleShiftDetector } from "../doubleShift.ts";
 import { useEffect, useRef } from "react";
-import { shouldShowModelSetup } from "../../providers/ModelSetup";
+import { shouldShowModelSetup } from "../ModelSetup";
 
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import type { Panel } from "./workspaceChrome.tsx";

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useT } from "../i18n/I18nProvider.tsx";
 
 export type EditorApplyResult = boolean | void | Promise<boolean | void>;
 
