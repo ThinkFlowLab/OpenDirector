@@ -6,13 +6,13 @@ import {
   backendResolutions,
   serviceVideoSettings,
   type ModelConfig,
-} from "../../../apps/web/src/backend/rules.ts";
+} from "../src/backend/rules.ts";
 import {
   changeGenerationSettings,
   generationDefaults,
-} from "../../../apps/web/src/features/canvas/generationCatalog.ts";
-import { createDocument, createNode } from "../../../apps/web/src/features/providers/model.ts";
-import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
+} from "../src/canvas/generationCatalog.ts";
+import { createDocument, createNode } from "../src/canvas/model.ts";
+import { parseDocument, serializeDocument } from "../src/canvas/storage.ts";
 
 const config: ModelConfig = {
   id: crypto.randomUUID(),

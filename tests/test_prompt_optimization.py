@@ -250,7 +250,7 @@ def test_video_and_audio_delivery_follows_selected_chat_model_inputs(tmp_path):
     with wave.open(str(wav), 'wb') as audio:
         audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
         audio.writeframes(b'\x00\x00' * 16000)
-    fixture = Path(__file__).resolve().parents[2] / 'fixtures' / 'timeline-text' / 'visual-a.mp4'
+    fixture = Path(__file__).parent / 'fixtures' / 'timeline-text' / 'visual-a.mp4'
     clip = tmp_path / 'video-reference.mp4'
     clip.write_bytes(subprocess.check_output([
         'ffmpeg', '-v', 'error', '-i', str(fixture), '-i', str(wav), '-map', '0:v:0',

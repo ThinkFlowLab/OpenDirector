@@ -664,7 +664,7 @@ def test_real_file_write_failure_preserves_recoverable_intent(projects, monkeypa
 
 
 def test_active_jobs_prevent_rename_and_background_completion_survives_closed_window(projects):
-    fixture = json.loads((Path(__file__).resolve().parents[2] / 'fixtures/creation-project.json').read_text())
+    fixture = json.loads((Path(__file__).parent / 'fixtures/creation-project.json').read_text())
     created = request(fixture['project']['id'], name=fixture['project']['name'])
     projects.execute(created)
     session = str(uuid4())

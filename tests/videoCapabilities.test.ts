@@ -7,13 +7,13 @@ import {
   serviceVideoSettings,
   type ModelConfig,
   type VideoCapabilities,
-} from "../../../apps/web/src/backend/rules.ts";
+} from "../src/backend/rules.ts";
 import {
   createVideoCapabilities,
   parseVideoSeconds,
   videoOutputDrafts,
-} from "../../../apps/web/src/backend/videoCapabilities.ts";
-import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
+} from "../src/backend/videoCapabilities.ts";
+import { generationDefaults } from "../src/canvas/generationCatalog.ts";
 
 const caps: VideoCapabilities = {
   outputs: [

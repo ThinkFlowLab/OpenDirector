@@ -13,7 +13,7 @@ import zipfile
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('trace_job_queries', ROOT / 'scripts/trace_job_queries.py')
 trace = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(trace)

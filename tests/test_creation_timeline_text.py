@@ -14,7 +14,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 
 pytestmark = pytest.mark.cpu
 
-FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures/timeline-text'
+FIXTURES = Path(__file__).parent / 'fixtures/timeline-text'
 FONT = dict(assetId=str(UUID(int=87101)), revision=1, kind='file', fingerprint='sha256:'+'a'*64)
 
 
@@ -76,15 +76,15 @@ def test_pre_text_commits_reopen_and_replay_without_rewriting_fingerprints(tmp_p
 
 @pytest.mark.parametrize('actor', ['ui', 'agent'])
 def test_saved_text_fonts_order_and_source_survive_restart_and_shared_editor_save(tmp_path, actor):
-    from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
-    from opendirector.application.creation.creation_canvas import asset_ref
+    from opendirector.application.creation_tool_assets import CreationToolAssets
+    from opendirector.application.creation_canvas import asset_ref
     from opendirector.domain.creation.assets import AssetProvenance
     from uuid import uuid4
     store=CreationProjects(LocalProjects(tmp_path));pid=uuid4();session=str(uuid4())
     def send(kind,payload,versions=()):
         return store.execute(parse_command(dict(commandId=uuid4(),projectId=pid,type=kind,payload=payload,expectedVersions=versions)),session=session if kind!='project.create' else None,source=actor)
     assert send('project.create',dict(name='Saved text')).status=='applied';store.open(pid,session)
-    font=CreationToolAssets(store).import_file(pid,uuid4(),'Fixture.otf',(Path(__file__).parents[3]/'apps/web/public/fonts/NotoSansCJKsc-Regular.otf').read_bytes(),session,provenance=AssetProvenance(source='upload'))
+    font=CreationToolAssets(store).import_file(pid,uuid4(),'Fixture.otf',(Path(__file__).parents[1]/'public/fonts/NotoSansCJKsc-Regular.otf').read_bytes(),session,provenance=AssetProvenance(source='upload'))
     assert send('asset.writeText',dict(name='source.txt',text='原始正文')).status=='applied'
     snapshot=store.snapshot(pid);font_asset=next(a for a in snapshot.assets if str(a.id)==font['id']);source=snapshot.assets[-1]
     value=data();value['fonts'][0]['asset']=asset_ref(font_asset);value['overlays'][0]['sourceAsset']=asset_ref(source)

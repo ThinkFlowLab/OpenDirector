@@ -311,7 +311,7 @@ def test_real_processes_share_one_coordinator_across_environment_overrides(tmp_p
     two_temp.mkdir(mode=0o700, exist_ok=True)
     states = [tmp_path / 'first.json', tmp_path / 'second.json']
     processes = []
-    script = Path(__file__).resolve().parents[2] / 'fixtures/owner_rights_worker.py'
+    script = Path(__file__).parent / 'fixtures/owner_rights_worker.py'
     def wait(path):
         deadline = time.monotonic() + 8
         while not path.exists():

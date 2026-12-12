@@ -178,7 +178,7 @@ def test_real_sdk_owner_rights_keep_capabilities_and_readonly_boundary(tmp_path)
         async with native_owner_access(work):
             (work / 'b/keep.txt').write_bytes(b'KEEP')
             process = await asyncio.create_subprocess_exec(node,
-                str(Path(__file__).resolve().parents[2] / 'fixtures/dsh-owner-rights.mjs'), entry, str(work), str(outside),
+                str(Path(__file__).parent / 'fixtures/dsh-owner-rights.mjs'), entry, str(work), str(outside),
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             try:
                 stdout, stderr = await asyncio.wait_for(process.communicate(), 90)

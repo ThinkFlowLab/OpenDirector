@@ -52,17 +52,14 @@ def unpack(value):
         except ValueError:
             # Current native CLI wraps stdout in an execution transcript.
             # Only a complete, clean, successful transcript may yield a receipt.
-            first, sep, rest = value.partition('\n')
-            if sep and first.startswith('Command: '):
-                rest_stripped = rest.lstrip()
-                marker = 'Stderr: (empty)'
-                if rest_stripped.startswith('Stdout: ') and marker in rest_stripped:
-                    stdout_part, _, after = rest_stripped[len('Stdout: '):].partition(marker)
-                    if after.strip() == 'Exit Code: 0':
-                        try:
-                            return {'native_stdout': unpack(json.loads(stdout_part.rstrip())), 'native_exit_code': 0}
-                        except ValueError:
-                            pass
+            pattern = (r'Command: [^\r\n]+\r?\n\s*Stdout: ([\s\S]*?)'
+                r'\r?\n\s*Stderr: \(empty\)\r?\n\s*Exit Code: 0\s*')
+            match = re.fullmatch(pattern, value)
+            if match:
+                try:
+                    return {'native_stdout': unpack(json.loads(match[1])), 'native_exit_code': 0}
+                except ValueError:
+                    pass
             return value
     if isinstance(value, list):
         return [unpack(item) for item in value]
