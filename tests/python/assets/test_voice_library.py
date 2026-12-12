@@ -699,7 +699,7 @@ def test_paginated_response_rechecks_account_after_request():
 
 
 def test_incomplete_scan_times_out_without_returning_partial_catalog(monkeypatch):
-    from opendirector.application.library.library import voice_library
+    from opendirector.application.library import voice_library
     clock = iter([0, 10, 301])
     monkeypatch.setattr(voice_library, 'monotonic', lambda: next(clock))
     value = moss_config()
