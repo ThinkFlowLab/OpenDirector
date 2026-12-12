@@ -8,8 +8,8 @@
  */
 import { translate } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/types.ts";
-import { AR } from "./toolTextAr.ts";
 import type { CanvasToolDefinition, ToolField } from "./toolCatalog.ts";
+import { AR } from "./toolTextAr.ts";
 
 const EN: Record<string, string> = {
   [translate("zh-CN", "tools.blockout.title")]: translate("en-US", "tools.blockout.title"),
@@ -262,7 +262,6 @@ const EN: Record<string, string> = {
   "选区蒙版无效。": "Invalid selection mask.",
   "选区矩形尺寸无效。": "Invalid selection rectangle size.",
 };
-
 
 export function translateToolText(locale: Locale, value: string): string {
   if (locale === "ar-EG") return AR[value] ?? EN[value] ?? value;

@@ -1,4 +1,5 @@
 import { getActiveLocale } from "../../i18n/messages.ts";
+
 import { AR_MINIMAX_DESCRIPTIONS } from "./modelDescriptionsAr.ts";
 
 const MINIMAX_DESCRIPTIONS: Record<string, string> = {
