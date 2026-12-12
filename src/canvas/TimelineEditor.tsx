@@ -43,7 +43,6 @@ import {
   removeTimelineAsset,
   snapTimelineTime,
   timelineRulerStep,
-  timelineZoomScrollLeft,
   timelineLibraryResources,
   type TimelineLibraryKind,
   type TimelineLibrarySource,
@@ -346,15 +345,11 @@ export function TimelineEditor({
     if (!element) return;
     const value = Math.max(0.01, Math.min(800, next));
     const x = anchor ?? Math.max(0, (element.clientWidth - 191) / 2);
-    const nextScrollLeft = timelineZoomScrollLeft(
-      element.scrollLeft,
-      x,
-      pixelsPerSecond,
-      value,
-    );
+    const time = Math.max(0, (element.scrollLeft + x) / pixelsPerSecond);
     setPixelsPerSecond(value);
     requestAnimationFrame(() => {
-      if (scrollRef.current === element) element.scrollLeft = nextScrollLeft;
+      if (scrollRef.current === element)
+        element.scrollLeft = Math.max(0, time * value - x);
     });
   };
   useEffect(() => {
@@ -2086,10 +2081,7 @@ export function TimelineEditor({
             }
           }}
         />
-        {/* Time axis stays LTR even in RTL locales: scrollLeft/ruler/zoom
-            math assumes non-negative LTR offsets. Shell text remains RTL. */}
         <div
-          dir="ltr"
           className="cw-timeline-scroll"
           ref={scrollRef}
           style={{ height: trackHeight }}
