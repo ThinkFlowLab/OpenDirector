@@ -12,14 +12,14 @@ import pytest
 from PIL import Image
 
 from generation_helpers import command as generation_command
-from opendirector.domain.capabilities import ImageRequest
+from opendirector.domain.providers.capabilities import ImageRequest
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.generation_capability_parameters import generation_capability_parameters
 from opendirector.integrations.model_adapters import adapter_for
 from opendirector.integrations.providers import GenerationProviders
-from opendirector.application.creation_generation import CreationGeneration
+from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import parse_command
 from test_creation_assets import import_asset, ref
@@ -31,7 +31,7 @@ pytestmark = pytest.mark.cpu
 URL = 'https://api.minimax.cn/v1'
 RESULT = 'https://93.184.215.14/output.png'
 MODELS = ('MiniMax-H3-Image', 'MiniMax-H3-Image-Highspeed')
-HEIF = Path(__file__).parent / 'fixtures' / 'heif'
+HEIF = Path(__file__).resolve().parents[2] / 'fixtures' / 'heif'
 
 
 def png(color):

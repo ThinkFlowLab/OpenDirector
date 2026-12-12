@@ -21,8 +21,8 @@ from opendirector.agent import cli_transport
 from opendirector.agent.context import RunContext
 from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.tools import AgentTools
-from opendirector.application import motion_skills, motion_web_render
-from opendirector.application.motion_web_render import _compute_legibility_report
+from opendirector.application.motion import motion_skills, motion_web_render
+from opendirector.application.motion.motion_web_render import _compute_legibility_report
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
@@ -55,7 +55,7 @@ def _create_project(projects: CreationProjects, name: str = "MotionTest") -> tup
 def test_motion_skills_catalog_omits_nonexistent_dir_and_reads_skills(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("OPENDIRECTOR_API_URL", "http://testserver")
     monkeypatch.setattr(motion_skills, "data_root", lambda: tmp_path / "empty-user")
-    monkeypatch.setattr(motion_skills, "SOURCE_ROOT", Path(__file__).resolve().parents[1])
+    monkeypatch.setattr(motion_skills, "SOURCE_ROOT", Path(__file__).resolve().parents[3])
 
     store = LocalProjects(tmp_path / "repo")
     app = create_app(store)
@@ -1038,8 +1038,8 @@ def test_motion_live_empty_files_lease_scope_and_symlink_precheck(tmp_path: Path
 
 def test_motion_sanitizers_and_linters_stay_linear_on_adversarial_inputs() -> None:
     import time
-    from opendirector.application.motion_generation import _normalize_hex_color
-    from opendirector.application.motion_web_edit import (
+    from opendirector.application.motion.motion_generation import _normalize_hex_color
+    from opendirector.application.motion.motion_web_edit import (
         _detect_css_unitless_time_mismatches,
         _detect_full_stage_inset_selectors,
         _extract_css_z_index_for_clip,

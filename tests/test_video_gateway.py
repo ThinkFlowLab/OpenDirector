@@ -17,7 +17,7 @@ from opendirector import video_gateway as gateway
 
 
 pytestmark = pytest.mark.cpu
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "tools/video-gateway/video-gateway.example.yaml"
 
 

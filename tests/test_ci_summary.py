@@ -9,7 +9,7 @@ import pytest
 
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
-SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/ci/summarize_checks.py'
+SCRIPT = Path(__file__).resolve().parents[3] / 'scripts/ci/summarize_checks.py'
 LANES = ['static', 'python', 'python-native', 'frontend', 'browser', 'desktop']
 
 

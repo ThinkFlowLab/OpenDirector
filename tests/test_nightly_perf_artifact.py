@@ -17,7 +17,7 @@ import yaml
 
 pytestmark = pytest.mark.cpu
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github/workflows/nightly.yml'
 WORKSPACE = '/home/runner/work/OpenDirector/OpenDirector'
 RUNNER_TEMP = '/home/runner/work/_temp'

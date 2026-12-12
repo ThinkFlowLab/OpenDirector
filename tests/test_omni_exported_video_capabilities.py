@@ -5,9 +5,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from opendirector.application.model_availability import ModelAvailability, tool_request
-from opendirector.domain.capability_contract import candidates_for, required_roles_for, resolve
-from opendirector.domain.omni_capabilities import timestamp
+from opendirector.application.providers.model_availability import ModelAvailability, tool_request
+from opendirector.domain.providers.capability_contract import candidates_for, required_roles_for, resolve
+from opendirector.domain.providers.omni_capabilities import timestamp
 from opendirector.integrations.capability_probe import CapabilityProbe
 
 
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.cpu
     ('h3-single-t2va', 'video.edit', 'unknown', 'declaration_incomplete'),
 ])
 def test_exported_endpoint_roles(name, capability, status, reason):
-    raw = json.loads((Path(__file__).parent / 'fixtures' / 'omni_capabilities' / f'{name}.json').read_text())
+    raw = json.loads((Path(__file__).resolve().parents[2] / 'fixtures' / 'omni_capabilities' / f'{name}.json').read_text())
     clock = [timestamp(raw['observed_at'])]
     probe = CapabilityProbe(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=raw)),
                             clock=lambda: clock[0], wall_clock=lambda: clock[0])
