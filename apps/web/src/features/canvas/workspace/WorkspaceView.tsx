@@ -94,7 +94,7 @@ import { layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } 
 import { ProjectSelector } from "../ProjectSelector";
 import "../settings.css";
 import { dismissModelSetup, needsFirstCanvasSetup } from "../../providers/ModelSetup";
-import type { WorkspaceMode } from "../workspaceMode";
+import { shouldMountAssistantPanel, type WorkspaceMode } from "../workspaceMode";
 
 import { WelcomeScreen } from "../WelcomeScreen";
 import { firstRunCapabilities, hasFirstCanvasModel } from "../../providers/firstRunModels";
@@ -2726,7 +2726,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <span>{t(assistantLayout.dockPreview === "left" ? "assistant.panel.releaseDockLeft" : "assistant.panel.releaseDockRight")}</span>
         </div>
       )}
-      {ready && !welcomeOpen && (
+      {shouldMountAssistantPanel(ready, welcomeOpen, readOnly) && (
         <AssistantPanel
           key={doc.id}
           documentId={doc.id}

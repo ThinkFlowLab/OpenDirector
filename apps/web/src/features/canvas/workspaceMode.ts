@@ -27,3 +27,11 @@ export function saveWorkspaceMode(
     return false;
   }
 }
+
+export function shouldMountAssistantPanel(
+  ready: boolean,
+  welcomeOpen: boolean,
+  readOnly: boolean,
+): boolean {
+  return ready && (!welcomeOpen || readOnly);
+}
