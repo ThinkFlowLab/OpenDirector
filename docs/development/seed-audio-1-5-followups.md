@@ -1,7 +1,7 @@
 # Seed Audio 1.5 canvas follow-ups: visual evidence
 
 - Base: `13f68426` (`origin/main` when captured)
-- Candidate: the commit this evidence ships with; the PR Tested SHA names it
+- Candidate: comparisons and recordings were captured on candidate commits between `d711b3c2` and `23f116e0`; the storage-prerequisite capture is on `0a5b1266`. The final commits change the API exposure of `storageReady`, the storage-gate helper copy, and this evidence; no other captured screen depends on them.
 - Project: `03052168-c90e-4bd7-a714-a95e2ab961ea` ("Untitled canvas")
 - Capture: Chromium, zh-CN, same project and backend for both sides; comparison composites from 1440 x 900 screenshots, workflow recording 1280 x 800, video-link recording 1280 x 720
 
@@ -43,6 +43,8 @@ The link path was exercised against the provider, not only the mocked transport.
 
 ![Public-link dubbing job succeeded](seed-audio-1-5-followups/link-job-success.png)
 
+The actual output is committed for direct review: [dubbed-output.mp4](seed-audio-1-5-followups/dubbed-output.mp4) (776,873 bytes, 6.066 s, H.264 video + AAC audio) and the matching [dubbed-output.srt](seed-audio-1-5-followups/dubbed-output.srt). The connection for this run had complete object storage configured, so the artifacts show the dubbed audio/video and target subtitles, not the no-storage path.
+
 Earlier direct-link attempts failed with `InvalidParameter`; a direct probe of the provider showed the cause was "No speech was detected in the input audio" in the test clips, not a URL-policy rejection. The successful job above uses a clip with speech.
 
 ## Seed voice library
@@ -56,6 +58,26 @@ The library entry under a Seed Audio voice is read-only: the six Ark presets, th
 A dubbing node's history keeps non-result outputs beside the versions instead of folding them into the primary list. Expanding the artifact section shows the generated source transcript (SRT and JSONL) and the target subtitle for the language (SRT and JSONL) separately from the five dubbing versions.
 
 ![Version history side artifacts](seed-audio-1-5-followups/version-artifacts.png)
+
+## Output-video storage prerequisite
+
+With a Seed Audio service that has no object storage, selecting a video source, switching the audio node to speech generation, and enabling the playable output shows the prerequisite note and disables submit:
+
+![Output video storage prerequisite](seed-audio-1-5-followups/storage-required.png)
+
+The disabled submit tooltip carries the same message:
+
+![Blocked submit with the storage message](seed-audio-1-5-followups/storage-required-blocked.png)
+
+The capture script asserted that the note reads `合成输出成片需要配置对象存储；请先在服务设置中配置，或关闭此选项。` and that the submit button is disabled before saving the screenshots. The service used a copied workspace with the Seed Audio service's `storage` block removed; the original account data was not modified.
+
+## Fullscreen exit
+
+The recording enters caption-frame fullscreen with captions on, hides the captions, then clicks exit; the script asserts `document.fullscreenElement === null` afterwards and saves the two stills.
+
+[Fullscreen exit recording](seed-audio-1-5-followups/fullscreen-exit.webm)
+
+[Captions with frame fullscreen](seed-audio-1-5-followups/fullscreen-captions.png) · [After exit](seed-audio-1-5-followups/fullscreen-exited.png)
 
 ## Workflow recording
 
