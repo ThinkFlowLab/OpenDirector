@@ -4,8 +4,8 @@ import {
   classifyImportFile,
   readEditorResource,
   withMediaDuration,
-} from "../../../apps/web/src/features/media-tools/editorMedia.ts";
-import type { CanvasResource } from "../../../apps/web/src/features/providers/model.ts";
+} from "../src/canvas/editorMedia.ts";
+import type { CanvasResource } from "../src/canvas/model.ts";
 
 const resource: CanvasResource = {
   id: "recorded",

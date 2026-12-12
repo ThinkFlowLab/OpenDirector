@@ -8,10 +8,10 @@ import {
   nextNodeTitle,
   takenNodeTitles,
   type CanvasNodeKind,
-} from "../../../apps/web/src/features/providers/model.ts";
-import { createHistory, executeCommand } from "../../../apps/web/src/features/canvas/history.ts";
-import { copySelection, pasteFragment } from "../../../apps/web/src/features/canvas/operations.ts";
-import { placeResults } from "../../../apps/web/src/features/canvas/linkedResults.ts";
+} from "../src/canvas/model.ts";
+import { createHistory, executeCommand } from "../src/canvas/history.ts";
+import { copySelection, pasteFragment } from "../src/canvas/operations.ts";
+import { placeResults } from "../src/canvas/linkedResults.ts";
 
 test("hidden sources reserve their default numbers and retain titles when restored", () => {
   const nodes = Array.from({ length: 4 }, (_, index) =>

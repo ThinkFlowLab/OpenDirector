@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { MotionWebClipInfo } from "../../../apps/web/src/features/motion/motionWebDoc.ts";
+import type { MotionWebClipInfo } from "../src/canvas/motion/motionWebDoc.ts";
 import {
   buildCompactTimelineRows,
   buildMotionSummarySegments,
@@ -18,7 +18,7 @@ import {
   type MeasuredRowRect,
   type VerticalDropDragInfo,
   type VerticalDropRowInfo,
-} from "../../../apps/web/src/features/motion/motionTimelineLayout.ts";
+} from "../src/canvas/motion/motionTimelineLayout.ts";
 
 function makeClip(
   id: string,

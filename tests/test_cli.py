@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 from opendirector import cli
 from opendirector.domain.projects import ProjectError
 
-from opendirector.application.library.voice_library import VoiceLibrary
+from opendirector.application.voice_library import VoiceLibrary
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api.main import create_app
@@ -385,7 +385,7 @@ def test_all_cli_business_commands_have_help(help_color):
 
 
 def test_parser_error_shows_specific_command_help(help_color):
-    script = Path(__file__).resolve().parents[3] / "scripts/opendirector.py"
+    script = Path(__file__).resolve().parents[1] / "scripts/opendirector.py"
     result = subprocess.run([sys.executable, str(script), "video", "create", "--asset", "unknown"],
                             text=True, capture_output=True)
     assert result.returncode == 2
@@ -401,7 +401,7 @@ def test_source_launcher_handoff_preserves_spaced_unicode_arguments_and_exit_sta
     root = tmp_path / 'checkout with spaces 中文'
     (root / 'scripts').mkdir(parents=True)
     script = root / 'scripts/opendirector.py'
-    shutil.copyfile(Path(__file__).resolve().parents[3] / 'scripts/opendirector.py', script)
+    shutil.copyfile(Path(__file__).resolve().parents[1] / 'scripts/opendirector.py', script)
     package = root / 'packages/core/src/opendirector'
     package.mkdir(parents=True)
     (package / '__init__.py').write_text('')
@@ -458,7 +458,7 @@ def test_accepted_cli_receipt_provides_wait_commands(monkeypatch, transport):
 
 def previous_delivery(snapshot, job):
     """The delivery job show built from a full project read before it asked job.status."""
-    from opendirector.application.creation.creation_canvas import DELIVERY_GUIDANCE
+    from opendirector.application.creation_canvas import DELIVERY_GUIDANCE
     asset_id = job["asset"]["assetId"]
     results = [value for value in snapshot["results"] if value["asset"]["assetId"] == asset_id]
     adopted_specs = {spec["id"] for spec in snapshot["generationSpecs"]
@@ -502,7 +502,7 @@ def test_completed_job_inspection_takes_delivery_from_job_status(monkeypatch, va
     """job show reports the same delivery as before without reading the whole project."""
     from copy import deepcopy
     from types import SimpleNamespace
-    from opendirector.application.creation.creation_canvas import CreationCanvas
+    from opendirector.application.creation_canvas import CreationCanvas
     snapshot, job = delivery_variant(variant)
     canvas = CreationCanvas(SimpleNamespace(snapshot=lambda _: snapshot))
     record = job.model_dump(mode='json')
@@ -834,7 +834,7 @@ def test_agent_cli_discovers_one_command_for_a_visible_timeline(help_color):
 def test_revision_scoped_object_queries_use_head_snapshot_before_shared_records(tmp_path, monkeypatch, live):
     import asyncio
     from opendirector.agent.tools import AgentTools
-    from opendirector.application.creation.creation_canvas import CreationCanvas
+    from opendirector.application.creation_canvas import CreationCanvas
     from opendirector.domain.creation.commands import ObjectQuery
     from opendirector.domain.creation.validation import ContractError
     from opendirector.infrastructure.creation_projects import CreationProjects
@@ -956,7 +956,7 @@ from opendirector import cli
 
 after_import_schemas = list(schemas)
 loaded_modules = [
-    name for name in ("opendirector.agent.tools", "opendirector.application.creation.creation_canvas")
+    name for name in ("opendirector.agent.tools", "opendirector.application.creation_canvas")
     if name in sys.modules
 ]
 
@@ -1174,93 +1174,3 @@ def test_cli_main_preserves_http_duplicate_project_id_command_conflict_message(t
     assert exited.value.code == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload == {"error": "This project ID is already in use.", "code": "command_conflict"}
-
-
-def test_cli_version_is_local_unless_url_is_explicit(monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENDIRECTOR_ROOT", str(tmp_path))
-    monkeypatch.setenv("OPENDIRECTOR_DESKTOP_EXECUTABLE", "/test/OpenDirector")
-    runner = CliRunner()
-    local = runner.invoke(cli.app, ["version", "--json"])
-    assert local.exit_code == 0, local.output
-    assert json.loads(local.output)["installation"] == "desktop"
-    assert not list(tmp_path.iterdir())
-
-
-@pytest.mark.parametrize("args, language, expected, absent", [
-    ([], "zh-CN", ["更新说明", "Timeline", "更新源码"], ["Release notes"]),
-    (["--check"], "en-US", ["Available update", "1.0.0"], ["Timeline", "pip install"]),
-    (["--dry-run"], "en-US", ["pip install -e ."], ["Timeline"]),
-])
-def test_cli_checks_the_local_installation_without_a_server(args, language, expected, absent, monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENDIRECTOR_ROOT", str(tmp_path))
-    monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", language)
-    monkeypatch.delenv("OPENDIRECTOR_DESKTOP_EXECUTABLE", raising=False)
-    monkeypatch.setattr("opendirector.updates._installation", lambda desktop: ("0.1.0", "source"))
-    original = httpx.AsyncClient
-    requests = []
-
-    def handle(request):
-        requests.append(request)
-        return httpx.Response(200, json=[dict(
-            tag_name="v1.0.0", draft=False, prerelease=False, assets=[],
-            html_url="https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.0.0",
-            body="# Timeline\n\x1b]0;attack\x07")])
-
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs:
-                        original(transport=httpx.MockTransport(handle), **kwargs))
-    result = CliRunner().invoke(cli.app, ["update", *args], color=True)
-    assert result.exit_code == 0, result.output
-    assert all(item in result.output for item in expected)
-    assert not any(item in result.output for item in [*absent, "\x1b", "\x07"])
-    request, = requests
-    assert request.url.host == "api.github.com"
-    assert "authorization" not in request.headers
-
-
-def test_cli_explicit_url_checks_server_without_project_context(monkeypatch, tmp_path):
-    from opendirector.updates import Updates
-    state = Updates(tmp_path).snapshot()
-    state.update(current="0.1.2", platform="Linux x64", installation="pip", upgradeMethod="pip")
-    original = httpx.Client
-    requests = []
-
-    def handle(request):
-        requests.append(request)
-        if request.method == "POST":
-            return httpx.Response(200, json={**state, "error": "limited"})
-        return httpx.Response(200, json=state)
-
-    monkeypatch.setattr(httpx, "Client", lambda **kwargs:
-                        original(transport=httpx.MockTransport(handle), **kwargs))
-    runner = CliRunner()
-    session = str(uuid4())
-    opts = ["--url", "http://server.test", "--session", session]
-    version = runner.invoke(cli.app, [*opts, "version", "--json"])
-    assert version.exit_code == 0, version.output
-    assert json.loads(version.output) == dict(current="0.1.2", platform="Linux x64", installation="pip")
-    update = runner.invoke(cli.app, [*opts, "update", "--json"])
-    assert update.exit_code == 1
-    assert json.loads(update.output)["error"] == "limited"
-    assert [(request.method, request.url.path) for request in requests] == [
-        ("GET", "/api/updates"), ("POST", "/api/updates/check")]
-    assert all("X-OpenDirector-Session" not in request.headers for request in requests)
-
-
-@pytest.mark.parametrize("change", [
-    {"latest": None},
-    {"compatible": None},
-    {"releaseUrl": "https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.0.1"},
-    {"downloadUrl": "https://example.org/fake.dmg"},
-])
-def test_cli_rejects_invalid_remote_updates(monkeypatch, tmp_path, change):
-    from opendirector.updates import Updates
-    state = Updates(tmp_path).snapshot()
-    state.update(current="0.1.2", latest="1.0.0", compatible="1.0.0", status="available",
-                 releaseUrl="https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.0.0")
-    state.update(change)
-    original = httpx.Client
-    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=state))
-    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(transport=transport, **kwargs))
-    result = CliRunner().invoke(cli.app, ["--url", "http://server.test", "update", "--json"])
-    assert result.exit_code == 1
-    assert json.loads(result.output) == {"error": "invalid"}

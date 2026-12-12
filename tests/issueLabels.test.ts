@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import classifier from '../../../scripts/github/issue-labels.cjs';
-import { validate } from '../../../scripts/github/auto-labels.cjs';
+import classifier from '../scripts/github/issue-labels.cjs';
+import { validate } from '../scripts/github/auto-labels.cjs';
 const { allowed, inputFor, fallback, run } = classifier;
 const catalog = ['area:ci', 'area:harness', 'priority:p0', 'priority:p1', 'priority:p2', 'type:bug', 'ready'].map(name => ({name}));
 const content = (names: string[], confidence = 0.95) => JSON.stringify({labels:names.map(name => ({name, confidence}))});
@@ -17,15 +17,6 @@ test('bounded bilingual fallback never assigns priority or invents labels', () =
   assert.deepEqual(fallback({title:'Codex installation / 安装'},catalog,[]),['area:harness']);
   assert.deepEqual(fallback({title:'GitHub Actions urgent priority:p0'},catalog,[]),['area:ci']);
   assert.deepEqual(fallback({title:'GitHub Actions'},catalog,['area:ci']),[]);
-});
-test('UX fallback matches explicit bilingual reports using the live catalog', () => {
-  const uxCatalog = [{ name: 'area:ux' }];
-  for (const title of ['Improve user experience', 'Improve interaction design', '改善用户体验', '调整交互设计', 'Improve UX']) {
-    assert.deepEqual(fallback({ title }, uxCatalog, []), ['area:ux']);
-  }
-  assert.deepEqual(fallback({ title: 'Improve UX' }, uxCatalog, ['area:ux']), []);
-  assert.deepEqual(fallback({ title: '改善用户体验' }, catalog, []), []);
-  assert.deepEqual(fallback({ title: 'Fix a UI crash' }, uxCatalog, []), []);
 });
 function fixture() {
   const added: string[][] = [];

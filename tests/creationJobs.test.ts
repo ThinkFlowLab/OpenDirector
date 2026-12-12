@@ -4,10 +4,10 @@ import {
   creationJobs,
   creationJobPreview,
   applyCreationPreview,
-} from "../../../apps/web/src/backend/creationJobs.ts";
-import { creationClient } from "../../../apps/web/src/backend/creationClient.ts";
-import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
-import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
+} from "../src/backend/creationJobs.ts";
+import { creationClient } from "../src/backend/creationClient.ts";
+import type { ProjectSnapshot } from "../src/contracts/generated.ts";
+import projectFixture from "./fixtures/creation-project.json" with { type: "json" };
 
 function fixture() {
   const snapshot = structuredClone(projectFixture) as ProjectSnapshot;

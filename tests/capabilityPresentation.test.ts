@@ -4,16 +4,16 @@ import {
   availabilityCardDetails,
   availabilityNotice,
   availabilityRow,
-} from "../../../apps/web/src/features/providers/availabilityPresentation.ts";
-import { assistantToolText } from "../../../apps/web/src/features/assistant/assistantToolText.ts";
-import { toolTaskError } from "../../../apps/web/src/features/media-tools/toolTaskText.ts";
-import { toolReasonText } from "../../../apps/web/src/features/media-tools/toolReasonText.ts";
-import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
-import { availabilityReason } from "../../../apps/web/src/backend/availability.ts";
+} from "../src/canvas/availabilityPresentation.ts";
+import { assistantToolText } from "../src/canvas/assistantToolText.ts";
+import { toolTaskError } from "../src/canvas/toolTaskText.ts";
+import { toolReasonText } from "../src/canvas/toolReasonText.ts";
+import { setActiveLocale } from "../src/i18n/messages.ts";
+import { availabilityReason } from "../src/backend/availability.ts";
 import type {
   ModelAvailability,
   OperationAvailability,
-} from "../../../apps/web/src/contracts/generated.ts";
+} from "../src/contracts/generated.ts";
 
 const operation = (
   profile: string,

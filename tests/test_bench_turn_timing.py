@@ -8,7 +8,7 @@ import importlib.util
 import json
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('bench_turn_timing', ROOT / 'scripts/bench_turn_timing.py')
 bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)

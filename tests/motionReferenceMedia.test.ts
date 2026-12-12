@@ -16,7 +16,7 @@ import {
   sourceMayHaveTransparency,
   type CanvasLike,
   type CanvasLikeContext2D,
-} from "../../../apps/web/src/features/motion/referenceMedia.ts";
+} from "../src/canvas/motion/referenceMedia.ts";
 
 type CanvasEvent =
   | { kind: "fillRect"; fillStyle: string; x: number; y: number; w: number; h: number }

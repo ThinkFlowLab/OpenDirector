@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptanceRecord } from "../../browser/support/nextlabsAcceptance.ts";
+import { acceptanceRecord } from "./browser/support/nextlabsAcceptance.ts";
 
 const record = {
   locale: "en-US", scenario: "local",

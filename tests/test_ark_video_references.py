@@ -15,7 +15,7 @@ from opendirector.integrations.volcengine import VolcengineGeneration
 pytestmark = pytest.mark.cpu
 BASE = 'https://ark.cn-beijing.volces.com/api/plan/v3'
 STORAGE = dict(accessKey='storage-ak', secretKey='storage-sk', bucket='fixture-bucket', region='cn-beijing')
-DATA = (Path(__file__).resolve().parents[2] / 'fixtures/timeline-text/visual-a.mp4').read_bytes()
+DATA = (Path(__file__).parent / 'fixtures/timeline-text/visual-a.mp4').read_bytes()
 
 
 class Media:
@@ -180,7 +180,7 @@ def test_mixed_inputs_keep_roles_video_order_and_shared_uploads(monkeypatch):
 
 def test_video_availability_describes_the_actual_request():
     from types import SimpleNamespace
-    from opendirector.application.providers.model_availability import generation_request
+    from opendirector.application.model_availability import generation_request
     reference = SimpleNamespace(transmission='content', role='reference', asset=SimpleNamespace(kind='video'))
     spec = SimpleNamespace(kind='video', parameters=SimpleNamespace(videoMode='reference'))
     request = generation_request(configuration(), spec, [reference], parameters={'duration': 5.0})
@@ -192,7 +192,7 @@ def test_video_availability_describes_the_actual_request():
 @pytest.mark.parametrize('configured', [False, True])
 def test_http_admission_and_completed_job_preserve_video_input(tmp_path, monkeypatch, configured):
     from fastapi.testclient import TestClient
-    from opendirector.application.creation import creation_generation
+    from opendirector.application import creation_generation
     from opendirector.infrastructure.local_projects import LocalProjects
     from opendirector.integrations.providers import GenerationProviders
     from opendirector_api.main import create_app

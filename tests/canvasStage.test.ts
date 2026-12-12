@@ -13,13 +13,13 @@ import {
   removeStageFrame,
   stageOutputSize,
   STAGE_RATIOS,
-} from "../../../apps/web/src/features/media-tools/stageDocument.ts";
-import { sampleJointPose } from "../../../apps/web/src/features/media-tools/stageMotion.ts";
+} from "../src/canvas/stageDocument.ts";
+import { sampleJointPose } from "../src/canvas/stageMotion.ts";
 import {
   createStageHistory,
   commitStageHistory,
   navigateStageHistory,
-} from "../../../apps/web/src/features/media-tools/stageHistory.ts";
+} from "../src/canvas/stageHistory.ts";
 
 function oldStage() {
   const camera = defaultStageCamera();
@@ -397,11 +397,11 @@ test("supported preview and output frames have one exact aspect with even encode
 });
 
 test("the production canvas boundary persists the full edited stage and its changes participate in canvas undo", async () => {
-  const { createDocument, createNode } = await import("../../../apps/web/src/features/providers/model.ts");
+  const { createDocument, createNode } = await import("../src/canvas/model.ts");
   const { serializeDocument, parseDocument } =
-    await import("../../../apps/web/src/features/canvas/storage.ts");
+    await import("../src/canvas/storage.ts");
   const { createHistory, recordChange, undo, redo } =
-    await import("../../../apps/web/src/features/canvas/history.ts");
+    await import("../src/canvas/history.ts");
   const node = createNode("external");
   const stage = parseLocalStageValue(oldStage());
   stage.cameras.push({

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodePcmWav } from "../../../apps/web/src/features/media-tools/localAudio.ts";
+import { encodePcmWav } from "../src/canvas/localAudio.ts";
 import {
   mediaBlobDataUrl,
   recordLocalVideoRange,
-} from "../../../apps/web/src/features/media-tools/localMediaRuntime.ts";
+} from "../src/canvas/localMediaRuntime.ts";
 import {
   centeredVideoCrop,
   fitVideoCrop,
   validateVideoCrop,
-} from "../../../apps/web/src/features/media-tools/videoCrop.ts";
+} from "../src/canvas/videoCrop.ts";
 
 type FixtureOptions = {
   constructorFails?: boolean;

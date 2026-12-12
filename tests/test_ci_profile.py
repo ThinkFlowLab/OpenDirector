@@ -9,7 +9,7 @@ import pytest
 
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = '''import pytest
 @pytest.mark.ready
 def test_ready(): pass

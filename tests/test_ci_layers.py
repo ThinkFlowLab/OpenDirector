@@ -8,7 +8,7 @@ import pytest
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 spec = importlib.util.spec_from_file_location('layer_audit',
-    Path(__file__).resolve().parents[3] / 'scripts/ci/check_test_layers.py')
+    Path(__file__).resolve().parents[1] / 'scripts/ci/check_test_layers.py')
 audit_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit_module)
 
@@ -195,7 +195,7 @@ def test_default_shard_rejects_missing_explicit_module():
 
 def test_repo_python_shards_manifest_covers_every_test_module_once():
     import json
-    root = Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[1]
     manifest = json.loads((root / 'scripts/ci/python_shards.json').read_text(encoding='utf-8'))
     assert manifest['default_shard'] == 'core'
     on_disk = audit_module.discover_test_files(root)

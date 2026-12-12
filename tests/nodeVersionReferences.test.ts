@@ -4,13 +4,13 @@ import {
   applyCommand,
   createDocument,
   createNode,
-} from "../../../apps/web/src/features/providers/model.ts";
-import { incomingReferenceNodes } from "../../../apps/web/src/features/canvas/generationReferenceContent.ts";
-import { referenceContentCommand } from "../../../apps/web/src/features/canvas/generationReferenceEdit.ts";
+} from "../src/canvas/model.ts";
+import { incomingReferenceNodes } from "../src/canvas/generationReferenceContent.ts";
+import { referenceContentCommand } from "../src/canvas/generationReferenceEdit.ts";
 import {
   referenceIsOffCanvas,
   type ReferenceAsset,
-} from "../../../apps/web/src/features/assistant/chatReferenceContent.ts";
+} from "../src/canvas/chatReferenceContent.ts";
 
 test("reference decoration tracks source visibility, not matching assets or history versions", () => {
   const visible = new Set(["current-source"]);

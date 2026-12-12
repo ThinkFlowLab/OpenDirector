@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { CreationClient, type CreationOperation } from "../../../apps/web/src/backend/creationClient.ts";
-import { CreationProjection } from "../../../apps/web/src/backend/creationProjection.ts";
-import { serviceGenerationSettings, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
-import { copyGenerationSettings, isGenerationSettings, sameGenerationSettings } from "../../../apps/web/src/features/canvas/dataBoundary.ts";
-import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
-import { getNodeGenerationSettings } from "../../../apps/web/src/features/canvas/generationSettings.ts";
-import { createNode } from "../../../apps/web/src/features/providers/model.ts";
-import { assistantToolText } from "../../../apps/web/src/features/assistant/assistantToolText.ts";
-import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
-import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
+import { CreationClient, type CreationOperation } from "../src/backend/creationClient.ts";
+import { CreationProjection } from "../src/backend/creationProjection.ts";
+import { serviceGenerationSettings, type ModelConfig } from "../src/backend/rules.ts";
+import { copyGenerationSettings, isGenerationSettings, sameGenerationSettings } from "../src/canvas/dataBoundary.ts";
+import { generationDefaults } from "../src/canvas/generationCatalog.ts";
+import { getNodeGenerationSettings } from "../src/canvas/generationSettings.ts";
+import { createNode } from "../src/canvas/model.ts";
+import { assistantToolText } from "../src/canvas/assistantToolText.ts";
+import { getActiveLocale, setActiveLocale } from "../src/i18n/messages.ts";
+import type { ProjectSnapshot } from "../src/contracts/generated.ts";
 
 const gpt: ModelConfig = {
   id: crypto.randomUUID(),
@@ -88,7 +88,7 @@ test("reopening the same edited model configuration drops a hidden unsupported q
 for (const quality of ["auto", "low", "medium", "high"] as const)
   test(`saved ${quality} quality reopens and can be changed through the same spec`, async () => {
     const snapshot: ProjectSnapshot = JSON.parse(readFileSync(
-      new URL("../../fixtures/creation-project.json", import.meta.url), "utf8",
+      new URL("./fixtures/creation-project.json", import.meta.url), "utf8",
     ));
     const original = snapshot.generationSpecs.find((spec) => spec.kind === "image");
     assert.ok(original?.kind === "image");

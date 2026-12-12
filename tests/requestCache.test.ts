@@ -6,7 +6,7 @@ import {
   invalidateCached,
   peekCached,
   prefetchRequest,
-} from "../../../apps/web/src/backend/requestCache.ts";
+} from "../src/backend/requestCache.ts";
 
 const tick = (ms = 2) => new Promise((resolve) => setTimeout(resolve, ms));
 
