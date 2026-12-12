@@ -26,6 +26,7 @@ import { orderNodesForCanvas, stackSelection, updateStack } from "../operations"
 import { persistCurrentDocument } from "../projectManagement";
 import { referencePresentation } from "../referenceEvidence";
 import { projectCanvasStacks } from "../../media-tools/stackProjection";
+import { SUBTITLE_MIME } from "../../media-tools/audioTask";
 
 import { subjectDescriptionLayout } from "../../library/subjectLayout.ts";
 import { subjectImportSelection, subjectTargetIdentity } from "../../library/subjectLibraryImport.ts";
@@ -563,7 +564,15 @@ export function useWorkspaceInteraction(
     composerNode &&
     single?.id === composerNode.id &&
     ["text", "image", "video", "audio"].includes(composerNode.type) &&
-    composerNode.data.mediaRole !== "asset" &&
+    (composerNode.type === "text" || composerNode.data.mediaRole !== "asset") &&
+    // Imported subtitle files stay editable but take no generation; other text
+    // material (notes, Markdown) keeps the composer it has always had.
+    !(
+      composerNode.type === "text" &&
+      (composerNode.data.mimeType ?? "")
+        .toLowerCase()
+        .startsWith(SUBTITLE_MIME)
+    ) &&
     composerNode.id !== dismissedComposer &&
     !lockedIds.has(composerNode.id),
   );
