@@ -1,5 +1,6 @@
 """Managed deployments use fake inference, real configuration storage and HTTP controls."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -25,8 +26,16 @@ class FakeProcess:
         self.alive = True
         self.url = 'http://127.0.0.1:19231'
         self.token = 'private-inference-key'
+        self.hold_stop = threading.Event()
+        self.hold_stop.set()
+        self.stopping = threading.Event()
+        self.stop_calls = 0
 
     async def stop(self):
+        self.stop_calls += 1
+        self.stopping.set()
+        while not self.hold_stop.is_set():
+            await asyncio.sleep(.01)
         self.alive = False
 
 
@@ -36,6 +45,7 @@ class FakeBackend(LocalInferenceBackend):
         self.installs = 0
         self.downloads = []
         self.launched = []
+        self.max_alive = {}
         self.hold_download = threading.Event()
         self.hold_download.set()
         self.download_holds = {}
@@ -78,6 +88,8 @@ class FakeBackend(LocalInferenceBackend):
     async def launch(self, recipe, snapshot):
         process = FakeProcess()
         self.launched.append((recipe['id'], process))
+        alive = sum(item.alive for recipe_id, item in self.launched if recipe_id == recipe['id'])
+        self.max_alive[recipe['id']] = max(self.max_alive.get(recipe['id'], 0), alive)
         return process
 
     async def ready(self, process, recipe, *, on_progress=lambda value: None):
@@ -208,6 +220,179 @@ def test_download_does_not_block_another_model_and_stop_is_independent(tmp_path)
         assert client.post(f"/api/local-models/{downloading['id']}/stop").status_code == 204
         assert service.record(other['id'])['state'] == 'ready'
         assert backend.launched[0][1].alive
+
+
+@pytest.mark.parametrize('by_recipe', [False, True])
+def test_start_waits_for_the_same_deployment_to_finish_stopping(tmp_path, by_recipe):
+    with application(tmp_path) as (client, service, backend):
+        value = deploy(client)
+        original = backend.launched[0][1]
+        original.hold_stop.clear()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            stopping = pool.submit(client.post, f"/api/local-models/{value['id']}/stop")
+            try:
+                assert original.stopping.wait(3)
+                starting = (pool.submit(client.post, '/api/local-models', json={'recipeId': 'moss-image-base'})
+                            if by_recipe else pool.submit(client.post, f"/api/local-models/{value['id']}/start"))
+                with pytest.raises(FutureTimeoutError):
+                    starting.result(timeout=.1)
+                assert service.record(value['id'])['state'] == 'stopping'
+                assert len(backend.launched) == 1
+            finally:
+                original.hold_stop.set()
+            assert stopping.result(timeout=3).status_code == 204
+            response = starting.result(timeout=3)
+            assert response.status_code == 202 and response.json()['id'] == value['id']
+        wait_state(client, value['id'], 'ready')
+        assert original.stop_calls == 1 and not original.alive
+        assert backend.max_alive['moss-image-base'] == 1
+        assert service.processes[value['id']] is backend.launched[-1][1]
+        _, _, release = service.acquire(value['id'], 'Bearer ' + service.token)
+        release()
+
+
+@pytest.mark.parametrize('by_recipe', [False, True])
+def test_start_waits_for_removal_and_rechecks_deployment_identity(tmp_path, by_recipe):
+    with application(tmp_path) as (client, service, backend):
+        value = deploy(client)
+        original = backend.launched[0][1]
+        original.hold_stop.clear()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            removing = pool.submit(client.delete, f"/api/local-models/{value['id']}")
+            try:
+                assert original.stopping.wait(3)
+                starting = (pool.submit(client.post, '/api/local-models', json={'recipeId': 'moss-image-base'})
+                            if by_recipe else pool.submit(client.post, f"/api/local-models/{value['id']}/start"))
+                with pytest.raises(FutureTimeoutError):
+                    starting.result(timeout=.1)
+                assert len(backend.launched) == 1
+            finally:
+                original.hold_stop.set()
+            assert removing.result(timeout=3).status_code == 204
+            response = starting.result(timeout=3)
+        assert value['id'] not in service.records and value['id'] not in service.processes
+        assert all(item['id'] != value['configId'] for item in service.configs.list())
+        if by_recipe:
+            assert response.status_code == 202 and response.json()['id'] != value['id']
+            wait_state(client, response.json()['id'], 'ready')
+        else:
+            assert response.status_code == 404 and len(backend.launched) == 1
+        assert backend.max_alive['moss-image-base'] == 1
+    assert all(not process.alive for _, process in backend.launched)
+
+
+def test_repeated_stop_cannot_publish_stopped_before_the_process_exits(tmp_path):
+    with application(tmp_path) as (client, service, backend):
+        value = deploy(client)
+        original = backend.launched[0][1]
+        original.hold_stop.clear()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            first = pool.submit(client.post, f"/api/local-models/{value['id']}/stop")
+            try:
+                assert original.stopping.wait(3)
+                second = pool.submit(client.post, f"/api/local-models/{value['id']}/stop")
+                with pytest.raises(FutureTimeoutError):
+                    second.result(timeout=.1)
+                assert service.record(value['id'])['state'] == 'stopping'
+                assert original.stop_calls == 1
+            finally:
+                original.hold_stop.set()
+            assert first.result(timeout=3).status_code == second.result(timeout=3).status_code == 204
+        assert original.stop_calls == 1 and service.record(value['id'])['state'] == 'stopped'
+
+
+def test_stopping_one_model_does_not_block_another_model(tmp_path):
+    with application(tmp_path) as (client, service, backend):
+        value = deploy(client)
+        original = backend.launched[0][1]
+        original.hold_stop.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            stopping = pool.submit(client.post, f"/api/local-models/{value['id']}/stop")
+            try:
+                assert original.stopping.wait(3)
+                other = deploy(client, 'moss-tts-nano')
+                assert service.record(value['id'])['state'] == 'stopping'
+                assert service.record(other['id'])['state'] == 'ready'
+                assert service.processes[other['id']].alive
+            finally:
+                original.hold_stop.set()
+            assert stopping.result(timeout=3).status_code == 204
+
+
+def test_close_waits_for_a_process_already_stopping(tmp_path):
+    with application(tmp_path) as (client, service, backend):
+        value = deploy(client)
+        original = backend.launched[0][1]
+        original.hold_stop.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            stopping = pool.submit(client.post, f"/api/local-models/{value['id']}/stop")
+            try:
+                assert original.stopping.wait(3)
+                closing = client.portal.start_task_soon(service.close)
+                with pytest.raises(FutureTimeoutError):
+                    closing.result(timeout=.1)
+                assert client.post('/api/local-models', json={'recipeId': 'moss-tts-nano'}).status_code == 409
+            finally:
+                original.hold_stop.set()
+            assert stopping.result(timeout=3).status_code == 204
+            closing.result(timeout=3)
+        assert not original.alive and not service.processes
+
+
+def test_cancelling_failure_cleanup_keeps_the_process_owned_until_it_exits(tmp_path):
+    backend = FakeBackend(tmp_path)
+    backend.fail_ready = True
+    backend.hold_ready.clear()
+    with application(tmp_path, backend) as (client, service, _):
+        response = client.post('/api/local-models', json={'recipeId': 'moss-image-base'})
+        value = wait_state(client, response.json()['id'], 'starting')
+        original = backend.launched[0][1]
+        original.hold_stop.clear()
+        backend.hold_ready.set()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                assert original.stopping.wait(3)
+                stopping = pool.submit(client.post, f"/api/local-models/{value['id']}/stop")
+                deadline = time.monotonic() + 3
+                while original.stop_calls < 2 and time.monotonic() < deadline:
+                    time.sleep(.01)
+                assert original.stop_calls == 2
+                assert service.processes[value['id']] is original and original.alive
+                with pytest.raises(FutureTimeoutError):
+                    stopping.result(timeout=.1)
+            finally:
+                original.hold_stop.set()
+            assert stopping.result(timeout=3).status_code == 204
+        assert service.record(value['id'])['state'] == 'stopped'
+        assert not original.alive and value['id'] not in service.processes
+
+
+def test_monitor_does_not_stop_a_replacement_from_an_old_process_snapshot(tmp_path):
+    with application(tmp_path) as (client, service, backend):
+        first = deploy(client)
+        second = deploy(client, 'moss-tts-nano')
+        original_first, original_second = (process for _, process in backend.launched)
+
+        async def restart_monitor():
+            service.monitor.cancel()
+            await asyncio.gather(service.monitor, return_exceptions=True)
+            original_first.alive = False
+            original_first.hold_stop.clear()
+            service.monitor = asyncio.create_task(service._monitor())
+
+        client.portal.call(restart_monitor)
+        try:
+            assert original_first.stopping.wait(3)
+            assert client.post(f"/api/local-models/{second['id']}/stop").status_code == 204
+            assert client.post(f"/api/local-models/{second['id']}/start").status_code == 202
+            wait_state(client, second['id'], 'ready')
+        finally:
+            original_first.hold_stop.set()
+        wait_state(client, first['id'], 'failed')
+        client.portal.call(asyncio.sleep, .1)
+        assert service.record(second['id'])['state'] == 'ready'
+        assert service.processes[second['id']].alive
+        assert backend.launched[-1][1].stop_calls == 0 and original_second.stop_calls == 1
 
 
 def test_concurrent_deployments_wait_for_one_shared_runtime_install(tmp_path):

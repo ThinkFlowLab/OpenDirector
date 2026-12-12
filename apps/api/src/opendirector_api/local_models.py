@@ -18,12 +18,11 @@ def local_model_routes(service):
 
     @router.post('', status_code=202)
     async def deploy(value: DeploymentInput):
-        return dict(service.deploy(value.recipeId))
+        return dict(await service.deploy(value.recipeId))
 
     @router.post('/{deployment_id}/start', status_code=202)
     async def start(deployment_id: UUID):
-        record = service.record(str(deployment_id))
-        return dict(service.deploy(record['recipeId']))
+        return dict(await service.start_deployment(str(deployment_id)))
 
     @router.post('/{deployment_id}/stop', status_code=204)
     async def stop(deployment_id: UUID):

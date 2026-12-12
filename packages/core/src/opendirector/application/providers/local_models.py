@@ -24,6 +24,7 @@ class LocalModels:
         self.token = secrets.token_hex(32)
         self.runtime_state = 'not_installed'
         self.runtime_lock = asyncio.Lock()
+        self.lifecycle_locks = {recipe_id: asyncio.Lock() for recipe_id in self.recipes}
         self.revision = self.catalog_revision = 0
         self.monitor = None
         self.closed = False
@@ -105,13 +106,27 @@ class LocalModels:
             result.append(model)
         return result
 
-    def deploy(self, recipe_id):
-        if self.closed or recipe_id not in self.recipes:
+    def _lifecycle_lock(self, deployment_id):
+        return self.lifecycle_locks[self.record(deployment_id)['recipeId']]
+
+    async def deploy(self, recipe_id):
+        if recipe_id not in self.recipes:
+            raise local_error('local_model_recipe')
+        async with self.lifecycle_locks[recipe_id]:
+            record = next((item for item in self.records.values() if item['recipeId'] == recipe_id), None)
+            return self._schedule(recipe_id, record)
+
+    async def start_deployment(self, deployment_id):
+        async with self._lifecycle_lock(deployment_id):
+            record = self.record(deployment_id)
+            return self._schedule(record['recipeId'], record)
+
+    def _schedule(self, recipe_id, record):
+        if self.closed:
             raise local_error('local_model_recipe')
         if not self.device['supported']:
             raise local_error('local_model_platform')
-        record = next((item for item in self.records.values() if item['recipeId'] == recipe_id), None)
-        if record and (record['id'] in self.tasks or record['state'] == 'ready'):
+        if record and (record['id'] in self.tasks or record['state'] in BUSY or record['state'] == 'ready'):
             return record
         if record is None:
             deployment_id = str(uuid4())
@@ -213,55 +228,65 @@ class LocalModels:
         return process.url, process.token, release
 
     async def stop(self, deployment_id):
-        record = self.record(deployment_id)
-        if self.requests.get(deployment_id, 0) or record.get('configId') and self.busy(record['configId']):
+        async with self._lifecycle_lock(deployment_id):
+            await self._stop(self.record(deployment_id))
+
+    async def _stop(self, record, *, force=False):
+        deployment_id = record['id']
+        if not force and (self.requests.get(deployment_id, 0) or record.get('configId') and self.busy(record['configId'])):
             raise local_error('local_model_busy')
         task = self.tasks.get(deployment_id)
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        else:
-            await self._stop_process(record)
+        await self._stop_process(record)
         self._update(record, affects_catalog=True, state='stopped', progress=None)
         self._save()
 
     async def _stop_process(self, record):
-        process = self.processes.pop(record['id'], None)
+        process = self.processes.get(record['id'])
         if process:
             self._update(record, affects_catalog=True, state='stopping', progress=None)
             await process.stop()
-            self._update(record, affects_catalog=True, state='stopped')
+            if self.processes.get(record['id']) is process:
+                del self.processes[record['id']]
+                self._update(record, affects_catalog=True, state='stopped')
 
     async def remove(self, deployment_id):
-        record = self.record(deployment_id)
-        await self.stop(deployment_id)
-        if record.get('configId') and any(item['id'] == record['configId'] for item in self.configs.list()):
-            self.configs.delete(record['configId'])
-        del self.records[deployment_id]
-        self._save()
-        self.revision += 1
-        self.catalog_revision += 1
+        async with self._lifecycle_lock(deployment_id):
+            record = self.record(deployment_id)
+            await self._stop(record)
+            if record.get('configId') and any(item['id'] == record['configId'] for item in self.configs.list()):
+                self.configs.delete(record['configId'])
+            del self.records[deployment_id]
+            self._save()
+            self.revision += 1
+            self.catalog_revision += 1
         # Cached weights are intentionally retained for offline reinstallation.
 
     async def _monitor(self):
         while True:
             await asyncio.sleep(1)
             for deployment_id, process in list(self.processes.items()):
-                record = self.records[deployment_id]
-                if record['state'] == 'ready' and not process.alive:
-                    await self._stop_process(record)
-                    self._update(record, affects_catalog=True, state='failed', errorCode='local_model_start')
+                record = self.records.get(deployment_id)
+                if record is None:
+                    continue
+                async with self.lifecycle_locks[record['recipeId']]:
+                    record = self.records.get(deployment_id)
+                    if record and self.processes.get(deployment_id) is process and record['state'] == 'ready' and not process.alive:
+                        await self._stop_process(record)
+                        self._update(record, affects_catalog=True, state='failed', errorCode='local_model_start')
 
     async def close(self):
         self.closed = True
         if self.monitor:
             self.monitor.cancel()
             await asyncio.gather(self.monitor, return_exceptions=True)
-        tasks = list(self.tasks.values())
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        stopped = await asyncio.gather(*(self._stop_process(record) for record in self.records.values()), return_exceptions=True)
+        async def stop_record(record):
+            async with self.lifecycle_locks[record['recipeId']]:
+                if self.records.get(record['id']) is record:
+                    await self._stop(record, force=True)
+        stopped = await asyncio.gather(*(stop_record(record) for record in list(self.records.values())), return_exceptions=True)
         await self.backend.close()
         for error in stopped:
             if isinstance(error, BaseException):
