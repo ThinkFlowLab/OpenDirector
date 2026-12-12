@@ -1,4 +1,4 @@
-import type { RuntimeInfo } from "../backend/chat.ts";
+import type { RuntimeInfo } from "../../backend/chat.ts";
 
 /** A settings-backed engine is ready but has no conversation model to run.
  * The send button stays disabled, so the panel explains why and links to

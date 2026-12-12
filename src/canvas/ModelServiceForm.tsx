@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type Ref,
 } from "react";
-import { errorMessage } from "../backend/api.ts";
+import { errorMessage } from "../../backend/api.ts";
 import {
   MODEL_KINDS,
   discoverModels,
@@ -18,12 +18,12 @@ import {
   type ModelConfigInput,
   type ModelOptions,
   type ModelStorageInput,
-} from "../backend/models.ts";
+} from "../../backend/models.ts";
 import {
   isSegmentationModel,
   type ModelConfig,
   type ModelKind,
-} from "../backend/rules.ts";
+} from "../../backend/rules.ts";
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
 import {
   PROVIDER_PRESETS,
@@ -31,17 +31,17 @@ import {
   needsObjectStorage,
   providerPresetFor,
 } from "./providerPresets";
-import { CanvasIcon } from "./CanvasIcon";
+import { CanvasIcon } from "../canvas/CanvasIcon";
 import {
   BAILIAN_REGIONS,
   BAILIAN_WORKSPACE_ID_PATTERN,
   bailianWorkspace,
   bailianWorkspaceUrl,
-} from "./bailianWorkspace";
+} from "../canvas/bailianWorkspace";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
-import { useT } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/types";
+import { useT } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/types";
 import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
 
 export type SettingsModelKind = Exclude<ModelKind, "vision">;

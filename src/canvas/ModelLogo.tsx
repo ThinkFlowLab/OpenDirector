@@ -1,8 +1,8 @@
 import vllmLogo from "@lobehub/icons-static-svg/icons/vllm.svg?url";
-import mossLogo from "../assets/provider-logos/moss.svg?url";
+import mossLogo from "../../assets/provider-logos/moss.svg?url";
 import { modelLogoUrls } from "./modelLogoUrls";
 import { useState } from "react";
-import { CanvasIcon } from "./CanvasIcon";
+import { CanvasIcon } from "../canvas/CanvasIcon";
 import { modelBrand } from "./modelBrands";
 import "./model-logo.css";
 

@@ -5,8 +5,8 @@ import {
   availabilityReason,
   currentAvailability,
   type ModelAvailability,
-} from "../backend/availability.ts";
-import { useI18n } from "../i18n/I18nProvider";
+} from "../../backend/availability.ts";
+import { useI18n } from "../../i18n/I18nProvider";
 import {
   availabilityCardDetails,
   availabilityNotice,

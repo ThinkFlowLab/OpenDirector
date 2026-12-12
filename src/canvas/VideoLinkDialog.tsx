@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage } from "../backend/api";
-import { useT } from "../i18n/I18nProvider";
+import { errorMessage } from "../../backend/api";
+import { useT } from "../../i18n/I18nProvider";
 
 export function VideoLinkDialog({
   onClose,

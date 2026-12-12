@@ -1,10 +1,10 @@
 import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Handle, Position } from "@xyflow/react";
-import type { CanvasNodeKind } from "./model";
+import type { CanvasNodeKind } from "../providers/model";
 import { CanvasActionsContext } from "./CanvasActionsContext";
 import { CanvasIcon } from "./CanvasIcon";
-import { useI18n } from "../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../i18n/messages";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../../i18n/messages";
 import type { PipelineStepStatus } from "./workspace/useWorkspaceGeneration.ts";
 import { displayNodeTitle } from "./nodeTitle.ts";
 

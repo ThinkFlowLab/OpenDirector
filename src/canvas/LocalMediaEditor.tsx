@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { createCanvasToolTask, type CanvasToolTask } from "./toolCatalog";
-import type { CanvasNode, CanvasNodeData } from "./model";
+import type { CanvasNode, CanvasNodeData } from "../providers/model";
 import { EditorModal } from "./EditorModal";
-import { ControlSlider } from "./ControlSlider";
+import { ControlSlider } from "../canvas/ControlSlider";
 import { encodePcmWav } from "./localAudio.ts";
 import { withMediaDuration } from "./editorMedia";
 import {
@@ -10,16 +10,16 @@ import {
   recordLocalVideoRange,
 } from "./localMediaRuntime.ts";
 import { renderTrimmedMp4, type VideoTrimFormat } from "./videoActionRuntime.ts";
-import { useT } from "../i18n/I18nProvider.tsx";
+import { useT } from "../../i18n/I18nProvider.tsx";
 import "./local-media-tools.css";
 import {
   centeredVideoCrop,
   fitVideoCrop,
   type VideoCrop,
 } from "./videoCrop.ts";
-import { AssetMedia } from "./useAssetMedia.tsx";
-import { fetchMediaSource } from "../backend/creationClient.ts";
-import { parseAssetSource } from "../backend/assetSource.ts";
+import { AssetMedia } from "../library/useAssetMedia.tsx";
+import { fetchMediaSource } from "../../backend/creationClient.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
 
 export interface LocalMediaOutput {
   src: string;

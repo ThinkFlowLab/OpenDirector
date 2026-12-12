@@ -5,8 +5,8 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { useT } from "../i18n/I18nProvider";
-import type { CanvasNode } from "./model";
+import { useT } from "../../i18n/I18nProvider";
+import type { CanvasNode } from "../providers/model";
 import { CanvasIcon } from "./CanvasIcon";
 import { TooltipButton } from "./TooltipButton";
 import { TextNodeEditor, type TextSelections } from "./TextNodeEditor";

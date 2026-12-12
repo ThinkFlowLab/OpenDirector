@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { creationClient, MEDIA_PRIORITY } from "../backend/creationClient.ts";
-import { assetSource } from "../backend/assetSource.ts";
-import { errorMessage } from "../backend/api.ts";
-import { useI18n } from "../i18n/I18nProvider.tsx";
-import { formatDateTime } from "../i18n/format";
-import { downloadFile, downloadFilename } from "./assets";
-import { CanvasIcon } from "./CanvasIcon";
-import { VideoControls } from "./CanvasVideoControls";
-import type { NodeVersion } from "./NodeVersionHistory";
+import { creationClient, MEDIA_PRIORITY } from "../../backend/creationClient.ts";
+import { assetSource } from "../../backend/assetSource.ts";
+import { errorMessage } from "../../backend/api.ts";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
+import { formatDateTime } from "../../i18n/format";
+import { downloadFile, downloadFilename } from "../library/assets";
+import { CanvasIcon } from "../canvas/CanvasIcon";
+import { VideoControls } from "../canvas/CanvasVideoControls";
+import type { NodeVersion } from "../canvas/NodeVersionHistory";
 
 export function VideoVersionPreview({
   projectId,

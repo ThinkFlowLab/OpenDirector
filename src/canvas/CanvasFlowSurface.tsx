@@ -17,7 +17,7 @@ import {
   type ReactFlowProps,
 } from "@xyflow/react";
 import type { CanvasFlowNode } from "./CanvasNodeView";
-import type { CanvasNode, Point } from "./model.ts";
+import type { CanvasNode, Point } from "../providers/model.ts";
 import type { CanvasPointerGesture } from "./pointerGesture.ts";
 import {
   prepareNodeSnapping,

@@ -1,8 +1,8 @@
-import type { BackendModels } from "../backend/models";
-import { isGenerationModel, type ModelConfig } from "../backend/rules";
-import { useI18n } from "../i18n/I18nProvider";
-import { CanvasIcon } from "./CanvasIcon";
-import type { WorkspaceMode } from "./workspaceMode";
+import type { BackendModels } from "../../backend/models";
+import { isGenerationModel, type ModelConfig } from "../../backend/rules";
+import { useI18n } from "../../i18n/I18nProvider";
+import { CanvasIcon } from "../canvas/CanvasIcon";
+import type { WorkspaceMode } from "../canvas/workspaceMode";
 import "./model-setup.css";
 
 const kinds = ["agent", "image", "video", "audio"] as const;

@@ -1,4 +1,4 @@
-import type { MessageKey } from "../i18n/types.ts";
+import type { MessageKey } from "../../i18n/types.ts";
 
 export interface ArtifactVersion {
   role?: string | null;

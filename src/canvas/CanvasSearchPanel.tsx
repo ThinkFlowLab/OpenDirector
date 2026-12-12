@@ -1,8 +1,8 @@
 import { useId, useMemo, useRef, useState } from "react";
-import type { CanvasNode } from "./model";
+import type { CanvasNode } from "../providers/model";
 import { CanvasIcon } from "./CanvasIcon";
-import { useT } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/messages";
+import { useT } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/messages";
 import { displayNodeTitle } from "./nodeTitle.ts";
 import {
   SEARCH_CATEGORIES,

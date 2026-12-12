@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CanvasIcon } from "./CanvasIcon";
-import { useT } from "../i18n/I18nProvider";
+import { useT } from "../../i18n/I18nProvider";
 
 interface CanvasNotification {
   id: number;

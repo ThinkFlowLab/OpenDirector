@@ -1,8 +1,8 @@
-import type { CanvasNode } from "./model";
+import type { CanvasNode } from "../providers/model";
 import { CanvasIcon } from "./CanvasIcon";
-import { assetDisplayName } from "./assetNames";
-import { useT } from "../i18n/I18nProvider.tsx";
-import { AssetMedia } from "./useAssetMedia.tsx";
+import { assetDisplayName } from "../library/assetNames";
+import { useT } from "../../i18n/I18nProvider.tsx";
+import { AssetMedia } from "../library/useAssetMedia.tsx";
 
 /** Inserting a mention and removing its relation are separate sibling buttons. */
 export function ReferenceThumbnail({

@@ -1,18 +1,18 @@
 import { generationEditIdentity } from "./generationSettings.ts";
-import { creationClient } from "../backend/creationClient.ts";
-import { loadReferenceCatalog } from "../backend/referenceCatalog.ts";
+import { creationClient } from "../../backend/creationClient.ts";
+import { loadReferenceCatalog } from "../../backend/referenceCatalog.ts";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useReferenceUploads } from "./useReferenceUploads.tsx";
-import { fingerprintMatches, assetKind } from "./chatReferenceContent.ts";
-import { assertUpload, assertReferenceSize } from "./uploadPolicy.ts";
-import { classifyImportFile, readEditorResource } from "./editorMedia.ts";
-import { resourceNodeData } from "./projectAssets.ts";
+import { useReferenceUploads } from "../library/useReferenceUploads.tsx";
+import { fingerprintMatches, assetKind } from "../assistant/chatReferenceContent.ts";
+import { assertUpload, assertReferenceSize } from "../library/uploadPolicy.ts";
+import { classifyImportFile, readEditorResource } from "../media-tools/editorMedia.ts";
+import { resourceNodeData } from "../library/projectAssets.ts";
 import type { Ref } from "react";
-import { createNode, type CanvasNode, type CanvasNodeData } from "./model.ts";
+import { createNode, type CanvasNode, type CanvasNodeData } from "../providers/model.ts";
 import {
   ChatReferenceEditor,
   type ChatReferenceEditorHandle,
-} from "./ChatReferenceEditor";
+} from "../assistant/ChatReferenceEditor";
 import {
   generationContent,
   generationEditorPatch,
@@ -24,11 +24,11 @@ import { canSourceReference } from "./connectionPolicy.ts";
 import type {
   ReferenceAsset,
   ReferenceContent,
-} from "./chatReferenceContent.ts";
-import { normalizeContent, referencePart } from "./chatReferenceContent.ts";
-import { useI18n } from "../i18n/I18nProvider.tsx";
-import { presetPart, withPresetPart, type PresetPart } from "./promptSkill.ts";
-import type { PinnedReferenceAsset } from "./pinnedReferenceAssets.ts";
+} from "../assistant/chatReferenceContent.ts";
+import { normalizeContent, referencePart } from "../assistant/chatReferenceContent.ts";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
+import { presetPart, withPresetPart, type PresetPart } from "../assistant/promptSkill.ts";
+import type { PinnedReferenceAsset } from "../library/pinnedReferenceAssets.ts";
 
 export interface GenerationReferenceControls {
   projectId: string;

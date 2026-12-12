@@ -1,6 +1,6 @@
 import { useEffect, useRef, type PointerEvent } from "react";
-import { useI18n } from "../i18n/I18nProvider.tsx";
-import type { TimelineData } from "./model.ts";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
+import type { TimelineData } from "../providers/model.ts";
 import {
   activeTimelineText,
   updateTimelineText,

@@ -1,4 +1,4 @@
-import { ModelLogo } from "./ModelLogo";
+import { ModelLogo } from "../providers/ModelLogo";
 import { HarnessLogo } from "./HarnessLogo";
 import "./agent-picker.css";
 import {
@@ -14,11 +14,11 @@ import {
   type AgentRuntime,
   type Conversation,
   type RuntimeInfo,
-} from "../backend/chat";
-import { isGenerationModel, type ModelConfig } from "../backend/rules";
-import { useT } from "../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../i18n/types.ts";
-import { CanvasIcon } from "./CanvasIcon";
+} from "../../backend/chat";
+import { isGenerationModel, type ModelConfig } from "../../backend/rules";
+import { useT } from "../../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../../i18n/types.ts";
+import { CanvasIcon } from "../canvas/CanvasIcon";
 
 type Harness = Exclude<AgentRuntime, "default">;
 

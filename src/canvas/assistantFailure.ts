@@ -1,6 +1,6 @@
-import type { ChatMessage } from "../backend/chat";
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../i18n/types.ts";
+import type { ChatMessage } from "../../backend/chat";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../../i18n/types.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 
 const BY_CODE: Record<string, MessageKey> = {

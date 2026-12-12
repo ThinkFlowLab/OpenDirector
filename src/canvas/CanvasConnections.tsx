@@ -17,10 +17,10 @@ import {
 } from "@xyflow/react";
 import { referencePreviewPath, type PortSide } from "./connectionPorts";
 import { edgePath } from "./edgeGeometry";
-import type { Point, Rect } from "./model";
+import type { Point, Rect } from "../providers/model";
 import type { SnapGuide } from "./snapping";
 import { CanvasActionsContext } from "./CanvasActionsContext";
-import { useT } from "../i18n/I18nProvider.tsx";
+import { useT } from "../../i18n/I18nProvider.tsx";
 import "./edge-selection.css";
 
 export type ReferenceEdge = Edge<{

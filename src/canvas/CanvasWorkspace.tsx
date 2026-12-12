@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { getEditingState, subscribeEditingState } from "../backend/editSession.ts";
+import { getEditingState, subscribeEditingState } from "../../backend/editSession.ts";
 import { useEditSession } from "./workspace/EditSession.tsx";
 import { ReactFlowProvider } from "@xyflow/react";
 import { TooltipProvider } from "./TooltipButton";

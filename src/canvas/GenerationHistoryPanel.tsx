@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { generationTaskActions, type GenerationJob } from "./generationHistory";
 import { CanvasIcon } from "./CanvasIcon";
-import { useI18n } from "../i18n/I18nProvider.tsx";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
 
 export function GenerationHistoryPanel({
   jobs,

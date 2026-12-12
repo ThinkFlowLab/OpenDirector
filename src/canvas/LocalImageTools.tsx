@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import type { CanvasNode } from "./model";
+import type { CanvasNode } from "../providers/model";
 import {
   createCanvasToolTask,
   type CanvasToolTask,
@@ -7,7 +7,7 @@ import {
 } from "./toolCatalog";
 import { EditorModal } from "./EditorModal";
 import { loadLayerImage } from "./layerRenderer";
-import { useT } from "../i18n/I18nProvider.tsx";
+import { useT } from "../../i18n/I18nProvider.tsx";
 import "./local-media-tools.css";
 
 export interface LocalImageOutput {

@@ -7,15 +7,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import { CanvasIcon } from "./CanvasIcon";
-import { ToolIcon } from "./ToolIcon";
-import type { ToolGlyphName } from "./toolGlyphs";
+import { ToolIcon } from "../media-tools/ToolIcon";
+import type { ToolGlyphName } from "../media-tools/toolGlyphs";
 import { TooltipButton } from "./TooltipButton";
 import { GridSplitOptions, SelectionToolbarMenu } from "./SelectionToolbarMenu";
-import type { CanvasNode } from "./model";
+import type { CanvasNode } from "../providers/model";
 import type { GroupLayout } from "./operations";
-import type { CanvasToolId } from "./toolCatalog";
-import { useT } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/messages";
+import type { CanvasToolId } from "../media-tools/toolCatalog";
+import { useT } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/messages";
 import "./node-selection-toolbar.css";
 
 export type SelectionEditorMode =

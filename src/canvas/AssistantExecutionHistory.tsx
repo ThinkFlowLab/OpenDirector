@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import type { ChatMessage, ChatTool } from "../backend/chat";
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../i18n/types.ts";
-import openDirectorLogo from "../assets/open_director_logo.png";
-import openDirectorLogoAnimation from "../assets/open_director_logo_anim.gif";
-import { CanvasIcon } from "./CanvasIcon";
+import type { ChatMessage, ChatTool } from "../../backend/chat";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../../i18n/types.ts";
+import openDirectorLogo from "../../assets/open_director_logo.png";
+import openDirectorLogoAnimation from "../../assets/open_director_logo_anim.gif";
+import { CanvasIcon } from "../canvas/CanvasIcon";
 import { segmentProgress, toolCounts, toolKind } from "./assistantActivity.ts";
 import type { ActivitySegment, SegmentState } from "./assistantActivity.ts";
 import { formatElapsed } from "./turnTiming.ts";

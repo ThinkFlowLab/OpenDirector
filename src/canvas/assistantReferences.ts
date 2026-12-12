@@ -1,6 +1,6 @@
-import type { CanvasNode } from "./model.ts";
-import type { ReferenceInput } from "../backend/generation.ts";
-import { subjectMediaReferences } from "./subjectReferences.ts";
+import type { CanvasNode } from "../providers/model.ts";
+import type { ReferenceInput } from "../../backend/generation.ts";
+import { subjectMediaReferences } from "../library/subjectReferences.ts";
 
 /** Snapshot only explicit selection; do not silently send the whole document. */
 export function assistantReferences(

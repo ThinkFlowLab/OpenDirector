@@ -8,9 +8,9 @@ import {
   type CSSProperties,
 } from "react";
 import { CanvasIcon } from "./CanvasIcon";
-import { ModelLogo } from "./ModelLogo";
-import { useT } from "../i18n/I18nProvider.tsx";
-import "./provider-picker.css";
+import { ModelLogo } from "../providers/ModelLogo";
+import { useT } from "../../i18n/I18nProvider.tsx";
+import "../providers/provider-picker.css";
 
 export interface PickerOption {
   description?: string;

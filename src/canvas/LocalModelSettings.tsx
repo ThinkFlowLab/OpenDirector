@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage } from "../backend/api.ts";
+import { errorMessage } from "../../backend/api.ts";
 import {
   connectLocalH3,
   installLocalH3,
@@ -14,10 +14,10 @@ import {
   type LocalH3Catalog,
   type LocalH3Hardware,
   type LocalH3Status,
-} from "../backend/localH3.ts";
-import type { BackendModels } from "../backend/models.ts";
-import { useT } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/types.ts";
+} from "../../backend/localH3.ts";
+import type { BackendModels } from "../../backend/models.ts";
+import { useT } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/types.ts";
 
 const ABILITIES = [
   { id: "t2v", label: "models.localH3.abilityT2v", hint: "models.localH3.abilityDescT2v" },

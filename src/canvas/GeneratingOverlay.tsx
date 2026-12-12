@@ -4,7 +4,7 @@ import {
   GENERATION_LABELS,
   type NodeGenerationActivity,
 } from "./generationActivity";
-import { useT } from "../i18n/I18nProvider.tsx";
+import { useT } from "../../i18n/I18nProvider.tsx";
 import "./generating.css";
 
 const RADIUS = 11;

@@ -7,7 +7,7 @@ import {
 } from "react";
 import { CanvasIcon } from "./CanvasIcon";
 import { clampSeekTime, formatMediaTime } from "./mediaPlayback";
-import { useT } from "../i18n/I18nProvider.tsx";
+import { useT } from "../../i18n/I18nProvider.tsx";
 
 export { clampSeekTime, formatMediaTime } from "./mediaPlayback";
 

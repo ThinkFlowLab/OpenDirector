@@ -1,6 +1,6 @@
-import type { ChatMessage, ChatTool } from "../backend/chat.ts";
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../i18n/types.ts";
+import type { ChatMessage, ChatTool } from "../../backend/chat.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import type { MessageKey } from "../../i18n/types.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 
 const TOOL_NAMES: Readonly<Partial<Record<string, MessageKey>>> = {

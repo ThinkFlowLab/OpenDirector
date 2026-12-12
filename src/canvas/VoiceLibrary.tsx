@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage, headers, responseError } from "../backend/api";
+import { errorMessage, headers, responseError } from "../../backend/api";
 import {
   deleteVoice,
   listVoices,
@@ -8,9 +8,9 @@ import {
   type VoiceCapabilities,
   type VoiceRecord,
   type VoiceSelection,
-} from "../backend/voices";
-import { useI18n } from "../i18n/I18nProvider";
-import { CanvasIcon } from "./CanvasIcon";
+} from "../../backend/voices";
+import { useI18n } from "../../i18n/I18nProvider";
+import { CanvasIcon } from "../canvas/CanvasIcon";
 import { CreateVoiceForm } from "./CreateVoiceForm";
 import {
   readVoiceFavoriteRecords,

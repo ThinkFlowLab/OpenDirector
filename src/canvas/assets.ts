@@ -1,9 +1,9 @@
-import { createDocument, createNode } from "./model.ts";
-import type { CanvasDocument } from "./model.ts";
-import { loadLayerImage } from "./layerRenderer.ts";
+import { createDocument, createNode } from "../providers/model.ts";
+import type { CanvasDocument } from "../providers/model.ts";
+import { loadLayerImage } from "../media-tools/layerRenderer.ts";
 import { dataUrlToBlob } from "./downloadAssets.ts";
-import { getActiveLocale, tNow } from "../i18n/messages.ts";
-import type { Locale } from "../i18n/types.ts";
+import { getActiveLocale, tNow } from "../../i18n/messages.ts";
+import type { Locale } from "../../i18n/types.ts";
 export { downloadFilename } from "./downloadAssets.ts";
 
 type ExampleCopy = {
@@ -62,6 +62,23 @@ const EXAMPLE_COPY: Record<Locale, ExampleCopy> = {
     subjectTitle: "Scene reference · Mountain and lake",
     subjectDescription:
       "Distant mountains, mist, and a small boat. The example media is original vector art drawn for this project.",
+  },
+  "ar-EG": {
+    projectTitle: "النور والجبل · دراسة لقطة",
+    imageTitles: ["بين النور والجبل", "قبل الغسق"],
+    noteTitle: "اتجاه الإنشاء",
+    noteText:
+      "بين النور والجبل\n\nضباب الصباح وقمم بعيدة وقارب صغير.\nألوان هادئة ومساحة فارغة.\n\n① البيئة والمزاج\n② دخول الشخصية إلى الإطار\n③ اقتراب الكاميرا ببطء",
+    sceneTitle: "مشهد · الصباح",
+    scenePrompt: "صباح وجبال بعيدة وبحيرة وضباب ولون مخضر هادئ ولقطة سينمائية واسعة",
+    paletteTitle: "الألوان · دافئة",
+    palettePrompt: "حافظ على بنية المشهد وحوّله إلى درجات غسق دافئة مع الحفاظ على الهدوء",
+    videoTitle: "لقطة 01 · اقتراب بطيء",
+    videoPrompt: "استخدم الصورة المرجعية إطارًا أول؛ تقترب الكاميرا ببطء بينما ينزلق القارب على البحيرة.",
+    timelineTitle: "فصلان · خط زمني",
+    trackTitle: "مسار الفيديو",
+    subjectTitle: "مرجع المشهد · الجبل والبحيرة",
+    subjectDescription: "جبال بعيدة وضباب وقارب صغير. وسائط المثال رسوم متجهة أصلية لهذا المشروع.",
   },
 };
 

@@ -13,9 +13,9 @@ import {
   workspaceProjectPath,
   type UnreadableWorkspaceProject,
   type WorkspaceProject,
-} from "../backend/workspace";
-import { errorMessage } from "../backend/api";
-import { useT } from "../i18n/I18nProvider";
+} from "../../backend/workspace";
+import { errorMessage } from "../../backend/api";
+import { useT } from "../../i18n/I18nProvider";
 
 const ACTION_MENU_HEIGHT = 92;
 

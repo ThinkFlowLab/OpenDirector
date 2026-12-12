@@ -1,11 +1,11 @@
 import { useContext, useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
-import { useT } from "../i18n/I18nProvider.tsx";
-import { AssetMedia } from "./useAssetMedia.tsx";
-import type { CanvasResource } from "./model";
-import { CanvasIcon } from "./CanvasIcon";
-import { EditorModeSwitchContext } from "./workspace/WorkspaceModeSwitch";
-import "./node-editors.css";
+import { useT } from "../../i18n/I18nProvider.tsx";
+import { AssetMedia } from "../library/useAssetMedia.tsx";
+import type { CanvasResource } from "../providers/model";
+import { CanvasIcon } from "../canvas/CanvasIcon";
+import { EditorModeSwitchContext } from "../canvas/workspace/WorkspaceModeSwitch";
+import "../canvas/node-editors.css";
 
 export function EditorModal({
   title,

@@ -8,27 +8,27 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Asset, ProjectSnapshot } from "../contracts/generated.ts";
+import type { Asset, ProjectSnapshot } from "../../contracts/generated.ts";
 import {
   creationClient,
   creationPath,
   objectVersion,
-} from "../backend/creationClient.ts";
-import { errorMessage, json, request } from "../backend/api.ts";
-import { classifyImportFile } from "./editorMedia.ts";
+} from "../../backend/creationClient.ts";
+import { errorMessage, json, request } from "../../backend/api.ts";
+import { classifyImportFile } from "../media-tools/editorMedia.ts";
 import { readImportBatch } from "./importBatch.ts";
-import type { Point } from "./model.ts";
-import { findAssetItem, showExistingItem, showNewAssetItem } from "./canvasAssetPlacement.ts";
-import { CanvasIcon } from "./CanvasIcon.tsx";
+import type { Point } from "../providers/model.ts";
+import { findAssetItem, showExistingItem, showNewAssetItem } from "../canvas/canvasAssetPlacement.ts";
+import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import {
   AssetThumbnail,
   HoverPreview,
   type AssetPreview,
 } from "./CreationAssetPreview.tsx";
 import "./creation-assets.css";
-import { useT } from "../i18n/I18nProvider.tsx";
-import { PREVIEW_LABEL_KEYS } from "./creationPreviewText.ts";
-import type { MessageKey } from "../i18n/types.ts";
+import { useT } from "../../i18n/I18nProvider.tsx";
+import { PREVIEW_LABEL_KEYS } from "../canvas/creationPreviewText.ts";
+import type { MessageKey } from "../../i18n/types.ts";
 
 interface Usage {
   assetId: string;

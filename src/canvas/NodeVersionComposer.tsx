@@ -2,10 +2,10 @@ import { Fragment, useEffect, useState } from "react";
 import type {
   InputSnapshot,
   ResolvedReference,
-} from "../contracts/generated.ts";
-import { creationClient } from "../backend/creationClient.ts";
+} from "../../contracts/generated.ts";
+import { creationClient } from "../../backend/creationClient.ts";
 import { CanvasIcon } from "./CanvasIcon";
-import { useT } from "../i18n/I18nProvider";
+import { useT } from "../../i18n/I18nProvider";
 import type { NodeVersion } from "./NodeVersionHistory";
 import "./reference-mentions.css";
 

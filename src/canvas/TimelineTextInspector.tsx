@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from "react";
-import { useI18n } from "../i18n/I18nProvider.tsx";
-import type { TimelineData, TimelineTextOverlayView } from "./model.ts";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
+import type { TimelineData, TimelineTextOverlayView } from "../providers/model.ts";
 import { validTimelineText, type TimelineTextPatch } from "./timelineText.ts";
 import {
   prepareTimelineFonts,

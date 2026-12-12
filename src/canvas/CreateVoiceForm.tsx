@@ -3,11 +3,11 @@ import {
   createVoice,
   type VoiceCapabilities,
   type VoiceRecord,
-} from "../backend/voices";
-import { errorMessage } from "../backend/api";
-import { useI18n } from "../i18n/I18nProvider";
-import { CanvasIcon } from "./CanvasIcon";
-import { withMediaDuration } from "./editorMedia";
+} from "../../backend/voices";
+import { errorMessage } from "../../backend/api";
+import { useI18n } from "../../i18n/I18nProvider";
+import { CanvasIcon } from "../canvas/CanvasIcon";
+import { withMediaDuration } from "../media-tools/editorMedia";
 
 export function CreateVoiceForm({
   modelConfigId,

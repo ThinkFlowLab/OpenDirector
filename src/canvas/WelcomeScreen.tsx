@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { errorMessage } from "../backend/api";
+import { errorMessage } from "../../backend/api";
 import {
   chatRuntimeInventory, chatRuntimeStatus, conversation, saveChatDraft,
-  type RuntimeInfo,
-} from "../backend/chat";
-import type { BackendModels } from "../backend/models";
-import type { ModelConfig } from "../backend/rules";
-import { useI18n } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/types";
-import staticLogo from "../assets/open_director_logo.png";
-import welcomeCanvasZh from "../assets/welcome/canvas-zh-CN.webp";
-import welcomeCanvasEn from "../assets/welcome/canvas-en-US.webp";
-import { rememberAgentSelection, restoreAgentSelection } from "./agentPreferences";
+  type Conversation, type RuntimeInfo,
+} from "../../backend/chat";
+import { draftOf } from "../../backend/chatDrafts";
+import type { BackendModels } from "../../backend/models";
+import type { ModelConfig } from "../../backend/rules";
+import { useI18n } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/types";
+import staticLogo from "../../assets/open_director_logo.png";
+import welcomeCanvasZh from "../../assets/welcome/canvas-zh-CN.webp";
+import welcomeCanvasEn from "../../assets/welcome/canvas-en-US.webp";
+import { rememberAgentSelection, restoreAgentSelection } from "../assistant/agentPreferences";
 import { CanvasIcon } from "./CanvasIcon";
-import { HarnessLogo } from "./HarnessLogo";
-import { firstRunCapabilities, firstRunModelIssue, firstRunModelKind, hasFirstCanvasModel, type FirstRunCapability, type FirstRunMedia, type FirstRunSelection } from "./firstRunModels";
-import { ModelServiceForm } from "./ModelServiceForm";
+import { HarnessLogo } from "../assistant/HarnessLogo";
+import { firstRunCapabilities, firstRunModelIssue, firstRunModelKind, hasFirstCanvasModel, type FirstRunCapability, type FirstRunMedia, type FirstRunSelection } from "../providers/firstRunModels";
+import { ModelServiceForm } from "../providers/ModelServiceForm";
 import { exampleFailureText, examplePercent } from "./workspace/example/exampleFailure";
 import type { ExampleStatus } from "./workspace/example/useExampleImport";
 import type { WorkspaceMode } from "./workspaceMode";
@@ -237,22 +238,21 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
         return;
       }
       const selected = restoreAgentSelection(projectId, stored);
-      const { messages, ...draft } = stored;
       const runtimeModel = runtime !== "default" && status.modelSource === "cli"
         ? selected.harnessModels?.[runtime] ?? (selected.runtime === runtime ? selected.runtimeModel : null) ?? null
         : null;
-      const next = {
-        ...draft,
+      const next: Conversation = {
+        ...stored,
         runtime,
         runtimeModel,
         harnessModels: {
           ...selected.harnessModels,
           ...(runtime === "default" ? {} : { [runtime]: agent?.id ?? runtimeModel }),
         },
-        modelSelections: { ...draft.modelSelections, agent: agent?.id ?? draft.modelSelections.agent },
+        modelSelections: { ...stored.modelSelections, agent: agent?.id ?? stored.modelSelections.agent },
       };
-      await saveChatDraft(projectId, next);
-      rememberAgentSelection(projectId, { ...next, messages });
+      await saveChatDraft(projectId, draftOf(next));
+      rememberAgentSelection(projectId, next);
       setAssistant(label);
       navigate("mode");
     } catch (error) {

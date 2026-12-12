@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type PointerEvent } from "react";
 import { ControlSlider } from "./ControlSlider";
-import { useT } from "../i18n/I18nProvider.tsx";
+import { useT } from "../../i18n/I18nProvider.tsx";
 
 /** Display scale and model-supported seconds are independent. */
 export function DurationControl({

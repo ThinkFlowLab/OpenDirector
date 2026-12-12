@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CanvasNode } from "./model.ts";
+import type { CanvasNode } from "../providers/model.ts";
 import {
   CREATION_RIPPLE_MS,
   creationRippleTracker,

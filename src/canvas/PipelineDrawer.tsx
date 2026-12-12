@@ -1,7 +1,7 @@
 import { CanvasIcon } from "./CanvasIcon";
 import type { PipelineControlAction, PipelineExecution, PipelineStepStatus } from "./workspace/useWorkspaceGeneration";
-import { useT } from "../i18n/I18nProvider";
-import type { MessageKey } from "../i18n/messages";
+import { useT } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/messages";
 import "./pipeline-drawer.css";
 
 const STEP_STATUS_LABELS: Record<PipelineStepStatus, MessageKey> = {

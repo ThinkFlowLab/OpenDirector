@@ -1,7 +1,7 @@
 import { memo, useMemo } from "react";
 import { Streamdown, type LinkSafetyModalProps } from "streamdown";
-import { useT } from "../i18n/I18nProvider";
-import { AssistantLinkInfo } from "./AssistantLinkInfo";
+import { useT } from "../../i18n/I18nProvider";
+import { AssistantLinkInfo } from "../assistant/AssistantLinkInfo";
 import "./text-markdown.css";
 
 export const TextMarkdown = memo(function TextMarkdown({

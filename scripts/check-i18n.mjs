@@ -14,9 +14,9 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 const root = process.cwd();
-const catalogRoot = join(root, "src", "i18n", "messages");
+const catalogRoot = join(root, "apps", "web", "src", "i18n", "messages");
 const baselineFile = join(root, "scripts", "i18n-baseline.json");
-const sourceRoots = [join(root, "src")];
+const sourceRoots = [join(root, "apps", "web", "src")];
 // toolText.ts, toolTaskText.ts, toolReasonText.ts, providerPresets.ts,
 // modelDescriptions.ts, creationPreviewText.ts, assistantToolText.ts and
 // generationFailureText.ts are translation tables for data, not UI copy.
@@ -52,11 +52,47 @@ function keysOf(text) {
   return keys;
 }
 
+const placeholdersOf = (text) =>
+  new Set([...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]));
+
+function entriesOf(text) {
+  const entries = new Map();
+  const matches = [...text.matchAll(/^\s*"([^"]+)"\s*:/gm)];
+  matches.forEach((match, index) => {
+    const start = match.index + match[0].length;
+    const end =
+      index + 1 < matches.length ? matches[index + 1].index : text.length;
+    const segment = text.slice(start, end);
+    let forms = null;
+    if (segment.trimStart().startsWith("{")) {
+      forms = new Map();
+      for (const form of segment.matchAll(
+        /\b(zero|one|two|few|many|other)\s*:\s*"((?:[^"\\]|\\.)*)"/g,
+      ))
+        forms.set(form[1], placeholdersOf(form[2]));
+    }
+    entries.set(match[1], { placeholders: placeholdersOf(segment), forms });
+  });
+  return entries;
+}
+
+const sameSet = (a, b) =>
+  a.size === b.size && [...a].every((item) => b.has(item));
+const showSet = (set) =>
+  [...set]
+    .sort()
+    .map((name) => `{${name}}`)
+    .join(" ") || "(none)";
+
 const zhDir = join(catalogRoot, "zh-CN");
 const enDir = join(catalogRoot, "en-US");
+const arDir = join(catalogRoot, "ar-EG");
 const zhFiles = (await readdir(zhDir)).filter((name) => name.endsWith(".ts"));
 const enFiles = new Set(
   (await readdir(enDir)).filter((name) => name.endsWith(".ts")),
+);
+const arFiles = new Set(
+  (await readdir(arDir)).filter((name) => name.endsWith(".ts")),
 );
 const problems = [];
 let keyCount = 0;
@@ -66,19 +102,68 @@ for (const file of zhFiles) {
     problems.push(`missing English catalog: en-US/${file}`);
     continue;
   }
+  if (!arFiles.has(file))
+    problems.push(`missing Arabic catalog: ar-EG/${file}`);
   const zh = keysOf(await readFile(join(zhDir, file), "utf8"));
-  const en = keysOf(await readFile(join(enDir, file), "utf8"));
+  const en = entriesOf(await readFile(join(enDir, file), "utf8"));
+  const ar = arFiles.has(file)
+    ? entriesOf(await readFile(join(arDir, file), "utf8"))
+    : new Map();
   keyCount += zh.size;
   for (const key of zh) {
     if (!en.has(key)) problems.push(`en-US/${file}: missing key ${key}`);
+    if (arFiles.has(file) && !ar.has(key))
+      problems.push(`ar-EG/${file}: missing key ${key}`);
   }
-  for (const key of en) {
+  for (const key of en.keys()) {
     if (!zh.has(key)) problems.push(`zh-CN/${file}: missing key ${key}`);
+  }
+  for (const key of ar.keys()) {
+    if (!zh.has(key)) problems.push(`ar-EG/${file}: extra key ${key}`);
+  }
+  for (const [key, enEntry] of en) {
+    const arEntry = ar.get(key);
+    if (!arEntry) continue;
+    if (!sameSet(enEntry.placeholders, arEntry.placeholders))
+      problems.push(
+        `ar-EG/${file}: placeholders for ${key} are ${showSet(arEntry.placeholders)}, en-US has ${showSet(enEntry.placeholders)}`,
+      );
+    if (enEntry.forms && !arEntry.forms)
+      problems.push(
+        `ar-EG/${file}: ${key} must be a plural { one, other } like en-US`,
+      );
+    if (enEntry.forms && arEntry.forms) {
+      for (const form of ["one", "two", "few", "many", "other"]) {
+        if (!arEntry.forms.has(form)) {
+          problems.push(
+            `ar-EG/${file}: ${key} is missing plural form "${form}"`,
+          );
+          continue;
+        }
+        const expected =
+          enEntry.forms.get(form) ?? enEntry.forms.get("other") ?? new Set();
+        const actual = arEntry.forms.get(form);
+        const withoutCount = new Set(
+          [...expected].filter((n) => n !== "count"),
+        );
+        if (
+          !sameSet(expected, actual) &&
+          !((form === "one" || form === "two") && sameSet(withoutCount, actual))
+        )
+          problems.push(
+            `ar-EG/${file}: placeholders for ${key}.${form} are ${showSet(actual)}, en-US has ${showSet(expected)}`,
+          );
+      }
+    }
   }
 }
 for (const file of enFiles) {
   if (!zhFiles.includes(file))
     problems.push(`missing Chinese catalog: zh-CN/${file}`);
+}
+for (const file of arFiles) {
+  if (!zhFiles.includes(file))
+    problems.push(`ar-EG/${file}: no matching zh-CN catalog`);
 }
 
 const counts = {};
@@ -100,7 +185,9 @@ if (process.argv.includes("--update")) {
     `${JSON.stringify({ total, counts }, null, 2)}\n`,
     "utf8",
   );
-  console.log(`baseline updated: ${total} Chinese lines in ${Object.keys(counts).length} files`);
+  console.log(
+    `baseline updated: ${total} Chinese lines in ${Object.keys(counts).length} files`,
+  );
   process.exit(problems.length ? 1 : 0);
 }
 
@@ -114,7 +201,9 @@ try {
 for (const [file, count] of Object.entries(counts)) {
   const allowed = baseline.counts?.[file] ?? 0;
   if (count > allowed)
-    problems.push(`${file}: ${allowed} -> ${count} Chinese lines (translate them or update deliberately)`);
+    problems.push(
+      `${file}: ${allowed} -> ${count} Chinese lines (translate them or update deliberately)`,
+    );
 }
 
 console.log(
