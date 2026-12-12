@@ -106,10 +106,42 @@ only, `OPENDIRECTOR_OMNI_PYTHON` can point at an already prepared inference Pyth
 Its core package versions must match the shared runtime manifest; the application
 does not install into or change this external environment.
 
-The installer follows Metal's staged Torch override: install vLLM/Omni/Metal
-first, then the pinned MPS Torch build. The vLLM macOS wheel's Torch metadata
-pin differs from this build, so pip reports that known conflict after the
-override. Combining both installation stages into one resolver request fails.
+The application ships uv 0.11.16. Deployment uses `uv sync --frozen` with the
+packaged `domain/local-omni-runtime/pyproject.toml` and `uv.lock`; users do not
+need uv, Git, or another Python installation. The lock fixes all 235 package
+versions, artifact URLs and hashes. Omni and Metal's pinned MLX-LM use source archives
+at exact upstream commits, with explicit build metadata, so Git is not required.
+The recipe validates the project and lock SHA-256 before installation. Each
+Host incarnation synchronizes the environment before checking core versions,
+including when a previous ready manifest exists. Interrupted installation can
+reuse the uv download cache; model weights remain separate.
+
+The runtime fixes Omni's official main at
+`bd7b9d822abb74bca2c407d983368967762521e7`, paired with vLLM 0.35.0 CPU and
+Metal 0.35.0. The source is installed without downstream patches. This is an
+upstream snapshot, not a published Omni release; its build metadata is
+`0.35.0.dev0+gbd7b9d8.cpu`. It includes the
+[MOSS-Image MPS warmup fix](https://github.com/vllm-project/vllm-omni/pull/11025)
+that is absent from the older Omni 0.34.0 release.
+
+Metal's native extensions require exact PyTorch and MLX builds:
+PyTorch 2.16.0.dev20261130, torchvision 0.30.0.dev20261130,
+torchaudio 2.11.0.dev20261130 and MLX 0.32.5. The lock uses the official Torch
+artifact URLs and SHA-256 hashes directly rather than the rolling nightly
+index. The explicit Torch override follows Metal's own installer; vLLM's
+Darwin Torch metadata pin is different. Runtime verification checks both the
+MPS/Torch and MLX native ABI stamps as well as package versions.
+
+To update the shared runtime, select an exact upstream Omni commit and a
+matching engine/Metal/Torch/MLX combination in the runtime project. Regenerate
+`uv.lock`, update the recipe's runtime identity, versions and project/lock
+SHA-256 values together, and run the runtime installer checks. Changing a
+version only in the recipe does not update a frozen environment. Model recipes
+continue to share this single runtime. Qualify installation in an empty
+environment and check real image, TTS and ASR behavior before shipping. Cached
+downloads and model weights must be identified in the evidence; a successful
+Host startup does not establish model compatibility. uv locking cannot
+guarantee permanent third-party artifact hosting.
 
 The Host owns an authenticated loopback gateway and supervised model processes.
 The gateway checks the current deployment before forwarding requests, tracks

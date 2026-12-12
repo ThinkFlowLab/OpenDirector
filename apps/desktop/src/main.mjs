@@ -46,12 +46,29 @@ catch (error) { if (error.code !== 'ENOENT') log.write('Legacy migration prefere
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { window?.show(); window?.focus(); });
+  app.on('second-instance', showMainWindow);
+  app.on('activate', showMainWindow);
   app.whenReady().then(start).catch(fatal);
 }
 
+function liveWindow() {
+  return window && !window.isDestroyed() ? window : null;
+}
+
+function showMainWindow() {
+  if (quitting) return;
+  const current = liveWindow();
+  current?.show();
+  current?.focus();
+}
+
+function destroyMainWindow() {
+  liveWindow()?.destroy();
+}
+
 function trusted(event) {
-  return event.sender === window?.webContents && event.senderFrame === window.webContents.mainFrame && ownedURL(event.senderFrame.url);
+  const current = liveWindow();
+  return !!current && event.sender === current.webContents && event.senderFrame === current.webContents.mainFrame && ownedURL(event.senderFrame.url);
 }
 ipcMain.on('desktop:locale', (event, value) => {
   if (!trusted(event) || !['en-US', 'zh-CN'].includes(value)) return;
@@ -156,7 +173,7 @@ async function start() {
   const ownedSession = session.fromPartition('persist:opendirector');
   ownedSession.setPermissionCheckHandler(() => false);
   ownedSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    callback(permission === 'fullscreen' && contents === window?.webContents &&
+    callback(permission === 'fullscreen' && !!liveWindow() && contents === window.webContents &&
       details.isMainFrame && ownedURL(details.requestingUrl));
   });
   let projectSubscription;
@@ -183,12 +200,16 @@ async function start() {
     webPreferences: { session: ownedSession, preload: join(here, 'preload.cjs'), nodeIntegration: false,
       contextIsolation: true, sandbox: true, webSecurity: true },
   });
+  window.on('closed', () => {
+    projectSubscription?.abort();
+    window = undefined;
+  });
   if (process.platform === 'win32') window.setMenuBarVisibility(false);
   if (desktopChrome) {
-    const fullscreen = value => window.webContents.send('desktop:fullscreen', value);
+    const fullscreen = value => liveWindow()?.webContents.send('desktop:fullscreen', value);
     window.on('enter-full-screen', () => fullscreen(true));
     window.on('leave-full-screen', () => fullscreen(false));
-    window.webContents.on('did-finish-load', () => fullscreen(window.isFullScreen()));
+    window.webContents.on('did-finish-load', () => { if (liveWindow()) fullscreen(window.isFullScreen()); });
     if (process.platform === 'darwin') {
       for (const event of ['minimize', 'hide', 'restore', 'show']) window.on(event, applyBackdrop);
     }
@@ -224,7 +245,6 @@ async function start() {
     log.write(`Renderer exited: reason=${reason} exitCode=${exitCode}\n`);
   });
   window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });
-  app.on('activate', () => { window?.show(); window?.focus(); });
   migration = migrationWizard({
     parent: window, host, getLocale: () => locale, log,
     preferredProject: () => preferredLegacyProject,
@@ -236,13 +256,14 @@ async function start() {
       catch { log.write('Legacy migration preference could not be saved\n'); }
     },
     onPublished: () => setImmediate(() => {
-      if (!window.isDestroyed()) window.webContents.send('desktop:migration-done');
+      liveWindow()?.webContents.send('desktop:migration-done');
     }),
-    onClose: () => { if (!quitting && !window.isDestroyed()) window.focus(); },
+    onClose: () => { if (!quitting) liveWindow()?.focus(); },
   });
   menu();
   await window.loadURL('opendirector://app/');
-  window.show();
+  if (quitting || !liveWindow()) return;
+  showMainWindow();
   if (!isolated && !process.env.OPENDIRECTOR_ROOT && !process.argv.includes('--smoke')) {
     void migration.open({ automatic: true });
   }
@@ -250,8 +271,17 @@ async function start() {
     try {
       const { smokeWindow } = await import('../scripts/smoke-window.mjs');
       const result = await smokeWindow({ window, host, getLocale: () => locale });
+      for (const event of ['activate', 'second-instance']) {
+        window.hide();
+        app.emit(event);
+        if (!window.isVisible()) throw new Error('Live window did not reopen on ' + event);
+      }
       quitting = true;
-      window.destroy();
+      destroyMainWindow();
+      // Finder/Dock activation can arrive while Host shutdown is pending.
+      app.emit('activate');
+      app.emit('second-instance');
+      result.reactivationDuringShutdown = true;
       if (!(await host.stop())) throw new Error('Host exited without confirming session cleanup');
       log.write(`smoke ${JSON.stringify(result)}\n`);
       app.exit(0);
@@ -261,7 +291,7 @@ async function start() {
       // only a fixed message because errors can include Host response data.
       console.error(error);
       quitting = true;
-      window?.destroy();
+      destroyMainWindow();
       await host.stop();
       app.exit(1);
     }
@@ -280,6 +310,7 @@ function applyBackdrop() {
 }
 
 async function fatal(error) {
+  if (quitting) return;
   log.write(`Host failure: ${error.message}\n`);
   migration?.destroy();
   await host?.stop();
@@ -307,7 +338,7 @@ app.on('before-quit', event => {
       }
       quitting = true;
       migration?.destroy();
-      window?.destroy();
+      destroyMainWindow();
       await host?.stop();
       app.quit();
     } finally { quitPending = false; }

@@ -83,9 +83,34 @@ issue #706 的内置运行时验收，还需要补打包交付和干净设备的
 `OPENDIRECTOR_OMNI_PYTHON` 指定已准备好的推理 Python；核心包版本必须与共享
 运行时配置一致，应用不会向这个外部环境安装或修改依赖。
 
-安装流程沿用 Metal 的分阶段 Torch 覆盖：先安装 vLLM/Omni/Metal，再安装固定的
-MPS Torch。vLLM macOS wheel 中的 Torch 元数据版本约束与此不同，因此覆盖后
-pip 会报告这项已知冲突；把两阶段合成一次依赖解析会失败。
+应用内置 uv 0.11.16，部署时使用随包交付的
+`domain/local-omni-runtime/pyproject.toml` 和 `uv.lock` 执行
+`uv sync --frozen`，用户无需安装 uv、Git 或另一套 Python。锁文件固定全部
+235 个包的版本、来源及产物校验值。Omni 和 Metal 固定的 MLX-LM 使用精确上游提交的源码归档，
+并显式提供构建版本信息，避免要求用户安装 Git。安装前检查项目文件和锁文件的
+SHA-256；每次 Host 启动后首次部署都会同步环境并检查核心版本，即使已有就绪记录
+也会修复依赖偏移。中断后复用 uv 下载缓存，模型权重单独保存。
+
+运行时固定 Omni 官方主线提交
+`bd7b9d822abb74bca2c407d983368967762521e7`，配套 vLLM 0.35.0 CPU 和
+Metal 0.35.0，直接安装上游源码，不添加下游补丁。这是固定源码快照，
+不是 Omni 正式发行版；构建元数据为 `0.35.0.dev0+gbd7b9d8.cpu`。
+该提交包含旧正式版 Omni 0.34.0 尚未包含的
+[MOSS-Image MPS 预热修复](https://github.com/vllm-project/vllm-omni/pull/11025)。
+
+Metal 原生组件要求精确匹配 PyTorch 2.16.0.dev20261130、
+torchvision 0.30.0.dev20261130、torchaudio 2.11.0.dev20261130 和 MLX 0.32.5。
+锁文件直接固定三个官方 Torch 产物的下载地址和 SHA-256，不依赖滚动 nightly
+索引保留对应条目。显式 Torch 覆盖沿用 Metal 官方安装器的方式；vLLM 的
+Darwin Torch 元数据约束与此不同。环境检查同时核对核心包版本、MPS/Torch
+原生 ABI 标记和 MLX 原生 ABI 标记。
+
+更新共享运行时时，在运行时项目中选择精确的 Omni 上游提交和相匹配的
+引擎、Metal、Torch、MLX 组合，重新生成 `uv.lock`，同步更新配方中的运行时
+标识、版本和项目／锁文件 SHA-256，并运行安装器检查。只改配方里的版本号不会
+更新冻结环境。所有模型仍共用这一套运行时。交付前应验证空环境安装，以及
+真实图片生成、TTS 和 ASR 行为；证据需说明是否复用下载缓存和模型权重。
+Host 启动成功不能证明模型兼容，uv 锁文件也无法保证第三方产物永久托管。
 
 Host 管理带鉴权的回环网关和模型监督进程。网关在转发前检查实际运行状态并统计
 活动请求，模型服务端口不直接写入调用方配置。每次 Host 启动都会更新网关凭证。

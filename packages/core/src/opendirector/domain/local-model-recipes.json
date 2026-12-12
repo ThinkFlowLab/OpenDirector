@@ -1,29 +1,23 @@
 {
   "version": 1,
   "runtime": {
-    "id": "omni-metal-034-mps-1",
+    "id": "omni-metal-035-main-bd7b9d8-uv-1",
     "python": "3.12",
-    "installer": "pip==26.3",
+    "uvVersion": "0.11.16",
     "versions": {
-      "vllm": "0.34.0+cpu",
-      "vllm-omni": "0.34.0rc1+cpu",
-      "vllm-metal": "0.34.0",
-      "torch": "2.16.0.dev20261013"
+      "vllm": "0.35.0+cpu",
+      "vllm-omni": "0.35.0.dev0+gbd7b9d8.cpu",
+      "vllm-metal": "0.35.0",
+      "torch": "2.16.0.dev20261130",
+      "torchvision": "0.30.0.dev20261130",
+      "torchaudio": "2.11.0.dev20261130",
+      "mlx": "0.32.5",
+      "transformers": "5.22.2",
+      "diffusers": "0.42.1",
+      "huggingface-hub": "2.4.0"
     },
-    "requirements": [
-      "https://github.com/vllm-project/vllm/releases/download/v0.34.0/vllm-0.34.0%2Bcpu-cp38-abi3-macosx_11_0_arm64.whl",
-      "https://github.com/vllm-project/vllm-metal/releases/download/v0.34.0/vllm_metal-0.34.0-cp312-cp312-macosx_15_0_arm64.whl#sha256=27141e0134e92358b494b3609df3a3f4be611852a9201b34ad7dbc0cbad8029f",
-      "https://github.com/vllm-project/vllm-omni/archive/161e0044b29e8cbc9cdaf3d87dcb3a026005c786.zip",
-      "transformers==5.22.2",
-      "diffusers==0.42.0",
-      "huggingface-hub==2.4.0"
-    ],
-    "extraIndex": "https://download.pytorch.org/whl/nightly/cpu",
-    "torchRequirements": [
-      "torch==2.16.0.dev20261013",
-      "torchvision==0.30.0.dev20261013",
-      "torchaudio==2.11.0.dev20261013"
-    ]
+    "projectSha256": "10ad23ad4f5fa775173e3136f9b675e846c0f6ada27ec4ad4d7586573a2c5e7f",
+    "lockSha256": "b4aa3feb96bd78d5732b1755e0b2e49217dabf94b8cfc15c204b9e65da37e7f2"
   },
   "models": [
     {

@@ -1,6 +1,8 @@
 """Filesystem, subprocess and loopback transport for one shared Omni runtime."""
 import asyncio
 from contextlib import contextmanager, suppress
+import hashlib
+from importlib.metadata import PackageNotFoundError, version
 import json
 import os
 from pathlib import Path
@@ -24,6 +26,7 @@ from opendirector.domain.local_models import ERRORS, local_error
 
 
 WORKER = Path(__file__).with_name('local_model_worker.py')
+RUNTIME_PROJECT = Path(__file__).parents[1] / 'domain' / 'local-omni-runtime'
 GIB = 1024 ** 3
 
 
@@ -135,7 +138,8 @@ class LocalInferenceBackend:
     def environment(self):
         # Do not inherit the Host's import/virtualenv settings into inference.
         env = {key: value for key, value in os.environ.items()
-               if key not in {'PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'VLLM_API_KEY'}}
+               if key not in {'PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'VLLM_API_KEY'}
+               and not key.startswith('UV_')}
         env.update(HF_HOME=str(self.cache.parent), HF_HUB_CACHE=str(self.cache),
                    HF_MODULES_CACHE=str(self.cache.parent / 'modules'),
                    XDG_CACHE_HOME=str(self.root / 'cache'), TORCH_HOME=str(self.root / 'cache' / 'torch'),
@@ -151,7 +155,7 @@ class LocalInferenceBackend:
         log_path = self.root / 'logs' / (log_id + '.log')
         with log_path.open('ab') as log:
             log_path.chmod(0o600)
-            process = await asyncio.create_subprocess_exec(sys.executable, '-I', str(WORKER), 'run', *map(str, arguments),
+            process = await asyncio.create_subprocess_exec(sys.executable, '-I', '-B', str(WORKER), 'run', *map(str, arguments),
                 env=env or self.environment(), stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE if on_progress else log, stderr=log, start_new_session=True)
             try:
@@ -188,30 +192,36 @@ class LocalInferenceBackend:
             prepared = self.python.exists() and marker.exists() and json.loads(marker.read_text()) == spec
         except (OSError, ValueError):
             prepared = False
-        if not external and not prepared:
-            if self.device()['freeBytes'] < 6 * GIB:
+        if not external:
+            try:
+                if version('uv') != spec['uvVersion']:
+                    raise local_error('local_model_runtime')
+            except PackageNotFoundError:
+                raise local_error('local_model_runtime') from None
+            # Verify the shipped project and lock before allowing frozen sync:
+            # --frozen deliberately does not resolve changed project metadata.
+            for filename, field in [('pyproject.toml', 'projectSha256'), ('uv.lock', 'lockSha256')]:
+                if hashlib.sha256((RUNTIME_PROJECT / filename).read_bytes()).hexdigest() != spec[field]:
+                    raise local_error('local_model_runtime')
+            if not prepared and self.device()['freeBytes'] < 6 * GIB:
                 raise local_error('local_model_disk')
-            on_progress({'phase': 'creating_environment'})
-            await self._run([sys.executable, '-I', '-m', 'venv', '--copies', self.runtime], log_id='runtime', timeout=120)
             install_env = self.environment()
-            install_env['VLLM_OMNI_VERSION_OVERRIDE'] = spec['versions']['vllm-omni']
-            # Python 3.12's bundled pip cannot parse modern dependency markers.
+            install_env.update(UV_PROJECT_ENVIRONMENT=str(self.runtime),
+                UV_CACHE_DIR=str(self.root / 'cache' / 'uv'), UV_PYTHON_DOWNLOADS='never',
+                UV_NO_PROGRESS='1', UV_LINK_MODE='copy')
             on_progress({'phase': 'installing_dependencies'})
-            await self._run([self.python, '-I', '-m', 'pip', 'install', spec['installer']],
-                            log_id='runtime', timeout=180, env=install_env)
-            await self._run([self.python, '-I', '-m', 'pip', 'install', '--extra-index-url', spec['extraIndex'],
-                             *spec['requirements']], log_id='runtime', timeout=3600, env=install_env)
-            # The official Metal installer applies its MPS Torch pins after
-            # installing vLLM: vLLM's macOS wheel declares a different Torch
-            # pin. Resolving both sets together is impossible.
-            await self._run([self.python, '-I', '-m', 'pip', 'install', '--extra-index-url', spec['extraIndex'],
-                             *spec['torchRequirements']], log_id='runtime', timeout=1800, env=install_env)
+            # uv is an application dependency shipped in desktop installers.
+            # It creates/synchronizes the isolated environment without asking
+            # users to install uv, Git, or a separate Python interpreter.
+            # Sync on every Host incarnation also repairs dependency drift.
+            await self._run([sys.executable, '-I', '-B', '-m', 'uv', 'sync', '--frozen', '--no-dev',
+                '--no-editable', '--project', RUNTIME_PROJECT, '--python',
+                getattr(sys, '_base_executable', sys.executable),
+                '--no-managed-python'], log_id='runtime', timeout=3600, env=install_env)
         # Metadata checks do not import MLX/Torch into the Host or inspect a GPU.
-        probe = ('import importlib.metadata as m,json; expected=json.loads(__import__("sys").argv[1]); '
-                 'assert all(m.version(k)==v for k,v in expected.items()), "Runtime version mismatch"')
         on_progress({'phase': 'checking_environment'})
         try:
-            await self._run([self.python, '-I', '-c', probe, json.dumps(spec['versions'])], log_id='runtime', timeout=30)
+            await self._run([self.python, '-I', '-B', WORKER, 'verify', json.dumps(spec['versions'])], log_id='runtime', timeout=30)
         except Exception:
             if not external:
                 marker.unlink(missing_ok=True)
@@ -226,7 +236,7 @@ class LocalInferenceBackend:
             if value.get('artifact') == recipe['modelId']:
                 result.update(value)
             on_progress(value)
-        await self._run([self.python, '-I', WORKER, 'download', recipe['modelId'], revision or recipe['revision'] or '',
+        await self._run([self.python, '-I', '-B', WORKER, 'download', recipe['modelId'], revision or recipe['revision'] or '',
                          json.dumps(recipe.get('dependencies', []))],
                         log_id=recipe['id'], on_progress=progress)
         if not isinstance(result.get('snapshot'), str) or not isinstance(result.get('revision'), str):
@@ -243,12 +253,12 @@ class LocalInferenceBackend:
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1', 0))
             port = reservation.getsockname()[1]
-        arguments = [str(self.python), '-I', '-m', 'vllm_omni.entrypoints.cli.main', 'serve', snapshot,
+        arguments = [str(self.python), '-I', '-B', '-m', 'vllm_omni.entrypoints.cli.main', 'serve', snapshot,
                      '--served-model-name', recipe['modelId'], '--host', '127.0.0.1', '--port', str(port), *recipe['args']]
         log_path = self.root / 'logs' / (recipe['id'] + '.log')
         log = log_path.open('ab')
         log_path.chmod(0o600)
-        process = await asyncio.create_subprocess_exec(str(self.python), '-I', str(WORKER), 'serve', *arguments,
+        process = await asyncio.create_subprocess_exec(str(self.python), '-I', '-B', str(WORKER), 'serve', *arguments,
             env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=log, start_new_session=True)
         try:
             value = json.loads(await asyncio.wait_for(process.stdout.readline(), 10))

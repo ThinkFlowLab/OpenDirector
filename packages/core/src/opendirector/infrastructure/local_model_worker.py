@@ -19,6 +19,23 @@ import time
 EMIT_LOCK = threading.Lock()
 
 
+def verify_runtime(expected):
+    """Validate package versions and Metal's native ABI without importing ML."""
+    from importlib.metadata import distribution, version
+
+    for package, required in expected.items():
+        if version(package) != required:
+            raise RuntimeError('Runtime version mismatch: ' + package)
+    metal = distribution('vllm-metal')
+    for package, relative, label in [
+        ('torch', 'vllm_metal/pytorch_backend/_mps_ops.torch-version', 'MPS'),
+        ('mlx', 'vllm_metal/metal/_paged_ops.mlx-version', 'MLX'),
+    ]:
+        stamp = metal.locate_file(relative)
+        if Path(stamp).read_text().strip() != version(package):
+            raise RuntimeError(f'Metal native {label} extension does not match the installed {package} version')
+
+
 def emit(**value):
     with EMIT_LOCK:
         print(json.dumps(value), flush=True)
@@ -184,6 +201,8 @@ def serve(args, *, forward_stdout=False):
 if __name__ == '__main__':
     if sys.argv[1] == 'download':
         download(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]) if len(sys.argv) > 4 else ())
+    elif sys.argv[1] == 'verify':
+        verify_runtime(json.loads(sys.argv[2]))
     elif sys.argv[1] == 'serve':
         raise SystemExit(serve(sys.argv[2:]))
     elif sys.argv[1] == 'run':
