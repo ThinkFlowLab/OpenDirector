@@ -1,4 +1,5 @@
 import { getActiveLocale } from "../../i18n/messages.ts";
+import { AR_MINIMAX_DESCRIPTIONS } from "./modelDescriptionsAr.ts";
 
 const MINIMAX_DESCRIPTIONS: Record<string, string> = {
   "MiniMax-H3": "高品质视频创作",
@@ -14,12 +15,6 @@ const EN_MINIMAX_DESCRIPTIONS: Record<string, string> = {
   "MiniMax-H3-Max": "Fast generation",
 };
 
-const AR_MINIMAX_DESCRIPTIONS: Record<string, string> = {
-  "MiniMax-H3": "إنشاء فيديو عالي الجودة",
-  "MiniMax-H3-Highspeed": "توازن الجودة والسرعة",
-  "MiniMax-H3-Lite": "إصدار خفيف",
-  "MiniMax-H3-Max": "توليد سريع",
-};
 
 export function modelDescription(model: { protocol?: string | null; modelId: string }) {
   const locale = getActiveLocale();

@@ -4,6 +4,7 @@ import { getActiveLocale } from "../../i18n/messages.ts";
 import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
 import { availabilityReason } from "../../backend/availability.ts";
+import { CAPABILITY_AR } from "./toolReasonTextAr.ts";
 
 const CAPABILITY: Record<string, string> = {
   对话: "chat",
@@ -25,25 +26,6 @@ const CAPABILITY: Record<string, string> = {
   三维人体重建: "3D body reconstruction",
 };
 
-const CAPABILITY_AR: Record<string, string> = {
-  对话: "محادثة",
-  文生图: "نص إلى صورة",
-  "图生图/图片编辑": "تحرير الصور",
-  图像编辑: "تحرير الصور",
-  主体抠图: "قصّ العنصر",
-  文生视频: "نص إلى فيديو",
-  首帧生视频: "إطار أول إلى فيديو",
-  语音合成: "تركيب الكلام",
-  音乐生成: "توليد الموسيقى",
-  音乐扒谱: "نسخ الموسيقى",
-  图像分割: "تقسيم الصور",
-  视频局部重绘: "إعادة رسم الفيديو",
-  视频抠像: "مفاتيح الفيديو",
-  音轨分离: "فصل الصوت",
-  深度动作捕捉: "التقاط حركة العمق",
-  相机与场景估计: "تقدير الكاميرا والمشهد",
-  三维人体重建: "إعادة بناء الجسم ثلاثي الأبعاد",
-};
 
 const NEED = /^需要接入具备「(.+)」能力的模型。$/;
 
