@@ -167,6 +167,12 @@ if args.assistant_fixture:
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+
+        if prompt.startswith('Canvas link: '):
+            target = prompt.partition('Canvas link: ')[2].strip()
+            yield {'type': 'delta', 'text': f'Here it is: [Linked item]({target})'}
+            await assistant_gate.wait()
+            return
         if prompt == 'Result card: timeline':
             # A timeline-only delivery uses the same command and run ledger as an Agent turn.
             editor_id, item_id = str(uuid4()), str(uuid4())

@@ -13,6 +13,7 @@ from uuid import UUID, uuid5
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import to_jsonable_python
 from opendirector.agent.command_help import COMMANDS, EXCLUDED, command_help
+from opendirector.agent.canvas_links import canvas_link_rule
 from opendirector.domain.creation.base import agent_command_id
 from opendirector.application.creation_artifacts import publish_artifact
 from opendirector.application.creation_assets import CreationAssets
@@ -82,6 +83,7 @@ When the task needs project capabilities, run the opendirector executable on PAT
 {CLI_DISCOVERY_RULE}
 Accepted receipts return ready-to-run next commands with current revisions; use them instead of re-reading the project.
 Wait for generation with opendirector job wait --all; one call covers every unfinished job, so do not start one wait per job.
+{canvas_link_rule()}
 After performing requested creative work, summarize the delivered result and material limitations. Keep execution IDs, revisions and receipts in tool details unless requested.
 Read the project with opendirector project show --summary (or --view summary / --item-id UUID for scoped items) and opendirector model list before changing it, use the exact revisions they return, and request the full snapshot only when a record body is needed.
 Use project show's turnReferences in chat order. Bind executable generation and trim steps using --turn-reference or the supplied pinned fields when constructing an explicit generation reference. Use a follow-current reference when the task calls for it. Reuse existing source nodes and keep their sourceItemId and exact asset in plans that use them.

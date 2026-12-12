@@ -466,6 +466,25 @@ export interface ChangedObjectInput extends ContractInput {
   readonly change: "created" | "updated" | "hidden" | "deleted";
 }
 
+export interface ChatCanvasLinkInput extends ContractInput {
+  readonly target: string;
+  readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
+  readonly nodeId?: string | null;
+  readonly assetId?: string | null;
+  readonly projectId?: string | null;
+  readonly kind?: string | null;
+  readonly action?: "reveal" | "materialize" | null;
+  readonly candidates?: ReadonlyArray<ChatCanvasLinkCandidateInput> | null;
+}
+
+export interface ChatCanvasLinkCandidateInput extends ContractInput {
+  readonly nodeId?: string | null;
+  readonly assetId?: string | null;
+  readonly kind?: string | null;
+  readonly title?: string | null;
+  readonly hidden?: boolean | null;
+}
+
 export interface CommandBaseInput extends ContractInput {
   readonly commandId: string;
   readonly projectId: string;
@@ -2586,6 +2605,25 @@ export interface CapabilityInputDetail extends Contract {
 export interface ChangedObject extends Contract {
   readonly version: ObjectVersion;
   readonly change: "created" | "updated" | "hidden" | "deleted";
+}
+
+export interface ChatCanvasLink extends Contract {
+  readonly target: string;
+  readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
+  readonly nodeId: string | null;
+  readonly assetId: string | null;
+  readonly projectId: string | null;
+  readonly kind: string | null;
+  readonly action: "reveal" | "materialize" | null;
+  readonly candidates: ReadonlyArray<ChatCanvasLinkCandidate> | null;
+}
+
+export interface ChatCanvasLinkCandidate extends Contract {
+  readonly nodeId: string | null;
+  readonly assetId: string | null;
+  readonly kind: string | null;
+  readonly title: string | null;
+  readonly hidden: boolean | null;
 }
 
 export interface CommandBase extends Contract {

@@ -315,6 +315,14 @@
       ]
     },
     {
+      "file": "agent/canvas_link_navigation.mjs",
+      "fixture": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "Needs --assistant-fixture services. A chat canvas link navigates without writing canvas visibility, a hidden target needs the explicit reveal, and an ambiguous link offers each canvas target in both languages."
+    },
+    {
       "file": "canvas/canvas_reference_sources.mjs",
       "lanes": [
         "extended"
