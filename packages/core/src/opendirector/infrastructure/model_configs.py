@@ -112,10 +112,12 @@ class ModelConfigs:
 
     @staticmethod
     def _public(item: dict) -> dict:
+        storage = item.get('storage') or {}
         return {**({'providerId': item['providerId']} if 'providerId' in item else {}),
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
+                'storageReady': all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region")),
                 'inputRules': input_rules(item)}
 
     def list(self) -> list[dict]:
