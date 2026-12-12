@@ -1,10 +1,9 @@
 """Shared voice registry operations for HTTP, Agent and generation acceptance."""
 import json
 import logging
-import os
 from pathlib import Path
 import tempfile
-from time import monotonic, sleep
+from time import monotonic
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 import httpx
@@ -42,8 +41,6 @@ def _public_https(url):
 class VoiceLibrary:
     def __init__(self, configs, transport=None, resolve_public=_public_https):
         self.configs, self.transport, self.resolve_public = configs, transport, resolve_public
-        directory = getattr(configs, 'directory', None)
-        self.samples = Path(directory) / 'voice-samples' if directory else None
 
     def _config(self, model_config_id):
         config = dict(self.configs.resolve(str(model_config_id), 'audio'))
@@ -217,44 +214,6 @@ class VoiceLibrary:
                                         capabilities, source='uploaded', has_audio=True, config=config))
         return records, None
 
-    def _sample_path(self, capabilities, voice_id):
-        if self.samples is None or not valid_voice_name(voice_id):
-            return None
-        for extension in ('wav', 'mp3'):
-            path = self.samples / capabilities['connectionId'] / f'{voice_id}.{extension}'
-            if path.is_file():
-                return path
-        return None
-
-    def _save_sample(self, capabilities, voice_id, data, extension):
-        if self.samples is None:
-            return
-        folder = self.samples / capabilities['connectionId']
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix='.voice-', suffix='.' + extension, dir=folder)
-        try:
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(data)
-            os.chmod(temporary, 0o600)
-            os.replace(temporary, folder / f'{voice_id}.{extension}')
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-
-    def _delete_sample(self, capabilities, voice_id):
-        if self.samples is None or not valid_voice_name(voice_id):
-            return
-        for extension in ('wav', 'mp3'):
-            (self.samples / capabilities['connectionId'] / f'{voice_id}.{extension}').unlink(missing_ok=True)
-
-    def _seed_preview(self, config, capabilities, record):
-        if record['source'] != 'uploaded' or self._sample_path(capabilities, record['voiceId']) is None:
-            return record
-        record['previewUrl'] = ('/api/voices/' + quote(record['voiceId'], safe='') + '/preview?'
-                                + urlencode({'modelConfigId': config['id'],
-                                             'connectionId': capabilities['connectionId']}))
-        return record
-
     def _seed_page(self, config, capabilities, limit, after):
         limit = min(limit, 100)
         params = {'purpose': 'voice', 'limit': limit}
@@ -287,35 +246,8 @@ class VoiceLibrary:
             if not valid_voice_name(name): name = identity
             record, _ = self._record({**item, 'name': name}, capabilities,
                                      source='uploaded', has_audio=True, config=config)
-            records.append((self._seed_preview(config, capabilities, record), None))
+            records.append((record, None))
         return records, cursor if more else None
-
-    def _seed_create(self, config, capabilities, data, extension, name):
-        mime = {'wav': 'audio/wav', 'mp3': 'audio/mpeg'}[extension]
-        item = self._request(config, 'POST', path='/files', data={
-            'purpose': 'voice', 'model': config['modelId'], 'description': name, 'expire_at': '-1',
-        }, files={'file': ('sample.' + extension, data, mime)})
-        identity = item.get('id') if isinstance(item, dict) else None
-        if not valid_voice_name(identity): raise voice_error('voice_provider_protocol', 502)
-        deadline = monotonic() + 120
-        while item.get('status') == 'processing':
-            if monotonic() >= deadline: raise voice_error('voice_provider_timeout', 504)
-            sleep(1)
-            item = self._request(config, 'GET', '/' + quote(identity, safe=''), path='/files')
-            if not isinstance(item, dict) or item.get('id') != identity:
-                raise voice_error('voice_provider_protocol', 502)
-        if item.get('status') != 'active':
-            detail = self._provider_detail(json.dumps(item).encode(), config)
-            error = voice_error('voice_provider_error', 502)
-            if detail: error.args = (str(error) + ' ' + detail,)
-            raise error
-        try:
-            self._save_sample(capabilities, identity, data, extension)
-        except OSError:
-            logger.warning('音色样音无法保存到本地，音色已注册但暂时不能审听。', exc_info=True)
-        record, _ = self._record({**item, 'name': name}, capabilities,
-                                 source='uploaded', has_audio=True, config=config)
-        return self._seed_preview(config, capabilities, record)
 
     def _assert_current(self, config, capabilities):
         current, rules = self._config(config['id'])
@@ -396,7 +328,8 @@ class VoiceLibrary:
         config, capabilities = self._config(model_config_id)
         if connection_id is not _CURRENT_CONNECTION and connection_id != capabilities['connectionId']:
             raise voice_error('voice_connection_changed', 409)
-        if not capabilities['supportsUploadedVoices']: raise voice_error('voice_model_unsupported')
+        if not capabilities['supportsUploadedVoices'] or not capabilities['formats']:
+            raise voice_error('voice_model_unsupported')
         if not valid_voice_name(name): raise voice_error('voice_name_invalid')
         name = name.strip()
         if capabilities['provider'] == 'vllm_omni' and (not isinstance(consent, str) or not consent.strip()):
@@ -427,8 +360,6 @@ class VoiceLibrary:
         fields = {'name': name}
         if capabilities['provider'] == 'zhipu':
             return self._zhipu_create(config, capabilities, data, extension, name, text)
-        if capabilities['provider'] == 'seed':
-            return self._seed_create(config, capabilities, data, extension, name)
         if capabilities['provider'] == 'vllm_omni':
             fields['consent'] = consent.strip()
             if text: fields['ref_text'] = text
@@ -474,11 +405,6 @@ class VoiceLibrary:
     def preview(self, model_config_id, voice_id, connection_id):
         config, capabilities = self._config(model_config_id)
         if connection_id != capabilities['connectionId']: raise voice_error('voice_connection_changed', 409)
-        if capabilities['provider'] == 'seed':
-            sample = self._sample_path(capabilities, voice_id)
-            if sample is None: raise voice_error('voice_not_found', 404)
-            if sample.stat().st_size > capabilities['maxBytes']: raise voice_error('voice_size', 413)
-            return sample.read_bytes(), {'wav': 'audio/wav', 'mp3': 'audio/mpeg'}[sample.suffix.lstrip('.')]
         _, url = self._find(config, capabilities, voice_id)
         if url is None: raise voice_error('voice_not_found', 404)
         parsed, configured = urlsplit(url), urlsplit(config['url'])
@@ -520,11 +446,6 @@ class VoiceLibrary:
         if current['provider'] == 'zhipu':
             value = self._request(config, 'POST', path='/voice/delete', json={'voice': voice_id})
             if value.get('voice') != voice_id: raise voice_error('voice_provider_protocol', 502)
-            return
-        if current['provider'] == 'seed':
-            value = self._request(config, 'DELETE', '/' + quote(voice_id, safe=''), path='/files')
-            if value.get('deleted') is not True: raise voice_error('voice_provider_protocol', 502)
-            self._delete_sample(current, voice_id)
             return
         value = self._request(config, 'DELETE', '/' + quote(voice_id, safe=''))
         if value.get('success') is not True: raise voice_error('voice_provider_protocol', 502)

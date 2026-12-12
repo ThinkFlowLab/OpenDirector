@@ -56,8 +56,8 @@ def voice_library_capabilities(config):
             and str(config.get('modelId') or '').startswith(SEED_AUDIO_MODEL_PREFIX)):
         return _scoped(config, 'seed', dict(
             requiresTranscript=False, acceptsTranscript=False, requiresReferenceAudio=False,
-            supportsUploadedVoices=True, referenceEmbeddingDimension=None, canDelete=True,
-            maxBytes=15 * 1024 * 1024, formats=['wav', 'mp3'], minSeconds=2, maxSeconds=30))
+            supportsUploadedVoices=True, referenceEmbeddingDimension=None, canDelete=False,
+            maxBytes=15 * 1024 * 1024, formats=[], minSeconds=None, maxSeconds=None))
     if config.get('protocol') != 'openai':
         return None
     name = config.get('modelId', '').rsplit('/', 1)[-1].lower().replace('_', '-')

@@ -3,7 +3,7 @@
 - Base: `13f68426` (`origin/main` when captured)
 - Candidate: the commit this evidence ships with; the PR Tested SHA names it
 - Project: `03052168-c90e-4bd7-a714-a95e2ab961ea` ("Untitled canvas")
-- Capture: Chromium, 1440 x 900, zh-CN, same project and backend for both sides
+- Capture: Chromium, zh-CN, same project and backend for both sides; screenshots 1440 x 900, workflow recording 1280 x 800, video-link recording 1280 x 720
 
 The "before" column runs the base tree; the "after" column runs the candidate. The dubbing and subtitle-node captures use the same nodes in both trees.
 
@@ -43,6 +43,6 @@ The recording uses the candidate build and the project above. It selects an audi
 
 [Workflow recording](seed-audio-1-5-followups/workflow.webm)
 
-The second recording opens the public video-link field and shows the dubbing caption overlay in fullscreen, then toggles it off and on.
+The second recording opens the public video-link field and shows the dubbing caption overlay in fullscreen, then toggles it off and on. It does not wait for a link-driven provider job; the direct-link and page-fetch request paths are covered by the mocked transport tests.
 
 [Video link and captions recording](seed-audio-1-5-followups/video-link-captions.webm)

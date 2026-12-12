@@ -364,6 +364,7 @@ test("dubbing keeps the user's own subtitles and drops a generated source transc
     { id: "unknown", name: "script.srt", label: "script.srt", authored: true },
     { id: "target", name: "target_srt.srt", label: "target_srt.srt", language: "ja" as const },
     { id: "source", name: "source_srt.srt", label: "source_srt.srt", source: true },
+    { id: "source-en", name: "source_srt.srt", label: "source_srt.srt", language: "en" as const, source: true },
   ];
   assert.deepEqual(
     dubbingSubtitles(choices).map((choice) => choice.id),

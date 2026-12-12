@@ -65,6 +65,9 @@ export function VoiceLibrary({
   const [searchPage, setSearchPage] = useState(0);
   const [catalog, setCatalog] = useState<VoicePage>();
   const catalogProgress = useRef<VoicePage>(undefined);
+  const canUpload =
+    capabilities.supportsUploadedVoices !== false &&
+    capabilities.formats.length > 0;
   const localize = useMemo(
     () => (records: VoiceRecord[]) =>
       records.map((voice) => {
@@ -347,7 +350,7 @@ export function VoiceLibrary({
     ? missingFavorites
       ? "voiceLibrary.unavailableFavorites"
       : "voiceLibrary.emptyFavorites"
-    : capabilities.supportsUploadedVoices === false
+    : !canUpload
       ? "voiceLibrary.modelUnsupported"
       : paginated
         ? "voiceLibrary.noPageMatches"
@@ -395,12 +398,8 @@ export function VoiceLibrary({
       type="button"
       className="cw-voice-create-entry"
       onClick={create}
-      disabled={capabilities.supportsUploadedVoices === false}
-      title={
-        capabilities.supportsUploadedVoices === false
-          ? t("voiceLibrary.modelUnsupported")
-          : undefined
-      }
+      disabled={!canUpload}
+      title={!canUpload ? t("voiceLibrary.modelUnsupported") : undefined}
     >
       <span className="cw-voice-circle">
         <CanvasIcon name="plus" size={20} />

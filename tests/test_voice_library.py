@@ -20,15 +20,15 @@ def config(model='MOSS-TTS-Nano', **patch):
 
 
 class Configs:
-    def __init__(self, value, directory=None): self.value, self.directory = value, directory
+    def __init__(self, value): self.value = value
     def resolve(self, identity, kind):
         assert identity == self.value['id'] and kind == 'audio'
         return self.value
 
 
-def library(value, handler, directory=None):
+def library(value, handler):
     from opendirector.application.voice_library import VoiceLibrary
-    return VoiceLibrary(Configs(value, directory), transport=httpx.MockTransport(handler))
+    return VoiceLibrary(Configs(value), transport=httpx.MockTransport(handler))
 
 
 def seed_config():
@@ -733,8 +733,8 @@ def test_vllm_paging_uses_one_native_response_without_limit_or_cursor():
 def test_seed_audio_lists_presets_and_only_this_model_account_voices():
     value = seed_config()
     rules = input_rules(value)['voiceLibrary']
-    assert rules['provider'] == 'seed' and rules['supportsUploadedVoices'] and rules['canDelete']
-    assert rules['formats'] == ['wav', 'mp3'] and (rules['minSeconds'], rules['maxSeconds']) == (2, 30)
+    assert rules['provider'] == 'seed' and rules['supportsUploadedVoices']
+    assert not rules['canDelete'] and rules['formats'] == []
     assert not rules['requiresReferenceAudio'] and not rules['requiresTranscript']
     model = value['modelId']
     def handle(request):
@@ -754,7 +754,8 @@ def test_seed_audio_lists_presets_and_only_this_model_account_voices():
     assert len(voices) == 7 and 'zh_female_xiaohe_uranus_bigtts' in voices
     assert voices['zh_female_xiaohe_uranus_bigtts']['source'] == 'builtin'
     assert voices['file-v-live']['name'] == 'Alice' and voices['file-v-live']['compatible']
-    assert voices['file-v-live']['hasReferenceAudio'] and voices['file-v-live']['canDelete']
+    assert voices['file-v-live']['hasReferenceAudio']
+    assert not voices['file-v-live']['canDelete']
     assert voices['file-v-live']['previewUrl'] is None
     assert 'file-v-wait' not in voices and 'file-v-other' not in voices
     service.validate_selection(value, 'file-v-live', dict(
@@ -762,35 +763,9 @@ def test_seed_audio_lists_presets_and_only_this_model_account_voices():
         hasReferenceAudio=True, refText=None))
 
 
-def test_seed_audio_upload_polls_until_active_and_previews_the_local_sample(monkeypatch, tmp_path):
-    from opendirector.application import voice_library as module
-    monkeypatch.setattr(module, 'sleep', lambda _: None)
+def test_seed_audio_offers_no_upload_delete_or_preview():
     value = seed_config()
-    sample = wav(3)
-    item = {'object': 'file', 'id': 'file-v-new', 'purpose': 'voice', 'status': 'active',
-            'model': value['modelId'], 'filename': 'sample.wav', 'bytes': len(sample),
-            'description': 'Alice', 'mime_type': 'audio/wav'}
-    calls = []
-    def handle(request):
-        calls.append((request.method, request.url.path))
-        if request.method == 'POST':
-            body = request.read()
-            assert b'name="purpose"\r\n\r\nvoice\r\n' in body
-            assert b'name="model"\r\n\r\ndoubao-seed-audio-1-5-261128\r\n' in body
-            assert b'name="description"\r\n\r\nAlice\r\n' in body
-            assert b'name="expire_at"\r\n\r\n-1\r\n' in body
-            return httpx.Response(200, json={**item, 'status': 'processing'})
-        if request.method == 'DELETE':
-            assert request.url.path == '/api/v3/files/file-v-new'
-            return httpx.Response(200, json={'object': 'file', 'id': 'file-v-new', 'deleted': True})
-        if request.url.path == '/api/v3/files/file-v-new':
-            return httpx.Response(200, json=item)
-        return httpx.Response(200, json={'object': 'list', 'data': [item], 'has_more': False})
-    service = library(value, handle, directory=tmp_path)
-    created = service.create(value['id'], sample, filename='sample.wav', name='Alice')
-    assert created['voiceId'] == 'file-v-new' and created['source'] == 'uploaded' and created['compatible']
-    assert created['previewUrl'].startswith('/api/voices/file-v-new/preview?')
-    assert ('GET', '/api/v3/files/file-v-new') in calls
-    assert service.preview(value['id'], 'file-v-new', created['connectionId']) == (sample, 'audio/wav')
-    service.delete(value['id'], 'file-v-new', created['connectionId'])
-    assert not (tmp_path / 'voice-samples' / created['connectionId'] / 'file-v-new.wav').exists()
+    service = library(value, lambda request: httpx.Response(500))
+    with pytest.raises(ProjectError) as unsupported:
+        service.create(value['id'], wav(3), filename='sample.wav', name='Alice')
+    assert unsupported.value.code == 'voice_model_unsupported'

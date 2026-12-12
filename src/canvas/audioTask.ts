@@ -188,9 +188,7 @@ export interface SubtitleChoice {
 }
 
 export function dubbingSubtitles(choices: readonly SubtitleChoice[]) {
-  return choices.filter(
-    (choice) => !(choice.source && choice.language === undefined),
-  );
+  return choices.filter((choice) => !choice.source);
 }
 
 export function authoredSubtitle(source: string | undefined) {
