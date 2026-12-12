@@ -67,6 +67,71 @@ try {
     await page.screenshot({ path: `/tmp/provider-${category}.png` });
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
+
+  const addImageModel = async () => {
+    await page.getByRole("button", { name: "Add manually", exact: true }).click();
+    await page
+      .getByLabel("Model ID (the service's served-model-name)", { exact: true })
+      .fill("omni-image");
+    await page
+      .locator(".cw-model-manual")
+      .getByRole("button", { name: "Add", exact: true })
+      .click();
+  };
+
+  await modelCategories.getByRole("button", { name: "Image", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "vLLM-Omni local service", exact: true }).click();
+  await addImageModel();
+  assert.equal(await page.getByRole("checkbox", { name: "omni-image", exact: true }).isChecked(), true);
+  await page
+    .getByRole("combobox", { name: "Stage", exact: true })
+    .selectOption({ label: "vLLM-Omni segmentation API (SAM 3)" });
+  assert.equal(
+    await page.getByRole("checkbox", { name: "omni-image", exact: true }).isChecked(),
+    false,
+  );
+  assert.equal(await page.getByRole("button", { name: "Save service", exact: true }).isDisabled(), true);
+  await page
+    .getByRole("combobox", { name: "Stage", exact: true })
+    .selectOption({ label: "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)" });
+  await page.getByRole("checkbox", { name: "omni-image", exact: true }).check();
+  await page.getByRole("button", { name: "Save service", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
+  const savedImage = (await call("/api/model-configs")).filter(
+    (model) => model.modelId === "omni-image",
+  );
+  assert.equal(savedImage.length, 1);
+  assert.equal(savedImage[0].presetId, "vllm-omni-local");
+  assert.equal(savedImage[0].protocol, "openai");
+  const savedService = page.locator(".cw-model-service").filter({ hasText: "127.0.0.1:8000" });
+  await savedService.waitFor();
+  assert.match(await savedService.innerText(), /vLLM-Omni local service/);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Model connections", exact: true }).click();
+  await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
+  const reopenedService = page.locator(".cw-model-service").filter({ hasText: "127.0.0.1:8000" });
+  await reopenedService.waitFor();
+  assert.match(await reopenedService.innerText(), /vLLM-Omni local service/);
+  await reopenedService.getByRole("button", { name: "Manage", exact: true }).click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "vLLM-Omni local service",
+  );
+  assert.equal(
+    await page.getByRole("combobox", { name: "Stage", exact: true }).locator("option:checked").innerText(),
+    "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
+  );
+  assert.equal(
+    await page.getByLabel("Service URL (Base URL)", { exact: true }).inputValue(),
+    "http://127.0.0.1:8000/v1",
+  );
+  assert.equal(await page.getByRole("checkbox", { name: "omni-image", exact: true }).isChecked(), true);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
   await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
@@ -264,6 +329,8 @@ try {
         "save without inference",
         "explicit connection reuse",
         "cancel without mutation",
+        "saved local preset and stage survive reload",
+        "stage change clears the model selection",
       ],
     }),
   );
