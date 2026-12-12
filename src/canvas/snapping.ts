@@ -4,7 +4,7 @@ import {
   boundsOfNodes,
 } from "./geometry.ts";
 import { ancestors, indexNodes, isNodeLocked } from "./hierarchy.ts";
-import type { CanvasNode, Point, Rect } from "./model.ts";
+import type { CanvasNode, Point, Rect } from "../providers/model.ts";
 
 export type SnapGuide = {
   axis: "x" | "y";

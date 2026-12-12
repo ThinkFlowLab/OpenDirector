@@ -1,6 +1,6 @@
-import type { CanvasDocument, CanvasEdge } from "./model.ts";
+import type { CanvasDocument, CanvasEdge } from "../providers/model.ts";
 import { referenceMaterial } from "./connectionPolicy.ts";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 /** Freeze only references actually transmitted with the generation request. */
 export function referenceSnapshot(

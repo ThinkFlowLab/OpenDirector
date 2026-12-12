@@ -3,14 +3,14 @@ import type {
   CanvasNodeKind,
   CanvasEdge,
   CanvasNode,
-} from "./model.ts";
+} from "../providers/model.ts";
 import {
   FRAME_IMAGE_LIMIT,
   frameImageLimitMessage,
 } from "./frameReferences.ts";
-import { tNow } from "../i18n/messages.ts";
-import type { MessageKey } from "../i18n/types.ts";
-import { assemblyIssue, isAssemblyTarget } from "./editorAssembly.ts";
+import { tNow } from "../../i18n/messages.ts";
+import type { MessageKey } from "../../i18n/types.ts";
+import { assemblyIssue, isAssemblyTarget } from "../media-tools/editorAssembly.ts";
 
 /** Product port capabilities; model-specific input limits remain separate. */
 export function nodePorts(kind: CanvasNodeKind) {

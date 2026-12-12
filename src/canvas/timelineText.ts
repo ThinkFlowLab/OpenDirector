@@ -1,6 +1,6 @@
-import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import { tNow } from "../i18n/messages.ts";
-import type { TimelineData, TimelineTextOverlayView } from "./model.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
+import { tNow } from "../../i18n/messages.ts";
+import type { TimelineData, TimelineTextOverlayView } from "../providers/model.ts";
 
 /** Half-open sampled output frames; FPS changes never rewrite stored seconds. */
 export function timelineTextFrameRange(

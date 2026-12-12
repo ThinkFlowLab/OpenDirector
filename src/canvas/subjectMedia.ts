@@ -1,13 +1,13 @@
-import type { CanvasResource, SubjectData } from "./model.ts";
-import { subjectError } from "./dataBoundary.ts";
+import type { CanvasResource, SubjectData } from "../providers/model.ts";
+import { subjectError } from "../canvas/dataBoundary.ts";
 import { assertUpload } from "./uploadPolicy.ts";
-import { tNow } from "../i18n/messages.ts";
-import type { Translate } from "../i18n/I18nProvider";
+import { tNow } from "../../i18n/messages.ts";
+import type { Translate } from "../../i18n/I18nProvider";
 import type {
   MessageDescriptor,
   MessageKey,
   MessageParams,
-} from "../i18n/types";
+} from "../../i18n/types";
 
 export type SubjectMediaSlot = "main" | "auxiliary" | "voice";
 

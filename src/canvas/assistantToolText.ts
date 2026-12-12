@@ -1,9 +1,9 @@
 /** English copy for tool errors returned by the local Agent gateway. */
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import { getActiveLocale } from "../i18n/messages.ts";
-import type { MessageKey } from "../i18n/types.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import { getActiveLocale } from "../../i18n/messages.ts";
+import type { MessageKey } from "../../i18n/types.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
-import { capabilityErrorText } from "./capabilityErrorText.ts";
+import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
 
 const CJK = /[\u3400-\u9fff]/;
 
@@ -30,13 +30,12 @@ const BY_CODE: Record<string, MessageKey> = {
   antigravity_denied_action: "assistant.reply.toolDenied",
 };
 
-/** Keep English tool errors and codes; replace Chinese detail in English UI. */
 export function assistantToolText(
   text: string,
   t: Translate = defaultTranslate,
   code?: string,
 ): string {
-  if (getActiveLocale() !== "en-US" || !CJK.test(text)) return text;
+  if (getActiveLocale() === "zh-CN" || !CJK.test(text)) return text;
   const capability = capabilityErrorText(text, t);
   if (capability) return capability;
   // Codes describe the category; known detail above always takes priority.

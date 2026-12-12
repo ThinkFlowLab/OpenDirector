@@ -4,17 +4,17 @@ import {
   nodeResources,
   parseNodeData,
 } from "./dataBoundary.ts";
-import { compactMedia, expandMedia } from "./mediaStorage.ts";
+import { compactMedia, expandMedia } from "../library/mediaStorage.ts";
 import type {
   CanvasDocument,
   CanvasEdge,
   CanvasNode,
   CanvasNodeKind,
   Point,
-} from "./model.ts";
-import { MAX_ZOOM, MIN_ZOOM } from "./model.ts";
-import { tNow } from "../i18n/messages.ts";
-import { parseAssetSource } from "../backend/assetSource.ts";
+} from "../providers/model.ts";
+import { MAX_ZOOM, MIN_ZOOM } from "../providers/model.ts";
+import { tNow } from "../../i18n/messages.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
 
 export interface CanvasStorageError {
   code:

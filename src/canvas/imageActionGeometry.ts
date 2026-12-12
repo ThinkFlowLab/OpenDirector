@@ -1,4 +1,4 @@
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export interface ImageSize {
   width: number;

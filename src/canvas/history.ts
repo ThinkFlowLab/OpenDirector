@@ -1,8 +1,8 @@
-import { applyCommand } from "./model.ts";
+import { applyCommand } from "../providers/model.ts";
 import { sameGenerationSettings, sameNodeData } from "./dataBoundary.ts";
-import type { CanvasCommand, CanvasDocument, CanvasNode } from "./model.ts";
+import type { CanvasCommand, CanvasDocument, CanvasNode } from "../providers/model.ts";
 import type { FrameCapabilities } from "./frameReferences.ts";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export interface CanvasHistory {
   past: CanvasDocument[];

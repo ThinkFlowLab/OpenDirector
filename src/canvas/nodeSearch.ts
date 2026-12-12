@@ -1,4 +1,4 @@
-import type { CanvasNode, CanvasNodeKind } from "./model.ts";
+import type { CanvasNode, CanvasNodeKind } from "../providers/model.ts";
 
 export const SEARCH_CATEGORIES = [
   ["all", "errors.stats.all"],

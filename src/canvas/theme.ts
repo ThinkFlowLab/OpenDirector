@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export type Theme = "dark" | "light";
 export const THEME_KEY = "opendirector.theme.v1";

@@ -1,6 +1,6 @@
 /** Shared card for every library panel: square media, wide canvas, or subject. */
 import { useState } from "react";
-import { CanvasIcon } from "../CanvasIcon";
+import { CanvasIcon } from "../canvas/CanvasIcon";
 import { useT } from "../../i18n/I18nProvider";
 import {
   itemContentUrl,

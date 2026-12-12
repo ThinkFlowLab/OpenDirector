@@ -1,4 +1,4 @@
-import type { Point, Rect } from "./model.ts";
+import type { Point, Rect } from "../providers/model.ts";
 
 /** Segment clipping also catches crossings with both endpoints outside the box. */
 export function polylineIntersectsRect(points: readonly Point[], rect: Rect) {

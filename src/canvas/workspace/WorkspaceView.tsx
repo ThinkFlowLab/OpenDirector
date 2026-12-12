@@ -1,7 +1,7 @@
 import { EditorModeSwitchContext, WorkspaceModeSwitch, focusAfterModeChange, preserveModeInput } from "./WorkspaceModeSwitch";
 import { WorkspacePreview } from "./WorkspacePreview";
 import { useChatResultLocation } from "./useChatResultLocation";
-import type { EditingState } from "../../backend/editSession.ts";
+import type { EditingState } from "../../../backend/editSession.ts";
 import type { EditSession } from "./EditSession.tsx";
 import { projectDisplayName } from "../projectDisplayName";
 import { persistCurrentDocument } from "../projectManagement";
@@ -10,26 +10,26 @@ import { Background, BackgroundVariant, MiniMap, SelectionMode, ViewportPortal }
 
 import "@xyflow/react/dist/style.css";
 import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import type { AssistantModelSelection } from "../../backend/chat.ts";
-import { createNode, type CanvasNode } from "../model.ts";
+import type { AssistantModelSelection } from "../../../backend/chat.ts";
+import { createNode, type CanvasNode } from "../../providers/model.ts";
 import { NodeVersionHistory } from "../NodeVersionHistory";
 
-import openDirectorLogoAnimation from "../../assets/open_director_logo_anim.gif";
-import { request as apiRequest, errorMessage, json as apiJson } from "../../backend/api.ts";
-import { projectAssetMetadata } from "../../backend/creationProjection.ts";
-import { creationClient, objectVersion } from "../../backend/creationClient.ts";
+import openDirectorLogoAnimation from "../../../assets/open_director_logo_anim.gif";
+import { request as apiRequest, errorMessage, json as apiJson } from "../../../backend/api.ts";
+import { projectAssetMetadata } from "../../../backend/creationProjection.ts";
+import { creationClient, objectVersion } from "../../../backend/creationClient.ts";
 import { showExistingItem } from "../canvasAssetPlacement.ts";
 
-import { previewImageSelection } from "../../backend/imageSelections";
-import { MediaPublication } from "../../backend/mediaPublication";
-import { CreationEditorSession } from "../../backend/creationEditorSession";
+import { previewImageSelection } from "../../../backend/imageSelections";
+import { MediaPublication } from "../../../backend/mediaPublication";
+import { CreationEditorSession } from "../../../backend/creationEditorSession";
 import { captureEditorSource } from "../linkedResults";
-import { TimelinePackageImport, exportTimelinePackage as exportNativeTimelinePackage } from "../../backend/timelinePackages";
-import { readLocalResource } from "../timelineExport.ts";
-import { timelinePublication } from "../../backend/timelinePublication";
-import { acknowledgeToolPlacement, cancelToolTask } from "../../backend/tools.ts";
-import { createWorkspaceProject, listWorkspaceProjects, openWorkspaceProject, saveWorkspaceDocument, workspaceProjection } from "../../backend/workspace";
-import { studyImage } from "../assets";
+import { TimelinePackageImport, exportTimelinePackage as exportNativeTimelinePackage } from "../../../backend/timelinePackages";
+import { readLocalResource } from "../../timeline/timelineExport.ts";
+import { timelinePublication } from "../../../backend/timelinePublication";
+import { acknowledgeToolPlacement, cancelToolTask } from "../../../backend/tools.ts";
+import { createWorkspaceProject, listWorkspaceProjects, openWorkspaceProject, saveWorkspaceDocument, workspaceProjection } from "../../../backend/workspace";
+import { studyImage } from "../../library/assets";
 import { ExampleCanvasDialog } from "./example/ExampleCanvasDialog.tsx";
 import {
   VIDEO_EXAMPLE_ID,
@@ -39,13 +39,13 @@ import {
 } from "./example/exampleCatalog.ts";
 import { useExampleImport } from "./example/useExampleImport.ts";
 
-import { AssistantPanel } from "../AssistantPanel";
-import { AssetMediaActive } from "../useAssetMedia.tsx";
+import { AssistantPanel } from "../../assistant/AssistantPanel";
+import { AssetMediaActive } from "../../library/useAssetMedia.tsx";
 import { CanvasActionsContext } from "../CanvasActionsContext";
 import { CanvasConnectionLine, CanvasConnectionPreview, CanvasInteractionOverlay } from "../CanvasConnections";
 
 import { CanvasCreationMenu, CreationMenuContent } from "../CanvasCreationMenu";
-import { VideoLinkDialog } from "../VideoLinkDialog";
+import { VideoLinkDialog } from "../../media-tools/VideoLinkDialog";
 import { CanvasFlowSurface } from "../CanvasFlowSurface";
 
 import { CanvasIcon } from "../CanvasIcon";
@@ -62,22 +62,22 @@ import { CreationRipples } from "../CreationRipples.tsx";
 import { canvasDotGrid } from "../creationRipples.ts";
 import "../node-reference-ports.css";
 import "../control-theme.css";
-import { CreationAssetList } from "../CreationAssetList.tsx";
-import { CANVAS_CREATION_TOOLS } from "../creationTools";
-import { EditorModal } from "../EditorModal";
+import { CreationAssetList } from "../../library/CreationAssetList.tsx";
+import { CANVAS_CREATION_TOOLS } from "../../media-tools/creationTools";
+import { EditorModal } from "../../media-tools/EditorModal";
 import { GenerationHistoryPanel } from "../GenerationHistoryPanel";
 import { absolutePosition, arrangeNodes } from "../geometry";
 
-import { ImageActionEditor, isImageActionTool } from "../ImageActionEditor";
-import { ImageEditor } from "../ImageEditor";
-import { AssetLibraryDialog } from "../library/AssetLibraryDialog";
-import "../library/library.css";
-import { SubjectImportDialog } from "../library/SubjectImportDialog";
+import { ImageActionEditor, isImageActionTool } from "../../media-tools/ImageActionEditor";
+import { ImageEditor } from "../../media-tools/ImageEditor";
+import { AssetLibraryDialog } from "../../library/AssetLibraryDialog";
+import "../../library/library.css";
+import { SubjectImportDialog } from "../../library/SubjectImportDialog";
 import { validateNodeActionSource } from "../linkedResults";
 
-import { LocalImageTools } from "../LocalImageTools";
-import { LocalMediaEditor } from "../LocalMediaEditor";
-import { canAddReference, MAX_ZOOM, MIN_ZOOM } from "../model";
+import { LocalImageTools } from "../../media-tools/LocalImageTools";
+import { LocalMediaEditor } from "../../media-tools/LocalMediaEditor";
+import { canAddReference, MAX_ZOOM, MIN_ZOOM } from "../../providers/model";
 import { gridSplitImage } from "../nodeActionWorkflow";
 import { NodeComposer } from "../NodeComposer";
 import { incomingReferenceNodes } from "../generationReferenceContent.ts";
@@ -93,37 +93,38 @@ import { layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } 
 
 import { ProjectSelector } from "../ProjectSelector";
 import "../settings.css";
-import { dismissModelSetup, needsFirstCanvasSetup } from "../ModelSetup";
+import { dismissModelSetup, needsFirstCanvasSetup } from "../../providers/ModelSetup";
 import type { WorkspaceMode } from "../workspaceMode";
 
 import { WelcomeScreen } from "../WelcomeScreen";
-import { firstRunCapabilities, hasFirstCanvasModel } from "../firstRunModels";
-import { newNodeGenerationSettings } from "../modelResolution";
+import { firstRunCapabilities, hasFirstCanvasModel } from "../../providers/firstRunModels";
+import { newNodeGenerationSettings } from "../../providers/modelResolution";
+import { UpdateIndicator } from "../DesktopUpdates";
 import { SettingsDialog } from "../SettingsDialog";
 import { alignNodes, type Alignment } from "../snapping";
-import { StackEditor } from "../StackEditor";
-import { subjectImportSelection, subjectTargetIdentity } from "../subjectLibraryImport.ts";
+import { StackEditor } from "../../media-tools/StackEditor";
+import { subjectImportSelection, subjectTargetIdentity } from "../../library/subjectLibraryImport.ts";
 
 import { TextNodeComposer } from "../TextNodeComposer";
 import "../themes.css";
-import { TimelineEditor } from "../TimelineEditor";
-import { TimelineOutputShortcut, useTimelineOutput } from "../TimelineOutput";
-import { CANVAS_TOOLS, createCanvasToolTask, initialToolParameters } from "../toolCatalog";
-import { imagePresetsFromFields } from "../promptSkill.ts";
+import { TimelineEditor } from "../../timeline/TimelineEditor";
+import { TimelineOutputShortcut, useTimelineOutput } from "../../timeline/TimelineOutput";
+import { CANVAS_TOOLS, createCanvasToolTask, initialToolParameters } from "../../media-tools/toolCatalog";
+import { imagePresetsFromFields } from "../../assistant/promptSkill.ts";
 
-import { translateToolText } from "../toolText.ts";
-import { ToolEditor } from "../ToolEditor";
-import { MotionEditor } from "../motion/MotionEditor";
+import { translateToolText } from "../../media-tools/toolText.ts";
+import { ToolEditor } from "../../media-tools/ToolEditor";
+import { MotionEditor } from "../../motion/MotionEditor";
 import { TooltipButton } from "../TooltipButton";
 
-import { VideoActionEditor } from "../VideoActionEditor";
-import { captureVideoEndpoint, extractVideoAudio } from "../videoActionRuntime";
+import { VideoActionEditor } from "../../media-tools/VideoActionEditor";
+import { captureVideoEndpoint, extractVideoAudio } from "../../media-tools/videoActionRuntime";
 import "../workspace.css";
 import "../workspace-modes.css";
-import "../desktop-chrome.css";
+import "../../../desktop-chrome.css";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { DirectorStage, IconButton, helpShortcuts, nodeKindKeys, nodeTypes, edgeTypes, referenceSideKeys, incomingNodes } from "./workspaceChrome.tsx";
-import { AssetMedia } from "../useAssetMedia.tsx";
+import { AssetMedia } from "../../library/useAssetMedia.tsx";
 
 
 export function WorkspaceView({ rt, editingState, editSession }: {
@@ -809,6 +810,15 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             >
               {t("common.englishShort")}
             </button>
+            <span aria-hidden="true">|</span>
+            <button
+              type="button"
+              className={locale === "ar-EG" ? "is-active" : ""}
+              aria-pressed={locale === "ar-EG"}
+              onClick={() => setLocale("ar-EG")}
+            >
+              {t("common.arabic")}
+            </button>
           </div>
           {workspaceMode === "canvas" && <NodeInfoButton nodes={doc.nodes} />}
           {editingState?.mode === "preview" ? <>
@@ -932,6 +942,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             name="settings" label={t("canvas.workspace.toolbar.settings")}
             onClick={() => { setSettingsCategory("general"); setSettingsOpen(true); }}
           />}
+          <UpdateIndicator />
           {desktop && window.opendirectorDesktop?.showMore && <IconButton name="more" label={t("common.more")} tooltipSide="bottom"
             onClick={() => window.opendirectorDesktop?.showMore?.()} />}
           {!editing && modeSwitch}
@@ -2726,7 +2737,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <span>{t(assistantLayout.dockPreview === "left" ? "assistant.panel.releaseDockLeft" : "assistant.panel.releaseDockRight")}</span>
         </div>
       )}
-      {ready && !welcomeOpen && (
+      {ready && (!welcomeOpen || readOnly) && (
         <AssistantPanel
           key={doc.id}
           documentId={doc.id}

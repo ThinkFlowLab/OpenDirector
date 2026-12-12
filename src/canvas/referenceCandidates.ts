@@ -1,9 +1,9 @@
-import { referenceByteLimit } from "../contracts/ruleFacts.generated.ts";
-import type { CanvasNode } from "./model.ts";
+import { referenceByteLimit } from "../../contracts/ruleFacts.generated.ts";
+import type { CanvasNode } from "../providers/model.ts";
 import { nodeMentionOptions, type MentionOption } from "./referenceMentions.ts";
-import type { ReferenceAsset } from "./chatReferenceContent.ts";
-import { assetDisplayName } from "./assetNames.ts";
-import { tNow } from "../i18n/messages.ts";
+import type { ReferenceAsset } from "../assistant/chatReferenceContent.ts";
+import { assetDisplayName } from "../library/assetNames.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export function assetOptionId(
   asset: Pick<ReferenceAsset, "id" | "nodeId" | "sourceRole">,

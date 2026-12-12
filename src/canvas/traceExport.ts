@@ -1,7 +1,7 @@
 /** Exact-byte, user-triggered archive of per-turn raw trace files. No normalization or redaction.
  * Sources are read one at a time, so the archive is not an atomic snapshot: it is only produced
  * when no turn is running before and after the reads, and any inconsistency fails the export. */
-import { createZip, type ZipEntry } from "./zipArchive.ts";
+import { createZip, type ZipEntry } from "../library/zipArchive.ts";
 import { traceRuntime, traceSources, type ConversationTurn } from "./traceTurns.ts";
 
 /** Total budget for raw bytes plus ZIP headers, central directory and manifest. */

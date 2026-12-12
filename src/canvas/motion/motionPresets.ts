@@ -1,5 +1,5 @@
 import type { MessageKey } from "../../i18n/types.ts";
-import type { CanvasResource } from "../model.ts";
+import type { CanvasResource } from "../providers/model.ts";
 import {
   copyMotionWebDoc,
   createEmptyMotionWebDoc,

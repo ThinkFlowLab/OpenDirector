@@ -1,24 +1,24 @@
 
-import { pinnedReferenceAssets } from "../pinnedReferenceAssets.ts";
+import { pinnedReferenceAssets } from "../../library/pinnedReferenceAssets.ts";
 import { SaveQueue } from "../saveQueue.ts";
 import { useCallback, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { errorMessage } from "../../backend/api.ts";
-import { creationClient, CreationCommandError, itemSpec } from "../../backend/creationClient.ts";
-import { fingerprint } from "../../backend/generation.ts";
+import { errorMessage } from "../../../backend/api.ts";
+import { creationClient, CreationCommandError, itemSpec } from "../../../backend/creationClient.ts";
+import { fingerprint } from "../../../backend/generation.ts";
 
-import { getEditingState } from "../../backend/editSession.ts";
-import { openBackendProject } from "../../backend/projects.ts";
-import { createWorkspaceProject, initializeWorkspace, listWorkspaceProjects, openWorkspaceProject, renameWorkspaceProject, saveWorkspaceDocument, trashWorkspaceProject, workspaceProjectPath, workspaceProjection, type WorkspaceProject } from "../../backend/workspace";
+import { getEditingState } from "../../../backend/editSession.ts";
+import { openBackendProject } from "../../../backend/projects.ts";
+import { createWorkspaceProject, initializeWorkspace, listWorkspaceProjects, openWorkspaceProject, renameWorkspaceProject, saveWorkspaceDocument, trashWorkspaceProject, workspaceProjectPath, workspaceProjection, type WorkspaceProject } from "../../../backend/workspace";
 
-import { fingerprintMatches } from "../chatReferenceContent.ts";
+import { fingerprintMatches } from "../../assistant/chatReferenceContent.ts";
 import { referenceIssueText, referenceIssue } from "../connectionPolicy";
 
 import { referenceContentCommand } from "../generationReferenceEdit.ts";
 import type { GenerationReferenceControls } from "../GenerationReferenceEditor";
 import { lockedNodeIds } from "../hierarchy";
 import { beginTransaction, commitTransaction, createHistory, executeCommand, recordChange, sameCanvasContent } from "../history";
-import { type CanvasCommand, type CanvasDocument, type CanvasNode } from "../model";
+import { type CanvasCommand, type CanvasDocument, type CanvasNode } from "../../providers/model";
 
 import { deleteOpenProject, persistCurrentDocument } from "../projectManagement";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";

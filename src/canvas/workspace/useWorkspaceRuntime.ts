@@ -3,14 +3,14 @@ import { SaveQueue } from "../saveQueue.ts";
 import { useKeyPress, useReactFlow, type Edge } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readWorkspaceMode, saveWorkspaceMode, type WorkspaceMode } from "../workspaceMode";
-import { dismissModelSetup, needsFirstCanvasSetup } from "../ModelSetup";
+import { dismissModelSetup, needsFirstCanvasSetup } from "../../providers/ModelSetup";
 import { useNodeVersionCounts } from "../NodeVersionHistory";
 
-import { CreationEditorSession } from "../../backend/creationEditorSession";
-import { MediaPublication } from "../../backend/mediaPublication";
-import { useBackendModels } from "../../backend/models.ts";
-import { isGenerationModel } from "../../backend/rules.ts";
-import { useToolCatalog } from "../../backend/tools.ts";
+import { CreationEditorSession } from "../../../backend/creationEditorSession";
+import { MediaPublication } from "../../../backend/mediaPublication";
+import { useBackendModels } from "../../../backend/models.ts";
+import { isGenerationModel } from "../../../backend/rules.ts";
+import { useToolCatalog } from "../../../backend/tools.ts";
 import { type CanvasFlowSurfaceHandle } from "../CanvasFlowSurface";
 import { useCanvasNotifications } from "../CanvasNotifications";
 import { generationActivities, jobActivities } from "../generationActivity";
@@ -19,21 +19,21 @@ import { lockedNodeIds } from "../hierarchy";
 import { modelFrameCapabilities } from "../frameReferences";
 import { validateNodeActionSource, type ResultSource } from "../linkedResults";
 
-import { newNodeGenerationSettings } from "../modelResolution.ts";
-import { preferredMediaModel } from "../agentPreferences.ts";
-import { type CanvasDocument, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../model";
+import { newNodeGenerationSettings } from "../../providers/modelResolution.ts";
+import { preferredMediaModel } from "../../assistant/agentPreferences.ts";
+import { type CanvasDocument, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
 
 import { CanvasPointerGesture } from "../pointerGesture";
-import { type SubjectMediaSlot } from "../subjectMedia.ts";
+import { type SubjectMediaSlot } from "../../library/subjectMedia.ts";
 
 import { useTheme } from "../theme";
-import { useI18n } from "../../i18n/I18nProvider";
-import { type CanvasToolTask } from "../toolCatalog";
+import { useI18n } from "../../../i18n/I18nProvider";
+import { type CanvasToolTask } from "../../media-tools/toolCatalog";
 
-import { useAssistantLayout } from "../useAssistantLayout";
+import { useAssistantLayout } from "../../assistant/useAssistantLayout";
 import { useGenerationJobs } from "../useGenerationJobs";
-import { liveCanvasSources } from "../library/liveCanvasSources";
-import { useProjectMentionAssets } from "../useProjectMentionAssets";
+import { liveCanvasSources } from "../../library/liveCanvasSources";
+import { useProjectMentionAssets } from "../../library/useProjectMentionAssets";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { incomingNodes } from "./workspaceChrome.tsx";
 import type { FlowNode, ServiceRun } from "./workspaceChrome.tsx";

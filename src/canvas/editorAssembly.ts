@@ -1,5 +1,5 @@
-import type { CanvasEdge, CanvasNode, CanvasResource } from "./model.ts";
-import { addTimelineClip } from "./timeline.ts";
+import type { CanvasEdge, CanvasNode, CanvasResource } from "../providers/model.ts";
+import { addTimelineClip } from "../timeline/timeline.ts";
 
 export const isAssemblyTarget = (node: CanvasNode) =>
   node.type === "subject" || node.type === "timeline" || node.type === "motion";

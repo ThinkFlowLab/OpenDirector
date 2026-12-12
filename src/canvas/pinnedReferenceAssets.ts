@@ -1,5 +1,5 @@
-import type { Asset, ProjectSnapshot } from "../contracts/generated.ts";
-import type { ReferenceAsset } from "./chatReferenceContent.ts";
+import type { Asset, ProjectSnapshot } from "../../contracts/generated.ts";
+import type { ReferenceAsset } from "../assistant/chatReferenceContent.ts";
 
 export type PinnedReferenceAsset = ReferenceAsset & { referenceId: string };
 

@@ -1,40 +1,40 @@
 import { useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { errorMessage } from "../../backend/api.ts";
+import { errorMessage } from "../../../backend/api.ts";
 
 import {
   canvasSources,
   copyCanvasSource,
   copySubjectAsset,
   type CanvasSource,
-} from "../../backend/canvasSources";
-import { creationClient } from "../../backend/creationClient.ts";
-import { getEditingState } from "../../backend/editSession.ts";
-import { fingerprint } from "../../backend/generation.ts";
+} from "../../../backend/canvasSources";
+import { creationClient } from "../../../backend/creationClient.ts";
+import { getEditingState } from "../../../backend/editSession.ts";
+import { fingerprint } from "../../../backend/generation.ts";
 
 import {
   backUpLibrarySubject,
   copyLibrarySubjects,
-} from "../../backend/subjectLibrary.ts";
-import { importWorkspaceDocument, prefetchWorkspaceProjects, workspaceProjection } from "../../backend/workspace";
-import { downloadFile, downloadFilename } from "../assets";
+} from "../../../backend/subjectLibrary.ts";
+import { importWorkspaceDocument, prefetchWorkspaceProjects, workspaceProjection } from "../../../backend/workspace";
+import { downloadFile, downloadFilename } from "../../library/assets";
 import { referenceIssueText, referenceIssue } from "../connectionPolicy";
 
-import { classifyImportFile } from "../editorMedia";
+import { classifyImportFile } from "../../media-tools/editorMedia";
 import { lockedNodeIds } from "../hierarchy";
-import { readImportBatch } from "../importBatch";
+import { readImportBatch } from "../../library/importBatch";
 import {
   itemBlob,
   itemToResource,
   withMediaSuffix,
   type LibraryItem,
-} from "../library/libraryClient";
-import { type SubjectImportChoice } from "../library/SubjectImportDialog";
-import { applyCommand, createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasResource, type Point } from "../model";
+} from "../../library/libraryClient";
+import { type SubjectImportChoice } from "../../library/SubjectImportDialog";
+import { applyCommand, createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasResource, type Point } from "../../providers/model";
 import { copySelection, cutSelection, deleteSelection, groupDescendants, groupSelection, pasteFragment, ungroupSelection, type CanvasFragment } from "../operations";
-import { createZip } from "../zipArchive";
+import { createZip } from "../../library/zipArchive";
 
-import { buildCanvasArchive, readCanvasArchive } from "../canvasArchive.ts";
+import { buildCanvasArchive, readCanvasArchive } from "../../library/canvasArchive.ts";
 import {
   canvasClipboardFormats,
   canvasClipboardId,
@@ -51,7 +51,7 @@ import {
   transferClipboardMedia,
   type RegisterMedia,
 } from "../clipboardMedia.ts";
-import { resourceNodeData } from "../projectAssets";
+import { resourceNodeData } from "../../library/projectAssets";
 import { persistCurrentDocument } from "../projectManagement";
 import {
   readSharedCanvasClipboard,
@@ -59,21 +59,21 @@ import {
   writeSharedCanvasClipboard,
   type SharedCanvasClipboard,
 } from "../sharedCanvasClipboard.ts";
-import { measureSubjectNodeHeight } from "../subjectLayoutMeasurement.ts";
+import { measureSubjectNodeHeight } from "../../library/subjectLayoutMeasurement.ts";
 import {
   librarySubjectCommand,
   mergeLibrarySubjectImport,
   subjectImportSelection,
   subjectTargetIdentity,
-} from "../subjectLibraryImport.ts";
-import { subjectWithResource, type SubjectMediaSlot } from "../subjectMedia.ts";
+} from "../../library/subjectLibraryImport.ts";
+import { subjectWithResource, type SubjectMediaSlot } from "../../library/subjectMedia.ts";
 import { importedNodeIds, uploadPickerPlan, uploadTargetUnchanged } from "./entryPoints.ts";
 import { importLinkedVideo } from "./linkImport.ts";
 
-import { assertUpload } from "../uploadPolicy.ts";
-import { prefetchLibrary } from "../library/libraryPrefetch";
+import { assertUpload } from "../../library/uploadPolicy.ts";
+import { prefetchLibrary } from "../../library/libraryPrefetch";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
-import { assetSource, parseAssetSource } from "../../backend/assetSource.ts";
+import { assetSource, parseAssetSource } from "../../../backend/assetSource.ts";
 
 const MAX_CLIPBOARD_TEXT_BYTES = 1024 * 1024;
 
@@ -299,7 +299,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
         ))
       )
         throw new Error(t("canvas.workspace.error.saveCanvasFirst"));
-      let source: import("../model").SubjectData;
+      let source: import("../../providers/model").SubjectData;
       const complete =
         choice.tab === "subjects" ||
         (choice.tab === "canvas" && choice.item.kind === "subject");

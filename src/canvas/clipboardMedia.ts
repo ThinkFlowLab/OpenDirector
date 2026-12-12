@@ -1,9 +1,9 @@
-import { parseAssetSource } from "../backend/assetSource.ts";
-import { fetchMediaSource } from "../backend/creationClient.ts";
-import { MEDIA_FIELDS } from "./canvasArchive.ts";
-import type { CanvasResource } from "./model.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
+import { fetchMediaSource } from "../../backend/creationClient.ts";
+import { MEDIA_FIELDS } from "../library/canvasArchive.ts";
+import type { CanvasResource } from "../providers/model.ts";
 import type { CanvasFragment } from "./operations.ts";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 const KINDS = new Set<CanvasResource["kind"]>([
   "image",

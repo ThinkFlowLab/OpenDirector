@@ -1,8 +1,8 @@
-import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import type { CanvasNode } from "./model.ts";
-import { assistantReferences } from "./assistantReferences.ts";
-import type { ReferenceInput } from "../backend/generation.ts";
-import { tNow } from "../i18n/messages.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
+import type { CanvasNode } from "../providers/model.ts";
+import { assistantReferences } from "../assistant/assistantReferences.ts";
+import type { ReferenceInput } from "../../backend/generation.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export interface PendingCanvasReference {
   nodeId: string;

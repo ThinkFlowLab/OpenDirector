@@ -1,12 +1,12 @@
-import { validTimelineText } from "./timelineText.ts";
-import { DUBBING_LANGUAGES } from "./audioTask.ts";
+import { validTimelineText } from "../timeline/timelineText.ts";
+import { DUBBING_LANGUAGES } from "../media-tools/audioTask.ts";
 
-import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import { parseImageCrop } from "./imageCrop.ts";
-import { copyMotion, type MotionData } from "./motion/motionPresets.ts";
-import { tNow } from "../i18n/messages.ts";
-import { parseCanvasToolTaskValue, sameCanvasToolTask } from "./toolCatalog.ts";
-import { parseLocalStageValue, sameLocalStage } from "./stageDocument.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
+import { parseImageCrop } from "../media-tools/imageCrop.ts";
+import { copyMotion, type MotionData } from "../motion/motionPresets.ts";
+import { tNow } from "../../i18n/messages.ts";
+import { parseCanvasToolTaskValue, sameCanvasToolTask } from "../media-tools/toolCatalog.ts";
+import { parseLocalStageValue, sameLocalStage } from "../media-tools/stageDocument.ts";
 import type {
   CanvasNodeData,
   CanvasNodeKind,
@@ -18,13 +18,13 @@ import type {
   TimelineClip,
   TimelineData,
   ToolData,
-} from "./model.ts";
-import { parseLayerDocumentValue, sameLayerDocument } from "./layerDocument.ts";
+} from "../providers/model.ts";
+import { parseLayerDocumentValue, sameLayerDocument } from "../media-tools/layerDocument.ts";
 import {
   normalizeContent,
   validContent,
   type ReferenceContent,
-} from "./chatReferenceContent.ts";
+} from "../assistant/chatReferenceContent.ts";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1065,8 +1065,8 @@ const sameClip = (a: TimelineClip, b: TimelineClip) =>
     a.muted === b.muted);
 
 const sameAsset = (
-  a: import("../contracts/generated.ts").AssetRef | undefined,
-  b: import("../contracts/generated.ts").AssetRef | undefined,
+  a: import("../../contracts/generated.ts").AssetRef | undefined,
+  b: import("../../contracts/generated.ts").AssetRef | undefined,
 ) =>
   sameOptional(
     a,
@@ -1078,8 +1078,8 @@ const sameAsset = (
       a.fingerprint === b.fingerprint,
   );
 const sameTextOverlay = (
-  a: import("./model.ts").TimelineTextOverlayView,
-  b: import("./model.ts").TimelineTextOverlayView,
+  a: import("../providers/model.ts").TimelineTextOverlayView,
+  b: import("../providers/model.ts").TimelineTextOverlayView,
 ) =>
   a === b ||
   (a.id === b.id &&

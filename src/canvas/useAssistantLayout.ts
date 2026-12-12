@@ -17,7 +17,7 @@ import {
   type AssistantSurface,
   type DockSide,
 } from "./useFloatingAssistant";
-import type { WorkspaceMode } from "./workspaceMode";
+import type { WorkspaceMode } from "../canvas/workspaceMode";
 
 const DESKTOP_MIN_WIDTH = 320;
 const MAX_WIDTH = 720;

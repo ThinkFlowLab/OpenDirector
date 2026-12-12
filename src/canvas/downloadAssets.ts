@@ -1,5 +1,5 @@
 /** Decode inline data locally; this function never fetches a remote resource. */
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export function dataUrlToBlob(value: string): Blob {
   const comma = value.indexOf(",");

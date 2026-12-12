@@ -1,36 +1,36 @@
-import type { AssetRef, GroupCanvasItem, TimelineTextOverlay } from "../contracts/generated.ts";
+import type { AssetRef, GroupCanvasItem, TimelineTextOverlay } from "../../contracts/generated.ts";
 
-import type { VoiceSelection } from "../backend/voices.ts";
-import type { ImageParameters, VideoReferenceUrl } from "../contracts/generated.ts";
-import { indexNodes, ancestors, isNodeLocked } from "./hierarchy.ts";
-import { mapCanvasToolTaskReferences } from "./toolCatalog.ts";
-import type { CanvasToolTask } from "./toolCatalog.ts";
-import type { LocalStageDocument } from "./stageDocument.ts";
-import type { LayerDocument } from "./layerDocument.ts";
-import { referenceIssue } from "./connectionPolicy.ts";
-import { SUBJECT_BASE_HEIGHT } from "./subjectLayout.ts";
-import { tNow } from "../i18n/messages.ts";
-import type { MessageKey } from "../i18n/types.ts";
+import type { VoiceSelection } from "../../backend/voices.ts";
+import type { ImageParameters, VideoReferenceUrl } from "../../contracts/generated.ts";
+import { indexNodes, ancestors, isNodeLocked } from "../canvas/hierarchy.ts";
+import { mapCanvasToolTaskReferences } from "../media-tools/toolCatalog.ts";
+import type { CanvasToolTask } from "../media-tools/toolCatalog.ts";
+import type { LocalStageDocument } from "../media-tools/stageDocument.ts";
+import type { LayerDocument } from "../media-tools/layerDocument.ts";
+import { referenceIssue } from "../canvas/connectionPolicy.ts";
+import { SUBJECT_BASE_HEIGHT } from "../library/subjectLayout.ts";
+import { tNow } from "../../i18n/messages.ts";
+import type { MessageKey } from "../../i18n/types.ts";
 import {
   assembleNode,
   assemblyResource,
   isAssemblyTarget,
   removeAssembly,
-} from "./editorAssembly.ts";
+} from "../media-tools/editorAssembly.ts";
 import {
   generationContent,
   generationContentPatch,
-} from "./generationReferenceContent.ts";
+} from "../canvas/generationReferenceContent.ts";
 import {
   fillConnectedFrames,
   frameImageLimitIssue,
   type FrameCapabilities,
-} from "./frameReferences.ts";
+} from "../canvas/frameReferences.ts";
 import {
   defaultMotionData,
   type MotionData,
-} from "./motion/motionPresets.ts";
-export type { MotionData } from "./motion/motionPresets.ts";
+} from "../motion/motionPresets.ts";
+export type { MotionData } from "../motion/motionPresets.ts";
 /** Authored local canvas model, compatible with React Flow's node/edge shape. */
 export type CanvasNodeKind =
   | "image"
@@ -227,8 +227,8 @@ export interface CanvasNodeData extends Record<string, unknown> {
   title: string;
   prompt: string;
   byteSize?: number;
-  promptMentions?: import("./promptMentions.ts").PromptMention[];
-  promptContent?: import("./chatReferenceContent.ts").ReferenceContent;
+  promptMentions?: import("../canvas/promptMentions.ts").PromptMention[];
+  promptContent?: import("../assistant/chatReferenceContent.ts").ReferenceContent;
   src?: string;
   mimeType?: string;
   text?: string;
@@ -262,7 +262,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   external?: ExternalData;
   motion?: MotionData;
   layers?: LayerDocument;
-  imageCrop?: import("./imageCrop.ts").ImageCropState;
+  imageCrop?: import("../media-tools/imageCrop.ts").ImageCropState;
   localStage?: LocalStageDocument;
   taskDraft?: CanvasToolTask;
   media?: { width?: number; height?: number; durationSeconds?: number };

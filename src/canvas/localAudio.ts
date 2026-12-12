@@ -1,5 +1,5 @@
 /** PCM16 WAV for the selected interval. Partial boundaries include their enclosing samples. */
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 export function encodePcmWav(
   channels: readonly Float32Array[],
   sampleRate: number,

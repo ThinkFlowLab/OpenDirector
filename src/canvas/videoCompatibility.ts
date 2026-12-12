@@ -1,4 +1,4 @@
-import type { Asset } from "../contracts/generated.ts";
+import type { Asset } from "../../contracts/generated.ts";
 
 export interface VideoCompatibilityIssue {
   reason: "unsupportedAudio" | "mkvUnverifiedAudio" | "playbackError";

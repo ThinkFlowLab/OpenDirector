@@ -1,7 +1,7 @@
-import { referenceByteLimit } from "../contracts/ruleFacts.generated.ts";
-import type { CanvasNode, CanvasResource } from "./model.ts";
-import { tNow } from "../i18n/messages.ts";
-import type { MessageKey } from "../i18n/types.ts";
+import { referenceByteLimit } from "../../contracts/ruleFacts.generated.ts";
+import type { CanvasNode, CanvasResource } from "../providers/model.ts";
+import { tNow } from "../../i18n/messages.ts";
+import type { MessageKey } from "../../i18n/types.ts";
 
 export type UploadIntent =
   | "create"

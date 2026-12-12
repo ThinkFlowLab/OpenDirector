@@ -4,8 +4,8 @@ import {
   modelLabel,
   serviceGenerationSettings,
   type ModelConfig,
-} from "../backend/rules.ts";
-import { generationDefaults } from "./generationCatalog.ts";
+} from "../../backend/rules.ts";
+import { generationDefaults } from "../canvas/generationCatalog.ts";
 import type { GenerationSettings } from "./model.ts";
 
 export type GenerationKind = "image" | "video" | "audio";

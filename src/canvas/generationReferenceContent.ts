@@ -1,5 +1,5 @@
-import { nodeByteSize } from "./uploadPolicy.ts";
-import type { CanvasDocument, CanvasNode, CanvasNodeData } from "./model.ts";
+import { nodeByteSize } from "../library/uploadPolicy.ts";
+import type { CanvasDocument, CanvasNode, CanvasNodeData } from "../providers/model.ts";
 import { referenceMaterial } from "./connectionPolicy.ts";
 import {
   normalizeContent,
@@ -7,9 +7,9 @@ import {
   referencePart,
   type ReferenceAsset,
   type ReferenceContent,
-} from "./chatReferenceContent.ts";
-import { tNow } from "../i18n/messages.ts";
-import { presetPart, withoutPresetParts } from "./promptSkill.ts";
+} from "../assistant/chatReferenceContent.ts";
+import { tNow } from "../../i18n/messages.ts";
+import { presetPart, withoutPresetParts } from "../assistant/promptSkill.ts";
 
 export function generationPrompt(node: CanvasNode) {
   return node.type === "audio" && node.data.promptContent !== undefined

@@ -1,12 +1,12 @@
-import { availabilityBlocker } from "../backend/availability.ts";
-import type { ModelConfig } from "../backend/rules.ts";
-import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import type { CanvasDocument, CanvasNode, AgentNodeSettings } from "./model.ts";
+import { availabilityBlocker } from "../../backend/availability.ts";
+import type { ModelConfig } from "../../backend/rules.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
+import type { CanvasDocument, CanvasNode, AgentNodeSettings } from "../providers/model.ts";
 import { referenceMaterial } from "./connectionPolicy.ts";
 import type { ResultSource } from "./linkedResults.ts";
-import { applyCommand } from "./model.ts";
+import { applyCommand } from "../providers/model.ts";
 import { lockedNodeIds } from "./hierarchy.ts";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export function agentNodeSettings(node: CanvasNode): AgentNodeSettings {
   return {

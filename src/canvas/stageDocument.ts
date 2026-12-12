@@ -1,5 +1,5 @@
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import { defaultTranslate } from "./assistantTranslate.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 import { parseStageMotion, type StageMotion } from "./stageMotion.ts";
 
 /** Local previsualization format. V1 is migrated here, never in consumers. */

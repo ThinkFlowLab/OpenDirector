@@ -1,5 +1,5 @@
-import type { AgentRuntime, ChatMessage, RuntimeInfo, RuntimeModel } from "../backend/chat.ts";
-import type { Translate } from "../i18n/I18nProvider.tsx";
+import type { AgentRuntime, ChatMessage, RuntimeInfo, RuntimeModel } from "../../backend/chat.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
 
 export type RuntimeCatalogs = Partial<Record<AgentRuntime, readonly RuntimeModel[]>>;
 

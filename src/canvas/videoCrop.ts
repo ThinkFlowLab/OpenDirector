@@ -1,5 +1,5 @@
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import { defaultTranslate } from "./assistantTranslate.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 
 export interface VideoCrop {
   x: number;

@@ -4,7 +4,7 @@
  * renders them locally: no request, no wait, and it can never drift from what
  * the canvas shows. Other projects still load their sources from the API.
  */
-import type { CanvasDocument, CanvasNode, CanvasResource } from "../model";
+import type { CanvasDocument, CanvasNode, CanvasResource } from "../providers/model";
 import type { CanvasSource } from "../../backend/canvasSources";
 
 const BROWSABLE = new Set([

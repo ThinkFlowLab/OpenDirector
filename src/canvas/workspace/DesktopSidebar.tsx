@@ -1,12 +1,12 @@
 import { projectDisplayName } from "../projectDisplayName";
 import { useEffect, useRef, useState } from "react";
-import { listWorkspaceProjects, peekWorkspaceProjects, projectDeleteMode, subscribeWorkspaceProjects, type WorkspaceProject } from "../../backend/workspace";
-import { errorMessage } from "../../backend/api";
-import { useT } from "../../i18n/I18nProvider";
+import { listWorkspaceProjects, peekWorkspaceProjects, projectDeleteMode, subscribeWorkspaceProjects, type WorkspaceProject } from "../../../backend/workspace";
+import { errorMessage } from "../../../backend/api";
+import { useT } from "../../../i18n/I18nProvider";
 import { IconButton } from "./workspaceChrome";
 import { CanvasIcon } from "../CanvasIcon";
 import { ProjectDeleteDialog } from "../ProjectDeleteDialog";
-import logo from "../../assets/open_director_logo.png";
+import logo from "../../../assets/open_director_logo.png";
 
 export function DesktopSidebar({ open, currentId, switchingStatus, disabled, onToggle, onCreate, onSelect, onDelete, onSettings }: {
   open: boolean; currentId: string; switchingStatus: string; disabled: boolean; onToggle: () => void;

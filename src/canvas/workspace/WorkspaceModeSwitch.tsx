@@ -1,5 +1,5 @@
 import { createContext, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
-import { useT } from "../../i18n/I18nProvider";
+import { useT } from "../../../i18n/I18nProvider";
 import type { WorkspaceMode } from "../workspaceMode";
 
 /** An open modal hosts the same mode choices as the workspace header. */

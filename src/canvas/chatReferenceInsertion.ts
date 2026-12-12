@@ -8,8 +8,8 @@ import {
   type ReferenceContent,
 } from "./chatReferenceContent.ts";
 import { editContent, type Caret } from "./chatReferenceDOM.ts";
-import { referenceByteLimit } from "../contracts/ruleFacts.generated.ts";
-import type { Translate } from "../i18n/I18nProvider.tsx";
+import { referenceByteLimit } from "../../contracts/ruleFacts.generated.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
 import { defaultTranslate } from "./assistantTranslate.ts";
 
 export interface ReferenceRules {

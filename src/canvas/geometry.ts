@@ -1,7 +1,7 @@
 import { indexNodes, ancestors } from "./hierarchy.ts";
-import { MAX_ZOOM, MIN_ZOOM } from "./model.ts";
-import type { CanvasNode, Point, Rect, Viewport } from "./model.ts";
-import { tNow } from "../i18n/messages.ts";
+import { MAX_ZOOM, MIN_ZOOM } from "../providers/model.ts";
+import type { CanvasNode, Point, Rect, Viewport } from "../providers/model.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 /** React Flow owns pointer transforms and gestures; these helpers operate on document geometry. */
 export function absolutePosition(

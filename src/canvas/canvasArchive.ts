@@ -1,13 +1,13 @@
 import { dataUrlToBlob, downloadFilename } from "./downloadAssets.ts";
-import type { CanvasDocument, TimelineTextSourceView } from "./model.ts";
+import type { CanvasDocument, TimelineTextSourceView } from "../providers/model.ts";
 import {
   TIMELINE_TEXT_CAPABILITY,
   timelineHasTextResources,
-} from "./timeline.ts";
-import { parseDocument } from "./storage.ts";
+} from "../timeline/timeline.ts";
+import { parseDocument } from "../canvas/storage.ts";
 import { createZip, readZip, type ZipEntry } from "./zipArchive.ts";
-import { tNow } from "../i18n/messages.ts";
-import { parseAssetSource } from "../backend/assetSource.ts";
+import { tNow } from "../../i18n/messages.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
 
 /** A `.canvas` file is a ZIP archive: `manifest.json` describes the export,
  * `canvas.json` is the document and `assets/` holds the media bytes. Keeps the

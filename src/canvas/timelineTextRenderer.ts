@@ -1,13 +1,13 @@
-import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import { tNow } from "../i18n/messages.ts";
-import { request } from "../backend/api.ts";
-import type { TimelineData, TimelineTextOverlayView } from "./model.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
+import { tNow } from "../../i18n/messages.ts";
+import { request } from "../../backend/api.ts";
+import type { TimelineData, TimelineTextOverlayView } from "../providers/model.ts";
 import { activeTimelineText } from "./timelineText.ts";
 import {
   layoutTimelineText,
   type TimelineTextLayout,
 } from "./timelineTextLayout.ts";
-import { fetchMediaSource } from "../backend/creationClient.ts";
+import { fetchMediaSource } from "../../backend/creationClient.ts";
 
 export interface TimelineFontSession {
   family(fontId: string): string;

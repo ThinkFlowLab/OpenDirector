@@ -1,4 +1,4 @@
-import type { VoiceRecord } from "../backend/voices.ts";
+import type { VoiceRecord } from "../../backend/voices.ts";
 
 /** Favorites are UI preferences, scoped to the backend's opaque service identity. */
 const key = (connectionId: string) =>

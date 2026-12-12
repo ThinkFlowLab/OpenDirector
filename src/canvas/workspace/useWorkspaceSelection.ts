@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { visibleSelectionIds } from "../stackProjection";
+import { visibleSelectionIds } from "../../media-tools/stackProjection";
 
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 

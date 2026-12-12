@@ -1,8 +1,8 @@
 /** Retained crop state uses a browser source only in the UI projection. */
-import { parseAssetSource } from "../backend/assetSource.ts";
-import type { ImageCropOptions } from "../contracts/generated.ts";
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import { defaultTranslate } from "./assistantTranslate.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
+import type { ImageCropOptions } from "../../contracts/generated.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 
 export interface ImageCropState {
   src: string;

@@ -1,11 +1,11 @@
 import { indexNodes, ancestors, isNodeLocked } from "./hierarchy.ts";
-import { mapCanvasToolTaskReferences } from "./toolCatalog.ts";
-import { mapSettingsNodeReferences } from "./model.ts";
+import { mapCanvasToolTaskReferences } from "../media-tools/toolCatalog.ts";
+import { mapSettingsNodeReferences } from "../providers/model.ts";
 import { generationContentPatch } from "./generationReferenceContent.ts";
 import { absolutePosition, boundsOfNodes } from "./geometry.ts";
-import { applyCommand, createNode } from "./model.ts";
-import { derivedNodeTitle, takenNodeTitles } from "./model.ts";
-import { tNow } from "../i18n/messages.ts";
+import { applyCommand, createNode } from "../providers/model.ts";
+import { derivedNodeTitle, takenNodeTitles } from "../providers/model.ts";
+import { tNow } from "../../i18n/messages.ts";
 import type {
   CanvasDocument,
   CanvasEdge,
@@ -14,7 +14,7 @@ import type {
   CanvasResource,
   Point,
   StackData,
-} from "./model.ts";
+} from "../providers/model.ts";
 
 export interface CanvasFragment {
   nodes: CanvasNode[];

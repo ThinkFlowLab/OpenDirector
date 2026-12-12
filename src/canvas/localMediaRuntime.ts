@@ -1,5 +1,5 @@
 import { validateVideoCrop, type VideoCrop } from "./videoCrop.ts";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 const cancelled = () => new DOMException(tNow("errors.media.cancelled"), "AbortError");
 const checkAbort = (signal: AbortSignal) => {

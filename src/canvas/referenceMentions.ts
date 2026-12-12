@@ -1,9 +1,9 @@
-import type { CanvasNode } from "./model.ts";
+import type { CanvasNode } from "../providers/model.ts";
 import { canSourceReference } from "./connectionPolicy.ts";
-import { assetDisplayName } from "./assetNames.ts";
-import { tNow } from "../i18n/messages.ts";
-import type { MessageKey } from "../i18n/types.ts";
-import { parseAssetSource } from "../backend/assetSource.ts";
+import { assetDisplayName } from "../library/assetNames.ts";
+import { tNow } from "../../i18n/messages.ts";
+import type { MessageKey } from "../../i18n/types.ts";
+import { parseAssetSource } from "../../backend/assetSource.ts";
 
 export const REFERENCE_CATEGORIES = [
   { id: "all", label: "errors.stats.all" },

@@ -1,7 +1,7 @@
 import { loadLayerImage } from "./layerRenderer";
 import { paintImageInk, readImageInk } from "./imageActionGeometry";
 import type { CanvasToolTask } from "./toolCatalog";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 /** Rasterize only at submission. Persist the editable vectors, not a second large image. */
 export async function imageAnnotationPayload(

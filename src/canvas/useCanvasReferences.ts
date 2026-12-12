@@ -17,7 +17,7 @@ import {
   type PortSide,
 } from "./connectionPorts";
 import { absolutePosition } from "./geometry";
-import type { CanvasNode, Point } from "./model";
+import type { CanvasNode, Point } from "../providers/model";
 import {
   magneticSelectionPort,
   sourceReferencePreviews,

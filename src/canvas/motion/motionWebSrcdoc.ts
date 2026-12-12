@@ -1,5 +1,5 @@
-import motionRuntimeBaseCss from "../../../packages/core/src/opendirector/application/motion_runtime/motion-runtime-base.css?raw";
-import motionRuntimeCoreJs from "../../../packages/core/src/opendirector/application/motion_runtime/motion-runtime-core.js?raw";
+import motionRuntimeBaseCss from "../../../../../packages/core/src/opendirector/application/motion/motion_runtime/motion-runtime-base.css?raw";
+import motionRuntimeCoreJs from "../../../../../packages/core/src/opendirector/application/motion/motion_runtime/motion-runtime-core.js?raw";
 import {
   copyMotionWebDoc,
   stripOuterStageWrapper,
@@ -35,7 +35,7 @@ export function buildWebMotionSrcdoc(options: {
   const mediaBindings = options.mediaBindings ?? [];
   const interactive = options.interactive !== false;
   const exportMode = Boolean(options.exportMode);
-  const lang = options.locale === "en-US" ? "en-US" : "zh-CN";
+  const lang = options.locale ?? "zh-CN";
 
   const origin =
     typeof window !== "undefined" &&

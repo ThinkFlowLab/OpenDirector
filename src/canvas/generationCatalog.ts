@@ -1,9 +1,9 @@
-import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
-import type { CanvasNode, GenerationSettings } from "./model.ts";
-import { subjectReferenceNodes } from "./subjectReferences.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
+import type { CanvasNode, GenerationSettings } from "../providers/model.ts";
+import { subjectReferenceNodes } from "../library/subjectReferences.ts";
 import { frameImageLimitIssue } from "./frameReferences.ts";
-import type { Translate } from "../i18n/I18nProvider.tsx";
-import { defaultTranslate } from "./assistantTranslate.ts";
+import type { Translate } from "../../i18n/I18nProvider.tsx";
+import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 
 /** Authored capability catalog, based on the 2026-10-26 original-site session.
  * Menu visibility is separate from a verified parameter combination. This is

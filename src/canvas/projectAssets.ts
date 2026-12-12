@@ -1,10 +1,10 @@
-import { copyResource, nodeResources } from "./dataBoundary.ts";
+import { copyResource, nodeResources } from "../canvas/dataBoundary.ts";
 import type {
   CanvasDocument,
   CanvasResource,
   CanvasNodeData,
-} from "./model.ts";
-import { resourceFromNode } from "./operations.ts";
+} from "../providers/model.ts";
+import { resourceFromNode } from "../canvas/operations.ts";
 
 /** Reuse the validated resource owners, including embedded timeline/subject media. */
 export function projectAssets(document: CanvasDocument): CanvasResource[] {

@@ -1,9 +1,9 @@
 import type { Edge, Node, ReactFlowInstance } from "@xyflow/react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import type { useToolCatalog } from "../../backend/tools.ts";
-import type { Translate } from "../../i18n/I18nProvider.tsx";
-import type { Locale } from "../../i18n/types.ts";
-import type { ProjectEditorTarget } from "../assistantResultEditors.ts";
+import type { useToolCatalog } from "../../../backend/tools.ts";
+import type { Translate } from "../../../i18n/I18nProvider.tsx";
+import type { Locale } from "../../../i18n/types.ts";
+import type { ProjectEditorTarget } from "../../assistant/assistantResultEditors.ts";
 import type { GenerationJob } from "../generationHistory.ts";
 import type { NodeGenerationActivity } from "../generationActivity.ts";
 import type { CanvasHistory } from "../history.ts";
@@ -14,12 +14,12 @@ import type {
   CanvasNode,
   CanvasNodeData,
   CanvasNodeKind,
-} from "../model.ts";
+} from "../../providers/model.ts";
 import { SaveQueue } from "../saveQueue.ts";
 import type { WorkspaceMode } from "../workspaceMode";
 import { multiSelectionGeometry } from "../selectionReferences.ts";
-import type { SubjectMediaSlot } from "../subjectMedia.ts";
-import type { CanvasToolId, ToolParameters } from "../toolCatalog.ts";
+import type { SubjectMediaSlot } from "../../library/subjectMedia.ts";
+import type { CanvasToolId, ToolParameters } from "../../media-tools/toolCatalog.ts";
 import type { useCanvasReferences } from "../useCanvasReferences.ts";
 import {
   type WorkspaceActionSession,

@@ -6,7 +6,7 @@ import {
   type ImagePoint,
   type ImageSize,
 } from "./imageActionGeometry";
-import { tNow } from "../i18n/messages.ts";
+import { tNow } from "../../i18n/messages.ts";
 
 export interface SelectionQuery {
   prompt?: string;

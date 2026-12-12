@@ -3,14 +3,14 @@ import {
   copyTimeline,
   timelineError,
   timelineImportedAssets,
-} from "./dataBoundary.ts";
-import { tNow } from "../i18n/messages.ts";
+} from "../canvas/dataBoundary.ts";
+import { tNow } from "../../i18n/messages.ts";
 import type {
   CanvasResource,
   TimelineClip,
   TimelineData,
   TimelineTrack,
-} from "./model.ts";
+} from "../providers/model.ts";
 
 export interface TimelineSegment {
   track: TimelineTrack;
@@ -260,6 +260,16 @@ export function timelineRulerStep(
       3600,
     ].find((step) => step >= minimum) ?? Math.ceil(minimum / 3600) * 3600
   );
+}
+
+export function timelineZoomScrollLeft(
+  scrollLeft: number,
+  anchorX: number,
+  pixelsPerSecond: number,
+  nextPixelsPerSecond: number,
+): number {
+  const time = Math.max(0, (scrollLeft + anchorX) / pixelsPerSecond);
+  return Math.max(0, time * nextPixelsPerSecond - anchorX);
 }
 
 /** Ordering changes visual placement; audio ordering keeps explicit placement untouched. */

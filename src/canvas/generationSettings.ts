@@ -3,19 +3,19 @@ import {
   serviceAudioSettings,
   serviceImageSettings,
   type ModelConfig,
-} from "../backend/rules.ts";
+} from "../../backend/rules.ts";
 import { copyGenerationSettings } from "./dataBoundary.ts";
 import {
   GENERATION_RATIOS,
   generationDefaults,
 } from "./generationCatalog.ts";
-import type { ReferenceContent } from "./chatReferenceContent.ts";
+import type { ReferenceContent } from "../assistant/chatReferenceContent.ts";
 import { generationPrompt } from "./generationReferenceContent.ts";
-import type { CanvasNode, GenerationSettings } from "./model.ts";
+import type { CanvasNode, GenerationSettings } from "../providers/model.ts";
 import {
   applyModelResolution,
   resolveGenerationModel,
-} from "./modelResolution.ts";
+} from "../providers/modelResolution.ts";
 
 const LEGACY_MODELS = [
   "本地交互演示",

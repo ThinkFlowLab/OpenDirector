@@ -1,4 +1,4 @@
-import type { CanvasNode, CanvasEdge } from "./model.ts";
+import type { CanvasNode, CanvasEdge } from "../providers/model.ts";
 
 /** A view-only projection: durable identities, positions and edges remain untouched. */
 export function projectCanvasStacks<

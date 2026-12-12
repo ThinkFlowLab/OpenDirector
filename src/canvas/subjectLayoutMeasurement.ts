@@ -1,4 +1,4 @@
-import type { SubjectData } from "./model.ts";
+import type { SubjectData } from "../providers/model.ts";
 import { subjectDescriptionLayout } from "./subjectLayout.ts";
 
 /** Include derived layout in the import transaction rather than a second undo step. */

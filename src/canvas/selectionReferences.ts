@@ -14,7 +14,7 @@ import {
   type CanvasNode,
   type CanvasNodeKind,
   type Point,
-} from "./model.ts";
+} from "../providers/model.ts";
 
 export const SELECTION_PADDING = 6;
 export const SELECTION_HEADING = 28;

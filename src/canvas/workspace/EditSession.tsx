@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage } from "../../backend/api.ts";
-import { readEditingState, installEditingState, takeEditingOwnership } from "../../backend/editSession.ts";
-import { activeBackendProjectId, serializeSessionChange } from "../../backend/projects.ts";
+import { errorMessage } from "../../../backend/api.ts";
+import { readEditingState, installEditingState, takeEditingOwnership } from "../../../backend/editSession.ts";
+import { activeBackendProjectId, serializeSessionChange } from "../../../backend/projects.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import "./edit-session.css";
 

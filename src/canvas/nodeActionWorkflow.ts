@@ -1,15 +1,15 @@
-import { loadLayerImage } from "./layerRenderer.ts";
+import { loadLayerImage } from "../media-tools/layerRenderer.ts";
 import { absolutePosition } from "./geometry.ts";
 import { generationDefaults } from "./generationCatalog.ts";
-import { assertLayerSize } from "./layerDocument.ts";
-import { mediaBlobDataUrl } from "./localMediaRuntime.ts";
+import { assertLayerSize } from "../media-tools/layerDocument.ts";
+import { mediaBlobDataUrl } from "../media-tools/localMediaRuntime.ts";
 import {
   validateNodeActionSource,
   type LinkedMediaResult,
   type ResultSource,
 } from "./linkedResults.ts";
-import { tNow } from "../i18n/messages.ts";
-import { createNode, type CanvasDocument, type CanvasNode } from "./model.ts";
+import { tNow } from "../../i18n/messages.ts";
+import { createNode, type CanvasDocument, type CanvasNode } from "../providers/model.ts";
 
 export function continuesOwnClip(
   source: Pick<CanvasNode, "data">,
