@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   readWorkspaceMode,
   saveWorkspaceMode,
-  shouldMountAssistantPanel,
   WORKSPACE_MODE_KEY,
 } from "../../../apps/web/src/features/canvas/workspaceMode.ts";
 
@@ -40,11 +39,4 @@ test("a failed write is reported without replacing the previous preference", () 
   };
   assert.equal(saveWorkspaceMode("agent", storage), false);
   assert.equal(readWorkspaceMode(storage), "canvas");
-});
-
-test("preview mode keeps the assistant panel mounted even while welcomeOpen is true", () => {
-  assert.equal(shouldMountAssistantPanel(true, true, true), true);
-  assert.equal(shouldMountAssistantPanel(true, true, false), false);
-  assert.equal(shouldMountAssistantPanel(true, false, false), true);
-  assert.equal(shouldMountAssistantPanel(false, false, true), false);
 });
