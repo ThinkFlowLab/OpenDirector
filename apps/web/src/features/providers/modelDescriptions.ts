@@ -1,7 +1,5 @@
 import { getActiveLocale } from "../../i18n/messages.ts";
 
-import { AR_MINIMAX_DESCRIPTIONS } from "./modelDescriptionsAr.ts";
-
 const MINIMAX_DESCRIPTIONS: Record<string, string> = {
   "MiniMax-H3": "高品质视频创作",
   "MiniMax-H3-Highspeed": "兼顾生成质量与速度",
@@ -15,6 +13,8 @@ const EN_MINIMAX_DESCRIPTIONS: Record<string, string> = {
   "MiniMax-H3-Lite": "Lightweight version",
   "MiniMax-H3-Max": "Fast generation",
 };
+
+import { AR_MINIMAX_DESCRIPTIONS } from "./modelDescriptionsAr.ts";
 
 export function modelDescription(model: { protocol?: string | null; modelId: string }) {
   if (model.protocol === "kling_video" && model.modelId === "kling-4.0-flash")
