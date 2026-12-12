@@ -6,7 +6,12 @@ import {
   type ModelConfig,
 } from "../src/backend/rules.ts";
 import { generationDefaults } from "../src/canvas/generationCatalog.ts";
-import { createVoice, voiceIssue } from "../src/backend/voices.ts";
+import {
+  createVoice,
+  listVoices,
+  VOICE_PAGE_SIZE,
+  voiceIssue,
+} from "../src/backend/voices.ts";
 import {
   copyGenerationSettings,
   isGenerationSettings,
@@ -16,19 +21,51 @@ import { createNode } from "../src/canvas/model.ts";
 
 test("voice registration keeps all upload data in the multipart body", async (test) => {
   const fields = {
-    name: "Narrator", connectionId: "sample-connection", consent: "sample-consent-id",
-    refText: "Sample transcript", speakerDescription: "Sample description",
+    name: "Narrator",
+    connectionId: "sample-connection",
+    consent: "sample-consent-id",
+    refText: "Sample transcript",
+    speakerDescription: "Sample description",
   };
   const file = new File(["sample audio"], "sample.wav", { type: "audio/wav" });
-  const send = test.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
-    assert.equal(url, "/api/voices?modelConfigId=model-1");
-    assert.equal(new Headers(options.headers).has("Content-Type"), false);
-    assert.ok(options.body instanceof FormData);
-    assert.equal(options.body.get("audio_sample"), file);
-    for (const [name, value] of Object.entries(fields)) assert.equal(options.body.get(name), value);
-    return Response.json({ voiceId: "server-id" });
+  const send = test.mock.method(
+    globalThis,
+    "fetch",
+    async (url: string, options: RequestInit) => {
+      assert.equal(url, "/api/voices?modelConfigId=model-1");
+      assert.equal(new Headers(options.headers).has("Content-Type"), false);
+      assert.ok(options.body instanceof FormData);
+      assert.equal(options.body.get("audio_sample"), file);
+      for (const [name, value] of Object.entries(fields))
+        assert.equal(options.body.get(name), value);
+      return Response.json({ voiceId: "server-id" });
+    },
+  );
+  assert.equal(
+    (await createVoice("model-1", file, fields)).voiceId,
+    "server-id",
+  );
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test("quick voice catalogs request one page instead of walking the whole account", async (test) => {
+  const send = test.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(
+      url,
+      "/api/voices?modelConfigId=model-1&connectionId=service-a&pageSize=150",
+    );
+    return Response.json({
+      connectionId: "service-a",
+      capabilities: {},
+      voices: [],
+      nextCursor: "next",
+    });
   });
-  assert.equal((await createVoice("model-1", file, fields)).voiceId, "server-id");
+  const data = await listVoices("model-1", undefined, {
+    connectionId: "service-a",
+    page: { size: VOICE_PAGE_SIZE },
+  });
+  assert.equal(data.nextCursor, "next");
   assert.equal(send.mock.callCount(), 1);
 });
 
@@ -291,7 +328,10 @@ test("direct embeddings report the same incompatibility as the voice registry", 
     voiceIssue({ ...direct, embeddingDim: 2048 }, capabilities),
     "voiceLibrary.modelUnsupported",
   );
-  assert.equal(voiceIssue(direct, capabilities), "voiceLibrary.referenceRequired");
+  assert.equal(
+    voiceIssue(direct, capabilities),
+    "voiceLibrary.referenceRequired",
+  );
   assert.equal(
     voiceIssue({ ...direct, embeddingDim: 1024 }, capabilities),
     "voiceLibrary.transcriptRequired",
@@ -318,7 +358,12 @@ test("a model that lost its voice library cannot strand a node on the old voice"
     backendBlocker(settings, [], [withoutLibrary]),
     "the raw settings are blocked on a voice the model cannot use",
   );
-  const serviced = serviceGenerationSettings(settings, withoutLibrary, [], false);
+  const serviced = serviceGenerationSettings(
+    settings,
+    withoutLibrary,
+    [],
+    false,
+  );
   assert.equal(serviced.voiceSelection, undefined);
   assert.equal(serviced.voiceName, undefined);
   assert.equal(backendBlocker(serviced, [], [withoutLibrary]), null);

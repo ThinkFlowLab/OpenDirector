@@ -606,3 +606,17 @@ def test_storage_settings_are_configured_through_the_api(api):
                           headers={'accept-language': 'en-US'})
     assert english.json()['detail'].startswith('Object storage needs an access key')
     assert client.post(f"/api/model-services/{uuid4()}/storage", json={}).status_code == 404
+
+
+def test_storage_values_are_rejected_when_http_headers_cannot_encode_them(api):
+    client, _ = api
+    created = client.post('/api/model-configs', json=payload('audio')).json()
+    path = f"/api/model-services/{created['id']}/storage"
+    for field, value in (('region', '北京'), ('bucket', 'bucket a'), ('accessKey', 'ak\tprobe')):
+        refused = client.post(path, json={'accessKey': 'ak-probe', 'secretKey': 'sk-probe',
+                                          'bucket': 'bucket-a', 'region': 'cn-beijing', field: value})
+        assert refused.status_code == 409 and refused.json()['code'] == 'model_storage_invalid'
+        assert client.get(path).json()['configured'] is False
+    saved = client.post(path, json={'accessKey': 'ak-probe', 'secretKey': 'sk-probe',
+                                    'bucket': 'bucket-a', 'region': 'cn-beijing'})
+    assert saved.status_code == 200 and saved.json()['configured'] is True

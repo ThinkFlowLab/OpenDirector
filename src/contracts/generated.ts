@@ -138,6 +138,7 @@ export interface AudioExecutionInput extends ContractInput {
   readonly targetLanguage?: string | null;
   readonly sourceLanguage?: string | null;
   readonly subtitleAssetId?: string | null;
+  readonly videoUrl?: string | null;
   readonly creationType?: "audio" | "music";
   readonly outputKind?: "audio" | "video" | null;
   readonly outputVideo?: boolean;
@@ -172,6 +173,7 @@ export interface AudioParametersInput extends ContractInput {
   readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly subtitleAssetId?: string | null;
+  readonly videoUrl?: string | null;
 }
 
 export interface AvailabilityCatalogInput extends ContractInput {
@@ -2053,7 +2055,7 @@ export interface ViewportInput extends PointInput {
 }
 
 export interface VoiceLibraryCapabilitiesInput extends ContractInput {
-  readonly provider: "vllm_omni" | "moss" | "minimax" | "zhipu";
+  readonly provider: "vllm_omni" | "moss" | "minimax" | "zhipu" | "seed";
   readonly connectionId: string;
   readonly requiresTranscript: boolean;
   readonly acceptsTranscript?: boolean;
@@ -2243,6 +2245,7 @@ export interface AudioExecution extends Contract {
   readonly targetLanguage?: string | null;
   readonly sourceLanguage?: string | null;
   readonly subtitleAssetId?: string | null;
+  readonly videoUrl?: string | null;
   readonly creationType?: "audio" | "music";
   readonly outputKind?: "audio" | "video" | null;
   readonly outputVideo?: boolean;
@@ -2277,6 +2280,7 @@ export interface AudioParameters extends Contract {
   readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly subtitleAssetId?: string | null;
+  readonly videoUrl?: string | null;
 }
 
 export interface AvailabilityCatalog extends Contract {
@@ -4157,7 +4161,7 @@ export interface Viewport extends Point {
 }
 
 export interface VoiceLibraryCapabilities extends Contract {
-  readonly provider: "vllm_omni" | "moss" | "minimax" | "zhipu";
+  readonly provider: "vllm_omni" | "moss" | "minimax" | "zhipu" | "seed";
   readonly connectionId: string;
   readonly requiresTranscript: boolean;
   readonly acceptsTranscript: boolean;

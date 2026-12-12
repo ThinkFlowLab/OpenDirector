@@ -10,6 +10,7 @@ import {
   type VoiceSelection,
 } from "../backend/voices";
 import { useI18n } from "../i18n/I18nProvider";
+import { hasMessage } from "../i18n/messages.ts";
 import { CanvasIcon } from "./CanvasIcon";
 import { CreateVoiceForm } from "./CreateVoiceForm";
 import {
@@ -64,6 +65,16 @@ export function VoiceLibrary({
   const [searchPage, setSearchPage] = useState(0);
   const [catalog, setCatalog] = useState<VoicePage>();
   const catalogProgress = useRef<VoicePage>(undefined);
+  const localize = useMemo(
+    () => (records: VoiceRecord[]) =>
+      records.map((voice) => {
+        if (capabilities.provider !== "seed" || voice.source !== "builtin")
+          return voice;
+        const key = `generation.voice.seed.${voice.voiceId}`;
+        return hasMessage(key) ? { ...voice, name: t(key) } : voice;
+      }),
+    [capabilities.provider, t],
+  );
   const [catalogError, setCatalogError] = useState("");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -144,7 +155,7 @@ export function VoiceLibrary({
         if (data.nextCursor && requestedCursors.includes(data.nextCursor))
           throw Error(t("voiceLibrary.invalidPage"));
         const loaded = {
-          voices: data.voices,
+          voices: localize(data.voices),
           cursors: requestedCursors,
           nextCursor: data.nextCursor ?? null,
         };
@@ -165,6 +176,7 @@ export function VoiceLibrary({
     capabilities.provider,
     requestedCursors,
     attempt,
+    localize,
     t,
   ]);
   useEffect(() => {
@@ -195,7 +207,7 @@ export function VoiceLibrary({
         for (const voice of data.voices) seenIds.add(voice.voiceId);
         if (data.voices.length <= 50) size = 50;
         current = {
-          voices: [...current.voices, ...data.voices],
+          voices: [...current.voices, ...localize(data.voices)],
           cursors: [...current.cursors, after],
           nextCursor: data.nextCursor ?? null,
         };
@@ -217,6 +229,7 @@ export function VoiceLibrary({
     modelConfigId,
     capabilities.connectionId,
     catalogAttempt,
+    localize,
     t,
   ]);
   useEffect(() => {

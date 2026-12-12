@@ -1,14 +1,24 @@
 """Volcengine Ark Seed Audio 1.5 content generation."""
 
+import re
 from urllib.parse import urlsplit
 
 from opendirector.domain.rule_facts import SEED_AUDIO_MODEL_PREFIX as MODEL_PREFIX
 
 AUDIO_SUFFIXES = frozenset({'mp3', 'wav', 'm4a', 'ogg', 'flac'})
 TEXT_SUFFIXES = frozenset({'srt', 'jsonl'})
+SPEECH_QUOTES = re.compile(r'[“"]([^“”"\n]+)[”"]')
 
 def is_seed_audio(model_id):
     return isinstance(model_id, str) and model_id.startswith(MODEL_PREFIX)
+
+
+def quoted_speech(prompt):
+    if not isinstance(prompt, str):
+        return None
+    lines = [match.group(1).strip() for match in SPEECH_QUOTES.finditer(prompt)]
+    lines = [line for line in lines if line]
+    return '\n'.join(lines) if lines else None
 
 
 def voice_uri(voice):

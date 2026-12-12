@@ -143,6 +143,10 @@ export const errors = {
   "errors.rules.voiceId":
     "Enter a voice id supported by the service (letters, numbers, dots, underscores, or hyphens).",
   "errors.rules.voiceRequired": "Enter a valid Voice ID from the service's voice library before generating.",
+  "errors.rules.videoLinkInvalid": "The public video link must be an http(s) address.",
+  "errors.rules.videoLinkScope": "A public video link is only used for Seed Audio speech or dubbing.",
+  "errors.rules.dubbingSource": "Dubbing needs a connected video or a public video link Ark can fetch.",
+  "errors.rules.outputVideoSource": "A playable re-voiced video needs a connected video or a public video link.",
   "errors.rules.referencesUnsupported": "This model does not support references. Disconnect the references before generating.",
   "errors.generationFailure.voiceNotFound": "The voice was not found or is unavailable to this account. Select an available voice in the voice library.",
   "errors.rules.audioDisable":

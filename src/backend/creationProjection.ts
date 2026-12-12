@@ -26,6 +26,7 @@ import {
   type CanvasNode,
   type CanvasResource,
   type GenerationSettings,
+  usableVideoNode,
 } from "../canvas/model.ts";
 import { tNow } from "../i18n/messages.ts";
 import {
@@ -104,6 +105,30 @@ export function projectAssetMetadata(asset: Asset, title = asset.name): CanvasRe
     height: asset.metadata.height ?? undefined,
     durationSeconds: asset.metadata.durationSeconds ?? undefined,
   };
+}
+
+function targetSubtitle(
+  snapshot: ProjectSnapshot,
+  jobId: string | null | undefined,
+): { asset: Asset; language?: string } | undefined {
+  if (!jobId) return undefined;
+  const result = snapshot.results.find(
+    (entry) =>
+      entry.jobId === jobId &&
+      entry.role === "subtitle" &&
+      entry.variant === "target_srt",
+  );
+  if (!result) return undefined;
+  const asset = snapshot.assets.find(
+    (entry) => entry.id === result.asset.assetId,
+  );
+  if (!asset || asset.kind !== "text") return undefined;
+  const job = snapshot.jobs.find((entry) => entry.id === jobId);
+  const language =
+    job?.execution.kind === "audio"
+      ? job.execution.targetLanguage ?? undefined
+      : undefined;
+  return { asset, ...(language ? { language } : {}) };
 }
 
 export class CreationProjection {
@@ -750,6 +775,15 @@ export class CreationProjection {
             height: asset.metadata.height ?? undefined,
             durationSeconds: asset.metadata.durationSeconds ?? undefined,
           };
+          const subtitle = targetSubtitle(snapshot, evidence.jobId);
+          if (subtitle) {
+            node.data.subtitleSrc = assetSource(
+              snapshot.project.id,
+              subtitle.asset.id,
+            );
+            if (subtitle.language)
+              node.data.subtitleLanguage = subtitle.language;
+          }
         } else if (item.binding.role === "empty" && item.kind === "text")
           node.data.text = item.binding.manualText ?? "";
         const spec = itemSpec(snapshot, item);
@@ -907,6 +941,7 @@ export class CreationProjection {
                     sourceLanguage: spec.parameters.sourceLanguage ?? undefined,
                     subtitleAssetId:
                       spec.parameters.subtitleAssetId ?? undefined,
+                    videoUrl: spec.parameters.videoUrl ?? undefined,
                     ...(spec.parameters.creationType === "music"
                       ? {
                           lyrics: spec.parameters.lyrics,
@@ -1081,6 +1116,7 @@ export class CreationProjection {
   private specInput(
     node: CanvasNode,
     current?: GenerationSpec,
+    hasVideoReference = false,
   ): GenerationSpecInput {
     const id = current?.id ?? this.pendingSpecIds.get(node.id) ?? crypto.randomUUID();
     // Preserve the batch payload when an unacknowledged draft save is retried.
@@ -1140,7 +1176,9 @@ export class CreationProjection {
             outputFormat: "png",
           },
         };
-      case "audio":
+      case "audio": {
+        const audioParameters = audioTaskParameters(node.data.settings ?? {});
+        if (hasVideoReference) delete audioParameters.videoUrl;
         return {
           ...common,
           kind: "audio",
@@ -1151,7 +1189,7 @@ export class CreationProjection {
               : {}),
             creationType: node.data.settings?.audioCreationType ?? "audio",
             mode: node.data.settings?.audioMode ?? "tts",
-            ...audioTaskParameters(node.data.settings ?? {}),
+            ...audioParameters,
             ...(node.data.settings?.audioCreationType === "music"
               ? {
                   lyrics: node.data.settings.lyrics ?? "",
@@ -1164,6 +1202,7 @@ export class CreationProjection {
               : {}),
           },
         };
+      }
       case "video": {
         const settings = node.data.settings;
         return {
@@ -1563,6 +1602,54 @@ export class CreationProjection {
       ...writableNodes.filter((n) => !isAssembly(n)),
       ...writableNodes.filter((n) => isAssembly(n)),
     ];
+    const documentNodes = [
+      ...document.nodes,
+      ...(document.hiddenNodes ?? []),
+    ];
+    const videoNodeIds = new Set(
+      documentNodes.filter(usableVideoNode).map((node) => node.id),
+    );
+    const subjectVideoIds = new Set(
+      documentNodes
+        .filter((node) => {
+          const subject = node.data.subject;
+          return (
+            node.data.kind === "subject" &&
+            !!subject &&
+            [subject.main, ...subject.auxiliaries].some(
+              (resource) => resource?.kind === "video",
+            )
+          );
+        })
+        .map((node) => node.id),
+    );
+    const videoAssetIds = new Set(
+      this.basis.assets
+        .filter((asset) => asset.kind === "video")
+        .map((asset) => asset.id),
+    );
+    const videoLinkedTargets = new Set(
+      document.edges
+        .filter(
+          (edge) =>
+            edge.intent !== "post_edit_result" &&
+            edge.intent !== "assembly_input" &&
+            (videoNodeIds.has(edge.source) ||
+              subjectVideoIds.has(edge.source)),
+        )
+        .map((edge) => edge.target),
+    );
+    for (const node of documentNodes) {
+      if (
+        (node.data.promptContent ?? []).some(
+          (part) =>
+            part.type === "reference" &&
+            part.binding === "asset" &&
+            videoAssetIds.has(part.assetId ?? ""),
+        )
+      )
+        videoLinkedTargets.add(node.id);
+    }
     // A child names its parent group, so the group has to exist first. The
     // document order is visual, not structural, and a batch is applied in
     // order: creating a member before its group fails with missing_object.
@@ -1584,7 +1671,6 @@ export class CreationProjection {
         if (spec) specs.set(node.id, spec.id);
         continue;
       }
-      if (item) expect("canvas_item", item);
       let binding: CanvasItem["binding"] | undefined = item?.binding;
       const isMedia = ["text", "image", "video", "audio", "file"].includes(
         node.type,
@@ -1668,7 +1754,8 @@ export class CreationProjection {
                 (asset) => asset.id === ref.assetId,
               )!,
             );
-          } else if (item)
+          } else if (item) {
+            expect("canvas_item", item);
             operations.push({
               type: "canvas.materialize",
               payload: {
@@ -1677,6 +1764,7 @@ export class CreationProjection {
                 discardGenerationDraft: true,
               },
             });
+          }
           materializedAssets.set(node.id, ref);
           binding =
             layerEdit && source
@@ -1702,7 +1790,7 @@ export class CreationProjection {
             cloneGeneration
           ) {
             const spec = {
-              ...this.specInput(node, current),
+              ...this.specInput(node, current, videoLinkedTargets.has(node.id)),
               ...(cloneGeneration ? { purpose: "generation" as const } : {}),
             };
             specs.set(node.id, spec.id);
@@ -1711,7 +1799,16 @@ export class CreationProjection {
                 type: "generationSpec.create",
                 payload: { spec },
               });
-            else if (!same(spec, this.specInput(old ?? node, current))) {
+            else if (
+              !same(
+                spec,
+                this.specInput(
+                  old ?? node,
+                  current,
+                  videoLinkedTargets.has(node.id),
+                ),
+              )
+            ) {
               expect("generation_spec", current);
               operations.push({
                 type: "generationSpec.update",
@@ -1737,6 +1834,7 @@ export class CreationProjection {
               if (!item)
                 binding = { role: "material", objectRef: binding.objectRef };
               // Preserve handwritten content while explicitly enabling Agent.
+              if (item) expect("canvas_item", item);
               operations.push({
                 type: "canvas.configure",
                 payload: {
@@ -1852,7 +1950,8 @@ export class CreationProjection {
         const changedFields = presentationFields.filter(
           (field) => !same(presentation[field], oldPresentation[field]),
         );
-        if (changedFields.length)
+        if (changedFields.length) {
+          expect("canvas_item", item);
           operations.push({
             type: "canvas.update",
             payload: {
@@ -1862,8 +1961,11 @@ export class CreationProjection {
               ),
             },
           });
-        if (!same(node.position, old?.position))
+        }
+        if (!same(node.position, old?.position)) {
+          expect("canvas_item", item);
           moves.push({ itemId: node.id, position: node.position });
+        }
       }
     }
     // Retained image editors and the published output share one commit.
@@ -2339,9 +2441,9 @@ export class CreationProjection {
     this.basis = this.client.snapshot;
     this.baseline = this.withMediaAvailability(document);
     this.pendingSpecIds.clear();
-    if (options.saveView === false) return operations.length > 0;
+    if (options.saveView === false) return true;
     await this.saveView(document);
-    return operations.length > 0;
+    return true;
   }
 
   /** View state is independent of the business commit; panning only needs this. */

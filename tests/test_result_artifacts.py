@@ -276,6 +276,39 @@ class Tracks(Provider):
         return (GeneratedArtifact('wav', wav()), *self.extras)
 
 
+def test_companion_tracks_of_a_video_primary_are_not_counted_as_versions():
+    from types import SimpleNamespace
+    from opendirector.application.creation_node_versions import companion_artifact
+    item = SimpleNamespace(kind='audio')
+    track = SimpleNamespace(role='audio_track')
+    speaker = SimpleNamespace(role='primary')
+    assert companion_artifact(item, track, SimpleNamespace(kind='audio'), 'video')
+    assert companion_artifact(item, track, SimpleNamespace(kind='text'), 'audio')
+    assert not companion_artifact(item, track, SimpleNamespace(kind='audio'), 'audio')
+    assert not companion_artifact(item, speaker, SimpleNamespace(kind='video'), 'video')
+    assert not companion_artifact(item, None, SimpleNamespace(kind='audio'), 'audio')
+
+
+@pytest.mark.anyio
+async def test_version_counts_ignore_a_result_without_an_origin_item(project, monkeypatch):
+    subtitle = GeneratedArtifact(
+        'srt', b'1\n00:00:00,000 --> 00:00:01,000\nHallo\n',
+        role='subtitle', variant='target_srt')
+    snapshot = await run(project, Fanout((subtitle,)))
+    store, pid, _ = project
+    job = snapshot.jobs[-1]
+    original = store.snapshot_with_history_facts
+
+    def without_origin(project_id):
+        current, facts, cursor = original(project_id)
+        jobs = [item.model_copy(update={'originItemId': None})
+                if item.id == job.id else item for item in current.jobs]
+        return current.model_copy(update={'jobs': jobs}), facts, cursor
+
+    monkeypatch.setattr(store, 'snapshot_with_history_facts', without_origin)
+    assert CreationHistory(store).version_counts(pid)['counts']
+
+
 @pytest.mark.anyio
 async def test_a_track_is_offered_as_a_version_but_a_subtitle_is_not(project):
     store, pid, session = project

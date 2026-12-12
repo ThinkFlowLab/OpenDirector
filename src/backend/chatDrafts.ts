@@ -4,13 +4,7 @@ import { saveChatDraft, type ChatDraft, type Conversation } from "./chat.ts";
 const latest = new Map<string, Conversation>();
 const pending = new Map<string, Promise<void>>();
 
-/**
- * The draft endpoint validates strictly and rejects unknown members, so send
- * the fields it owns instead of forwarding whatever the view happens to hold.
- * `activeTurnId` in particular is only present on a conversation read while a
- * reply is running; echoing it back made every autosave fail with a 422.
- */
-function draftOf(value: Conversation): ChatDraft {
+export function draftOf(value: Conversation): ChatDraft {
   return {
     conversationId: value.conversationId,
     draft: value.draft,

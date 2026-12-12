@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Conversation } from "../src/backend/chat.ts";
-import { flushChatDraft, rememberChat } from "../src/backend/chatDrafts.ts";
+import { draftOf, flushChatDraft, rememberChat } from "../src/backend/chatDrafts.ts";
 
 const conversation = (extra: Record<string, unknown>): Conversation =>
   ({
@@ -54,4 +54,12 @@ test("the saved draft sends only the fields the draft endpoint takes", async (t)
     "thinking",
   ]);
   assert.equal(body.draft, "写一段开场");
+});
+
+test("a draft built from a conversation read omits response-only members", () => {
+  const draft = draftOf(conversation({ revision: 3, activeTurnId: "turn-1" }));
+  assert.ok(!("revision" in draft), "revision is response-only");
+  assert.ok(!("activeTurnId" in draft), "activeTurnId is response-only");
+  assert.ok(!("messages" in draft), "the transcript is not part of a draft");
+  assert.equal(draft.conversationId, "conversation-1");
 });

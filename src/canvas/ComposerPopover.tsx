@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { composerPopoverPlacement } from "./composerPopoverGeometry";
+import {
+  anchorInViewport,
+  composerPopoverPlacement,
+} from "./composerPopoverGeometry";
 
 export function ComposerPopover({
   anchor,
@@ -10,6 +13,7 @@ export function ComposerPopover({
   onClose,
   children,
   placement: placementMode = "outside-composer",
+  measure = "content",
 }: {
   anchor: HTMLElement | null;
   composer: HTMLElement | null;
@@ -18,6 +22,7 @@ export function ComposerPopover({
   onClose: () => void;
   children: ReactNode;
   placement?: "outside-composer" | "above-anchor";
+  measure?: "content" | "box";
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -32,25 +37,33 @@ export function ComposerPopover({
       const visual = window.visualViewport;
       const left = visual?.offsetLeft ?? 0;
       const top = visual?.offsetTop ?? 0;
+      const bounds = {
+        left,
+        top,
+        right: left + (visual?.width ?? window.innerWidth),
+        bottom: top + (visual?.height ?? window.innerHeight),
+      };
+      const anchorRect = anchor.getBoundingClientRect();
+      if (!anchorInViewport(anchorRect, bounds)) {
+        closeRef.current();
+        return;
+      }
       const composerRect = composer.getBoundingClientRect();
       const scale = composer.offsetWidth
         ? composerRect.width / composer.offsetWidth
         : 1;
       const placement = composerPopoverPlacement(
-        anchor.getBoundingClientRect(),
+        anchorRect,
         composerRect,
         {
           width: panel.offsetWidth * scale,
           height:
-            (panel.scrollHeight + panel.offsetHeight - panel.clientHeight) *
+            (measure === "box"
+              ? panel.offsetHeight
+              : panel.scrollHeight + panel.offsetHeight - panel.clientHeight) *
             scale,
         },
-        {
-          left,
-          top,
-          right: left + (visual?.width ?? window.innerWidth),
-          bottom: top + (visual?.height ?? window.innerHeight),
-        },
+        bounds,
         placementMode,
       );
       const next = JSON.stringify({ ...placement, scale });
@@ -95,7 +108,7 @@ export function ComposerPopover({
       document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("keydown", escape, true);
     };
-  }, [anchor, composer, placementMode]);
+  }, [anchor, composer, placementMode, measure]);
 
   return createPortal(
     <div

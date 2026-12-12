@@ -1,26 +1,71 @@
-import { type Connection, type Edge, type NodeChange, type OnConnectEnd } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import {
+  type Connection,
+  type Edge,
+  type NodeChange,
+  type OnConnectEnd,
+} from "@xyflow/react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { errorMessage } from "../../backend/api.ts";
 
 import { CanvasContextMenu } from "../CanvasContextMenu";
 import { CanvasIcon } from "../CanvasIcon";
-import { canStartReference, connectedCreationKinds, referenceIssueText, referenceMaterial } from "../connectionPolicy";
+import {
+  canStartReference,
+  connectedCreationKinds,
+  referenceIssueText,
+  referenceMaterial,
+} from "../connectionPolicy";
 import { referencePortMetrics } from "../connectionPorts";
-import { batchCreationKinds, multiSelectionGeometry, planReferenceBatch, sourceReferencePreviews } from "../selectionReferences";
+import {
+  batchCreationKinds,
+  multiSelectionGeometry,
+  planReferenceBatch,
+  sourceReferencePreviews,
+} from "../selectionReferences";
 import { toolProvenanceEdges } from "../generationHistory";
 import { absolutePosition, boundsOfNodes } from "../geometry";
 import { executeCommand } from "../history";
-import { createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../model";
-import { orderNodesForCanvas, stackSelection, updateStack } from "../operations";
+import {
+  createNode,
+  nextNodeTitle,
+  type CanvasCommand,
+  type CanvasNode,
+  type CanvasNodeData,
+  type CanvasNodeKind,
+  type Point,
+} from "../model";
+import {
+  orderNodesForCanvas,
+  stackSelection,
+  updateStack,
+} from "../operations";
 
 import { persistCurrentDocument } from "../projectManagement";
 import { referencePresentation } from "../referenceEvidence";
 import { projectCanvasStacks } from "../stackProjection";
 
 import { subjectDescriptionLayout } from "../subjectLayout.ts";
-import { subjectImportSelection, subjectTargetIdentity } from "../subjectLibraryImport.ts";
+import {
+  subjectImportSelection,
+  subjectTargetIdentity,
+} from "../subjectLibraryImport.ts";
 import { type SubjectMediaSlot } from "../subjectMedia.ts";
-import { authorFlowChanges, canvasKeyAction, canvasSelectAllIds, connectionDragReleased, droppedConnectionTarget, mergeFlowSelection, placeCreatedNode } from "../workspaceInteraction.ts";
+import {
+  authorFlowChanges,
+  canvasKeyAction,
+  canvasSelectAllIds,
+  connectionDragReleased,
+  droppedConnectionTarget,
+  mergeFlowSelection,
+  placeCreatedNode,
+} from "../workspaceInteraction.ts";
 import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 
 import { useCanvasWheelBoundary } from "../useCanvasWheelBoundary";
@@ -29,8 +74,10 @@ import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { nodeKindKeys } from "./workspaceChrome.tsx";
 import type { FlowNode } from "./workspaceChrome.tsx";
 
-
-export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean) {
+export function useWorkspaceInteraction(
+  rt: WorkspaceRuntime,
+  readOnly: boolean,
+) {
   const {
     actionNode,
     activeAction,
@@ -128,8 +175,12 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
     zoom,
   } = rt;
 
-  const textSelections = useRef<import("../TextNodeEditor").TextSelections>(new Map());
-  useEffect(() => { textSelections.current.clear(); }, [doc.id]);
+  const textSelections = useRef<import("../TextNodeEditor").TextSelections>(
+    new Map(),
+  );
+  useEffect(() => {
+    textSelections.current.clear();
+  }, [doc.id]);
 
   const clearGuides = useCallback(() => {
     flowSurface.current?.clearGuides();
@@ -547,7 +598,7 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
     composerNode &&
     single?.id === composerNode.id &&
     ["text", "image", "video", "audio"].includes(composerNode.type) &&
-    (composerNode.type === "text" || composerNode.data.mediaRole !== "asset") &&
+    composerNode.data.mediaRole !== "asset" &&
     composerNode.id !== dismissedComposer &&
     !lockedIds.has(composerNode.id),
   );
@@ -626,18 +677,43 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
     workspaceSize: assistantLayout.surface,
   });
   revealCreatedNodes.current = (nodes, allNodes) => {
-    if (!canvasVisible || switchPending.current || viewportMoving.current || interacting || pointerGesture.current.active ||
-        references.connecting || spacePressed || selectedRef.current.length > 1 ||
-        editing || preview || activeAction || textEditingId || composerExpanded) return;
+    if (
+      !canvasVisible ||
+      switchPending.current ||
+      viewportMoving.current ||
+      interacting ||
+      pointerGesture.current.active ||
+      references.connecting ||
+      spacePressed ||
+      selectedRef.current.length > 1 ||
+      editing ||
+      preview ||
+      activeAction ||
+      textEditingId ||
+      composerExpanded
+    )
+      return;
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && root.current?.contains(focused) &&
-        focused.matches("input,textarea,[contenteditable=true]") && !focused.closest(".cw-assistant-panel")) return;
+    if (
+      focused instanceof HTMLElement &&
+      root.current?.contains(focused) &&
+      focused.matches("input,textarea,[contenteditable=true]") &&
+      !focused.closest(".cw-assistant-panel")
+    )
+      return;
     const bounds = boundsOfNodes(nodes, allNodes);
     if (bounds) selectionPresentation.reveal(bounds);
   };
-  useCanvasWheelBoundary(canvasRegion, selectionPresentation.userNavigation, canvasVisible);
+  useCanvasWheelBoundary(
+    canvasRegion,
+    selectionPresentation.userNavigation,
+    canvasVisible,
+  );
   const managedRunIds = useMemo(
-    () => new Set(doc.nodes.filter((node) => node.autoLayout).map((node) => node.id)),
+    () =>
+      new Set(
+        doc.nodes.filter((node) => node.autoLayout).map((node) => node.id),
+      ),
     [doc.nodes],
   );
   const flowNodes: FlowNode[] = useMemo(
@@ -647,13 +723,15 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
         measured: measurements[n.id],
         selected: selected.includes(n.id),
         draggable:
-          !readOnly && !lockedIds.has(n.id) &&
+          !readOnly &&
+          !lockedIds.has(n.id) &&
           !n.autoLayout &&
           !(n.parentId && managedRunIds.has(n.parentId)) &&
           !spacePressed &&
           activeAction?.nodeId !== n.id,
         connectable:
-          !readOnly && !lockedIds.has(n.id) &&
+          !readOnly &&
+          !lockedIds.has(n.id) &&
           !spacePressed &&
           activeAction?.nodeId !== n.id,
         style: {
@@ -686,60 +764,82 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
   );
   const flowEdges: Edge[] = useMemo(() => {
     const draft = actionNode?.data.taskDraft;
-    const maskId = activeAction?.tool === "video-mask-composite" &&
-      draft?.tool === "video-mask-composite" ? draft.sourceNodeIds[1] : undefined;
-    const maskDraftEdge = maskId && actionNode &&
-      !doc.edges.some((edge) => edge.source === maskId && edge.target === actionNode.id)
-      ? {
-          id: `tool-mask-draft:${actionNode.id}`,
-          source: maskId,
-          target: actionNode.id,
-          intent: "post_edit_result" as const,
-        }
-      : undefined;
-    return [...doc.edges, ...toolProvenanceEdges(jobs, doc), ...(maskDraftEdge ? [maskDraftEdge] : [])]
-        .filter(
-          (edge) =>
-            doc.nodes.some((node) => node.id === edge.source) &&
-            doc.nodes.some((node) => node.id === edge.target),
-        )
-        .map((e) => ({
-          ...e,
-          type: "reference",
-          selected: selectedEdges.includes(e.id),
-          hidden: !showEdges,
-          selectable: !e.id.startsWith("tool-"),
-          deletable: e.intent !== "post_edit_result",
-          data: {
-            ...(e === maskDraftEdge
-              ? { state: "pending", description: t("tools.videoEditor.composite.mask") }
-              : referencePresentation(doc, e)),
-            sourceBounds: (() => {
-              const n = doc.nodes.find((n) => n.id === e.source)!;
-              return {
-                ...absolutePosition(n, doc.nodes),
-                width: n.width,
-                height: n.height,
-              };
-            })(),
-            targetBounds: (() => {
-              const n = doc.nodes.find((n) => n.id === e.target)!;
-              return {
-                ...absolutePosition(n, doc.nodes),
-                width: n.width,
-                height: n.height,
-              };
-            })(),
-            bidirectional:
-              e.source !== e.target &&
-              doc.edges.some(
-                (other) =>
-                  other.source === e.target && other.target === e.source,
-              ),
-          },
-          ariaLabel: t("canvas.workspace.aria.referenceEdge"),
-        }));
-  }, [activeAction?.tool, actionNode, doc.edges, doc.nodes, jobs, selectedEdges, showEdges, t]);
+    const maskId =
+      activeAction?.tool === "video-mask-composite" &&
+      draft?.tool === "video-mask-composite"
+        ? draft.sourceNodeIds[1]
+        : undefined;
+    const maskDraftEdge =
+      maskId &&
+      actionNode &&
+      !doc.edges.some(
+        (edge) => edge.source === maskId && edge.target === actionNode.id,
+      )
+        ? {
+            id: `tool-mask-draft:${actionNode.id}`,
+            source: maskId,
+            target: actionNode.id,
+            intent: "post_edit_result" as const,
+          }
+        : undefined;
+    return [
+      ...doc.edges,
+      ...toolProvenanceEdges(jobs, doc),
+      ...(maskDraftEdge ? [maskDraftEdge] : []),
+    ]
+      .filter(
+        (edge) =>
+          doc.nodes.some((node) => node.id === edge.source) &&
+          doc.nodes.some((node) => node.id === edge.target),
+      )
+      .map((e) => ({
+        ...e,
+        type: "reference",
+        selected: selectedEdges.includes(e.id),
+        hidden: !showEdges,
+        selectable: !e.id.startsWith("tool-"),
+        deletable: e.intent !== "post_edit_result",
+        data: {
+          ...(e === maskDraftEdge
+            ? {
+                state: "pending",
+                description: t("tools.videoEditor.composite.mask"),
+              }
+            : referencePresentation(doc, e)),
+          sourceBounds: (() => {
+            const n = doc.nodes.find((n) => n.id === e.source)!;
+            return {
+              ...absolutePosition(n, doc.nodes),
+              width: n.width,
+              height: n.height,
+            };
+          })(),
+          targetBounds: (() => {
+            const n = doc.nodes.find((n) => n.id === e.target)!;
+            return {
+              ...absolutePosition(n, doc.nodes),
+              width: n.width,
+              height: n.height,
+            };
+          })(),
+          bidirectional:
+            e.source !== e.target &&
+            doc.edges.some(
+              (other) => other.source === e.target && other.target === e.source,
+            ),
+        },
+        ariaLabel: t("canvas.workspace.aria.referenceEdge"),
+      }));
+  }, [
+    activeAction?.tool,
+    actionNode,
+    doc.edges,
+    doc.nodes,
+    jobs,
+    selectedEdges,
+    showEdges,
+    t,
+  ]);
 
   const projected = useMemo(() => {
     const projection = projectCanvasStacks(flowNodes, flowEdges);
@@ -782,7 +882,11 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
       setSelected([created.id]);
       setMenu(null);
     } catch (error) {
-      notify(error instanceof Error ? error.message : t("canvas.workspace.toast.stackCreateFailed"));
+      notify(
+        error instanceof Error
+          ? error.message
+          : t("canvas.workspace.toast.stackCreateFailed"),
+      );
     }
   };
 
@@ -791,7 +895,8 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
     if (!canvasVisible || el.closest("dialog[open]")) return;
     bypassSnapping.current = event.metaKey || event.ctrlKey;
     if (bypassSnapping.current) clearGuides();
-    if (!ready || switchPending.current || event.nativeEvent.isComposing) return;
+    if (!ready || switchPending.current || event.nativeEvent.isComposing)
+      return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     // Tool shortcuts also work when a canvas menu owns focus, while editors
@@ -889,10 +994,10 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
       shift: event.shiftKey,
       editText: Boolean(
         single?.type === "text" &&
-          !lockedIds.has(single.id) &&
-          (el === root.current ||
-            el.closest(".react-flow__node")?.getAttribute("data-id") ===
-              single.id),
+        !lockedIds.has(single.id) &&
+        (el === root.current ||
+          el.closest(".react-flow__node")?.getAttribute("data-id") ===
+            single.id),
       ),
       hasSingle: Boolean(single),
     });
@@ -906,7 +1011,11 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
     if (action.type === "edit-text" || action.type === "nudge")
       event.stopPropagation();
     if (action.type === "edit-text") {
-      if (single?.type === "text" && (!single.data.backendAssetId || single.data.assetState === "ready")) setTextEditingId(single.id);
+      if (
+        single?.type === "text" &&
+        (!single.data.backendAssetId || single.data.assetState === "ready")
+      )
+        setTextEditingId(single.id);
     } else if (action.type === "history") replayHistory(action.forward);
     else if (action.type === "select-all")
       setSelected(canvasSelectAllIds(doc.nodes));
@@ -1000,7 +1109,8 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
           throw new Error(t("canvas.workspace.error.saveFirst"));
         const current = historyRef.current.present;
         const { node, issue } = subjectImportSelection(current, [id]);
-        if (issue || !node) throw new Error(issue || t("canvas.workspace.error.subjectRemoved"));
+        if (issue || !node)
+          throw new Error(issue || t("canvas.workspace.error.subjectRemoved"));
         setSelected([id]);
         setSubjectImport({
           projectId: current.id,
@@ -1077,12 +1187,10 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
     versionCount: (id: string) => versionCounts[id] ?? 0,
     versionsOpen: (id: string) => versionHistory?.itemId === id,
     showVersions: (id: string, anchor: DOMRect) => {
-      const preparation = (async () => {
+      const flush = async () => {
         if (readOnly) return;
         // Let focused text fields commit their blur before flushing the canvas.
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve()),
-        );
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
         if (
           !(await persistCurrentDocument(
             () => historyRef.current.present,
@@ -1094,12 +1202,21 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
           );
         if (historyRef.current.present.id !== doc.id)
           throw new Error(t("canvas.workspace.error.projectSwitchedCurrent"));
-      })();
+      };
+      const preparation = flush();
       // The dialog owns the error state. Also handle dismissal before it mounts.
       void preparation.catch(() => {});
-      setVersionHistory({ projectId: doc.id, itemId: id, anchor, preparation });
+      setVersionHistory({
+        projectId: doc.id,
+        itemId: id,
+        anchor,
+        preparation,
+        retry: flush,
+      });
     },
-    upload: (id: string) => { if (!readOnly) openFilePicker(id); },
+    upload: (id: string) => {
+      if (!readOnly) openFilePicker(id);
+    },
     preview: (id: string) => {
       const node = doc.nodes.find((node) => node.id === id);
       if (node) setPreview(node);
@@ -1171,7 +1288,11 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
         });
         change(() => next);
       } catch (error) {
-        notify(error instanceof Error ? error.message : t("canvas.workspace.toast.stackSwitchFailed"));
+        notify(
+          error instanceof Error
+            ? error.message
+            : t("canvas.workspace.toast.stackSwitchFailed"),
+        );
       }
     },
     metadata: (id: string, media: NonNullable<CanvasNodeData["media"]>) => {
@@ -1230,7 +1351,8 @@ export function useWorkspaceInteraction(rt: WorkspaceRuntime, readOnly: boolean)
       end();
     },
     textSelections: textSelections.current,
-    isTextEditing: (id: string) => !readOnly && textEditingId === id && !rt.textWindowId,
+    isTextEditing: (id: string) =>
+      !readOnly && textEditingId === id && !rt.textWindowId,
     finishTextEdit: () => {
       // Autosave is suspended while the transaction is open, so the finished
       // edit is written here instead of on a timer.

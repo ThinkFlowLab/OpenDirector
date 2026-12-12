@@ -42,6 +42,58 @@ export const SEED_AUDIO_VOICE_PRESETS = [
 const known = new Set<string>(AUDIO_TASKS);
 const languages = new Set<string>(DUBBING_LANGUAGES);
 
+export function validDubbingLanguage(
+  value: string | undefined,
+): DubbingLanguage | undefined {
+  return value && languages.has(value) ? (value as DubbingLanguage) : undefined;
+}
+
+export function defaultDubbingTargetLanguage(
+  sourceLanguage?: string,
+): DubbingLanguage {
+  return sourceLanguage === "en" ? "zh" : "en";
+}
+
+export function retitleDubbingLanguage(
+  title: string,
+  previous: string,
+  next: string,
+): string {
+  if (!title || !previous || !next || previous === next) return title;
+  const body = title.trimEnd();
+  if (body.endsWith(previous)) {
+    return `${body.slice(0, -previous.length)}${next}${title.slice(body.length)}`;
+  }
+  const token = `· ${previous}`;
+  return title.includes(token) ? title.replace(token, `· ${next}`) : title;
+}
+
+export function quotedSpeech(prompt: string | undefined): string | null {
+  if (!prompt) return null;
+  const lines = [...prompt.matchAll(/[“"]([^“”"\n]+)[”"]/g)]
+    .map((match) => match[1].trim())
+    .filter(Boolean);
+  return lines.length ? lines.join("\n") : null;
+}
+
+export function validPublicVideoUrl(value: string | undefined): string | undefined {
+  const url = value?.trim();
+  if (!url || url.length > 2048 || /\s/.test(url)) return undefined;
+  try {
+    const parsed = new URL(url);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password
+    )
+      return undefined;
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
 export function declaredAudioTasks(declared?: readonly string[]): AudioTask[] {
   return (declared ?? []).filter((task): task is AudioTask => known.has(task));
 }
@@ -73,6 +125,7 @@ export interface AudioTaskParameters {
   targetLanguage?: DubbingLanguage;
   sourceLanguage?: DubbingLanguage;
   subtitleAssetId?: string;
+  videoUrl?: string;
 }
 
 export function audioTaskParameters(
@@ -84,14 +137,19 @@ export function audioTaskParameters(
     settings.outputVideo === true && task === "text2audio"
       ? { outputVideo: true }
       : {};
-  if (task === "text2audio") return outputVideo;
-  const target =
-    settings.targetLanguage && languages.has(settings.targetLanguage)
-      ? { targetLanguage: settings.targetLanguage as DubbingLanguage }
-      : {};
-  const source =
-    settings.sourceLanguage && languages.has(settings.sourceLanguage)
-      ? { sourceLanguage: settings.sourceLanguage as DubbingLanguage }
+  const videoUrl =
+    task === "separation" ? undefined : validPublicVideoUrl(settings.videoUrl);
+  const linkedVideo = videoUrl ? { videoUrl } : {};
+  if (task === "text2audio") return { ...outputVideo, ...linkedVideo };
+  const sourceLanguage = validDubbingLanguage(settings.sourceLanguage);
+  const dubbingFields =
+    task === "dubbing"
+      ? {
+          targetLanguage:
+            validDubbingLanguage(settings.targetLanguage) ??
+            defaultDubbingTargetLanguage(sourceLanguage),
+          ...(sourceLanguage ? { sourceLanguage } : {}),
+        }
       : {};
   const subtitle =
     settings.subtitleAssetId && task === "dubbing"
@@ -100,8 +158,8 @@ export function audioTaskParameters(
   return {
     taskType: task,
     ...outputVideo,
-    ...(task === "dubbing" ? target : {}),
-    ...(task === "dubbing" ? source : {}),
+    ...linkedVideo,
+    ...dubbingFields,
     ...subtitle,
   };
 }
@@ -123,6 +181,129 @@ export function needsSubtitle(
 export interface SubtitleChoice {
   id: string;
   name: string;
+  label: string;
+  language?: DubbingLanguage;
+  authored?: boolean;
+  source?: boolean;
+}
+
+export function dubbingSubtitles(choices: readonly SubtitleChoice[]) {
+  return choices.filter(
+    (choice) => !(choice.source && choice.language === undefined),
+  );
+}
+
+export function authoredSubtitle(source: string | undefined) {
+  return ["upload", "manual", "agent_written", "imported"].includes(source ?? "");
+}
+
+export interface SubtitleMenuRow {
+  value: string;
+  language?: DubbingLanguage;
+  choice?: SubtitleChoice;
+}
+
+export function subtitleMenuRows(
+  choices: readonly SubtitleChoice[],
+): SubtitleMenuRow[] {
+  const visible = dubbingSubtitles(choices);
+  const byLanguage = new Map<DubbingLanguage, SubtitleChoice>();
+  for (const language of DUBBING_LANGUAGES) {
+    const choice = subtitleForLanguage(visible, language);
+    if (choice) byLanguage.set(language, choice);
+  }
+  const shown = new Set([...byLanguage.values()].map((choice) => choice.id));
+  return [
+    ...DUBBING_LANGUAGES.map((language) => {
+      const choice = byLanguage.get(language);
+      return { value: language, language, ...(choice ? { choice } : {}) };
+    }),
+    ...visible
+      .filter((choice) => !shown.has(choice.id))
+      .map((choice) => ({
+        value: `asset:${choice.id}`,
+        ...(choice.language ? { language: choice.language } : {}),
+        choice,
+      })),
+  ];
+}
+
+export function subtitleForLanguage(
+  choices: readonly SubtitleChoice[],
+  language: string | undefined,
+): SubtitleChoice | undefined {
+  if (!language) return undefined;
+  const matching = choices.filter((choice) => choice.language === language);
+  for (let index = matching.length - 1; index >= 0; index--)
+    if (matching[index].authored) return matching[index];
+  return matching.length ? matching[matching.length - 1] : undefined;
+}
+
+export function subtitleForTargetLanguage(
+  choices: readonly SubtitleChoice[],
+  current: SubtitleChoice | undefined,
+  language: string | undefined,
+): SubtitleChoice | undefined {
+  if (current) {
+    if (current.language === undefined)
+      return current.authored
+        ? current
+        : subtitleForLanguage(choices, language);
+    if (current.language === language) return current;
+  }
+  return subtitleForLanguage(choices, language);
+}
+
+export function repairedSubtitle(
+  choices: readonly SubtitleChoice[],
+  current: SubtitleChoice | undefined,
+  language: string | undefined,
+): SubtitleChoice | undefined {
+  if (!current || current.authored) return current;
+  if (current.language === language) return current;
+  return subtitleForLanguage(choices, language);
+}
+
+interface SubtitleSourceJob {
+  id: string;
+  execution?: {
+    kind?: string;
+    targetLanguage?: string | null;
+    sourceLanguage?: string | null;
+  } | null;
+}
+
+export function isSourceSubtitle(name: string): boolean {
+  return /(?:^|[-_])source_(?:srt\.srt|jsonl\.jsonl)$/i.test(name);
+}
+
+export function subtitleAssetLanguage(
+  asset: {
+    name?: string;
+    provenance?: { jobId?: string | null } | null;
+  },
+  jobs: readonly SubtitleSourceJob[] = [],
+): DubbingLanguage | undefined {
+  const name = asset.name ?? "";
+  const jobId = asset.provenance?.jobId;
+  const job = jobId ? jobs.find((entry) => entry.id === jobId) : undefined;
+  if (job?.execution?.kind === "audio") {
+    const lower = name.toLowerCase();
+    if (isSourceSubtitle(lower))
+      return validDubbingLanguage(job.execution.sourceLanguage ?? undefined);
+    if (/(?:^|[-_])target_(?:srt\.srt|jsonl\.jsonl)$/.test(lower))
+      return validDubbingLanguage(job.execution.targetLanguage ?? undefined);
+  }
+  const match = name.toLowerCase().match(/[-_.]([a-z]{2,3})(?:[-_][a-z]{2,4})?\.srt$/);
+  return validDubbingLanguage(match?.[1]);
+}
+
+export function subtitleChoiceLabel(name: string) {
+  const marker = "-subtitle-";
+  const at = name.lastIndexOf(marker);
+  const tail =
+    at >= 0 ? name.slice(at + marker.length) : (name.split(/[\\/]/).pop() ?? name);
+  return tail.length > 48 ? `${tail.slice(0, 47)}…` : tail;
 }
 
 export function subtitleChoices(
@@ -131,13 +312,54 @@ export function subtitleChoices(
     name?: string;
     kind?: string;
     mimeType?: string;
+    language?: string;
+    authored?: boolean;
   }[],
+  preferredId?: string | null,
 ): SubtitleChoice[] {
-  return assets
-    .filter(
-      (asset) =>
-        asset.kind === "text" &&
-        (asset.mimeType ?? "").toLowerCase().startsWith(SUBTITLE_MIME),
+  const groups = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      language?: DubbingLanguage;
+      authored?: boolean;
+      source?: boolean;
+    }[]
+  >();
+  for (const asset of assets) {
+    const name = asset.name ?? asset.id;
+    if (
+      asset.kind !== "text" ||
+      !name.toLowerCase().endsWith(".srt") ||
+      !(asset.mimeType ?? "").toLowerCase().startsWith(SUBTITLE_MIME)
     )
-    .map((asset) => ({ id: asset.id, name: asset.name ?? asset.id }));
+      continue;
+    const label = subtitleChoiceLabel(name);
+    const language = validDubbingLanguage(asset.language);
+    const key = `${language ?? ""}\u0000${label}`;
+    const item = {
+      id: asset.id,
+      name,
+      language,
+      ...(asset.authored ? { authored: true } : {}),
+      ...(isSourceSubtitle(name) ? { source: true } : {}),
+    };
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups.values()].map((group) => {
+    const chosen =
+      (preferredId && group.find((item) => item.id === preferredId)) ||
+      group[group.length - 1];
+    return {
+      id: chosen.id,
+      name: chosen.name,
+      label: subtitleChoiceLabel(chosen.name),
+      ...(chosen.language ? { language: chosen.language } : {}),
+      ...(chosen.authored ? { authored: true } : {}),
+      ...(chosen.source ? { source: true } : {}),
+    };
+  });
 }

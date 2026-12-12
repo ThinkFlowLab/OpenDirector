@@ -20,15 +20,21 @@ def config(model='MOSS-TTS-Nano', **patch):
 
 
 class Configs:
-    def __init__(self, value): self.value = value
+    def __init__(self, value, directory=None): self.value, self.directory = value, directory
     def resolve(self, identity, kind):
         assert identity == self.value['id'] and kind == 'audio'
         return self.value
 
 
-def library(value, handler):
+def library(value, handler, directory=None):
     from opendirector.application.voice_library import VoiceLibrary
-    return VoiceLibrary(Configs(value), transport=httpx.MockTransport(handler))
+    return VoiceLibrary(Configs(value, directory), transport=httpx.MockTransport(handler))
+
+
+def seed_config():
+    value = config('doubao-seed-audio-1-5-261128')
+    value.update(protocol='volcengine', url='https://ark.cn-beijing.volces.com/api/v3')
+    return value
 
 
 def wav(seconds=2):
@@ -722,3 +728,69 @@ def test_vllm_paging_uses_one_native_response_without_limit_or_cursor():
     with pytest.raises(ProjectError) as error:
         service.list(value['id'], page_size=1, after='unknown', connection_id=result['connectionId'])
     assert error.value.status == 422
+
+
+def test_seed_audio_lists_presets_and_only_this_model_account_voices():
+    value = seed_config()
+    rules = input_rules(value)['voiceLibrary']
+    assert rules['provider'] == 'seed' and rules['supportsUploadedVoices'] and rules['canDelete']
+    assert rules['formats'] == ['wav', 'mp3'] and (rules['minSeconds'], rules['maxSeconds']) == (2, 30)
+    assert not rules['requiresReferenceAudio'] and not rules['requiresTranscript']
+    model = value['modelId']
+    def handle(request):
+        assert request.method == 'GET' and request.url.path == '/api/v3/files'
+        assert request.url.params['purpose'] == 'voice'
+        return httpx.Response(200, json={'object': 'list', 'data': [
+            {'id': 'file-v-live', 'purpose': 'voice', 'status': 'active', 'model': model,
+             'description': 'Alice', 'filename': 'alice.wav', 'bytes': 2048, 'mime_type': 'audio/wav'},
+            {'id': 'file-v-wait', 'purpose': 'voice', 'status': 'processing', 'model': model,
+             'description': 'Wait'},
+            {'id': 'file-v-other', 'purpose': 'voice', 'status': 'active', 'model': 'other-model',
+             'description': 'Other'},
+        ], 'has_more': False})
+    service = library(value, handle)
+    result = service.list(value['id'])
+    voices = {voice['voiceId']: voice for voice in result['voices']}
+    assert len(voices) == 7 and 'zh_female_xiaohe_uranus_bigtts' in voices
+    assert voices['zh_female_xiaohe_uranus_bigtts']['source'] == 'builtin'
+    assert voices['file-v-live']['name'] == 'Alice' and voices['file-v-live']['compatible']
+    assert voices['file-v-live']['hasReferenceAudio'] and voices['file-v-live']['canDelete']
+    assert voices['file-v-live']['previewUrl'] is None
+    assert 'file-v-wait' not in voices and 'file-v-other' not in voices
+    service.validate_selection(value, 'file-v-live', dict(
+        connectionId=rules['connectionId'], voiceId='file-v-live', name='Alice', source='uploaded',
+        hasReferenceAudio=True, refText=None))
+
+
+def test_seed_audio_upload_polls_until_active_and_previews_the_local_sample(monkeypatch, tmp_path):
+    from opendirector.application import voice_library as module
+    monkeypatch.setattr(module, 'sleep', lambda _: None)
+    value = seed_config()
+    sample = wav(3)
+    item = {'object': 'file', 'id': 'file-v-new', 'purpose': 'voice', 'status': 'active',
+            'model': value['modelId'], 'filename': 'sample.wav', 'bytes': len(sample),
+            'description': 'Alice', 'mime_type': 'audio/wav'}
+    calls = []
+    def handle(request):
+        calls.append((request.method, request.url.path))
+        if request.method == 'POST':
+            body = request.read()
+            assert b'name="purpose"\r\n\r\nvoice\r\n' in body
+            assert b'name="model"\r\n\r\ndoubao-seed-audio-1-5-261128\r\n' in body
+            assert b'name="description"\r\n\r\nAlice\r\n' in body
+            assert b'name="expire_at"\r\n\r\n-1\r\n' in body
+            return httpx.Response(200, json={**item, 'status': 'processing'})
+        if request.method == 'DELETE':
+            assert request.url.path == '/api/v3/files/file-v-new'
+            return httpx.Response(200, json={'object': 'file', 'id': 'file-v-new', 'deleted': True})
+        if request.url.path == '/api/v3/files/file-v-new':
+            return httpx.Response(200, json=item)
+        return httpx.Response(200, json={'object': 'list', 'data': [item], 'has_more': False})
+    service = library(value, handle, directory=tmp_path)
+    created = service.create(value['id'], sample, filename='sample.wav', name='Alice')
+    assert created['voiceId'] == 'file-v-new' and created['source'] == 'uploaded' and created['compatible']
+    assert created['previewUrl'].startswith('/api/voices/file-v-new/preview?')
+    assert ('GET', '/api/v3/files/file-v-new') in calls
+    assert service.preview(value['id'], 'file-v-new', created['connectionId']) == (sample, 'audio/wav')
+    service.delete(value['id'], 'file-v-new', created['connectionId'])
+    assert not (tmp_path / 'voice-samples' / created['connectionId'] / 'file-v-new.wav').exists()

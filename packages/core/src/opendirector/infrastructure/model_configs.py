@@ -19,6 +19,10 @@ MODEL_KINDS = ("agent", "image", "video", "audio", "vision")
 STORAGE_KEYS = ("accessKey", "secretKey", "bucket", "region")
 
 
+def _header_text(value):
+    return all(32 < ord(char) < 127 for char in value)
+
+
 def storage_settings(storage, *, existing=None):
     if not isinstance(storage, dict) or set(storage) - set(STORAGE_KEYS):
         raise ProjectError("对象存储设置无效，请检查 Access Key、Secret Key、Bucket 和 Region。", 409,
@@ -28,6 +32,9 @@ def storage_settings(storage, *, existing=None):
     if set(merged) != set(STORAGE_KEYS):
         raise ProjectError("对象存储需要同时填写 Access Key、Secret Key、Bucket 和 Region。", 409,
                            code="model_storage_incomplete")
+    if not all(_header_text(merged[key]) for key in ('accessKey', 'bucket', 'region')):
+        raise ProjectError("Access Key、Bucket 和 Region 只能包含可打印的 ASCII 字符。", 409,
+                           code="model_storage_invalid")
     return merged
 
 

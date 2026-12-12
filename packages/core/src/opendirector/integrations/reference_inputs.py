@@ -127,6 +127,7 @@ def seed_audio_references(store, task, rules, result, overrides):
     if voice and operation not in {'text2audio', 'reference'}:
         raise ProjectError('音色选择只用于文生音频或参考生音频；翻配沿用原片音色，分轨不选择音色。', 422,
                            code='audio_voice_scope')
+    video_url = parameters.get('video_url')
     output_video = bool(parameters.get('output_video'))
     low_ms, high_ms = SEED_AUDIO_SEPARATION_MS if separating else SEED_AUDIO_REFERENCE_MS
     budget_ms = SEED_AUDIO_SEPARATION_TOTAL_MS if separating else SEED_AUDIO_REFERENCE_TOTAL_MS
@@ -172,28 +173,40 @@ def seed_audio_references(store, task, rules, result, overrides):
             result['manifest'].append({**entry, 'role': 'dubbing_video' if dubbing else 'reference_video'})
         else:
             raise ProjectError(f'“{meta["name"]}”：Seed Audio 1.5 不接受这个素材。', 422, code='audio_reference_mix')
+    if video_url:
+        if separating:
+            raise ProjectError('分轨只接收一段音频，不支持视频链接。', 422, code='audio_separation_video')
+        if result['videos']:
+            raise ProjectError('连接的视频素材与公开视频链接只能二选一，请移除其中一个。', 422,
+                               code='audio_video_source')
+        result['videoUrls'].append(video_url)
+        result['manifest'].append({'kind': 'video', 'transmission': 'url', 'url': video_url,
+                                   'role': 'dubbing_video' if dubbing else 'reference_video'})
     subtitle_id = (task.get('parameters') or {}).get('subtitleAssetId')
     if subtitle_id:
-        if not dubbing or not result['videos']:
+        if not dubbing or not (result['videos'] or result['videoUrls']):
             raise ProjectError('字幕文件只在翻配视频时使用。', 422, code='audio_subtitle_scope')
         data, meta = store.asset(task['projectId'], str(subtitle_id))
         if meta.get('type') not in {'text/plain', 'application/x-subrip'} or len(data) > SEED_AUDIO_SUBTITLE_BYTES:
             raise ProjectError('字幕文件需为不超过 2 MB 的 SRT。', 422, code='audio_subtitle_asset')
-        subtitle_cues(data, result.get('videoDurationMs'))
+        subtitle_cues(data, result.get('videoDurationMs') or SEED_AUDIO_DUBBING_MS[1])
         result['subtitle'] = data
         result['manifest'].append({'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': 'text',
                                    'transmission': 'content', 'role': 'custom_subtitle'})
     if voice and len(result['audios']) >= rules['maxAudios']:
         raise ProjectError(f'音色与参考音频合计最多 {rules["maxAudios"]} 段。', 422, code='audio_reference_count')
-    if output_video and not (result['videos'] and operation in {'text2audio', 'reference'}):
+    if output_video and not ((result['videos'] or result['videoUrls']) and operation in {'text2audio', 'reference'}):
         raise ProjectError('可播放配音成片需要引用一段视频，并选择文生音频或参考生音频。', 422,
                            code='audio_output_video_scope')
-    if result['videos'] and result['images']:
+    if (result['videos'] or result['videoUrls']) and result['images']:
         raise ProjectError('Seed Audio 1.5 的视频参考与图片参考不能同时使用。', 422, code='audio_reference_mix')
     if dubbing and result['audios']:
         raise ProjectError('翻配视频不能再搭配音频参考，请改用普通音频参考生成。', 422, code='audio_reference_mix')
     if result['images'] and result['audios']:
         raise ProjectError('Seed Audio 1.5 的图片参考与音频参考不能同时使用。', 422, code='audio_reference_mix')
+    if result['images'] and voice:
+        raise ProjectError('图片参考不能与预置音色同时使用；请在生成要求中描述音色，或移除图片参考。', 422,
+                           code='audio_reference_mix')
     return result
 
 
@@ -217,7 +230,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
     prompt = project_content(task['promptContent'], speech=kind == 'audio')[0] if task.get('promptContent') is not None else task['prompt']
-    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
+    result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'videoUrls': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
     if kind == 'text':
         result['content'] = reference_content(store, task['projectId'], {'text': task['prompt'], 'content': task.get('promptContent'), 'assets': [{'id': asset_id} for asset_id in task['referenceIds']]}, manifest=result['manifest'], overrides=overrides)
         request_size(result['content'], rules['requestBytes'])

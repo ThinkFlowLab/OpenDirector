@@ -3,9 +3,10 @@ import math
 import re
 from typing import Annotated, Literal
 from datetime import datetime
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, field_validator, model_validator
 
 from opendirector.domain.minimax_models import MINIMAX_MODELS
 from opendirector.domain.image_presets import PRESETS
@@ -122,6 +123,25 @@ class AudioParameters(Contract):
     subtitleAssetId: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description='Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.')
+    videoUrl: str | None = Field(
+        default=None, max_length=2048, exclude_if=lambda value: value is None,
+        description='Public http(s) video the provider fetches; replaces a locally uploaded video and needs no storage.')
+
+    @field_validator('videoUrl')
+    @classmethod
+    def public_video_url(cls, value):
+        if value is None:
+            return None
+        value = value.strip()
+        try:
+            parts = urlsplit(value)
+        except ValueError:
+            raise ValueError('The public video URL is invalid') from None
+        if (not value or len(value) > 2048 or any(char.isspace() for char in value)
+                or parts.scheme not in {'http', 'https'} or not parts.hostname
+                or parts.username is not None or parts.password is not None):
+            raise ValueError('The public video URL must be an http(s) address')
+        return value
 
     @model_validator(mode='after')
     def separation_shape(self):
@@ -129,6 +149,8 @@ class AudioParameters(Contract):
             return self
         if self.subtitleAssetId is not None:
             raise ValueError('Separation takes no subtitle file')
+        if self.videoUrl is not None:
+            raise ValueError('Separation takes audio input, not a video URL')
         if self.outputVideo:
             raise ValueError('Separation returns audio tracks, not a video')
         for name in ('speechRate', 'loudnessRate', 'pitchRate'):
@@ -341,6 +363,8 @@ class AudioExecution(Contract):
         description='Dubbing: language of the original track fixed when the job was accepted.')
     subtitleAssetId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.')
+    videoUrl: str | None = Field(default=None, max_length=2048, exclude_if=lambda value: value is None,
+        description='Public video link the provider fetched when the job was accepted.')
     creationType: Literal['audio', 'music'] = Field(default='audio', exclude_if=lambda value: value == 'audio', description='Speech or music creation mode.')
     outputKind: Literal['audio', 'video'] | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Media the provider delivers when it differs from the model kind, as a re-voiced video does.')
@@ -508,7 +532,9 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         'hasMedia': any(ref.transmission != 'context_only' and ref.asset.kind in {'image', 'video', 'audio'} for ref in references),
     })
     has_preset = spec.kind == 'image' and spec.parameters.preset in PRESETS
-    if not written and not has_preset and not implicit_text_prompt(spec, references) and not optional_prompt:
+    dubbing = spec.kind == 'audio' and spec.parameters.taskType == 'dubbing'
+    if (not dubbing and not written and not has_preset
+            and not implicit_text_prompt(spec, references) and not optional_prompt):
         raise ValueError('请填写生成提示词。')
     rules = model.inputRules
     if rules.referencesAllowed is False and references:
@@ -566,6 +592,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         if spec.parameters.preset == 'product-views':
             raise ValueError('当前服务不支持产品三视图预设，请使用自由创作。')
         resolve_image_output(model.model_dump(), rules.model_dump(), spec.parameters.model_dump())
+    if spec.kind == 'audio' and spec.parameters.videoUrl is not None and rules.profile != 'seed-audio':
+        raise ProjectError('公开视频链接只用于 Seed Audio。', 422, code='audio_video_source')
     if spec.kind == 'audio' and rules.profile == 'vllm-omni-music':
         if spec.parameters.creationType != 'music':
             raise ValueError('所选模型用于音乐生成，请切换为音乐生成。')
@@ -576,9 +604,18 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ProjectError('Seed Audio 需要使用“全能配音”模式。', 422, code='audio_mode_required')
         if spec.parameters.taskType not in tuple(rules.audioTasks or ()):
             raise ProjectError('当前 Seed Audio 适配器尚未实现该音频任务。', 422, code='audio_task_unsupported')
+        source_videos = [ref for ref in transmitted if ref.asset.kind == 'video']
+        if spec.parameters.videoUrl is not None and source_videos:
+            raise ProjectError('连接的视频素材与公开视频链接只能二选一，请移除其中一个。', 422,
+                               code='audio_video_source')
+        if spec.parameters.taskType == 'dubbing' and not spec.parameters.videoUrl and not source_videos:
+            raise ProjectError('翻配需要引用一段视频，或粘贴方舟可访问的公开视频链接。', 422,
+                               code='audio_dubbing_source')
     elif spec.kind == 'audio' and (spec.parameters.creationType != 'audio' or spec.parameters.mode != 'tts'):
         raise ValueError('当前语音服务仅支持文本朗读。')
-    if spec.kind == 'audio' and spec.promptContent is not None and not any(part.type == 'text' and part.text.strip() for part in spec.promptContent):
+    if (spec.kind == 'audio' and spec.parameters.taskType != 'dubbing'
+            and spec.promptContent is not None
+            and not any(part.type == 'text' and part.text.strip() for part in spec.promptContent)):
         raise ValueError('语音生成需要实际文本，不能只使用参考标签。')
     if spec.kind != 'video':
         if keyframes or any(ref.role != 'reference' for ref in references):

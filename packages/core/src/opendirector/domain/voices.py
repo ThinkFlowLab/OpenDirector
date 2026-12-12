@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .minimax_speech import MINIMAX_SPEECH_MODELS, is_minimax_speech
 from .moss_speech import is_moss_speech
+from .rule_facts import SEED_AUDIO_MODEL_PREFIX
 from .zhipu_speech import is_zhipu_speech
 from .projects import ProjectError
 
@@ -49,7 +50,15 @@ def voice_error(code, status=422):
 
 
 def voice_library_capabilities(config):
-    if config.get('kind') != 'audio' or config.get('protocol') != 'openai':
+    if config.get('kind') != 'audio':
+        return None
+    if (config.get('protocol') == 'volcengine'
+            and str(config.get('modelId') or '').startswith(SEED_AUDIO_MODEL_PREFIX)):
+        return _scoped(config, 'seed', dict(
+            requiresTranscript=False, acceptsTranscript=False, requiresReferenceAudio=False,
+            supportsUploadedVoices=True, referenceEmbeddingDimension=None, canDelete=True,
+            maxBytes=15 * 1024 * 1024, formats=['wav', 'mp3'], minSeconds=2, maxSeconds=30))
+    if config.get('protocol') != 'openai':
         return None
     name = config.get('modelId', '').rsplit('/', 1)[-1].lower().replace('_', '-')
     moss, minimax = is_moss_speech(config), is_minimax_speech(config)

@@ -11,7 +11,8 @@ import {
 } from "react";
 import { VideoControls } from "./CanvasVideoControls";
 import { VideoCompatibilityTip } from "./VideoCompatibilityTip";
-import { useAssetMedia } from "./useAssetMedia.tsx";
+import { useAssetMedia, useAssetText } from "./useAssetMedia.tsx";
+import { cueAt, parseSrt } from "./subtitles";
 
 /** Milliseconds a pointer must rest on a node before preview playback starts. */
 const HOVER_PLAY_DELAY_MS = 300;
@@ -69,6 +70,8 @@ export type CanvasVideoPreviewProps = ComponentProps<"video"> & {
   locked?: boolean;
   /** Whether the canvas is currently read-only. */
   readOnly?: boolean;
+  subtitleSrc?: string;
+  subtitleLanguage?: string;
 };
 
 /**
@@ -88,10 +91,17 @@ export function CanvasVideoPreview({
   itemId,
   locked = false,
   readOnly = false,
+  subtitleSrc,
+  subtitleLanguage,
   ...props
 }: CanvasVideoPreviewProps) {
   const playback = useContext(Playback);
   const resolved = useAssetMedia(props.src);
+  const subtitle = useAssetText(subtitleSrc);
+  const cues = useMemo(
+    () => (subtitle.text ? parseSrt(subtitle.text) : []),
+    [subtitle.text],
+  );
   const element = useRef<HTMLVideoElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
@@ -103,6 +113,7 @@ export function CanvasVideoPreview({
   const [currentTime, setCurrentTime] = useState(0);
   const [muted, setMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const [playbackError, setPlaybackError] = useState(false);
   const previousSrc = useRef(props.src);
 
@@ -183,7 +194,11 @@ export function CanvasVideoPreview({
   useEffect(() => {
     const media = element.current;
     if (!media) return;
-    const sync = () => setFullscreen(document.fullscreenElement === media);
+    const sync = () =>
+      setFullscreen(
+        document.fullscreenElement === media ||
+          document.fullscreenElement === wrapper.current,
+      );
     document.addEventListener("fullscreenchange", sync);
     return () => {
       document.removeEventListener("fullscreenchange", sync);
@@ -237,12 +252,16 @@ export function CanvasVideoPreview({
 
   const toggleFullscreen = () => {
     const media = element.current;
-    if (!media) return;
-    if (document.fullscreenElement === media) {
+    const frame = wrapper.current;
+    if (!media || !frame) return;
+    if (
+      document.fullscreenElement === media ||
+      document.fullscreenElement === frame
+    ) {
       void document.exitFullscreen().catch(() => {});
       return;
     }
-    void media
+    void frame
       .requestFullscreen()
       .then(() => {
         media.muted = muted;
@@ -253,10 +272,12 @@ export function CanvasVideoPreview({
       });
   };
 
+  const caption = captionsEnabled ? cueAt(cues, currentTime) : undefined;
+
   return (
     <div
       ref={wrapper}
-      className={`cw-video-frame${controlsVisible ? " is-controls-visible" : ""}`}
+      className={`cw-video-frame${controlsVisible ? " is-controls-visible" : ""}${fullscreen ? " is-fullscreen" : ""}`}
       onPointerEnter={(event) => {
         if (event.pointerType !== "touch") setHovered(true);
       }}
@@ -327,6 +348,15 @@ export function CanvasVideoPreview({
         readOnly={readOnly}
         playbackError={playbackError}
       />
+      {caption && (
+        <div
+          className="cw-video-captions"
+          lang={subtitleLanguage}
+          aria-live="off"
+        >
+          {caption.text}
+        </div>
+      )}
       {controlsVisible && (
         <VideoControls
           media={element.current}
@@ -339,6 +369,10 @@ export function CanvasVideoPreview({
           onToggleMute={toggleMute}
           onToggleFullscreen={toggleFullscreen}
           fullscreen={fullscreen}
+          captionsAvailable={cues.length > 0}
+          captionsEnabled={captionsEnabled}
+          captionsLanguage={subtitleLanguage}
+          onToggleCaptions={() => setCaptionsEnabled((enabled) => !enabled)}
         />
       )}
     </div>

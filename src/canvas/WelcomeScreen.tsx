@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { errorMessage } from "../backend/api";
+import { draftOf } from "../backend/chatDrafts";
 import {
   chatRuntimeInventory, chatRuntimeStatus, conversation, saveChatDraft,
   type RuntimeInfo,
@@ -237,7 +238,8 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
         return;
       }
       const selected = restoreAgentSelection(projectId, stored);
-      const { messages, ...draft } = stored;
+      const { messages } = stored;
+      const draft = draftOf(stored);
       const runtimeModel = runtime !== "default" && status.modelSource === "cli"
         ? selected.harnessModels?.[runtime] ?? (selected.runtime === runtime ? selected.runtimeModel : null) ?? null
         : null;

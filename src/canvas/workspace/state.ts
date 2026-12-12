@@ -57,6 +57,7 @@ export type WorkspaceVersionHistory = {
   itemId: string;
   anchor: DOMRect;
   preparation: Promise<void>;
+  retry?: () => Promise<void>;
 };
 
 export type WorkspaceSubjectImport = {
