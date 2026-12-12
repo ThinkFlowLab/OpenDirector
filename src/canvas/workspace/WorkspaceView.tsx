@@ -624,6 +624,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
 
   const projectSnapshot = creationClient(doc.id).snapshot;
   const canvasItems = projectSnapshot?.canvasItems;
+  const sourceSubtitles = new Set(
+    projectSnapshot?.results
+      .filter((result) => result.role === "subtitle" && result.variant === "source_srt")
+      .map((result) => result.asset.assetId) ?? [],
+  );
   const projectAssets = projectSnapshot?.assets.map((asset) => ({
     id: asset.id,
     name: asset.name,
@@ -631,6 +636,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     mimeType: asset.metadata.mimeType,
     language: subtitleAssetLanguage(asset, projectSnapshot.jobs),
     authored: authoredSubtitle(asset.provenance.source),
+    source: sourceSubtitles.has(asset.id),
   }));
   const selectedGroup = single?.type === "group" ? canvasItems?.find((item) => item.id === single.id) : undefined;
   const planNode = selectedGroup?.kind === "group" && selectedGroup.runPlanItemId

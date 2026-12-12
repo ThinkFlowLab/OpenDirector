@@ -574,11 +574,27 @@ def test_a_playable_revoice_video_needs_a_video_reference(tmp_path):
     assert failure.value.code == 'audio_output_video_scope'
 
 
+def test_a_generated_source_transcript_cannot_be_the_dubbing_subtitle():
+    from types import SimpleNamespace
+    from opendirector.application.creation_generation import reject_source_subtitle
+    from opendirector.domain.creation.validation import ContractError
+    subtitle_id = uuid4()
+    spec = SimpleNamespace(id=uuid4(), parameters=SimpleNamespace(subtitleAssetId=subtitle_id))
+    source = SimpleNamespace(asset=SimpleNamespace(assetId=subtitle_id), role='subtitle', variant='source_srt')
+    with pytest.raises(ContractError) as failure:
+        reject_source_subtitle(SimpleNamespace(results=[source]), spec)
+    assert failure.value.issue.code == 'audio_subtitle_source'
+    target = SimpleNamespace(asset=SimpleNamespace(assetId=subtitle_id), role='subtitle', variant='target_srt')
+    reject_source_subtitle(SimpleNamespace(results=[target]), spec)
+    reject_source_subtitle(SimpleNamespace(results=[source]),
+                           SimpleNamespace(id=spec.id, parameters=SimpleNamespace(subtitleAssetId=None)))
+
+
 def test_input_refusals_keep_their_specific_code_at_the_command_boundary():
     from opendirector.domain.creation.commands import ContractIssue
     from opendirector.domain.creation.validation import ContractError
     for code in ('audio_subtitle_encoding', 'audio_subtitle_format', 'audio_subtitle_order',
-                 'audio_subtitle_range', 'audio_voice_scope', 'audio_output_video_scope'):
+                 'audio_subtitle_range', 'audio_subtitle_source', 'audio_voice_scope', 'audio_output_video_scope'):
         assert ContractIssue(code=code, message='refused').code == code
         assert ContractError.from_error(ProjectError('refused', 422, code=code)).issue.code == code
 

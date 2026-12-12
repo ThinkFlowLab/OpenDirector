@@ -425,6 +425,38 @@ test("opening the panel repairs a stale generated subtitle but not a user's file
   assert.equal(repairedSubtitle(choices, choices[3], "ja"), choices[3]);
 });
 
+test("a generated source transcript stays out of selection after the name changes", () => {
+  const choices = [
+    { id: "en", name: "approved-en.srt", label: "approved-en.srt", language: "en" as const, authored: true },
+    { id: "renamed", name: "take.srt", label: "take.srt", language: "en" as const, source: true },
+  ];
+  assert.equal(subtitleForLanguage(choices, "en")?.id, "en");
+  assert.equal(subtitleForTargetLanguage(choices, choices[1], "en")?.id, "en");
+  assert.equal(repairedSubtitle(choices, choices[1], "en")?.id, "en");
+  const [authored] = subtitleChoices([
+    {
+      id: "a",
+      name: "client-source_srt.srt",
+      kind: "text",
+      mimeType: "application/x-subrip",
+      language: "en",
+      authored: true,
+    },
+  ]);
+  assert.equal(authored.source, undefined);
+  const [generated] = subtitleChoices([
+    {
+      id: "b",
+      name: "renamed.srt",
+      kind: "text",
+      mimeType: "application/x-subrip",
+      language: "en",
+      source: true,
+    },
+  ]);
+  assert.equal(generated.source, true);
+});
+
 test("switching to a model without dubbing drops the language it collected", () => {
   const settings = { ...dubbing, targetLanguage: "en", subtitleAssetId: "subtitle" };
   const kept = serviceAudioSettings(settings, seedAudio(["text2audio", "dubbing"]));

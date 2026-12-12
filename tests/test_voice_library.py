@@ -765,7 +765,19 @@ def test_seed_audio_lists_presets_and_only_this_model_account_voices():
 
 def test_seed_audio_offers_no_upload_delete_or_preview():
     value = seed_config()
+    rules = input_rules(value)['voiceLibrary']
     service = library(value, lambda request: httpx.Response(500))
     with pytest.raises(ProjectError) as unsupported:
         service.create(value['id'], wav(3), filename='sample.wav', name='Alice')
     assert unsupported.value.code == 'voice_model_unsupported'
+    with pytest.raises(ProjectError) as delete:
+        service.delete(value['id'], 'file-v-live', rules['connectionId'])
+    assert delete.value.code == 'voice_delete_unsupported'
+    def handle(request):
+        return httpx.Response(200, json={'object': 'list', 'data': [
+            {'id': 'file-v-live', 'purpose': 'voice', 'status': 'active', 'model': value['modelId'],
+             'description': 'Alice'}], 'has_more': False})
+    preview = library(value, handle)
+    with pytest.raises(ProjectError) as denied:
+        preview.preview(value['id'], 'file-v-live', rules['connectionId'])
+    assert denied.value.code == 'voice_not_found'

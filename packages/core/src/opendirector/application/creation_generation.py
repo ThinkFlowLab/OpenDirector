@@ -105,6 +105,19 @@ def transmitted_assets(references):
     return assets
 
 
+def reject_source_subtitle(snapshot, spec):
+    subtitle_id = spec.parameters.subtitleAssetId
+    if subtitle_id is None:
+        return
+    if any(result.asset.assetId == subtitle_id and result.role == 'subtitle' and result.variant == 'source_srt'
+           for result in snapshot.results):
+        raise ContractError(
+            'audio_subtitle_source',
+            '生成的原文字幕不能作为配音字幕，请选择目标字幕或导入的字幕。',
+            spec.id,
+        )
+
+
 class CreationGeneration(GenerationRuntime):
     def __init__(self, projects, configs, provider=None, *, availability=None):
         super().__init__()
@@ -421,6 +434,8 @@ class CreationGeneration(GenerationRuntime):
             config, public, effective_spec, resolved = resolved_inputs
         try:
             validate_generation(effective_spec, public, resolved, submitting=True)
+            if effective_spec.kind == 'audio':
+                reject_source_subtitle(snapshot, effective_spec)
             if effective_spec.kind == 'audio' and effective_spec.parameters.creationType == 'audio':
                 if prechecked_voice is not None:
                     old_spec, voice_spec, voice_config, voice_failure = prechecked_voice

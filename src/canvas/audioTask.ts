@@ -231,7 +231,9 @@ export function subtitleForLanguage(
   language: string | undefined,
 ): SubtitleChoice | undefined {
   if (!language) return undefined;
-  const matching = choices.filter((choice) => choice.language === language);
+  const matching = choices.filter(
+    (choice) => choice.language === language && !choice.source,
+  );
   for (let index = matching.length - 1; index >= 0; index--)
     if (matching[index].authored) return matching[index];
   return matching.length ? matching[matching.length - 1] : undefined;
@@ -247,7 +249,7 @@ export function subtitleForTargetLanguage(
       return current.authored
         ? current
         : subtitleForLanguage(choices, language);
-    if (current.language === language) return current;
+    if (current.language === language && !current.source) return current;
   }
   return subtitleForLanguage(choices, language);
 }
@@ -258,7 +260,7 @@ export function repairedSubtitle(
   language: string | undefined,
 ): SubtitleChoice | undefined {
   if (!current || current.authored) return current;
-  if (current.language === language) return current;
+  if (current.language === language && !current.source) return current;
   return subtitleForLanguage(choices, language);
 }
 
@@ -312,6 +314,7 @@ export function subtitleChoices(
     mimeType?: string;
     language?: string;
     authored?: boolean;
+    source?: boolean;
   }[],
   preferredId?: string | null,
 ): SubtitleChoice[] {
@@ -341,7 +344,9 @@ export function subtitleChoices(
       name,
       language,
       ...(asset.authored ? { authored: true } : {}),
-      ...(isSourceSubtitle(name) ? { source: true } : {}),
+      ...(asset.source ?? (isSourceSubtitle(name) && !asset.authored)
+        ? { source: true }
+        : {}),
     };
     const group = groups.get(key);
     if (group) group.push(item);
@@ -350,6 +355,7 @@ export function subtitleChoices(
   return [...groups.values()].map((group) => {
     const chosen =
       (preferredId && group.find((item) => item.id === preferredId)) ||
+      [...group].reverse().find((item) => !item.source) ||
       group[group.length - 1];
     return {
       id: chosen.id,

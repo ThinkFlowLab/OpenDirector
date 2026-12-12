@@ -80,6 +80,7 @@ ENGLISH_BY_CODE = {
     'audio_subtitle_format': 'The subtitle must be valid SRT: each cue needs a start --> end timing line.',
     'audio_subtitle_order': 'Subtitle cue start times must increase in file order.',
     'audio_subtitle_range': 'The subtitle timeline must fall within the referenced video duration.',
+    'audio_subtitle_source': 'The generated source transcript cannot be used as a dubbing subtitle. Choose a target subtitle or an imported file.',
     'audio_subtitle_transport': 'A subtitle file needs a fetchable address: configure object storage before dubbing with subtitles.',
     'seed_audio_storage': 'This task needs media the provider can fetch. Configure the model account object storage first.',
     'seed_audio_storage_rejected': 'Object storage rejected the upload. Check the bucket, region and access keys.',
