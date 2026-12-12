@@ -13,12 +13,12 @@ from uuid import UUID, uuid5
 
 from PIL import Image
 
-from opendirector.application.tool_operations import TOOLS, Source, ToolContext, select_image_objects
-from opendirector.application.model_availability import ModelAvailability, tool_request
-from opendirector.application.tool_image_inputs import image_execution, image_request_parameters, local_image_resize, validate_image_sources
-from opendirector.domain.capabilities import LABELS
-from opendirector.domain.capability_messages import MissingToolModelError
-from opendirector.domain.image_inputs import image_input_policy
+from opendirector.application.media_tools.tool_operations import TOOLS, Source, ToolContext, select_image_objects
+from opendirector.application.providers.model_availability import ModelAvailability, tool_request
+from opendirector.application.media_tools.tool_image_inputs import image_execution, image_request_parameters, local_image_resize, validate_image_sources
+from opendirector.domain.providers.capabilities import LABELS
+from opendirector.domain.providers.capability_messages import MissingToolModelError
+from opendirector.domain.media.image_inputs import image_input_policy
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.ports.gateway import gateway

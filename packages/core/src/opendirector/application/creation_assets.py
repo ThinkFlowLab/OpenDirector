@@ -15,7 +15,7 @@ from opendirector.domain.creation.assets import Asset, AssetDownloadFile, AssetD
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.url_import import url_import_error
+from opendirector.domain.library.url_import import url_import_error
 from opendirector.media.downloads import download_video, validate_url, video_filename
 from opendirector.media.processing import open_image, png
 from opendirector.ports.files import (

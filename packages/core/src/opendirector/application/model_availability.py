@@ -11,12 +11,12 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
-from opendirector.domain import capability_contract
-from opendirector.domain.image_inputs import image_input_policy
+from opendirector.domain.providers import capability_contract
+from opendirector.domain.media.image_inputs import image_input_policy
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import keyframe_frame
-from opendirector.domain.request_constraints import INPUT_ROLES, constraint_failure, input_details, role_evidence
-from opendirector.domain.capability_messages import constraint_rejection
+from opendirector.domain.providers.request_constraints import INPUT_ROLES, constraint_failure, input_details, role_evidence
+from opendirector.domain.providers.capability_messages import constraint_rejection
 from opendirector.domain.voices import effective_speech_voice
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.capability_probe import CapabilityProbe, automatic, identity

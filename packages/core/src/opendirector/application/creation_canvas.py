@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from pydantic import JsonValue
 from pydantic_core import to_jsonable_python
 
-from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.library.creation_assets import CreationAssets
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
@@ -306,7 +306,7 @@ def bind_unique_timeline_sources(data, document, *, new_slot_ids):
 class CreationCanvas:
     def __init__(self, projects):
         self.projects = projects
-        from opendirector.application.creation_assets import CreationAssets
+        from opendirector.application.library.creation_assets import CreationAssets
         self.assets = CreationAssets(projects)
 
     def _available(self, asset):
@@ -354,7 +354,7 @@ class CreationCanvas:
                     obj['revision'] += 1
         result = ProjectSnapshot.model_validate(data)
         validate_frame_reference_limit(result)
-        from opendirector.application.subject_library import SubjectLibrary
+        from opendirector.application.library.subject_library import SubjectLibrary
         SubjectLibrary(self.projects).validate_imports(before, result)
         previous_inputs = {value.id: value for doc in before.editorDocuments for value in doc.inputConnections}
         items = {item.id: item for item in result.canvasItems}
@@ -471,11 +471,11 @@ class CreationCanvas:
         return Point(x=position.x - origin.x, y=position.y - origin.y).model_dump()
 
     def _validate_timeline(self, document, snapshot):
-        from .creation_timeline import validate_timeline_resources
+        from ..timeline.creation_timeline import validate_timeline_resources
         validate_timeline_resources(document.data, snapshot, self.assets)
 
     def _publish_render(self, data, payload):
-        from .creation_timeline import timeline_source_refs
+        from ..timeline.creation_timeline import timeline_source_refs
         from opendirector.domain.creation.editors import timeline_duration
         item = self._editable(data, payload.itemId)
         if item['kind'] != 'timeline' or item['binding']['objectRef']['id'] != str(payload.editorId):
@@ -1228,7 +1228,7 @@ class CreationCanvas:
 
     def generation_precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple[UUID, ...], *, generation=None) -> dict:
         if generation is None:
-            from opendirector.application.creation_generation import CreationGeneration
+            from opendirector.application.creation.creation_generation import CreationGeneration
             generation = CreationGeneration(self.projects, gateway().models(self.projects.local.repository))
         return generation.precheck(snapshot, spec_ids)
 
@@ -1247,7 +1247,7 @@ class CreationCanvas:
         ))
 
     def query_snapshot(self, query, *, generation=None, availability=None):
-        from opendirector.application.creation_history import CreationHistory
+        from opendirector.application.creation.creation_history import CreationHistory
         snapshot = self.projects.snapshot(query.projectId)
         history = CreationHistory(self.projects)
         if query.type == 'project.get':

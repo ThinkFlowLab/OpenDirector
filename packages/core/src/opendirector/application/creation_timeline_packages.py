@@ -16,8 +16,8 @@ from uuid import UUID, uuid5
 import zipfile
 
 from pydantic import ValidationError
-from opendirector.application.creation_assets import CreationAssets
-from opendirector.application.creation_canvas import asset_ref
+from opendirector.application.library.creation_assets import CreationAssets
+from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.editors import TimelineData

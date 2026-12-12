@@ -14,8 +14,8 @@ from opendirector.domain.projects import ProjectError
 from opendirector.media.processing import Workspace, trim
 from opendirector.ports.files import AssetFileWrite
 from opendirector.ports.gateway import gateway
-from .creation_canvas import CreationCanvas, asset_ref
-from .creation_media_publication import media_edit_source, publish_media
+from ..creation.creation_canvas import CreationCanvas, asset_ref
+from ..creation.creation_media_publication import media_edit_source, publish_media
 
 
 class CreationVideoTrim:

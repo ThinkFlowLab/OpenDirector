@@ -141,6 +141,44 @@ CONTRACT_MESSAGES = {
 }
 
 
+CONTRACT_MESSAGES_AR = {
+    'motion_source_limit': 'تتجاوز حركة {section} حد {limit} حرفًا ({size} حرفًا). اختصر المصدر.',
+    'motion_theme_object': 'يجب أن يكون theme كائن JSON.',
+    'motion_theme_fields': 'حقول سمة غير مدعومة: {fields}. الحقول المسموح بها: {allowed}.',
+    'motion_theme_color': 'لون سمة غير صالح {field}. استخدم #RRGGBB.',
+    'motion_version_invalid': 'قدّم editor_document:{editor}:REVISION مع رقم مراجعة صحيح موجب يطابق expectedRevision.',
+    'motion_kind_invalid': 'يجب أن يكون المستند المستهدف من نوع kind=motion.',
+    'motion_document_invalid': 'فشل التحقق من مستند الحركة للحقول: {fields}.',
+    'motion_edit_failed': 'لم يجتز تحرير الحركة التحقق. تحقق من معلمات المقطع أو ورقة الأنماط أو النص البرمجي وأعد المحاولة.',
+    'role_restricted': 'لا يمكن تعديل مقاطع الحركة المقفلة أو إعادة ترتيبها أو إزالتها: {clips}. مرّر unlock=true لتحرير المقاطع المقفلة.',
+    'motion_html_empty': 'يجب أن يكون html سلسلة HTML/SVG غير فارغة تحتوي على مقاطع [data-clip-id].',
+    'motion_script_invalid': 'فشل النص البرمجي للحركة في التحقق من الصياغة أو السلامة. تحقق من script وأعد المحاولة.',
+    'motion_patches_empty': 'يجب أن تكون patches قائمة غير فارغة.',
+    'motion_clip_not_found': 'لم يُعثر على مقاطع الحركة المستهدفة: {clips}.',
+    'motion_patch_noop': 'لم يُحدث التصحيح أي تغييرات فعلية؛ القيم المقدمة تطابق بالفعل التجاوزات الحالية.',
+    'motion_upsert_args_invalid': 'يتطلب upsert_clip وجود clipId وhtml غير فارغ.',
+    'motion_find_not_found': 'لم يُعثر على مقتطف find المستهدف في {section} الحالي. اقرأ المصدر الحالي باستخدام motion scene قبل التصحيح.',
+    'motion_find_ambiguous': 'طابق find عدد {count} مرة في {section} الحالي. قدّم سياقًا محيطًا إضافيًا أو مرّر replaceAll=true.',
+    'motion_patch_args_invalid': 'قدّم إما find وreplace، أو مصدر {section} الكامل.',
+    'motion_ids_empty': 'يجب أن تكون ids قائمة غير فارغة.',
+    'motion_position_invalid': 'موضع طبقة غير مدعوم: {position}. القيم المسموح بها: front, back, forward, backward.',
+    'motion_inspect_sheet_limit': 'عدد كبير جدًا من ملفات ورقة اتصال الفحص في مجلد الإخراج. اختر مجلدًا آخر.',
+    'motion_theme_empty': 'قدّم لون سمة واحدًا على الأقل أو مدة.',
+    'motion_action_invalid': 'إجراء تحرير حركة غير مدعوم: {action}.',
+    'motion_skill_not_found': 'لم يُعثر على مهارة Motion Director أو ملف مرجعها: {name}/{file}. شغّل motion skills لسرد المهارات المتاحة.',
+    'motion_skill_invalid': 'تعذّرت قراءة ملف مهارة Motion Director: {name}/{file}. استخدم ملف md أو txt أو json داخل مجلد المهارة، بحجم 65536 بايت كحد أقصى.',
+    'motion_create_action': 'استخدم save_files لإنشاء مستند حركة.',
+    'motion_position_required': 'قدّم كلًا من x وy لإنشاء عقدة لوحة حركة.',
+    'motion_editor_required': 'قدّم editorId لتحرير مستند حركة موجود.',
+    'version_required': 'تفتقد expectedVersions الإصدارات الحالية للكائنات التي يغيّرها هذا الأمر. اقرأ كل مراجعة حالية (query object.get --object-id ID) وأرسلها جميعًا: expectedVersions += [{entries}]; CLI: {options}',
+    'use_canvas_move': 'يُعد canvas.update مع position دون parentId نقلًا. استخدم canvas.move بدلًا من ذلك (أضف parentId فقط لتغيير مجموعته): {command}; CLI: {cli}',
+    'split_canvas_update': 'يغيّر canvas.update الموضع و{fields} دون parentId؛ تمر تغييرات الموضع عبر canvas.move. أرسل أمرين بالترتيب. الخطوة 1: {first}; CLI: {first_cli}; الخطوة 2، باستخدام مراجعة العقدة من إيصال الخطوة 1 (NEXT_REVISION): {second}; CLI: {second_cli}',
+    'revision_conflict': 'تغيّر هذا العنصر منذ تحميله: إنه عند المراجعة {current}، والمتوقع {expected}. أعد تحميله وحاول مرة أخرى.',
+    'result_not_adoptable': 'لا يمكن لمصنوع جانبي (مسار صوتي أو ترجمة) أن يحل محل النتيجة المعتمدة.',
+    'help_field_invalid': 'مسار حقل مخطط غير صالح {requested}. أقرب مسار صالح: {nearest}; الحقول عند {level}: {fields}; مثال: {example}',
+}
+
+
 def _pattern(template: str) -> re.Pattern:
     parts = re.split(r'\{(\w+)\}', template)
     return re.compile(''.join(re.escape(part) if index % 2 == 0 else f'(?P<{part}>.*?)'
@@ -172,6 +210,8 @@ def contract_message(code: str | None, language: str | None, message: str,
             return None
         fields = match.groupdict()
     primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
+    if primary.startswith('ar'):
+        return CONTRACT_MESSAGES_AR[code].format(**fields)
     if primary and not primary.startswith('zh'):
         return message
     return CONTRACT_MESSAGES[code][0].format(**fields)

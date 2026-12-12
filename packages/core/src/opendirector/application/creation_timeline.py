@@ -1,5 +1,5 @@
 """Shared resource validation for retained timeline edits and publication."""
-from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.editors import TimelineData
 from opendirector.domain.creation.project import ProjectSnapshot

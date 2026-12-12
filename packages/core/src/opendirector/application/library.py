@@ -10,7 +10,7 @@ Invariants (docs/ASSET-LIBRARY-DESIGN.md §5):
 from typing import List
 from uuid import UUID
 
-from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.domain.creation.base import Fingerprint
 from opendirector.domain.creation.library import (
     LibraryIndex, LibraryItem, LibraryMediaMetadata, LibraryOrigin,

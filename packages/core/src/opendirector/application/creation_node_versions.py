@@ -6,7 +6,7 @@ never filenames or matching bytes. Jobs, results and input snapshots are read on
 from copy import deepcopy
 from uuid import UUID, uuid5
 
-from opendirector.application.creation_canvas import (
+from opendirector.application.creation.creation_canvas import (
     CreationCanvas, asset_ref, current_asset, prompt_projection, resolve_reference, resolved_inputs,
 )
 from opendirector.domain.creation.generation import FollowingReference, validate_generation

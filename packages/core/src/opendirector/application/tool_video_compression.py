@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from pathlib import PurePath
 
-from opendirector.application.tool_context import Output
+from opendirector.application.media_tools.tool_context import Output
 from opendirector.domain.projects import ProjectError
 from opendirector.media import processing as media
 from opendirector.media.async_work import blocking

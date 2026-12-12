@@ -2,8 +2,8 @@
 import re
 from urllib.parse import urlsplit
 
-from .projects import ProjectError
-from .rule_facts import SERVICE_VOICE_PATTERN
+from ..projects import ProjectError
+from ..rule_facts import SERVICE_VOICE_PATTERN
 
 
 ZHIPU_SPEECH_MODELS = frozenset({'glm-tts'})

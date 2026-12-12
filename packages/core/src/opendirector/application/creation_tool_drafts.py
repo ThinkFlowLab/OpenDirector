@@ -1,7 +1,7 @@
 """Unified tool inputs and publication, independent of the canvas runtime."""
 from uuid import UUID, uuid5
 
-from opendirector.application.creation_canvas import CreationCanvas, asset_ref, current_asset
+from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_asset
 from opendirector.domain.creation.canvas import media_card_size
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.editors import ToolDraftBinding
@@ -138,7 +138,7 @@ def release_placeholder(service, task, session=None):
 
 def publish_outputs(service, task, session, policy):
     """Stable output identities + an atomic project command recover a lost ack."""
-    from opendirector.application.tool_tasks import output_item_id
+    from opendirector.application.media_tools.tool_tasks import output_item_id
     snapshot = service.projects.snapshot(task['projectId'])
     canvas = task.get('canvas') or {}
     source = next((item for item in snapshot.canvasItems if str(item.id) == canvas.get('nodeId')), None)

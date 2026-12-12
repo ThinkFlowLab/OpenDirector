@@ -3,9 +3,9 @@
 Sizes are wire dimensions, not a promise about an arbitrary remote model.
 Unknown compatible services retain the adapter's fixed-size choices.
 """
-from .projects import ProjectError
+from ..projects import ProjectError
 from .video_output import RATIOS
-from .bigmodel_image import BIGMODEL_IMAGE_OUTPUTS
+from ..providers.bigmodel_image import BIGMODEL_IMAGE_OUTPUTS
 
 
 def image_outputs(config, profile):

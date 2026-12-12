@@ -6,7 +6,7 @@ references; execution identity, models and parameters remain in that ledger.
 """
 from uuid import UUID, uuid5
 
-from opendirector.application.creation_assets import CreationAssets
+from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.domain.creation.assets import AssetProvenance, AssetRef
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError

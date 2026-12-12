@@ -8,11 +8,11 @@ import time
 from urllib.parse import urlsplit
 
 from opendirector.domain.input_rules import input_rules
-from opendirector.domain.model_connection import connection_fields, model_fields
+from opendirector.domain.providers.model_connection import connection_fields, model_fields
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.chat_completions import ChatCompletions, chat_payload
 from opendirector.integrations.model_capabilities import read_service_models, read_video_capabilities
-from opendirector.application.model_availability import ModelAvailability, requests_for
+from opendirector.application.providers.model_availability import ModelAvailability, requests_for
 
 
 _SAVED_KEY = '请填写该服务的 API Key；新地址不能复用原地址的密钥。'

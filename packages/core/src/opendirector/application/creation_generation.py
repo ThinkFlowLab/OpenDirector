@@ -13,11 +13,11 @@ from uuid import uuid4, uuid5
 
 from filelock import FileLock, Timeout
 
-from opendirector.application.creation_assets import CreationAssets
-from opendirector.application.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, visible_item_ids
-from opendirector.application.voice_library import VoiceLibrary
-from opendirector.application.model_availability import ModelAvailability, generation_request
-from opendirector.application.generation_runtime import GenerationRuntime, _self_hosted_video
+from opendirector.application.library.creation_assets import CreationAssets
+from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, visible_item_ids
+from opendirector.application.library.voice_library import VoiceLibrary
+from opendirector.application.providers.model_availability import ModelAvailability, generation_request
+from opendirector.application.creation.generation_runtime import GenerationRuntime, _self_hosted_video
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem, VideoCanvasItem, AudioCanvasItem
 from opendirector.domain.creation.base import ObjectVersion
@@ -28,12 +28,12 @@ from opendirector.domain.creation.generation import (DEFAULT_MUSIC_SECONDS, Inpu
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
-from opendirector.domain.image_presets import preset_prompt
+from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
-from opendirector.domain.minimax_speech import is_minimax_speech
+from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import duration_matches
-from opendirector.domain.video_output import apply_video_resolution
+from opendirector.domain.media.video_output import apply_video_resolution
 from opendirector.domain.voices import voice_library_capabilities
 from opendirector.ports.gateway import gateway
 from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
@@ -184,25 +184,25 @@ class CreationGeneration(GenerationRuntime):
             'audio': {'speaker': 'zh_female_vv_uranus_bigtts', 'audio_params': {'format': 'mp3', 'sample_rate': 24000}}}[spec.kind]
         intent = spec.parameters.model_dump(exclude_none=True)
         if spec.kind == 'video' and config['protocol'] == 'opendev_magi':
-            from opendirector.domain.opendev_magi import parameters as opendev_magi_parameters
+            from opendirector.domain.providers.opendev_magi import parameters as opendev_magi_parameters
             return opendev_magi_parameters(config, intent)
         if spec.kind == 'video' and config['protocol'] == 'higgsfield_open':
-            from opendirector.domain.higgsfield import parameters as magi2_parameters
+            from opendirector.domain.providers.higgsfield import parameters as magi2_parameters
             return magi2_parameters(config, intent, node['videoMode'],
                                     any(records[key]['kind'] == 'image' for key in node['referenceIds']))
         if spec.kind == 'video' and config['protocol'] == 'bigmodel_video':
-            from opendirector.domain.bigmodel_video import cogvideo_parameters
+            from opendirector.domain.providers.bigmodel_video import cogvideo_parameters
             return {**cogvideo_parameters(config, intent), 'watermark': not self.settings.get()['removeWatermark']}
         if spec.kind == 'video' and config['protocol'] == 'happywan_video':
-            from opendirector.domain.happywan import parameters
+            from opendirector.domain.providers.happywan import parameters
             return parameters(config, intent, watermark=not self.settings.get()['removeWatermark'])
         if spec.kind == 'video' and config['protocol'] == 'kling_video':
-            from opendirector.domain.kling_models import kling_parameters
+            from opendirector.domain.providers.kling_models import kling_parameters
             return kling_parameters(config, intent, any(records[key]['kind'] == 'image' for key in node['referenceIds']))
         if spec.kind == 'text':
             params.update(thinking=intent['thinking'], max_tokens=intent['maxTokens'])
         if spec.kind == 'image':
-            from opendirector.domain.image_output import resolve_image_output
+            from opendirector.domain.media.image_output import resolve_image_output
             params['size'] = resolve_image_output(config, input_rules(config), intent)
             if input_rules(config)['profile'] == 'openai-gpt-image' and spec.parameters.quality != 'auto':
                 params['quality'] = spec.parameters.quality

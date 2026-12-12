@@ -1,7 +1,7 @@
 """Model identity and input rules for MiniMax synchronous speech synthesis (T2A v2)."""
 from urllib.parse import urlsplit
 
-from .projects import ProjectError
+from ..projects import ProjectError
 
 # https://platform.minimaxi.com/docs/api-reference/speech-t2a-http
 MINIMAX_SPEECH_MODELS = frozenset({

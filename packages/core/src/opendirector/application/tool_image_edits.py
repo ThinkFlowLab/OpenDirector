@@ -3,8 +3,8 @@ import json
 
 from PIL import Image
 
-from opendirector.application.tool_context import Output, ToolContext, _source_image, _with, image_output
-from opendirector.domain.image_presets import PRESETS, preset_instructions
+from opendirector.application.media_tools.tool_context import Output, ToolContext, _source_image, _with, image_output
+from opendirector.domain.media.image_presets import PRESETS, preset_instructions
 from opendirector.domain.projects import ProjectError
 from opendirector.media import processing as media
 

@@ -1,4 +1,4 @@
-from .projects import ProjectError
+from ..projects import ProjectError
 
 
 def validate_minimax_image_reference(mime, width, height):

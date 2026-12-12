@@ -51,8 +51,6 @@ test('Native dialogs have matching keys and placeholders in every locale', () =>
         Object.keys(migrationMessages['en-US'][key]).sort(), `${locale} ${key}`);
     }
   }
-  // Arabic mirrors the English plural shapes and placeholders exactly;
-  // Chinese intentionally has a single plural form.
   for (const key of ['found', 'remaining']) {
     assert.deepEqual(Object.keys(migrationMessages['ar-EG'][key]).sort(),
       Object.keys(migrationMessages['en-US'][key]).sort(), `ar-EG ${key}`);

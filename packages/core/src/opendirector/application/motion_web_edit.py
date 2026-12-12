@@ -9,9 +9,9 @@ import string
 import subprocess
 from typing import Any
 
-from opendirector.application.motion_generation import _normalize_hex_color
-from opendirector.application.motion_skills import read_motion_skill
-from opendirector.application.motion_web_render import _strip_outer_stage_wrapper
+from opendirector.application.motion.motion_generation import _normalize_hex_color
+from opendirector.application.motion.motion_skills import read_motion_skill
+from opendirector.application.motion.motion_web_render import _strip_outer_stage_wrapper
 from opendirector.installation import SOURCE_ROOT
 
 VALID_WEB_ENTER = frozenset({

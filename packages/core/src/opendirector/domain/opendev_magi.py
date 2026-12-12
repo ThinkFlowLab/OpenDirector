@@ -3,7 +3,7 @@ import ipaddress
 from urllib.parse import urlsplit
 
 from .higgsfield import normalize_output
-from .projects import ProjectError
+from ..projects import ProjectError
 
 
 BASE = 'https://api.openai-next.com'

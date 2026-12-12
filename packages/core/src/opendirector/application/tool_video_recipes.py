@@ -4,8 +4,8 @@ from pathlib import PurePath
 
 from PIL import Image, ImageChops, ImageFilter
 
-from opendirector.application.tool_context import Output, Source, ToolContext, ToolInputError
-from opendirector.domain.capabilities import EditMask, Tracks
+from opendirector.application.media_tools.tool_context import Output, Source, ToolContext, ToolInputError
+from opendirector.domain.providers.capabilities import EditMask, Tracks
 from opendirector.domain.projects import ProjectError
 from opendirector.media import blockout
 from opendirector.media import processing as media

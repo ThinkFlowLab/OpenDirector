@@ -25,6 +25,25 @@ test('Desktop locale mapping and IPC allowlist cover Arabic', () => {
   }
 });
 
+function keyPaths(value, prefix = '') {
+  if (!value || typeof value !== 'object') return [prefix];
+  return Object.entries(value).flatMap(([key, child]) =>
+    keyPaths(child, prefix ? `${prefix}.${key}` : key));
+}
+
+test('Desktop catalogs expose the same keys in every locale', () => {
+  for (const catalog of [messages, migrationMessages]) {
+    const expected = keyPaths(catalog['en-US']).sort();
+    assert.deepEqual(keyPaths(catalog['ar-EG']).sort(), expected, 'ar-EG');
+    const zh = keyPaths(catalog['zh-CN']).sort();
+    assert.deepEqual(
+      zh,
+      expected.filter((key) => !key.endsWith('.one')),
+      'zh-CN',
+    );
+  }
+});
+
 test('Switching to Arabic persists and is restored on relaunch', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'od-locale-'));
   const file = join(directory, 'locale');
@@ -33,7 +52,6 @@ test('Switching to Arabic persists and is restored on relaunch', async () => {
     assert.equal(writeLocalePreference(file, 'fr-FR'), false);
     assert.equal(writeLocalePreference(file, 'ar-EG'), true);
     assert.equal(await readFile(file, 'utf8'), 'ar-EG');
-    // A fresh launch reads the persisted choice over the system locale.
     const restored = readLocalePreference(file, 'en-US');
     assert.equal(restored, 'ar-EG');
     assert.equal(messages[restored].quit, messages['ar-EG'].quit);

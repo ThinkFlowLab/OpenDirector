@@ -1,7 +1,7 @@
 """Verified limits for the MOSS Open Platform image service."""
 from urllib.parse import urlsplit
 
-from .projects import ProjectError
+from ..projects import ProjectError
 
 
 MOSS_IMAGE_MODELS = frozenset({
