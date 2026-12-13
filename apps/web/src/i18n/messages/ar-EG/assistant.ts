@@ -282,7 +282,7 @@ export const assistant = {
   "assistant.agent.editModels": "تحرير نماذج {name}",
   "assistant.agent.edit": "تحرير",
   "assistant.agent.defaultGroup": "الافتراضي",
-  "assistant.agent.bundled": "المدمج مع OpenCode",
+  "assistant.agent.bundled": "الوكيل المدمج",
   "assistant.agent.noAgentModels": "لا يوجد نموذج محادثة مُعدّ بعد",
   "assistant.agent.manageModels": "إدارة النماذج",
   "assistant.agent.models": "النماذج",
