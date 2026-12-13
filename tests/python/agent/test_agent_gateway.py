@@ -1239,7 +1239,10 @@ async def test_read_only_tools_skip_write_lease_renewal(tmp_path, monkeypatch):
     assert _requires_edit_lease('read_project', {}) is False
     assert _requires_edit_lease('motion_render', {'editorId': str(uuid4()), 'path': 'out.mp4'}) is False
     assert _requires_edit_lease('motion_render', {'publishItemId': str(uuid4())}) is True
-    for task_tool in ('compression_task', 'structure_reference_task', 'blockout_task'):
+    for submit_tool in ('video_matting', 'video_depth_capture', 'video_mask_composite'):
+        assert _requires_edit_lease(submit_tool, {}) is True
+    for task_tool in ('compression_task', 'structure_reference_task', 'blockout_task',
+                      'matting_task', 'depth_capture_task', 'mask_composite_task'):
         assert _requires_edit_lease(task_tool, {'taskId': str(uuid4()), 'action': 'get'}) is False
         assert _requires_edit_lease(task_tool, {'taskId': str(uuid4()), 'action': 'cancel'}) is True
         assert _requires_edit_lease(task_tool, {'taskId': str(uuid4()), 'action': 'publish'}) is True
@@ -1654,7 +1657,13 @@ async def test_post_dispatch_failure_keeps_call_id_bound(gateway, monkeypatch, v
 @pytest.mark.anyio
 @pytest.mark.parametrize(('name', 'parameters', 'tool'), [
     ('video_compress', {'preset': 'preview'}, 'video-compress'),
-    ('video_structure_reference', {'resolution': '480P'}, 'video-structure-reference'),
+    ('video_matting', {}, 'video-matting'),
+    ('video_depth_capture', {}, 'video-depth-capture'),
+    ('video_mask_composite', {}, 'video-mask-composite'),
+    ('matting_task', {'action': 'get'}, 'video-matting'),
+    ('depth_capture_task', {'action': 'get'}, 'video-depth-capture'),
+    ('mask_composite_task', {'action': 'get'}, 'video-mask-composite'),
+    ('video_structure_reference', {'resolution': '480P', 'output': 'subject-depth'}, 'video-structure-reference'),
     ('video_blockout', {}, 'video-blockout'),
     ('compression_task', {'action': 'get'}, 'video-compress'),
     ('structure_reference_task', {'action': 'get'}, 'video-structure-reference'),
@@ -1676,7 +1685,12 @@ async def test_task_tool_input_failure_releases_id_before_service_dispatch(gatew
     gateway.business.generation = SimpleNamespace(tool_tasks=SimpleNamespace(submit=submit, get=get))
     arguments = {'taskId': str(uuid4()), **parameters}
     invalid_arguments = [{'taskId': value} for value in ('invalid-uuid', [], {}, None)]
-    if name.startswith('video_'):
+    if name == 'video_mask_composite':
+        sources = [str(uuid4()), str(uuid4())]
+        arguments['sourceAssetIds'] = sources
+        invalid_arguments.extend({'sourceAssetIds': value} for value in (
+            None, [], sources[:1], sources + sources[:1], [sources[0], 'invalid-uuid']))
+    elif name.startswith('video_'):
         arguments['sourceAssetId'] = str(uuid4())
         invalid_arguments.extend({'sourceAssetId': value} for value in ('invalid-uuid', None, []))
     else:
@@ -1691,6 +1705,12 @@ async def test_task_tool_input_failure_releases_id_before_service_dispatch(gatew
     conflict = await gateway.call('task', name, {**arguments, 'taskId': str(uuid4())})
     assert conflict.value['code'] == 'command_conflict'
     assert len(calls) == 1
+    if name.startswith('video_'):
+        assert calls[0]['tool'] == tool
+    if name == 'video_mask_composite':
+        assert calls[0]['sourceAssetIds'] == sources
+    if name == 'video_structure_reference':
+        assert calls[0]['parameters']['output'] == 'subject-depth'
     await gateway.close()
 
 
