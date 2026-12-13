@@ -676,21 +676,21 @@ def test_publish_segment_plan_persists_a_read_only_card(api, tmp_path):
                     status='rejected')
 
 
-def test_canvas_owner_survives_expiry_and_server_restart_until_takeover(api, monkeypatch):
+def test_canvas_owner_survives_expiry_and_server_restart_until_takeover(tmp_path, monkeypatch):
     from opendirector.infrastructure import local_projects
 
-    client, local = api
-    path, command, _ = create(client)
-    owner = client.headers['x-opendirector-session']
-    preview = str(uuid4())
+    owner, preview = str(uuid4()), str(uuid4())
     allow_preview = {'X-OpenDirector-Allow-Preview': 'true'}
-    opened = client.post(path + '/open-canvas', headers=allow_preview)
-    assert opened.json()['editing'] == {'mode': 'edit'}
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': owner}
+    with TestClient(create_app(LocalProjects(tmp_path)), headers=headers) as client:
+        path, command, _ = create(client)
+        opened = client.post(path + '/open-canvas', headers=allow_preview)
+        assert opened.json()['editing'] == {'mode': 'edit'}
 
     clock = local_projects.time.time
     future = clock() + LocalProjects.LEASE_SECONDS + 1
     monkeypatch.setattr(local_projects.time, 'time', lambda: future)
-    restarted = LocalProjects(local.repository)
+    restarted = LocalProjects(tmp_path)
     with TestClient(create_app(restarted), headers={'X-OpenDirector-Request': '1'}) as other:
         viewer = {'X-OpenDirector-Session': preview}
         editor = {'X-OpenDirector-Session': owner}

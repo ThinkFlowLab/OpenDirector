@@ -1,6 +1,7 @@
 """Verify launcher startup and port diagnostics."""
 
 import io
+import json
 import pytest
 import os
 import signal
@@ -121,11 +122,13 @@ def test_cli_exit_and_abrupt_parent_death_release_api_port_and_runtime_lock(tmp_
                     time.sleep(.05)
             else:
                 raise AssertionError('CLI did not become ready')
-            rows = subprocess.check_output(['ps', '-axo', 'pid=,ppid=,command='], text=True).splitlines()
-            api_pid = next(int(fields[0]) for row in rows if len(fields := row.strip().split(None, 2)) == 3
-                           and int(fields[1]) == process.pid and 'opendirector_api.server' in fields[2])
             discovery = tmp_path / 'data' / '.opendirector' / 'server.json'
-            assert discovery.is_file()
+            server = json.loads(discovery.read_text())
+            assert server['port'] == port
+            child = server['pid']
+            parent = subprocess.check_output(['ps', '-o', 'ppid=', '-p', str(child)], text=True)
+            assert int(parent) == process.pid
+            api_pid = child
             os.kill(process.pid, stop_signal)
             if stop_signal == signal.SIGINT:
                 time.sleep(.05)
