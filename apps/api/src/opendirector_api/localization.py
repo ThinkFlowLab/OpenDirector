@@ -10,12 +10,12 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
-from opendirector.domain.url_import import url_import_message
+from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
 from opendirector.domain.creation.contract_messages import contract_message
-from opendirector.domain.capabilities import Capability
-from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
+from opendirector.domain.providers.capabilities import Capability
+from opendirector.domain.providers.capability_messages import english_capability_message, missing_tool_model_message
 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
@@ -101,10 +101,10 @@ ENGLISH_BY_CODE = {
     'audio_reference_image': 'That reference cannot be sent: Seed Audio takes PNG, JPEG or WEBP images within the size limit.',
     'audio_reference_audio': 'Voice references must be WAV or MP3 and 2 to 30 seconds long.',
     'audio_reference_count': 'Seed Audio takes at most one image, one video, or six voice references up to 180 seconds in total.',
-    'audio_reference_mix': 'Seed Audio cannot combine these inputs: send one image, one video with optional voice clips, or voice clips alone.',
+    'audio_reference_mix': 'Seed Audio cannot combine these inputs: send one image alone (describe the voice in the prompt), one video with optional voice clips, or voice clips alone.',
     'audio_reference_video': 'A video reference must be MP4 or MOV, 4 seconds to 6 minutes.',
     'audio_dubbing_video': 'A dubbing source must be an MP4 clip of 4 seconds to 6 minutes.',
-    'audio_dubbing_source': 'Dubbing needs a source video to re-voice.',
+    'audio_dubbing_source': 'Dubbing needs a connected video or a public video link Ark can fetch.',
     'audio_separation_video': 'Track separation takes one audio input and no video.',
     'audio_subtitle_scope': 'A subtitle file is used only when dubbing a referenced video.',
     'audio_subtitle_asset': 'The subtitle must be an SRT file within the size limit.',
@@ -112,12 +112,20 @@ ENGLISH_BY_CODE = {
     'audio_subtitle_format': 'The subtitle must be valid SRT: each cue needs a start --> end timing line.',
     'audio_subtitle_order': 'Subtitle cue start times must increase in file order.',
     'audio_subtitle_range': 'The subtitle timeline must fall within the referenced video duration.',
+    'audio_subtitle_source': 'The generated source transcript cannot be used as a dubbing subtitle. Choose a target subtitle or an imported file.',
     'audio_subtitle_transport': 'A subtitle file needs a fetchable address: configure object storage before dubbing with subtitles.',
     'seed_audio_storage': 'This task needs media the provider can fetch. Configure the model account object storage first.',
     'seed_audio_storage_rejected': 'Object storage rejected the upload. Check the bucket, region and access keys.',
     'seed_audio_storage_timeout': 'The object storage upload timed out. Check the network and try again.',
     'seed_audio_storage_unreachable': 'Object storage could not be reached. Check the endpoint, network and proxy settings.',
     'audio_voice_scope': 'Voice selection applies to speech or voice-reference generation only. Dubbing keeps the source voice and separation has no voice.',
+    'audio_video_source': 'A public video link is only supported by Seed Audio.',
+    'audio_video_link_url': 'The video link must be a public http(s) address that does not point at a private network.',
+    'audio_video_link_download': 'The video could not be downloaded. Check that the page is public and playable, then try again.',
+    'audio_video_link_unsupported': 'This page cannot be converted into a video file. Use a direct video link or upload the video.',
+    'audio_video_link_duration': 'The video link must point to a 4-second to 6-minute video.',
+    'audio_video_link_size': 'The downloaded video is over 50 MB. Use a shorter clip or upload the video.',
+    'audio_video_link_storage': 'Converting a web-page link needs object storage. Configure it, or use a direct video link or an uploaded video.',
     'audio_output_video_scope': 'A playable re-voiced video needs a referenced video with speech or voice-reference generation.',
     'bigmodel_video_model': 'The BigModel video protocol supports CogVideoX-3 only.',
     'bigmodel_video_output': 'Choose a supported CogVideoX-3 pixel size and a 5- or 10-second duration. The size determines the aspect ratio.',
@@ -146,10 +154,12 @@ ENGLISH_BY_CODE = {
     'image_input_count': 'Too many input images.',
     'image_input_bytes': 'The input images exceed the size limit.',
     'image_input_mask': 'Check the image selection.',
-    'tool_source_count': 'Check the number of source images.',
+    'tool_source_count': 'Check the number and order of source assets required for this tool.',
     'tool_source_type': 'Source assets must be images.',
+    'tool_source_kind': 'Each source asset must be a supported video for this tool.',
     'capability_connection_changed': 'The model connection changed during the capability check. Submit again.',
     'tool_concept_translation': 'Use a short English subject description, or add a chat model in Models to translate it automatically.',
+    'tool_depth_unreachable': 'Could not connect to the depth model. No depth request was sent. Check the service and port forwarding, then try again.',
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
     'tool_structure_reference_duration': 'Structure reference needs a clip no longer than 30 seconds. Trim the video first.',
     'tool_structure_reference_frames': 'Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
@@ -259,6 +269,19 @@ ENGLISH_BY_CODE = {
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
+    "ask_mode_runtime_unsupported": "This Agent runtime does not support Ask mode. Choose a runtime that supports Ask mode.",
+    "task_conversation_changed": "Switch back to the conversation that owns this task before continuing.",
+    "task_waiting_input": "This task already has an unanswered question. Wait for the answer before continuing.",
+    "decision_answer_invalid": (
+        "Answer every required question and submit at most one answer per current question. "
+        "Choose from the available options or enter nonblank custom text."
+    ),
+    "decision_answer_conflict": "A different answer was already submitted for this question. Review the saved answer before continuing.",
+    "decision_version_invalidated": "This question is no longer valid. Check the current task status before continuing.",
+    "plan_revision_stale": "This turn or plan revision is no longer current. Check the current task status before continuing.",
+    "plan_confirmation_required": "Check the current plan status and complete any required confirmation before continuing.",
+    "plan_step_reexecution_required": "This revision may repeat a write. Confirm which executed steps to keep or run again before revising the plan.",
+    "continuation_status_unknown": "Verify the status of the previous operation before running a revised plan.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
     "role_restricted": "This item does not allow that operation.",
@@ -269,6 +292,14 @@ ENGLISH_BY_CODE = {
     "canvas_run_layout_shared_object": "Two Runs use the same editable object. Copy the configuration or editor document and try again.",
     "storage_unavailable": "A stored file is missing or has changed. Restore the file and try again.",
     "capability_unsupported": "This capability is not supported yet.",
+    "tool_adapter_conflict": "The saved model adapter does not support this capability. Check the adapter in Settings.",
+    "tool_connection_invalid": "Choose a compatible saved service or enter a new service URL.",
+    "model_key_required": "Enter an API key for this service. Saved keys can only be used at the original URL.",
+    "model_append_conflict": "This action can only add models. Change the service connection in Settings.",
+    "tool_model_incompatible": "This model and protocol do not support the requested tool. Check the model ID.",
+    "tool_model_not_listed": "The service did not list this model. Check the model ID and service URL.",
+    "tool_connection_changed": "The saved connection changed during the check. Refresh and try again.",
+    "tool_model_probe_failed": "Could not read the model list. Check the service URL, API key and /models endpoint.",
     "model_list_http_error": "Could not load the model list from the service.",
     "operation_rejected": "The operation was rejected. Reload the item and try again.",
     "storage_busy": "Project storage is busy. Try again shortly.",
