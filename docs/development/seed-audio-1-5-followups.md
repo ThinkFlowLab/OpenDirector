@@ -1,9 +1,9 @@
 # Seed Audio 1.5 canvas follow-ups: visual evidence
 
-- Base: `13f68426` (`origin/main` when captured)
-- Candidate: comparisons and recordings were captured on candidate commits between `d711b3c2` and `23f116e0`; the storage-prerequisite capture is on `0a5b1266`. The final commits change the API exposure of `storageReady`, the storage-gate helper copy, and this evidence; no other captured screen depends on them.
+- Base: `13f68426` (this branch's original base); target base `origin/main` `3a9bedec`
+- Candidate code: `0de42987` (`feat/seed-audio-1-5-followups`); the evidence commits add no code. The comparisons were captured on candidate commits between `d711b3c2` and `0de42987`; the follow-up commits add the version double-click guard, the video-source execution field, copy/i18n alignment, and this evidence.
 - Project: `03052168-c90e-4bd7-a714-a95e2ab961ea` ("Untitled canvas")
-- Capture: Chromium, zh-CN, same project and backend for both sides; comparison composites from 1440 x 900 screenshots, workflow recording 1280 x 800, video-link recording 1280 x 720
+- Capture: Chromium, zh-CN, same project and backend for both sides; comparison composites from 1440 x 900 screenshots, workflow recording 1280 x 800, video-link recording 1280 x 720. Machine-readable per-job receipts: [evidence-receipts.md](seed-audio-1-5-followups/evidence-receipts.md).
 
 The "before" column runs the base tree; the "after" column runs the candidate. The dubbing and subtitle-node captures use the same nodes in both trees.
 
@@ -43,7 +43,7 @@ The link path was exercised against the provider, not only the mocked transport.
 
 ![Public-link dubbing job succeeded](seed-audio-1-5-followups/link-job-success.png)
 
-The actual output is committed for direct review: [dubbed-output.mp4](seed-audio-1-5-followups/dubbed-output.mp4) (776,873 bytes, 6.066 s, H.264 video + AAC audio) and the matching [dubbed-output.srt](seed-audio-1-5-followups/dubbed-output.srt). The connection for this run had complete object storage configured, so the artifacts show the dubbed audio/video and target subtitles, not the no-storage path.
+The actual output is committed for direct review: [dubbed-output.mp4](seed-audio-1-5-followups/dubbed-output.mp4) (776,873 bytes, 6.066 s, H.264 video + AAC audio) and the matching [dubbed-output.srt](seed-audio-1-5-followups/dubbed-output.srt). The player overlays that returned target SRT on the dubbed video; [the playback recording](seed-audio-1-5-followups/page-link-playback.webm) pauses at 1.38 s of 6.066 s with `paused=false`. The connection for this run had complete object storage configured, so the artifacts show the dubbed audio/video and target subtitles, not the no-storage path.
 
 Earlier direct-link attempts failed with `InvalidParameter`; a direct probe of the provider showed the cause was "No speech was detected in the input audio" in the test clips, not a URL-policy rejection. The successful job above uses a clip with speech.
 
@@ -52,6 +52,21 @@ Earlier direct-link attempts failed with `InvalidParameter`; a direct probe of t
 The library entry under a Seed Audio voice is read-only: the six Ark presets, the account's registered voices, and a list of the voices that already exist. Create is disabled for this provider, and there is no upload, delete or preview action. The library lists the registered file voice (`课堂演示音色`) beside the presets.
 
 ![Seed Audio voice library](seed-audio-1-5-followups/seed-voice-library.png)
+
+The voice picker preselects that registered voice on its node, and the matching
+TTS job (`fba1a72b`, prompt `用温和亲切的女声朗读：“这是注册自有音色的复用演示。”`)
+produced a 2.638 s MP3, committed as
+[voice-library-tts.mp3](seed-audio-1-5-followups/voice-library-tts.mp3). The
+in-page player reached 1.35 s of 2.59 s; see
+[the selection recording](seed-audio-1-5-followups/voice-library-tts.webm) and the
+[player-only recording](seed-audio-1-5-followups/voice-library-tts-node.webm).
+
+A quoted-speech run (`6ac29524`, node `② 图片参考生音频`) keeps the instruction
+`看着这张手绘图，用温暖、亲切的女声说：“欢迎来到 OpenDirector 的课堂。”背景是安静的室内。`
+and returns the 3.318 s
+[quoted-speech.mp3](seed-audio-1-5-followups/quoted-speech.mp3); the player
+reached 1.33 s of 3.28 s. The prompt and playback are recorded in
+[quoted-speech.webm](seed-audio-1-5-followups/quoted-speech.webm).
 
 ## Version history artifacts
 
@@ -107,9 +122,36 @@ Before, the generic `.cw-popover input { font: inherit }` gave the link input th
 
 ### Version history apply without in-flight work
 
-A failed dubbing job whose remote outcome is known no longer counts as blocking. The dialog lists five versions, shows no blocking alert, and "应用到当前节点" is enabled.
+A failed dubbing job whose remote outcome is known no longer counts as blocking.
+The before side is the candidate head with only the `blocking_version_jobs`
+predicate reverted. On the same project and node it shows the blocking alert and
+disables apply; the candidate shows no alert, enables apply, and lists five
+versions plus 23 side artifacts.
 
-![Version apply enabled](seed-audio-1-5-followups/version-apply-unblocked.png)
+| Before | After |
+|---|---|
+| ![Version apply blocked](seed-audio-1-5-followups/version-apply-before.png) | ![Version apply enabled](seed-audio-1-5-followups/version-apply-after.png) |
+
+The apply itself was then exercised on a full project copy: applying the
+page-link version `9d960bc9` replaced the current asset, the dialog closed, and
+the new current asset survived a reload
+([recording](seed-audio-1-5-followups/version-apply-recorded.webm),
+[after reload](seed-audio-1-5-followups/version-apply-after-reload.png)). The
+dialog double-click guard is covered by `node_versions.mjs`; double-clicking the
+video or audio player inside a card no longer applies and the dialog stays open.
+
+### Public video link persistence
+
+On the project copy, a public link was attached, reloaded, cleared, and reloaded
+again. The composer chip names only the host
+(`interactive-examples.mdn.mozilla.net`), the link survives the first reload,
+and after removal the chip returns to `视频链接` and stays empty.
+
+![Link attached](seed-audio-1-5-followups/connected-link-attached.png) ·
+![Link after reload](seed-audio-1-5-followups/connected-link-persisted.png) ·
+![Link cleared](seed-audio-1-5-followups/connected-link-cleared.png)
+
+[Save / reload / remove recording](seed-audio-1-5-followups/connected-link-save-reload-remove.webm)
 
 ## Workflow recording
 
