@@ -9,7 +9,7 @@ import type {
 import {
   availabilityModelKey,
   availabilityMatchesModel,
-  currentAvailability,
+  currentAvailabilityForCatalog,
   failedAvailability,
   nextAvailabilityDelay,
   receiveAvailability,
@@ -323,7 +323,7 @@ export function useBackendModels() {
             model.availability
               ? {
                   ...model,
-                  availability: currentAvailability(model.availability),
+                  availability: currentAvailabilityForCatalog(model.availability),
                 }
               : model,
           ),

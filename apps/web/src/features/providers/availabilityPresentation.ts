@@ -2,6 +2,7 @@ import {
   availabilityProfile,
   availabilityReason,
   currentAvailability,
+  queryFailureReason,
   type ModelAvailability,
   type OperationAvailability,
 } from "../../backend/availability.ts";
@@ -24,18 +25,6 @@ const SHARED_REASONS = new Set([
   "model_not_declared",
 ]);
 
-const QUERY_FAILURES = new Set([
-  "authentication_failed",
-  "connection_failed",
-  "invalid_response",
-  "observation_time_invalid",
-  "protocol_unavailable",
-  "query_busy",
-  "query_failed",
-  "query_timeout",
-  "unsupported_version",
-]);
-
 /** This only groups server decisions for display; it never decides support. */
 export function availabilityNotice(
   value: ModelAvailability | null,
@@ -56,7 +45,7 @@ export function presentedAvailability(
 ) {
   if (!value) return { value: null, notice: "not_checked" };
   const notice = availabilityNotice(value);
-  if (notice !== null && QUERY_FAILURES.has(notice)) return { value, notice };
+  if (queryFailureReason(value) !== null) return { value, notice };
   const current = currentAvailability(value);
   return { value: current, notice: availabilityNotice(current) };
 }
@@ -92,8 +81,10 @@ export function availabilitySummary(
   value?: ModelAvailability | null,
 ): string | undefined {
   if (!value) return undefined;
-  const current = currentAvailability(value);
-  const notice = availabilityNotice(current);
+  const presented = presentedAvailability(value);
+  const current = presented.value;
+  if (!current) return undefined;
+  const notice = presented.notice;
   if (notice) return availabilityReason(notice);
   const details = current.operations
     .filter((item) => item.status !== "available")

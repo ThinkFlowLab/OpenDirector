@@ -286,33 +286,81 @@ try {
   await draft.waitFor();
   async function resultClip() {
     return draft.evaluate((card) => {
-      const message = card.querySelector(
-        ".cw-model-availability-heading > p",
-      );
-      if (!message) return null;
-      const rect = message.getBoundingClientRect();
+      const box = (element) => {
+        if (!element) return null;
+        const rect = element.getBoundingClientRect();
+        return {
+          right: rect.right,
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+        };
+      };
       const row = card.closest(".cw-model-option").getBoundingClientRect();
       return {
-        right: rect.right,
         rowRight: row.right,
         cardRight: card.getBoundingClientRect().right,
-        scrollWidth: message.scrollWidth,
-        clientWidth: message.clientWidth,
+        parts: {
+          title: box(card.querySelector(".cw-model-availability-title")),
+          message: box(
+            card.querySelector(".cw-model-availability-heading > p"),
+          ),
+          checked: box(card.querySelector(":scope > small")),
+        },
       };
     });
   }
+  async function assertResultFits(label) {
+    const clip = await resultClip();
+    for (const [part, box] of Object.entries(clip.parts)) {
+      if (!box) continue;
+      assert.ok(
+        box.right <= clip.rowRight + 1 && box.right <= clip.cardRight + 1,
+        `${label}: ${part} stays inside the row: ${JSON.stringify(clip)}`,
+      );
+      assert.ok(
+        box.scrollWidth <= box.clientWidth + 1,
+        `${label}: ${part} is not clipped: ${JSON.stringify(clip)}`,
+      );
+    }
+  }
   const checkRow = () => page.locator(".cw-model-row-test").first().click();
+  async function captureOption(suffix) {
+    if (!process.env.CREATION_SCREENSHOT) return;
+    const target = process.env.CREATION_SCREENSHOT;
+    const option = page
+      .locator(".cw-model-option")
+      .filter({ has: page.locator(".cw-model-availability") });
+    await option.scrollIntoViewIfNeeded();
+    const path = join(
+      dirname(target),
+      `${basename(target, extname(target))}-${suffix}${extname(target)}`,
+    );
+    await option.screenshot({ path });
+    screenshots.push(path);
+  }
   async function captureFoldedRow(state) {
     if (!process.env.CREATION_SCREENSHOT) return;
     const target = process.env.CREATION_SCREENSHOT;
     await toggle.click();
-    await row.screenshot({
-      path: join(
-        dirname(target),
-        `${basename(target, extname(target))}-row-${state}${extname(target)}`,
-      ),
-    });
+    const path = join(
+      dirname(target),
+      `${basename(target, extname(target))}-row-${state}${extname(target)}`,
+    );
+    await row.screenshot({ path });
+    screenshots.push(path);
     await toggle.click();
+  }
+  async function captureSelector(suffix) {
+    if (!process.env.CREATION_SCREENSHOT) return;
+    const target = process.env.CREATION_SCREENSHOT;
+    const path = join(
+      dirname(target),
+      `${basename(target, extname(target))}-${suffix}${extname(target)}`,
+    );
+    await page
+      .locator(".cw-composer-popover .cw-provider-popover")
+      .screenshot({ path });
+    screenshots.push(path);
   }
   assert.equal(
     await row.locator(".cw-model-row-test").count(),
@@ -361,17 +409,7 @@ try {
           .inputValue(),
         serviceUrl,
       );
-      const clip = await resultClip();
-      if (clip) {
-        assert.ok(
-          clip.right <= clip.rowRight + 1 && clip.right <= clip.cardRight + 1,
-          `${state}: the result message stays inside the row in ${locale}: ${JSON.stringify(clip)}`,
-        );
-        assert.ok(
-          clip.scrollWidth <= clip.clientWidth + 1,
-          `${state}: the result message is not clipped in ${locale}: ${JSON.stringify(clip)}`,
-        );
-      }
+      await assertResultFits(`${state}: ${locale}`);
       if (process.env.CREATION_SCREENSHOT) {
         const target = process.env.CREATION_SCREENSHOT;
         const path = join(
@@ -543,6 +581,14 @@ try {
     (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
     /^✓(?:\d+(?:\.\d+)?ms|\d+(?:\.\d+)?s)$/,
     "the folded row shows the check duration",
+  );
+  const passedRow = page.locator(".cw-model-row-test").first();
+  const passedVisible = (await passedRow.textContent())?.trim() ?? "";
+  const passedAccessible = (await passedRow.getAttribute("aria-label")) ?? "";
+  assert.equal(
+    passedAccessible,
+    `Passed · ${passedVisible.replace(/^✓/, "")} — Test · ${served}`,
+    "the check action's accessible name carries the outcome, duration, action, and model",
   );
   await captureFoldedRow("passed");
   assert.equal(
@@ -724,6 +770,45 @@ try {
     );
   }
   await checkDraft("legacy");
+  for (const locale of ["en-US", "zh-CN"]) {
+    await page.evaluate((next) => {
+      localStorage.setItem("opendirector.locale.v1", next);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "opendirector.locale.v1",
+          newValue: next,
+        }),
+      );
+    }, locale);
+    await until(
+      async () => (await page.locator("html").getAttribute("lang")) === locale,
+    );
+    assert.equal(
+      await draft
+        .getByText(
+          locale === "zh-CN"
+            ? "服务未提供能力声明"
+            : "No capability declaration from this service",
+          { exact: true },
+        )
+        .count(),
+      1,
+      `the card shows the failed query before the window closes in ${locale}`,
+    );
+    await captureOption(`before-window-${locale}`);
+  }
+  await page.evaluate(() => {
+    localStorage.setItem("opendirector.locale.v1", "en-US");
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "opendirector.locale.v1",
+        newValue: "en-US",
+      }),
+    );
+  });
+  await until(
+    async () => (await page.locator("html").getAttribute("lang")) === "en-US",
+  );
   await page.clock.fastForward(2600);
   for (const locale of ["en-US", "zh-CN"]) {
     await page.evaluate((next) => {
@@ -766,30 +851,8 @@ try {
       1,
       "the card keeps the failure reason when the query window expires",
     );
-    const clip = await resultClip();
-    if (clip) {
-      assert.ok(
-        clip.right <= clip.rowRight + 1 && clip.right <= clip.cardRight + 1,
-        `past-window: the result message stays inside the row in ${locale}: ${JSON.stringify(clip)}`,
-      );
-      assert.ok(
-        clip.scrollWidth <= clip.clientWidth + 1,
-        `past-window: the result message is not clipped in ${locale}: ${JSON.stringify(clip)}`,
-      );
-    }
-    if (process.env.CREATION_SCREENSHOT) {
-      const target = process.env.CREATION_SCREENSHOT;
-      const option = page
-        .locator(".cw-model-option")
-        .filter({ has: page.locator(".cw-model-availability") });
-      await option.scrollIntoViewIfNeeded();
-      await option.screenshot({
-        path: join(
-          dirname(target),
-          `${basename(target, extname(target))}-past-window-${locale}${extname(target)}`,
-        ),
-      });
-    }
+    await assertResultFits(`past-window: ${locale}`);
+    await captureOption(`past-window-${locale}`);
   }
   await page.evaluate(() => {
     localStorage.setItem("opendirector.locale.v1", "en-US");
@@ -1161,6 +1224,36 @@ try {
   );
   const history = JSON.stringify(snapshot.jobs[0].inputSnapshot);
 
+  mode = "legacy";
+  await call("/api/model-configs/availability", {
+    configIds: [saved.id],
+    manual: true,
+  });
+  await reloadAfterRenewal();
+  const selectorNode = page.locator(`.react-flow__node[data-id="${itemId}"]`);
+  await selectorNode.click();
+  const selector = page
+    .locator(".cw-generation-composer")
+    .getByRole("combobox", { name: "Generation model", exact: true });
+  await selector.click();
+  const selectorOption = page.locator(
+    `.cw-composer-popover [role="option"][data-option-id="config:${saved.id}"]`,
+  );
+  await selectorOption.waitFor();
+  assert.match(
+    await selectorOption.innerText(),
+    /No capability declaration from this service/,
+    "the composer selector keeps the failed-query reason",
+  );
+  await captureSelector("selector-before-en-US");
+  await page.waitForTimeout(2600);
+  assert.match(
+    await selectorOption.innerText(),
+    /No capability declaration from this service/,
+    "the composer selector keeps the failed-query reason past the window",
+  );
+  await captureSelector("selector-past-window-en-US");
+
   // A paused observation expires locally even without another successful response.
   await pauseCapabilityClock();
   mode = "paused";
@@ -1286,14 +1379,40 @@ try {
         .getByRole("button", { name: /^(检查|刷新|重试)$/, exact: true })
         .isEnabled(),
   );
-  await chineseService
-    .locator(".cw-model-availability")
-    .scrollIntoViewIfNeeded();
-  if (process.env.CREATION_SCREENSHOT)
+  const savedCard = chineseService.locator(".cw-model-availability").first();
+  await savedCard.scrollIntoViewIfNeeded();
+  if (process.env.CREATION_SCREENSHOT) {
+    const target = process.env.CREATION_SCREENSHOT;
+    const path = join(
+      dirname(target),
+      `${basename(target, extname(target))}-saved-card-before-zh-CN.png`,
+    );
+    await savedCard.screenshot({ path });
+    screenshots.push(path);
+  }
+  await chinese.waitForTimeout(2600);
+  assert.equal(
+    await chineseService
+      .getByText("服务未提供能力声明", { exact: true })
+      .first()
+      .isVisible(),
+    true,
+    "the saved card keeps the failed-query reason past the window",
+  );
+  if (process.env.CREATION_SCREENSHOT) {
+    const target = process.env.CREATION_SCREENSHOT;
+    const path = join(
+      dirname(target),
+      `${basename(target, extname(target))}-saved-card-past-window-zh-CN.png`,
+    );
+    await savedCard.screenshot({ path });
+    screenshots.push(path);
     await chinese.screenshot({
-      path: process.env.CREATION_SCREENSHOT,
+      path: target,
       fullPage: true,
     });
+    screenshots.push(target);
+  }
   assert.equal(
     (await call("/api/model-configs")).find((item) => item.id === saved.id)
       .modelId,
@@ -1323,6 +1442,9 @@ try {
         "real UI submission and saved media",
         "pause expiration",
         "immutable history",
+        "draft card reason before and after the window",
+        "saved card reason past the window",
+        "composer selector reason before and after the window",
         "Chinese legacy fallback",
       ],
     }),
