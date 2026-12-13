@@ -1,7 +1,7 @@
 # Seed Audio 1.5 canvas follow-ups: visual evidence
 
 - Base: `13f68426` (this branch's original base); target base `origin/main` `3a9bedec`
-- Candidate code: `d7edad4c` (`feat/seed-audio-1-5-followups`); the evidence commits add no code. The comparisons were captured on candidate commits between `d711b3c2` and `0de42987`; later code commits add the tooltip host fix, the dead-pipeline removal, preset voice selection, legacy subtitle retention and the version double-click guard. The playback and connected-link captures were taken on `c299b554`; `d7edad4c` does not change those surfaces.
+- Candidate code: `b8a0e3d1` (`feat/seed-audio-1-5-followups`); the evidence commits add no code. The comparisons were captured on candidate commits between `d711b3c2` and `0de42987`; later code commits add the tooltip host fix, the dead-pipeline removal, preset voice selection, dubbing-only legacy subtitle retention and the version double-click guard. The playback and connected-link captures were taken on `c299b554`; none of the later commits change those surfaces.
 - Project: `03052168-c90e-4bd7-a714-a95e2ab961ea` ("Untitled canvas")
 - Capture: Chromium, zh-CN, same project and backend for both sides; comparison composites from 1440 x 900 screenshots, workflow recording 1280 x 800, video-link recording 1280 x 720. Machine-readable per-job receipts: [evidence-receipts.md](seed-audio-1-5-followups/evidence-receipts.md).
 
