@@ -70,6 +70,7 @@ export type WorkspaceSubjectImport = {
 };
 
 export type WorkspaceActionSession = ResultSource & {
+  composite?: import("../../media-tools/videoSelection").CompositeBinding;
   tool: CanvasToolId;
   token: string;
   parameters?: ToolParameters;
