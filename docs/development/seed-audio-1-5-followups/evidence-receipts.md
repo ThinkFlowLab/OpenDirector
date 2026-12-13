@@ -5,7 +5,8 @@ this evidence adds no code. Target base `origin/main` `3a9bedec`. The
 playback and connected-link captures were taken on `c299b554`; the later
 commits change preset voice selection, dubbing-only legacy subtitle
 retention and one browser assertion, none of which change the captured
-surfaces.
+surfaces. The legacy-subtitle task-switch captures below were taken on
+`b8a0e3d1` and on `b984c3bc` with only that fix absent.
 
 Live project `03052168-c90e-4bd7-a714-a95e2ab961ea` (`projects/配音版本测试`),
 zh-CN, 1440×900. Read-only captures ran against the candidate API. Mutation
@@ -19,8 +20,9 @@ a separate commit.
 - `storage-required.png`, `storage-required-blocked.png`, `storage-blocked.webm`
 - The model account had `accessKey`/`secretKey` removed, `bucket`/`region`
   intact. The dubbing composer showed the storage prerequisite and disabled
-  submit; the API refused the request with `seed_audio_storage` before the
-  provider call. Regression:
+  submit; the disabled button's title carries the same message (native title
+  tooltips are not captured in a screenshot). The API refused the request
+  with `seed_audio_storage` before the provider call. Regression:
   `test_output_video_is_refused_before_submission_without_storage`,
   `test_a_playable_output_is_rejected_at_submission_without_storage`.
 
@@ -45,6 +47,29 @@ Controlled before/after on the same project data and the same node
 - The blocking jobs in the "before" project were failed submissions with
   `recovery='review'`, `resumeAllowed=false`, no external task id. The candidate
   predicate no longer treats them as active.
+
+## Legacy subtitle across a task switch
+
+Isolated fixture (`creation_server.py`), two Vite servers: the candidate on
+`b8a0e3d1` and `b984c3bc` (the same tree without the fix). No provider call.
+
+- Fixture model `doubao-seed-audio-1-5-fixture` (kind `audio`, protocol
+  `volcengine`, capability check disabled) exposes `text2audio`, `dubbing`
+  and `separation`; the isolated project has one audio node whose settings
+  and generation spec are dubbing.
+- The script seeds `parameters.subtitleAssetId` on that spec through a
+  `generationSpec.update` command, then opens the composer and switches the
+  operation chip from `视频重配音` to `语音生成`.
+- Before (`b984c3bc`): the autosave is rejected, the status reads
+  `保存失败：请求字段无效，请检查必填项及字段格式。`, and the stored spec
+  still has `taskType: "dubbing"` and the same `subtitleAssetId`. The server
+  reason is "A subtitle asset applies to dubbing only".
+- After (`b8a0e3d1`): the status returns to `已保存到本机`; the stored
+  parameters have no `taskType` and no `subtitleAssetId`; after a reload the
+  chip still reads `语音生成`.
+- `legacy-subtitle-before-after.png`, `legacy-subtitle-before-rejected.png`,
+  `legacy-subtitle-after-reload.png`, `legacy-subtitle-before.webm`,
+  `legacy-subtitle-after.webm`
 
 ## Connected public video link
 

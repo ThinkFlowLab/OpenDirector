@@ -1,7 +1,7 @@
 # Seed Audio 1.5 canvas follow-ups: visual evidence
 
 - Base: `13f68426` (this branch's original base); target base `origin/main` `3a9bedec`
-- Candidate code: `b8a0e3d1` (`feat/seed-audio-1-5-followups`); the evidence commits add no code. The comparisons were captured on candidate commits between `d711b3c2` and `0de42987`; later code commits add the tooltip host fix, the dead-pipeline removal, preset voice selection, dubbing-only legacy subtitle retention and the version double-click guard. The playback and connected-link captures were taken on `c299b554`; none of the later commits change those surfaces.
+- Candidate code: `b8a0e3d1` (`feat/seed-audio-1-5-followups`); the evidence commits add no code. The comparisons were captured on candidate commits between `d711b3c2` and `0de42987`; later code commits add the tooltip host fix, the dead-pipeline removal, preset voice selection, dubbing-only legacy subtitle retention and the version double-click guard. The playback and connected-link captures were taken on `c299b554`; none of the later commits change those surfaces. The legacy-subtitle task-switch captures below were taken on `b8a0e3d1` and on its pre-fix parent `b984c3bc`.
 - Project: `03052168-c90e-4bd7-a714-a95e2ab961ea` ("Untitled canvas")
 - Capture: Chromium, zh-CN, same project and backend for both sides; comparison composites from 1440 x 900 screenshots, workflow recording 1280 x 800, video-link recording 1280 x 720. Machine-readable per-job receipts: [evidence-receipts.md](seed-audio-1-5-followups/evidence-receipts.md).
 
@@ -82,7 +82,7 @@ With a Seed Audio service that has no object storage, selecting a video source, 
 
 ![Output video storage prerequisite](seed-audio-1-5-followups/storage-required.png)
 
-The disabled submit tooltip carries the same message:
+The disabled submit button carries the same message as its title text; the still shows the note and the disabled submit (native title tooltips are not part of a screenshot):
 
 ![Blocked submit with the storage message](seed-audio-1-5-followups/storage-required-blocked.png)
 
@@ -95,6 +95,18 @@ The recording enters caption-frame fullscreen with captions on, hides the captio
 [Fullscreen exit recording](seed-audio-1-5-followups/fullscreen-exit.webm)
 
 [Captions with frame fullscreen](seed-audio-1-5-followups/fullscreen-captions.png) · [After exit](seed-audio-1-5-followups/fullscreen-exited.png)
+
+## Legacy subtitle across a task switch
+
+A node saved as dubbing can still carry a legacy `subtitleAssetId` in its generation spec. Switching the operation chip to speech generation must drop it: the server accepts a subtitle asset only with a dubbing task. On the isolated fixture, the project starts with a dubbing spec that holds a subtitle asset; the operation chip is switched from `视频重配音` to `语音生成`, and the autosave outcome is compared between the pre-fix candidate (`b984c3bc`, the same tree with `b8a0e3d1` absent) and the candidate.
+
+Before, the full-replacement spec update re-sent `subtitleAssetId` with the non-dubbing task; the server rejected it with "A subtitle asset applies to dubbing only" and the composer showed `保存失败：请求字段无效，请检查必填项及字段格式。`; the stored spec stayed dubbing. After, the field is omitted, the save reads `已保存到本机`, the stored parameters have no `taskType` or `subtitleAssetId`, and the chip is still `语音生成` after a reload. No provider call is made; the fixture model is `doubao-seed-audio-1-5-fixture` (protocol `volcengine`, capability check disabled).
+
+![Legacy subtitle task switch before and after](seed-audio-1-5-followups/legacy-subtitle-before-after.png)
+
+[Before: save rejected](seed-audio-1-5-followups/legacy-subtitle-before-rejected.png) · [After: chip still speech generation after reload](seed-audio-1-5-followups/legacy-subtitle-after-reload.png)
+
+[Before recording](seed-audio-1-5-followups/legacy-subtitle-before.webm) · [After recording](seed-audio-1-5-followups/legacy-subtitle-after.webm)
 
 ## Result subtitles and composer follow-ups
 
