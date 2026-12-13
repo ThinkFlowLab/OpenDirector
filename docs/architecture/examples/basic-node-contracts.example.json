@@ -1,0 +1,1337 @@
+{
+  "designSchema": "urn:opendirector:design:basic-nodes:1",
+  "scope": "Synthetic shape/ownership projection; not a complete project or real execution record.",
+  "policy": {
+    "text": [
+      "text",
+      "image",
+      "video",
+      "audio"
+    ],
+    "image": [
+      "text",
+      "image",
+      "video",
+      "audio"
+    ],
+    "video": [
+      "text",
+      "image",
+      "video",
+      "audio"
+    ],
+    "audio": [
+      "text",
+      "image",
+      "video",
+      "audio"
+    ]
+  },
+  "menus": {
+    "text": {
+      "downstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ],
+      "upstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ]
+    },
+    "image": {
+      "downstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ],
+      "upstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ]
+    },
+    "video": {
+      "downstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ],
+      "upstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ]
+    },
+    "audio": {
+      "downstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ],
+      "upstream": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ]
+    }
+  },
+  "valid": [
+    {
+      "id": "empty-four-kinds",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "text",
+            "title": "text",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "text",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000012",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "video",
+            "title": "video",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000013",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "audio",
+            "title": "audio",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [],
+        "references": [],
+        "resultVersions": []
+      }
+    },
+    {
+      "id": "empty-upstream-and-target",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "video",
+            "title": "video",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": "00000000-0000-4000-8000-000000000030"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000030",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000021",
+            "kind": "video",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [
+          {
+            "id": "00000000-0000-4000-8000-000000000040",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000030",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000020",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          }
+        ],
+        "resultVersions": []
+      }
+    },
+    {
+      "id": "empty-text-self-reference",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000022",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "text",
+            "title": "text",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "text",
+              "generationSpecId": "00000000-0000-4000-8000-000000000031"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000031",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000022",
+            "kind": "text",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [
+          {
+            "id": "00000000-0000-4000-8000-000000000041",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000031",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000022",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          }
+        ],
+        "resultVersions": []
+      }
+    },
+    {
+      "id": "mutual-reference-no-recursion",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": "00000000-0000-4000-8000-000000000032"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "text",
+            "title": "video",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "text",
+              "generationSpecId": "00000000-0000-4000-8000-000000000030"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000030",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000021",
+            "kind": "text",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000032",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000020",
+            "kind": "image",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [
+          {
+            "id": "00000000-0000-4000-8000-000000000040",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000030",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000020",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000042",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000032",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000021",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          }
+        ],
+        "resultVersions": []
+      }
+    },
+    {
+      "id": "material-keeps-readonly-spec",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000023",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "material",
+              "generationSpecId": "00000000-0000-4000-8000-000000000033"
+            },
+            "currentResultVersionId": "00000000-0000-4000-8000-000000000050",
+            "selectionRevision": 1,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000033",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000023",
+            "kind": "image",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [],
+        "resultVersions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000050",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "nodeId": "00000000-0000-4000-8000-000000000023",
+            "sequence": 1,
+            "kind": "uploaded",
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000001050",
+              "kind": "image",
+              "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "operationId": "00000000-0000-4000-8000-000000002050",
+            "jobId": null,
+            "inputSnapshotId": null,
+            "outputIndex": null,
+            "sourceResultVersionId": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "generation-candidate-not-adopted",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000024",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "video",
+            "title": "video",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "generation",
+              "generationSpecId": "00000000-0000-4000-8000-000000000034"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000034",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000024",
+            "kind": "video",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [],
+        "resultVersions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000051",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "nodeId": "00000000-0000-4000-8000-000000000024",
+            "sequence": 1,
+            "kind": "generated",
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000001051",
+              "kind": "video",
+              "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "operationId": "00000000-0000-4000-8000-000000002051",
+            "jobId": "00000000-0000-4000-8000-000000003051",
+            "inputSnapshotId": "00000000-0000-4000-8000-000000004051",
+            "outputIndex": 0,
+            "sourceResultVersionId": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "locked-source-readonly-reference",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": true,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "video",
+            "title": "video",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": "00000000-0000-4000-8000-000000000030"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000030",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000021",
+            "kind": "video",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [
+          {
+            "id": "00000000-0000-4000-8000-000000000040",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000030",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000020",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          }
+        ],
+        "resultVersions": []
+      }
+    },
+    {
+      "id": "imported-text-stays-draft",
+      "definition": "TextDraft",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "clientId": "00000000-0000-4000-8000-000000000090",
+        "nodeId": "00000000-0000-4000-8000-000000000022",
+        "text": "导入正文",
+        "format": "plain",
+        "baseResultVersionId": null,
+        "baseSelectionRevision": 0,
+        "importSource": {
+          "importToken": "00000000-0000-4000-8000-000000000091",
+          "fileName": "story.txt",
+          "fileFingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "decodedTextFingerprint": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "updatedAt": "2026-11-08T00:00:00Z"
+      }
+    },
+    {
+      "id": "explicit-save-text",
+      "definition": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000092",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000022",
+            "revision": 1
+          }
+        ],
+        "command": "node.save_text",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000022",
+          "text": "正式正文",
+          "format": "plain",
+          "baseResultVersionId": null,
+          "baseSelectionRevision": 0,
+          "importToken": null
+        }
+      }
+    },
+    {
+      "id": "confirm-remove-incoming-before-upload",
+      "definition": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000093",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000021",
+            "revision": 1
+          },
+          {
+            "objectType": "generation_spec",
+            "id": "00000000-0000-4000-8000-000000000030",
+            "revision": 1
+          }
+        ],
+        "command": "node.import_file",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000021",
+          "importToken": "00000000-0000-4000-8000-000000000094",
+          "name": "clip.mp4",
+          "incomingPolicy": "remove_confirmed",
+          "impactFingerprint": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    },
+    {
+      "id": "generation-draft-without-model",
+      "definition": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000095",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000022",
+            "revision": 1
+          }
+        ],
+        "command": "generation.save",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000022",
+          "specId": null,
+          "promptParts": [],
+          "modelBinding": null,
+          "parameterSchemaKey": null,
+          "parameters": {}
+        }
+      }
+    },
+    {
+      "id": "source-video-can-feed-image",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "video",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "video",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": "00000000-0000-4000-8000-000000000030"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000030",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000021",
+            "kind": "image",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [
+          {
+            "id": "00000000-0000-4000-8000-000000000040",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000030",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000020",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          }
+        ],
+        "resultVersions": []
+      }
+    },
+    {
+      "id": "source-audio-can-feed-image",
+      "definition": "StateProjection",
+      "value": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "audio",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "video",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": "00000000-0000-4000-8000-000000000030"
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        ],
+        "generationSpecs": [
+          {
+            "id": "00000000-0000-4000-8000-000000000030",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000021",
+            "kind": "image",
+            "promptParts": [],
+            "modelBinding": null,
+            "parameterSchemaKey": null,
+            "parameters": {}
+          }
+        ],
+        "references": [
+          {
+            "id": "00000000-0000-4000-8000-000000000040",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000030",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000020",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          }
+        ],
+        "resultVersions": []
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "id": "text-must-not-have-material-role",
+      "base": "empty-four-kinds",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/nodes/0/binding/role",
+          "value": "material"
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "media-must-not-have-text-role",
+      "base": "empty-four-kinds",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/nodes/1/binding/role",
+          "value": "text"
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "generation-requires-spec-id",
+      "base": "generation-candidate-not-adopted",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/nodes/0/binding/generationSpecId",
+          "value": null
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "material-requires-current-result",
+      "base": "material-keeps-readonly-spec",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/nodes/0/currentResultVersionId",
+          "value": null
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "spec-owner-must-match",
+      "base": "empty-upstream-and-target",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/generationSpecs/0/ownerNodeId",
+          "value": "00000000-0000-4000-8000-000000000020"
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "SPEC_OWNER_MISMATCH"
+    },
+    {
+      "id": "spec-kind-must-match",
+      "base": "empty-upstream-and-target",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/generationSpecs/0/kind",
+          "value": "audio"
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "SPEC_KIND_MISMATCH"
+    },
+    {
+      "id": "cross-project-reference",
+      "base": "empty-upstream-and-target",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/references/0/projectId",
+          "value": "00000000-0000-4000-8000-000000000099"
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "CROSS_PROJECT_OBJECT"
+    },
+    {
+      "id": "source-node-must-exist",
+      "base": "empty-upstream-and-target",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/references/0/sourceNodeId",
+          "value": "00000000-0000-4000-8000-000000000099"
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "REFERENCE_SOURCE_MISSING"
+    },
+    {
+      "id": "duplicate-reference",
+      "base": "empty-upstream-and-target",
+      "patches": [
+        {
+          "op": "add",
+          "path": "/references/-",
+          "value": {
+            "id": "00000000-0000-4000-8000-000000000043",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000030",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000020",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 1
+          }
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "REFERENCE_DUPLICATE"
+    },
+    {
+      "id": "unknown-role-not-opened",
+      "base": "empty-upstream-and-target",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/references/0/role",
+          "value": "first_frame"
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "empty-cannot-own-formal-history",
+      "base": "generation-candidate-not-adopted",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/nodes/0/binding/role",
+          "value": "empty"
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "EMPTY_HAS_RESULTS"
+    },
+    {
+      "id": "material-cannot-own-generation-history",
+      "base": "generation-candidate-not-adopted",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/nodes/0/binding/role",
+          "value": "material"
+        },
+        {
+          "op": "replace",
+          "path": "/nodes/0/currentResultVersionId",
+          "value": "00000000-0000-4000-8000-000000000051"
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "RESULT_MODE_MISMATCH"
+    },
+    {
+      "id": "material-cannot-receive-even-disabled-edge",
+      "base": "material-keeps-readonly-spec",
+      "patches": [
+        {
+          "op": "add",
+          "path": "/nodes/-",
+          "value": {
+            "id": "00000000-0000-4000-8000-000000000025",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "kind": "image",
+            "title": "image",
+            "presentation": {
+              "x": 0,
+              "y": 0,
+              "width": 300,
+              "height": 200,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "empty",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": null,
+            "selectionRevision": 0,
+            "runEpoch": 0
+          }
+        },
+        {
+          "op": "add",
+          "path": "/references/-",
+          "value": {
+            "id": "00000000-0000-4000-8000-000000000044",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "createdAt": "2026-11-08T00:00:00Z",
+            "updatedAt": "2026-11-08T00:00:00Z",
+            "targetSpecId": "00000000-0000-4000-8000-000000000033",
+            "sourceNodeId": "00000000-0000-4000-8000-000000000025",
+            "binding": "follow_current",
+            "role": "reference",
+            "order": 0
+          }
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "MATERIAL_HAS_INCOMING"
+    },
+    {
+      "id": "result-kind-must-match",
+      "base": "material-keeps-readonly-spec",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/resultVersions/0/asset/kind",
+          "value": "audio"
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "RESULT_KIND_MISMATCH"
+    },
+    {
+      "id": "unmodelled-parameters-not-arbitrary-json",
+      "base": "empty-upstream-and-target",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/generationSpecs/0/parameters",
+          "value": {
+            "arbitrary": true
+          }
+        }
+      ],
+      "expectedLayer": "domain",
+      "expectedCode": "PARAMETERS_WITHOUT_MODEL"
+    },
+    {
+      "id": "draft-must-record-selection-baseline",
+      "base": "imported-text-stays-draft",
+      "patches": [
+        {
+          "op": "remove",
+          "path": "/baseSelectionRevision"
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "upload-confirmation-needs-impact",
+      "base": "confirm-remove-incoming-before-upload",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/payload/impactFingerprint",
+          "value": null
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "command-cannot-forge-origin",
+      "base": "explicit-save-text",
+      "patches": [
+        {
+          "op": "add",
+          "path": "/origin",
+          "value": "system"
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    },
+    {
+      "id": "unsafe-selection-counter",
+      "base": "imported-text-stays-draft",
+      "patches": [
+        {
+          "op": "replace",
+          "path": "/baseSelectionRevision",
+          "value": 9007199254740992
+        }
+      ],
+      "expectedLayer": "schema",
+      "expectedCode": "SCHEMA_INVALID"
+    }
+  ]
+}

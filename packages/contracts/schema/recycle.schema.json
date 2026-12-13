@@ -1,0 +1,431 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:recycle",
+  "$defs": {
+    "Entry": {
+      "type": "object",
+      "properties": {
+        "trashId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "project": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Project"
+        },
+        "deletedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "trashId",
+        "project",
+        "deletedAt"
+      ],
+      "additionalProperties": false
+    },
+    "EntryRecord": {
+      "type": "object",
+      "properties": {
+        "trashId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "project": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Project"
+        },
+        "deletedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "status": {
+          "enum": [
+            "prepared",
+            "trashed",
+            "restored",
+            "cancelled",
+            "purging"
+          ]
+        }
+      },
+      "required": [
+        "trashId",
+        "project",
+        "deletedAt",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "List": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Entry"
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "trashId": {
+                "anyOf": [
+                  {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "trashId",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "emptyBatches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EmptyBatch"
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "items",
+        "issues",
+        "emptyBatches"
+      ],
+      "additionalProperties": false
+    },
+    "DeleteCheck": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "project": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Project"
+        },
+        "allowed": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "pendingOperationIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "project",
+        "allowed",
+        "reasons",
+        "pendingOperationIds"
+      ],
+      "additionalProperties": false
+    },
+    "Acknowledge": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId"
+      ],
+      "additionalProperties": false
+    },
+    "Acknowledged": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "acknowledged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "acknowledged"
+      ],
+      "additionalProperties": false
+    },
+    "OperationRecord": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "request": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/Command"
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "entryId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "origin": {
+          "enum": [
+            "ui",
+            "agent",
+            "cli",
+            "system",
+            "http"
+          ]
+        },
+        "stage": {
+          "enum": [
+            "prepared",
+            "done"
+          ]
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:commands#/$defs/Receipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "request",
+        "requestFingerprint",
+        "entryId",
+        "origin",
+        "stage",
+        "receipt"
+      ],
+      "additionalProperties": false
+    },
+    "EmptyTarget": {
+      "type": "object",
+      "properties": {
+        "trashId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "trashId",
+        "projectId",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "EmptyRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/EmptyTarget"
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "EmptyRetryRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId"
+      ],
+      "additionalProperties": false
+    },
+    "EmptyItem": {
+      "type": "object",
+      "properties": {
+        "trashId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "clearing",
+            "deleted",
+            "failed",
+            "skipped"
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "trashId",
+        "projectId",
+        "name",
+        "status",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "EmptyBatch": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "createdAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "updatedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "partial",
+            "completed"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/EmptyItem"
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "createdAt",
+        "updatedAt",
+        "status",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "EmptyRecord": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/EmptyRequest"
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "batch": {
+          "$ref": "#/$defs/EmptyBatch"
+        }
+      },
+      "required": [
+        "request",
+        "requestFingerprint",
+        "batch"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

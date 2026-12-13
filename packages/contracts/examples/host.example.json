@@ -1,0 +1,248 @@
+{
+  "description": "仅结构样例；凭证均为假数据，不对应真实宿主。",
+  "valid": [
+    {
+      "name": "instance",
+      "schema": "InstanceRecord",
+      "value": {
+        "contractVersion": 1,
+        "instanceId": "00000000-0000-4000-8000-000000000301",
+        "dataKey": "000000000000000000000000",
+        "pid": 12345,
+        "url": "http://127.0.0.1:8765",
+        "token": "synthetic_credential_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "state": "ready"
+      }
+    },
+    {
+      "name": "status",
+      "schema": "HostStatus",
+      "value": {
+        "contractVersion": 1,
+        "instanceId": "00000000-0000-4000-8000-000000000301",
+        "dataKey": "000000000000000000000000",
+        "state": "ready",
+        "activeRequests": 0,
+        "activeWork": 0,
+        "openProjects": [],
+        "issues": []
+      }
+    },
+    {
+      "name": "session",
+      "schema": "SessionResponse",
+      "value": {
+        "contractVersion": 1,
+        "instanceId": "00000000-0000-4000-8000-000000000301",
+        "csrfToken": "synthetic_csrf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "workspace",
+      "schema": "WorkspaceState",
+      "value": {
+        "formatVersion": 1,
+        "projectIds": []
+      }
+    },
+    {
+      "name": "workspace-enter-default",
+      "schema": "WorkspaceEnterInput",
+      "value": {
+        "contractVersion": 1,
+        "projectId": null
+      }
+    },
+    {
+      "name": "workspace-project-list",
+      "schema": "WorkspaceInfo",
+      "value": {
+        "contractVersion": 1,
+        "projectsRoot": "/tmp/opendirector-fixture/projects",
+        "legacyProjectsRoot": null,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "recentProjectIds": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "projects": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "name": "M0 核心对象示例",
+            "createdAt": "2026-11-07T00:00:00Z",
+            "updatedAt": "2026-11-07T00:00:00Z"
+          }
+        ],
+        "issues": [],
+        "pendingStartProjectIds": []
+      }
+    },
+    {
+      "name": "工程视口可为空",
+      "schema": "ProjectView",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "viewport": null
+      }
+    },
+    {
+      "name": "本机视口偏好",
+      "schema": "ProjectViewInput",
+      "value": {
+        "contractVersion": 1,
+        "viewport": {
+          "x": 120,
+          "y": -50,
+          "zoom": 1.5
+        }
+      }
+    },
+    {
+      "name": "lightweight authenticated host liveness",
+      "schema": "HostLiveness",
+      "value": {
+        "contractVersion": 1,
+        "instanceId": "00000000-0000-4000-8000-000000000301",
+        "dataKey": "000000000000000000000000",
+        "state": "ready",
+        "challenge": "00000000-0000-4000-8000-000000000302"
+      }
+    },
+    {
+      "name": "完成自动新建项目的创作起点选择",
+      "schema": "WorkspaceStartCompleteInput",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "workspace-advisory-client-release",
+      "schema": "WorkspaceActivityInput",
+      "value": {
+        "contractVersion": 1,
+        "clientId": "00000000-0000-4000-8000-000000000301",
+        "projectId": null,
+        "busy": false,
+        "sequence": 1
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "short-credential",
+      "schema": "InstanceRecord",
+      "value": {
+        "contractVersion": 1,
+        "instanceId": "00000000-0000-4000-8000-000000000301",
+        "dataKey": "000000000000000000000000",
+        "pid": 12345,
+        "url": "http://127.0.0.1:8765",
+        "token": "short",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "state": "ready"
+      }
+    },
+    {
+      "name": "future-workspace",
+      "schema": "WorkspaceState",
+      "value": {
+        "formatVersion": 999,
+        "projectIds": []
+      }
+    },
+    {
+      "name": "workspace-invalid-identity",
+      "schema": "WorkspaceEnterInput",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "missing"
+      }
+    },
+    {
+      "name": "workspace-unknown-field",
+      "schema": "WorkspaceInfo",
+      "value": {
+        "contractVersion": 1,
+        "projectsRoot": "/tmp/opendirector-fixture/projects",
+        "legacyProjectsRoot": null,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "recentProjectIds": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "projects": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "revision": 1,
+            "name": "M0 核心对象示例",
+            "createdAt": "2026-11-07T00:00:00Z",
+            "updatedAt": "2026-11-07T00:00:00Z"
+          }
+        ],
+        "issues": [],
+        "open": true,
+        "pendingStartProjectIds": []
+      }
+    },
+    {
+      "name": "workspace-invalid-recent",
+      "schema": "WorkspaceState",
+      "value": {
+        "formatVersion": 1,
+        "projectIds": [],
+        "recentProjectIds": [
+          "missing"
+        ]
+      }
+    },
+    {
+      "name": "拒绝超出范围的视口缩放",
+      "schema": "ProjectViewInput",
+      "value": {
+        "contractVersion": 1,
+        "viewport": {
+          "x": 0,
+          "y": 0,
+          "zoom": 5
+        }
+      }
+    },
+    {
+      "name": "视口偏好不携带工程内容",
+      "schema": "ProjectViewInput",
+      "value": {
+        "contractVersion": 1,
+        "viewport": {
+          "x": 0,
+          "y": 0,
+          "zoom": 1
+        },
+        "nodes": []
+      }
+    },
+    {
+      "name": "完成创作起点选择必须指定项目",
+      "schema": "WorkspaceStartCompleteInput",
+      "value": {
+        "contractVersion": 1,
+        "projectId": null
+      }
+    },
+    {
+      "name": "workspace-activity-does-not-accept-project-facts",
+      "schema": "WorkspaceActivityInput",
+      "value": {
+        "contractVersion": 1,
+        "clientId": "00000000-0000-4000-8000-000000000301",
+        "projectId": null,
+        "busy": false,
+        "sequence": 1,
+        "nodes": []
+      }
+    }
+  ]
+}

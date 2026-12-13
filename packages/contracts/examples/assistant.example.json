@@ -1,0 +1,976 @@
+{
+  "valid": [
+    {
+      "name": "Input",
+      "schema": "Input",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "text": "整理三个分镜",
+        "references": [],
+        "previousRunId": null
+      }
+    },
+    {
+      "name": "Session",
+      "schema": "Session",
+      "value": {
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "title": "分镜讨论",
+        "draft": {
+          "parts": [],
+          "modelId": null,
+          "mode": "write"
+        },
+        "contextEpoch": 0,
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "updatedAt": "2026-11-21T00:00:00.000000Z"
+      }
+    },
+    {
+      "name": "Run",
+      "schema": "Run",
+      "value": {
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "input": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "sessionId": "00000000-0000-4000-8000-000000000002",
+          "requestId": "00000000-0000-4000-8000-000000000004",
+          "text": "整理三个分镜",
+          "references": [],
+          "previousRunId": null
+        },
+        "inputFingerprint": "sha256:2c8af5de1095246611790c58dea4c2bb7a0b71190c17f1ef1f0f056b04471d20",
+        "origin": "ui",
+        "model": {
+          "modelId": "00000000-0000-4000-8000-000000000005",
+          "connectionId": "00000000-0000-4000-8000-000000000006",
+          "modelRevision": 1,
+          "providerId": "deepseek",
+          "modelName": "deepseek-flash"
+        },
+        "toolCatalog": {
+          "version": "initial-v1",
+          "toolNames": [
+            "node_read"
+          ]
+        },
+        "authorization": {
+          "mode": "read",
+          "toolNames": [
+            "node_read"
+          ]
+        },
+        "budget": {
+          "modelRequests": 24,
+          "toolCalls": 60,
+          "jobs": 8,
+          "modelTimeoutMs": 120000,
+          "activeTimeMs": 600000,
+          "wallTimeMs": 1800000,
+          "toolResultBytes": 16384
+        },
+        "usage": {
+          "modelRequests": 0,
+          "toolCalls": 0,
+          "jobs": 0,
+          "activeTimeMs": 0
+        },
+        "status": "queued",
+        "stopRequested": false,
+        "stopReason": null,
+        "completion": "pending",
+        "summary": "",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "updatedAt": "2026-11-21T00:00:00.000000Z",
+        "finishedAt": null
+      }
+    },
+    {
+      "name": "ModelStep",
+      "schema": "ModelStep",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "kind": "model_step",
+        "sequence": 1,
+        "status": "dispatched",
+        "request": {
+          "contextEpoch": 0,
+          "messages": [
+            {
+              "role": "user",
+              "content": "整理三个分镜"
+            }
+          ],
+          "basisRefs": [],
+          "skillEvidenceIds": [],
+          "toolCatalogVersion": "initial-v1"
+        },
+        "response": null,
+        "partialText": "",
+        "partialReasoning": "",
+        "error": null,
+        "finishedAt": null
+      }
+    },
+    {
+      "name": "ToolCall",
+      "schema": "ToolCall",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "kind": "tool_call",
+        "stepId": "00000000-0000-4000-8000-000000000007",
+        "sequence": 1,
+        "intent": {
+          "providerCallId": "call-1",
+          "name": "node_read",
+          "arguments": "{}",
+          "basisRefs": []
+        },
+        "status": "pending",
+        "result": null,
+        "finishedAt": null
+      }
+    },
+    {
+      "name": "SkillEvidence",
+      "schema": "SkillEvidence",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "kind": "skill_evidence",
+        "input": {
+          "skillId": "storyboard",
+          "version": "1",
+          "source": "controlled-fixture",
+          "instructions": "先读取再编辑。",
+          "resources": []
+        },
+        "fingerprint": "sha256:5071a3d1b2ac093fe698c1b4b972e7c2afe04fd44c96d114347e4e844bf05bd0"
+      }
+    },
+    {
+      "name": "ReadBasis",
+      "schema": "ReadBasis",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "kind": "read_basis",
+        "objectVersions": [],
+        "selections": [],
+        "snapshot": {
+          "nodeText": "固定正文"
+        },
+        "fingerprint": "sha256:486d0af559d3f67d899df9c0f325490b25b7c9de92aeb337794584a8a62e5fa1"
+      }
+    },
+    {
+      "name": "SessionListQuery",
+      "schema": "SessionListQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.session.list",
+        "payload": {
+          "after": 0,
+          "limit": 20
+        }
+      }
+    },
+    {
+      "name": "SessionGetQuery",
+      "schema": "SessionGetQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.session.get",
+        "payload": {
+          "sessionId": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "name": "SessionMessagesQuery",
+      "schema": "SessionMessagesQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.session.messages",
+        "payload": {
+          "sessionId": "00000000-0000-4000-8000-000000000002",
+          "after": 0,
+          "limit": 20
+        }
+      }
+    },
+    {
+      "name": "RunListQuery",
+      "schema": "RunListQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.run.list",
+        "payload": {
+          "sessionId": null,
+          "after": 0,
+          "limit": 20
+        }
+      }
+    },
+    {
+      "name": "RunGetQuery",
+      "schema": "RunGetQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.run.get",
+        "payload": {
+          "runId": "00000000-0000-4000-8000-000000000003"
+        }
+      }
+    },
+    {
+      "name": "RunRecordsQuery",
+      "schema": "RunRecordsQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.run.records",
+        "payload": {
+          "runId": "00000000-0000-4000-8000-000000000003",
+          "kind": "model_step",
+          "after": 0,
+          "limit": 20
+        }
+      }
+    },
+    {
+      "name": "RunEventsQuery",
+      "schema": "RunEventsQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.run.events",
+        "payload": {
+          "runId": "00000000-0000-4000-8000-000000000003",
+          "after": 0,
+          "limit": 20
+        }
+      }
+    },
+    {
+      "name": "RunEvent",
+      "schema": "RunEvent",
+      "value": {
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "eventSequence": 1,
+        "type": "run.accepted",
+        "payload": {
+          "requestId": "00000000-0000-4000-8000-000000000004"
+        },
+        "createdAt": "2026-11-21T00:00:00.000000Z"
+      }
+    },
+    {
+      "name": "RunEventsResponse",
+      "schema": "RunEventsResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "after": 0,
+        "events": [],
+        "nextSequence": 0,
+        "latestSequence": 0,
+        "hasMore": false
+      }
+    },
+    {
+      "schema": "SessionCreateRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "title": "创作对话"
+      }
+    },
+    {
+      "schema": "SubmitRequest",
+      "value": {
+        "contractVersion": 1,
+        "input": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "sessionId": "00000000-0000-4000-8000-000000000002",
+          "requestId": "00000000-0000-4000-8000-000000000004",
+          "text": "整理三个分镜",
+          "references": [],
+          "previousRunId": null
+        },
+        "modelId": null,
+        "mode": "write"
+      }
+    },
+    {
+      "schema": "StopRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "schema": "ReconcileRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "schema": "ResumeRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "schema": "RecoverySummary",
+      "value": {
+        "completed": 1,
+        "failed": 0,
+        "notExecuted": 0,
+        "pending": 1,
+        "unknown": 0,
+        "canResume": true,
+        "executionActive": false
+      }
+    },
+    {
+      "schema": "RunControl",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-22T00:00:00Z",
+        "kind": "run_control",
+        "action": "resume",
+        "request": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "runId": "00000000-0000-4000-8000-000000000001",
+          "requestId": "00000000-0000-4000-8000-000000000001"
+        },
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "executionEpoch": 2,
+        "status": "accepted"
+      }
+    },
+    {
+      "name": "input selects one registered skill",
+      "schema": "Input",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "text": "整理三个分镜",
+        "references": [],
+        "previousRunId": null,
+        "skill": {
+          "skillId": "00000000-0000-4000-8000-000000000001",
+          "version": null
+        }
+      }
+    },
+    {
+      "name": "input explicitly has no skill",
+      "schema": "Input",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "text": "整理三个分镜",
+        "references": [],
+        "previousRunId": null,
+        "skill": null
+      }
+    },
+    {
+      "name": "explicit context coverage",
+      "schema": "ContextCoverage",
+      "value": {
+        "groupIds": [
+          "step:00000000-0000-4000-8000-000000000001"
+        ],
+        "sourceFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "userInputs": [],
+        "summaryStepId": null
+      }
+    },
+    {
+      "name": "web ComposerParts",
+      "schema": "ComposerParts",
+      "value": [
+        {
+          "type": "text",
+          "text": "根据"
+        },
+        {
+          "type": "reference",
+          "nodeId": "00000000-0000-4000-8000-000000000001",
+          "label": "视频1",
+          "kind": "video"
+        },
+        {
+          "type": "skill",
+          "skillId": "00000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "label": "规范"
+        },
+        {
+          "type": "reference",
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "label": "动效1",
+          "kind": "motion"
+        }
+      ]
+    },
+    {
+      "name": "web ComposerDraft",
+      "schema": "ComposerDraft",
+      "value": {
+        "parts": [
+          {
+            "type": "text",
+            "text": "根据"
+          },
+          {
+            "type": "reference",
+            "nodeId": "00000000-0000-4000-8000-000000000001",
+            "label": "视频1",
+            "kind": "video"
+          },
+          {
+            "type": "skill",
+            "skillId": "00000000-0000-4000-8000-000000000001",
+            "version": 1,
+            "label": "规范"
+          },
+          {
+            "type": "reference",
+            "nodeId": "00000000-0000-4000-8000-000000000002",
+            "label": "动效1",
+            "kind": "motion"
+          }
+        ],
+        "modelId": null,
+        "mode": "write"
+      }
+    },
+    {
+      "name": "web DraftSaveRequest",
+      "schema": "DraftSaveRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "sessionId": "00000000-0000-4000-8000-000000000001",
+        "expectedRevision": 1,
+        "draft": {
+          "parts": [
+            {
+              "type": "text",
+              "text": "根据"
+            },
+            {
+              "type": "reference",
+              "nodeId": "00000000-0000-4000-8000-000000000001",
+              "label": "视频1",
+              "kind": "video"
+            },
+            {
+              "type": "skill",
+              "skillId": "00000000-0000-4000-8000-000000000001",
+              "version": 1,
+              "label": "规范"
+            },
+            {
+              "type": "reference",
+              "nodeId": "00000000-0000-4000-8000-000000000002",
+              "label": "动效1",
+              "kind": "motion"
+            }
+          ],
+          "modelId": null,
+          "mode": "write"
+        }
+      }
+    },
+    {
+      "name": "web ThreadQuery",
+      "schema": "ThreadQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.session.thread",
+        "payload": {
+          "sessionId": "00000000-0000-4000-8000-000000000001",
+          "before": null,
+          "limit": 30
+        }
+      }
+    },
+    {
+      "name": "token context budget",
+      "schema": "ContextBudget",
+      "value": {
+        "policy": "context-v2",
+        "workingInputTokens": 128000,
+        "inputTokenLimit": 128000,
+        "outputTokenReserve": 16384,
+        "safetyTokenReserve": 50000,
+        "modelWindowTokens": 1000000,
+        "windowSource": "https://api-docs.deepseek.com/quick_start/pricing/",
+        "counter": "deepseek-v4",
+        "estimatedInputTokens": 22000,
+        "mediaTokenEstimate": 0,
+        "requestTextBytes": 65000,
+        "requestByteLimit": 2097152,
+        "messageLimit": 512
+      }
+    },
+    {
+      "name": "hashed original input coverage",
+      "schema": "ContextCoverage",
+      "value": {
+        "groupIds": [
+          "step:00000000-0000-4000-8000-000000000001"
+        ],
+        "sourceFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "userInputs": [
+          {
+            "runId": "00000000-0000-4000-8000-000000000001",
+            "textFingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "summaryStepId": null
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown input field",
+      "schema": "Input",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "text": "整理三个分镜",
+        "references": [],
+        "previousRunId": null,
+        "force": true
+      }
+    },
+    {
+      "name": "credential in binding",
+      "schema": "ModelBinding",
+      "value": {
+        "modelId": "00000000-0000-4000-8000-000000000005",
+        "connectionId": "00000000-0000-4000-8000-000000000006",
+        "modelRevision": 1,
+        "providerId": "deepseek",
+        "modelName": "deepseek-flash",
+        "apiKey": "fixture-never-store"
+      }
+    },
+    {
+      "name": "terminal without time",
+      "schema": "Run",
+      "value": {
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "revision": 1,
+        "input": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "sessionId": "00000000-0000-4000-8000-000000000002",
+          "requestId": "00000000-0000-4000-8000-000000000004",
+          "text": "整理三个分镜",
+          "references": [],
+          "previousRunId": null
+        },
+        "inputFingerprint": "sha256:2c8af5de1095246611790c58dea4c2bb7a0b71190c17f1ef1f0f056b04471d20",
+        "origin": "ui",
+        "model": {
+          "modelId": "00000000-0000-4000-8000-000000000005",
+          "connectionId": "00000000-0000-4000-8000-000000000006",
+          "modelRevision": 1,
+          "providerId": "deepseek",
+          "modelName": "deepseek-flash"
+        },
+        "toolCatalog": {
+          "version": "initial-v1",
+          "toolNames": [
+            "node_read"
+          ]
+        },
+        "authorization": {
+          "mode": "read",
+          "toolNames": [
+            "node_read"
+          ]
+        },
+        "budget": {
+          "modelRequests": 24,
+          "toolCalls": 60,
+          "jobs": 8,
+          "modelTimeoutMs": 120000,
+          "activeTimeMs": 600000,
+          "wallTimeMs": 1800000,
+          "toolResultBytes": 16384
+        },
+        "usage": {
+          "modelRequests": 0,
+          "toolCalls": 0,
+          "jobs": 0,
+          "activeTimeMs": 0
+        },
+        "status": "succeeded",
+        "stopRequested": false,
+        "stopReason": null,
+        "completion": "complete",
+        "summary": "",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "updatedAt": "2026-11-21T00:00:00.000000Z",
+        "finishedAt": null
+      }
+    },
+    {
+      "name": "pending tool has result",
+      "schema": "ToolCall",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "kind": "tool_call",
+        "stepId": "00000000-0000-4000-8000-000000000007",
+        "sequence": 1,
+        "intent": {
+          "providerCallId": "call-1",
+          "name": "node_read",
+          "arguments": "{}",
+          "basisRefs": []
+        },
+        "status": "pending",
+        "result": {
+          "text": "not executed"
+        },
+        "finishedAt": null
+      }
+    },
+    {
+      "name": "completed model without response",
+      "schema": "ModelStep",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "runId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-21T00:00:00.000000Z",
+        "kind": "model_step",
+        "sequence": 1,
+        "status": "completed",
+        "request": {
+          "contextEpoch": 0,
+          "messages": [
+            {
+              "role": "user",
+              "content": "整理三个分镜"
+            }
+          ],
+          "basisRefs": [],
+          "skillEvidenceIds": [],
+          "toolCatalogVersion": "initial-v1"
+        },
+        "response": null,
+        "partialText": "",
+        "partialReasoning": "",
+        "error": null,
+        "finishedAt": "2026-11-21T00:00:00.000000Z"
+      }
+    },
+    {
+      "name": "unbounded event page",
+      "schema": "RunEventsQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "agent.run.events",
+        "payload": {
+          "runId": "00000000-0000-4000-8000-000000000003",
+          "after": 0,
+          "limit": 101
+        }
+      }
+    },
+    {
+      "schema": "SessionCreateRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "title": "创作对话",
+        "force": true
+      }
+    },
+    {
+      "schema": "SubmitRequest",
+      "value": {
+        "contractVersion": 1,
+        "input": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "sessionId": "00000000-0000-4000-8000-000000000002",
+          "requestId": "00000000-0000-4000-8000-000000000004",
+          "text": "整理三个分镜",
+          "references": [],
+          "previousRunId": null
+        },
+        "modelId": null,
+        "mode": "write",
+        "force": true
+      }
+    },
+    {
+      "schema": "StopRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001",
+        "force": true
+      }
+    },
+    {
+      "schema": "ReconcileRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001",
+        "force": true
+      }
+    },
+    {
+      "schema": "ResumeRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "force": true
+      }
+    },
+    {
+      "schema": "RecoverySummary",
+      "value": {
+        "completed": 1,
+        "failed": 0,
+        "notExecuted": 0,
+        "pending": 1,
+        "unknown": 0,
+        "canResume": true,
+        "executionActive": false,
+        "force": true
+      }
+    },
+    {
+      "schema": "RunControl",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "runId": "00000000-0000-4000-8000-000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "createdAt": "2026-11-22T00:00:00Z",
+        "kind": "run_control",
+        "action": "resume",
+        "request": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "runId": "00000000-0000-4000-8000-000000000001",
+          "requestId": "00000000-0000-4000-8000-000000000001"
+        },
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "executionEpoch": 2,
+        "status": "accepted",
+        "force": true
+      }
+    },
+    {
+      "name": "reject invalid skill selection 13",
+      "schema": "Input",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "text": "整理三个分镜",
+        "references": [],
+        "previousRunId": null,
+        "skill": {
+          "skillId": "same-name-is-not-identity",
+          "version": null
+        }
+      }
+    },
+    {
+      "name": "reject invalid skill selection 14",
+      "schema": "Input",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "sessionId": "00000000-0000-4000-8000-000000000002",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "text": "整理三个分镜",
+        "references": [],
+        "previousRunId": null,
+        "skill": {
+          "skillId": "00000000-0000-4000-8000-000000000001",
+          "version": 0
+        }
+      }
+    },
+    {
+      "name": "invalid context coverage groupIds",
+      "schema": "ContextCoverage",
+      "value": {
+        "groupIds": [
+          "step:x",
+          "step:x"
+        ],
+        "sourceFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "userInputs": [],
+        "summaryStepId": null
+      }
+    },
+    {
+      "name": "invalid context coverage sourceFingerprint",
+      "schema": "ContextCoverage",
+      "value": {
+        "groupIds": [
+          "step:00000000-0000-4000-8000-000000000001"
+        ],
+        "sourceFingerprint": "invalid",
+        "userInputs": [],
+        "summaryStepId": null
+      }
+    },
+    {
+      "name": "invalid context coverage summaryStepId",
+      "schema": "ContextCoverage",
+      "value": {
+        "groupIds": [
+          "step:00000000-0000-4000-8000-000000000001"
+        ],
+        "sourceFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "userInputs": [],
+        "summaryStepId": "not-an-id"
+      }
+    },
+    {
+      "name": "web reject unknown attachment",
+      "schema": "ComposerDraft",
+      "value": {
+        "parts": [
+          {
+            "type": "file",
+            "name": "f"
+          }
+        ],
+        "modelId": null,
+        "mode": "write"
+      }
+    },
+    {
+      "name": "web reject string draft",
+      "schema": "ComposerDraft",
+      "value": "legacy"
+    },
+    {
+      "name": "invalid context budget counter",
+      "schema": "ContextBudget",
+      "value": {
+        "policy": "context-v2",
+        "workingInputTokens": 128000,
+        "inputTokenLimit": 128000,
+        "outputTokenReserve": 16384,
+        "safetyTokenReserve": 50000,
+        "modelWindowTokens": 1000000,
+        "windowSource": "https://api-docs.deepseek.com/quick_start/pricing/",
+        "counter": "unknown-counter",
+        "estimatedInputTokens": 22000,
+        "mediaTokenEstimate": 0,
+        "requestTextBytes": 65000,
+        "requestByteLimit": 2097152,
+        "messageLimit": 512
+      }
+    },
+    {
+      "name": "invalid context budget estimatedInputTokens",
+      "schema": "ContextBudget",
+      "value": {
+        "policy": "context-v2",
+        "workingInputTokens": 128000,
+        "inputTokenLimit": 128000,
+        "outputTokenReserve": 16384,
+        "safetyTokenReserve": 50000,
+        "modelWindowTokens": 1000000,
+        "windowSource": "https://api-docs.deepseek.com/quick_start/pricing/",
+        "counter": "deepseek-v4",
+        "estimatedInputTokens": -1,
+        "mediaTokenEstimate": 0,
+        "requestTextBytes": 65000,
+        "requestByteLimit": 2097152,
+        "messageLimit": 512
+      }
+    },
+    {
+      "name": "invalid original input fingerprint",
+      "schema": "ContextCoverage",
+      "value": {
+        "groupIds": [
+          "step:00000000-0000-4000-8000-000000000001"
+        ],
+        "sourceFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "userInputs": [
+          {
+            "runId": "00000000-0000-4000-8000-000000000001",
+            "textFingerprint": "not-a-fingerprint"
+          }
+        ],
+        "summaryStepId": null
+      }
+    }
+  ]
+}

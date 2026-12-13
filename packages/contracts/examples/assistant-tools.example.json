@@ -1,0 +1,1072 @@
+{
+  "valid": [
+    {
+      "name": "ProjectOverviewArguments",
+      "schema": "ProjectOverviewArguments",
+      "value": {}
+    },
+    {
+      "name": "NodeSearchArguments",
+      "schema": "NodeSearchArguments",
+      "value": {
+        "search": "分镜",
+        "limit": 10
+      }
+    },
+    {
+      "name": "NodeReadArguments",
+      "schema": "NodeReadArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "offset": 0,
+        "limit": 1024
+      }
+    },
+    {
+      "name": "NodeHistoryArguments",
+      "schema": "NodeHistoryArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "mode": "list"
+      }
+    },
+    {
+      "name": "NodeHistoryArguments",
+      "schema": "NodeHistoryArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "mode": "detail",
+        "resultVersionId": "00000000-0000-4000-8000-000000000003"
+      }
+    },
+    {
+      "name": "AssetSearchArguments",
+      "schema": "AssetSearchArguments",
+      "value": {
+        "kind": "text"
+      }
+    },
+    {
+      "name": "AssetReadArguments",
+      "schema": "AssetReadArguments",
+      "value": {
+        "assetId": "00000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "name": "NodeCreateArguments",
+      "schema": "NodeCreateArguments",
+      "value": {
+        "kind": "text",
+        "title": "分镜一"
+      }
+    },
+    {
+      "name": "TextSaveArguments",
+      "schema": "TextSaveArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "text": "正式正文"
+      }
+    },
+    {
+      "name": "Catalog",
+      "schema": "Catalog",
+      "value": {
+        "version": "sha256:dcb0240215f1bc47361feb55d615d14492fc19d4e7bd2b59076d0d6adbe1a587",
+        "tools": [
+          {
+            "name": "project_overview",
+            "mode": "read",
+            "description": "读取当前工程的内容概况和数量，不读取整个工程正文。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          },
+          {
+            "name": "node_search",
+            "mode": "read",
+            "description": "按名称和类型查找当前画布可见节点；游标原样续读，修改前另用 node_read。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "search": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "kind": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_.-]*$",
+                  "maxLength": 128
+                },
+                "cursor": {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "minLength": 1
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 40
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          },
+          {
+            "name": "node_read",
+            "mode": "read",
+            "description": "读取节点当前正式内容及读取依据；长文本按字符分页，不包含浏览器未保存草稿。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
+                }
+              },
+              "required": [
+                "nodeId"
+              ],
+              "additionalProperties": false
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          },
+          {
+            "name": "node_history",
+            "mode": "read",
+            "description": "列出或读取节点内容历史版本；历史依据不能用于覆盖当前正文。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "mode": {
+                  "enum": [
+                    "list",
+                    "detail"
+                  ]
+                },
+                "cursor": {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "minLength": 1
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
+                },
+                "resultVersionId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "sourceOffset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "inputOffset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "nodeId",
+                "mode"
+              ],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "mode": {
+                      "const": "list"
+                    },
+                    "cursor": {
+                      "type": "string",
+                      "maxLength": 4096,
+                      "minLength": 1
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 40
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "mode"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "mode": {
+                      "const": "detail"
+                    },
+                    "resultVersionId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "offset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4096
+                    },
+                    "sourceOffset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "inputOffset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "mode",
+                    "resultVersionId"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          },
+          {
+            "name": "asset_search",
+            "mode": "read",
+            "description": "按名称和类型查找工程内已有素材，不搜索互联网。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "search": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "kind": {
+                  "enum": [
+                    "text",
+                    "image",
+                    "video",
+                    "audio"
+                  ]
+                },
+                "cursor": {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "minLength": 1
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 40
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          },
+          {
+            "name": "asset_read",
+            "mode": "read",
+            "description": "读取工程素材的来源、使用关系和文本正文；不直接理解或转录媒体内容。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "assetId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "usageCursor": {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "minLength": 1
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4096
+                }
+              },
+              "required": [
+                "assetId"
+              ],
+              "additionalProperties": false
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          },
+          {
+            "name": "node_create",
+            "mode": "write",
+            "description": "创建文本节点并可命名；位置由宿主安排，正文通过 text_save 保存。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "text"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "minLength": 1
+                },
+                "anchor": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "basisRef": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "basisRef"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          },
+          {
+            "name": "text_save",
+            "mode": "write",
+            "description": "以 node_read 或创建回执的 basisRef 整篇替换文本正文，保留既有版本规则。",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "nodeId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "basisRef": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 200000
+                },
+                "format": {
+                  "enum": [
+                    "plain",
+                    "markdown"
+                  ]
+                }
+              },
+              "required": [
+                "nodeId",
+                "basisRef",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "outputSchemaRef": "urn:opendirector:contracts:v1:assistant-tools#/$defs/Result"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Result",
+      "schema": "Result",
+      "value": {
+        "tool": "node_create",
+        "status": "succeeded",
+        "data": {
+          "detailRef": "00000000-0000-4000-8000-000000000003"
+        },
+        "error": null,
+        "basisRef": null,
+        "operationId": "00000000-0000-4000-8000-000000000002",
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-000000000001",
+          "resultVersionId": null,
+          "assetId": null
+        }
+      }
+    },
+    {
+      "name": "Result",
+      "schema": "Result",
+      "value": {
+        "tool": "node_move",
+        "status": "rejected",
+        "data": null,
+        "error": {
+          "code": "AGENT_TOOL_UNAVAILABLE",
+          "message": "该工具未开放。"
+        },
+        "basisRef": null,
+        "operationId": null,
+        "location": null
+      }
+    },
+    {
+      "name": "m807-JobList",
+      "schema": "JobListArguments",
+      "value": {
+        "bucket": "active",
+        "limit": 10
+      }
+    },
+    {
+      "name": "m807-JobGet",
+      "schema": "JobGetArguments",
+      "value": {
+        "jobId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m807-AwaitJobs",
+      "schema": "AwaitJobsArguments",
+      "value": {
+        "jobIds": [
+          "21111111-1111-4111-8111-111111111111"
+        ]
+      }
+    },
+    {
+      "name": "m807-JobCancel",
+      "schema": "JobCancelArguments",
+      "value": {
+        "jobId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m807-JobReconcile",
+      "schema": "JobReconcileArguments",
+      "value": {
+        "jobId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m807-JobResume",
+      "schema": "JobResumeArguments",
+      "value": {
+        "jobId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-GenerationCatalog",
+      "schema": "GenerationCatalogArguments",
+      "value": {
+        "kind": "video"
+      }
+    },
+    {
+      "name": "m808-GenerationGet",
+      "schema": "GenerationGetArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-GenerationSave",
+      "schema": "GenerationSaveArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111",
+        "parameters": {}
+      }
+    },
+    {
+      "name": "m808-AudioVoices",
+      "schema": "AudioVoicesArguments",
+      "value": {
+        "modelConfigId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-ReferenceAdd",
+      "schema": "ReferenceAddArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111",
+        "sourceNodeId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111",
+        "sourceBasisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-ReferenceRemove",
+      "schema": "ReferenceRemoveArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111",
+        "referenceId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-CreationPreflight",
+      "schema": "CreationPreflightArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-CreationSubmit",
+      "schema": "CreationSubmitArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-NodeSelectResult",
+      "schema": "NodeSelectResultArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111",
+        "resultVersionId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m8-09 MediaEditContextArguments",
+      "schema": "MediaEditContextArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "m8-09 MediaEditArguments",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "image.transform",
+          "aspectRatio": "16:9",
+          "rotation": 90
+        }
+      }
+    },
+    {
+      "name": "m8-09 MediaEditArguments",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "media.trim",
+          "startSeconds": 0.1,
+          "endSeconds": 1.5
+        }
+      }
+    },
+    {
+      "name": "m8-09 MediaEditArguments",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "video.extract_frames",
+          "frames": [
+            "last",
+            0,
+            "last"
+          ]
+        },
+        "wait": false
+      }
+    },
+    {
+      "name": "timeline page",
+      "schema": "TimelineGetArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "limit": 10
+      }
+    },
+    {
+      "name": "timeline clip",
+      "schema": "TimelineGetArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "clipId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "timeline plan",
+      "schema": "TimelinePlanArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "timeline create",
+      "schema": "TimelineCreateArguments",
+      "value": {}
+    },
+    {
+      "name": "timeline trim seconds",
+      "schema": "TimelineEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "operation": {
+          "key": "trim",
+          "clipId": "00000000-0000-4000-8000-000000000001",
+          "sourceInSeconds": 0.2,
+          "sourceOutSeconds": 2.4
+        }
+      }
+    },
+    {
+      "name": "timeline add frozen source",
+      "schema": "TimelineEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "operation": {
+          "key": "add",
+          "sourceNodeId": "00000000-0000-4000-8000-000000000001",
+          "sourceBasisRef": "00000000-0000-4000-8000-000000000001"
+        }
+      }
+    },
+    {
+      "name": "timeline render default wait",
+      "schema": "TimelineRenderArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "history read",
+      "schema": "HistoryStatusArguments",
+      "value": {}
+    },
+    {
+      "name": "history ordered undo",
+      "schema": "HistoryUndoArguments",
+      "value": {
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "actionId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "timeline audio volume",
+      "schema": "TimelineEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "operation": {
+          "key": "volume",
+          "trackId": "00000000-0000-4000-8000-000000000001",
+          "volume": 0.3,
+          "muted": false
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "no coordinates",
+      "schema": "NodeCreateArguments",
+      "value": {
+        "kind": "text",
+        "position": {
+          "x": 1,
+          "y": 2
+        }
+      }
+    },
+    {
+      "name": "timeline creation not open",
+      "schema": "NodeCreateArguments",
+      "value": {
+        "kind": "timeline"
+      }
+    },
+    {
+      "name": "no origin injection",
+      "schema": "TextSaveArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "text": "正文",
+        "origin": "system"
+      }
+    },
+    {
+      "name": "no raw versions",
+      "schema": "TextSaveArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "text": "正文",
+        "revision": 1
+      }
+    },
+    {
+      "name": "basis required",
+      "schema": "TextSaveArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "text": "正文"
+      }
+    },
+    {
+      "name": "no project override",
+      "schema": "NodeReadArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000003"
+      }
+    },
+    {
+      "name": "no arbitrary path",
+      "schema": "AssetReadArguments",
+      "value": {
+        "assetId": "00000000-0000-4000-8000-000000000004",
+        "path": "/tmp/input"
+      }
+    },
+    {
+      "name": "bounded page",
+      "schema": "NodeSearchArguments",
+      "value": {
+        "limit": 1000
+      }
+    },
+    {
+      "name": "no arbitrary history selection",
+      "schema": "Name",
+      "value": "history_select_action"
+    },
+    {
+      "name": "no layout",
+      "schema": "Name",
+      "value": "canvas_layout"
+    },
+    {
+      "name": "no unknown fields",
+      "schema": "ProjectOverviewArguments",
+      "value": {
+        "force": true
+      }
+    },
+    {
+      "name": "no ambiguous history mode",
+      "schema": "NodeHistoryArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "mode": "list",
+        "resultVersionId": "00000000-0000-4000-8000-000000000003"
+      }
+    },
+    {
+      "name": "m807-invalid-AwaitJobs12",
+      "schema": "AwaitJobsArguments",
+      "value": {
+        "jobIds": [
+          "21111111-1111-4111-8111-111111111111",
+          "21111111-1111-4111-8111-111111111111"
+        ]
+      }
+    },
+    {
+      "name": "m807-invalid-AwaitJobs13",
+      "schema": "AwaitJobsArguments",
+      "value": {
+        "jobIds": []
+      }
+    },
+    {
+      "name": "m807-invalid-JobCancel14",
+      "schema": "JobCancelArguments",
+      "value": {
+        "jobId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m807-invalid-JobGet15",
+      "schema": "JobGetArguments",
+      "value": {
+        "jobId": "21111111-1111-4111-8111-111111111111",
+        "projectId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-invalid-GenerationCatalog",
+      "schema": "GenerationCatalogArguments",
+      "value": {
+        "kind": "image",
+        "nodeId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-invalid-CreationSubmit",
+      "schema": "CreationSubmitArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m808-invalid-ReferenceAdd",
+      "schema": "ReferenceAddArguments",
+      "value": {
+        "nodeId": "21111111-1111-4111-8111-111111111111",
+        "sourceNodeId": "21111111-1111-4111-8111-111111111111",
+        "basisRef": "21111111-1111-4111-8111-111111111111"
+      }
+    },
+    {
+      "name": "m8-09 rejects {'key': 'image.transform', 'aspectRatio': '16:9', 'rectangle': {'x': 0, 'y': 0, 'width': 2, 'height': 2}}",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "image.transform",
+          "aspectRatio": "16:9",
+          "rectangle": {
+            "x": 0,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "m8-09 rejects {'key': 'image.transform', 'rotation': 45}",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "image.transform",
+          "rotation": 45
+        }
+      }
+    },
+    {
+      "name": "m8-09 rejects {'key': 'media.trim', 'startSeconds': -1, 'endSeconds': 2}",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "media.trim",
+          "startSeconds": -1,
+          "endSeconds": 2
+        }
+      }
+    },
+    {
+      "name": "m8-09 rejects {'key': 'video.extract_frames', 'frames': []}",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "video.extract_frames",
+          "frames": []
+        }
+      }
+    },
+    {
+      "name": "m8-09 rejects {'key': 'video.extract_frames', 'frames': [0, 0, 0, 0, 0, 0]}",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "video.extract_frames",
+          "frames": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "m8-09 rejects {'key': 'video.extract_frames', 'frames': ['current']}",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "video.extract_frames",
+          "frames": [
+            "current"
+          ]
+        }
+      }
+    },
+    {
+      "name": "m8-09 rejects {'key': 'image.transform', 'command': 'ffmpeg'}",
+      "schema": "MediaEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000002",
+        "operation": {
+          "key": "image.transform",
+          "command": "ffmpeg"
+        }
+      }
+    },
+    {
+      "name": "no timeline coordinate input",
+      "schema": "TimelineCreateArguments",
+      "value": {
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      }
+    },
+    {
+      "name": "no combined timeline filters",
+      "schema": "TimelineGetArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "clipId": "00000000-0000-4000-8000-000000000001",
+        "trackId": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "timeline bounded page",
+      "schema": "TimelineGetArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "limit": 41
+      }
+    },
+    {
+      "name": "timeline no raw ticks",
+      "schema": "TimelineEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "operation": {
+          "key": "move",
+          "clipId": "00000000-0000-4000-8000-000000000001",
+          "start": 300
+        }
+      }
+    },
+    {
+      "name": "timeline no unbased source",
+      "schema": "TimelineEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "operation": {
+          "key": "add",
+          "sourceNodeId": "00000000-0000-4000-8000-000000000001"
+        }
+      }
+    },
+    {
+      "name": "timeline no ambiguous volume",
+      "schema": "TimelineEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "operation": {
+          "key": "volume",
+          "clipId": "00000000-0000-4000-8000-000000000001",
+          "trackId": "00000000-0000-4000-8000-000000000001",
+          "volume": 1,
+          "muted": false
+        }
+      }
+    },
+    {
+      "name": "timeline no arbitrary batch",
+      "schema": "TimelineEditArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "operations": []
+      }
+    },
+    {
+      "name": "timeline no source file path",
+      "schema": "TimelineRenderArguments",
+      "value": {
+        "nodeId": "00000000-0000-4000-8000-000000000001",
+        "basisRef": "00000000-0000-4000-8000-000000000001",
+        "path": "/tmp/output.mp4"
+      }
+    }
+  ]
+}

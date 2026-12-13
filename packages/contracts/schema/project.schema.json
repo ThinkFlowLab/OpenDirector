@@ -1,0 +1,4836 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:project",
+  "$defs": {
+    "Asset": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "kind": {
+              "const": "text"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "storageKey": {
+              "type": "string",
+              "pattern": "^assets/[0-9a-f-]{36}$"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "encoding": {
+                  "const": "utf-8"
+                },
+                "format": {
+                  "enum": [
+                    "plain",
+                    "markdown"
+                  ]
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "encoding",
+                "format"
+              ],
+              "additionalProperties": false
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "sourceKind": {
+                  "enum": [
+                    "upload",
+                    "manual",
+                    "generated",
+                    "edited",
+                    "rendered",
+                    "imported",
+                    "downloaded"
+                  ]
+                },
+                "originNode": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "kind": {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+                    },
+                    "titleAtCreation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "kind",
+                    "titleAtCreation"
+                  ],
+                  "additionalProperties": false
+                },
+                "operationId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "jobId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "inputSnapshotId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sourceAssets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                  }
+                },
+                "importSource": {
+                  "$ref": "#/$defs/ImportSource"
+                },
+                "networkSource": {
+                  "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/Source"
+                }
+              },
+              "required": [
+                "sourceKind",
+                "originNode",
+                "operationId",
+                "jobId",
+                "inputSnapshotId",
+                "sourceAssets"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "imported"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "importSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "type": "null"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      },
+                      "sourceAssets": {
+                        "maxItems": 0
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "importSource"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "downloaded"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "networkSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "networkSource"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "kind",
+            "name",
+            "fingerprint",
+            "storageKey",
+            "metadata",
+            "provenance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "kind": {
+              "const": "image"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "storageKey": {
+              "type": "string",
+              "pattern": "^assets/[0-9a-f-]{36}$"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "displayAspectRatio": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                },
+                "displaySize": {
+                  "type": "object",
+                  "properties": {
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "sourceKind": {
+                  "enum": [
+                    "upload",
+                    "manual",
+                    "generated",
+                    "edited",
+                    "rendered",
+                    "imported",
+                    "downloaded"
+                  ]
+                },
+                "originNode": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "kind": {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+                    },
+                    "titleAtCreation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "kind",
+                    "titleAtCreation"
+                  ],
+                  "additionalProperties": false
+                },
+                "operationId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "jobId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "inputSnapshotId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sourceAssets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                  }
+                },
+                "importSource": {
+                  "$ref": "#/$defs/ImportSource"
+                },
+                "networkSource": {
+                  "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/Source"
+                }
+              },
+              "required": [
+                "sourceKind",
+                "originNode",
+                "operationId",
+                "jobId",
+                "inputSnapshotId",
+                "sourceAssets"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "imported"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "importSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "type": "null"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      },
+                      "sourceAssets": {
+                        "maxItems": 0
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "importSource"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "downloaded"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "networkSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "networkSource"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "kind",
+            "name",
+            "fingerprint",
+            "storageKey",
+            "metadata",
+            "provenance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "kind": {
+              "const": "video"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "storageKey": {
+              "type": "string",
+              "pattern": "^assets/[0-9a-f-]{36}$"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "duration": {
+                  "type": "object",
+                  "properties": {
+                    "ticks": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ticksPerSecond": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "ticks",
+                    "ticksPerSecond"
+                  ],
+                  "additionalProperties": false
+                },
+                "frameRate": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                },
+                "hasAudio": {
+                  "type": "boolean"
+                },
+                "displayAspectRatio": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                },
+                "displaySize": {
+                  "type": "object",
+                  "properties": {
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "width",
+                "height",
+                "duration",
+                "frameRate",
+                "hasAudio"
+              ],
+              "additionalProperties": false
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "sourceKind": {
+                  "enum": [
+                    "upload",
+                    "manual",
+                    "generated",
+                    "edited",
+                    "rendered",
+                    "imported",
+                    "downloaded"
+                  ]
+                },
+                "originNode": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "kind": {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+                    },
+                    "titleAtCreation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "kind",
+                    "titleAtCreation"
+                  ],
+                  "additionalProperties": false
+                },
+                "operationId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "jobId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "inputSnapshotId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sourceAssets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                  }
+                },
+                "importSource": {
+                  "$ref": "#/$defs/ImportSource"
+                },
+                "networkSource": {
+                  "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/Source"
+                }
+              },
+              "required": [
+                "sourceKind",
+                "originNode",
+                "operationId",
+                "jobId",
+                "inputSnapshotId",
+                "sourceAssets"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "imported"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "importSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "type": "null"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      },
+                      "sourceAssets": {
+                        "maxItems": 0
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "importSource"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "downloaded"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "networkSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "networkSource"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "kind",
+            "name",
+            "fingerprint",
+            "storageKey",
+            "metadata",
+            "provenance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "kind": {
+              "const": "audio"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "storageKey": {
+              "type": "string",
+              "pattern": "^assets/[0-9a-f-]{36}$"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "duration": {
+                  "type": "object",
+                  "properties": {
+                    "ticks": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ticksPerSecond": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "ticks",
+                    "ticksPerSecond"
+                  ],
+                  "additionalProperties": false
+                },
+                "sampleRate": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "channels": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "duration",
+                "sampleRate",
+                "channels"
+              ],
+              "additionalProperties": false
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "sourceKind": {
+                  "enum": [
+                    "upload",
+                    "manual",
+                    "generated",
+                    "edited",
+                    "rendered",
+                    "imported",
+                    "downloaded"
+                  ]
+                },
+                "originNode": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "kind": {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+                    },
+                    "titleAtCreation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "kind",
+                    "titleAtCreation"
+                  ],
+                  "additionalProperties": false
+                },
+                "operationId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "jobId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "inputSnapshotId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sourceAssets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                  }
+                },
+                "importSource": {
+                  "$ref": "#/$defs/ImportSource"
+                },
+                "networkSource": {
+                  "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/Source"
+                }
+              },
+              "required": [
+                "sourceKind",
+                "originNode",
+                "operationId",
+                "jobId",
+                "inputSnapshotId",
+                "sourceAssets"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "imported"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "importSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "type": "null"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      },
+                      "sourceAssets": {
+                        "maxItems": 0
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "importSource"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "downloaded"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "networkSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "networkSource"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "kind",
+            "name",
+            "fingerprint",
+            "storageKey",
+            "metadata",
+            "provenance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "kind": {
+              "const": "motion"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fingerprint": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "storageKey": {
+              "type": "string",
+              "pattern": "^assets/[0-9a-f-]{36}$"
+            },
+            "metadata": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Metadata"
+            },
+            "provenance": {
+              "type": "object",
+              "properties": {
+                "sourceKind": {
+                  "enum": [
+                    "upload",
+                    "manual",
+                    "generated",
+                    "edited",
+                    "rendered",
+                    "imported",
+                    "downloaded"
+                  ]
+                },
+                "originNode": {
+                  "type": "object",
+                  "properties": {
+                    "nodeId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "kind": {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+                    },
+                    "titleAtCreation": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "kind",
+                    "titleAtCreation"
+                  ],
+                  "additionalProperties": false
+                },
+                "operationId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "jobId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "inputSnapshotId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sourceAssets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                  }
+                },
+                "importSource": {
+                  "$ref": "#/$defs/ImportSource"
+                },
+                "networkSource": {
+                  "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/Source"
+                }
+              },
+              "required": [
+                "sourceKind",
+                "originNode",
+                "operationId",
+                "jobId",
+                "inputSnapshotId",
+                "sourceAssets"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "imported"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "importSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "type": "null"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      },
+                      "sourceAssets": {
+                        "maxItems": 0
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "importSource"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "sourceKind": {
+                        "const": "downloaded"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "networkSource"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                      },
+                      "inputSnapshotId": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "networkSource"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "kind",
+            "name",
+            "fingerprint",
+            "storageKey",
+            "metadata",
+            "provenance"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ResultVersion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "nodeId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "enum": [
+            "uploaded",
+            "manual",
+            "generated",
+            "edited",
+            "rendered",
+            "referenced"
+          ]
+        },
+        "asset": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "jobId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputSnapshotId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outputIndex": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourceResultVersionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "schemaVersion",
+        "createdAt",
+        "nodeId",
+        "sequence",
+        "kind",
+        "asset",
+        "operationId",
+        "jobId",
+        "inputSnapshotId",
+        "outputIndex",
+        "sourceResultVersionId"
+      ],
+      "additionalProperties": false
+    },
+    "Group": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentGroupId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Position"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "schemaVersion",
+        "revision",
+        "createdAt",
+        "updatedAt",
+        "title",
+        "parentGroupId",
+        "position"
+      ],
+      "additionalProperties": false
+    },
+    "TimelineData": {
+      "type": "object",
+      "properties": {
+        "ticksPerSecond": {
+          "const": 35280000
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "frameRate": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+            },
+            "audioSampleRate": {
+              "const": 48000
+            },
+            "backgroundColor": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "frameRate",
+            "audioSampleRate",
+            "backgroundColor"
+          ],
+          "additionalProperties": false
+        },
+        "visualTrack": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "clips": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "image"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      "asset": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                      },
+                      "durationFrames": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "fit": {
+                        "enum": [
+                          "contain",
+                          "cover"
+                        ]
+                      },
+                      "source": {
+                        "$ref": "#/$defs/TimelineSource"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "asset",
+                      "durationFrames",
+                      "fit"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "video"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      "asset": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                      },
+                      "sourceIn": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "sourceOut": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "speed": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                      },
+                      "volume": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 4
+                      },
+                      "muted": {
+                        "type": "boolean"
+                      },
+                      "fit": {
+                        "enum": [
+                          "contain",
+                          "cover"
+                        ]
+                      },
+                      "source": {
+                        "$ref": "#/$defs/TimelineSource"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "asset",
+                      "sourceIn",
+                      "sourceOut",
+                      "speed",
+                      "volume",
+                      "muted",
+                      "fit"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "color"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      "color": {
+                        "type": "string"
+                      },
+                      "durationFrames": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "color",
+                      "durationFrames"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "volume": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "muted": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "clips"
+          ],
+          "additionalProperties": false
+        },
+        "audioTracks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "clips": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "asset": {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                    },
+                    "sourceIn": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "sourceOut": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "speed": {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                    },
+                    "volume": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 4
+                    },
+                    "muted": {
+                      "type": "boolean"
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "source": {
+                      "$ref": "#/$defs/TimelineSource"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "asset",
+                    "sourceIn",
+                    "sourceOut",
+                    "speed",
+                    "volume",
+                    "muted",
+                    "start"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "volume": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "muted",
+              "clips"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "subtitleDocumentIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "uniqueItems": true
+        },
+        "burnSubtitleDocumentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "undoStack": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "timelineVersionId": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "subtitleVersionId": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              }
+            },
+            "required": [
+              "timelineVersionId",
+              "subtitleVersionId"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        },
+        "redoStack": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "timelineVersionId": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "subtitleVersionId": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              }
+            },
+            "required": [
+              "timelineVersionId",
+              "subtitleVersionId"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        },
+        "motionTrack": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "clips": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TimelineMotionClip"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "clips"
+          ],
+          "additionalProperties": false
+        },
+        "outputInitialized": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ticksPerSecond",
+        "output",
+        "visualTrack",
+        "audioTracks",
+        "subtitleDocumentIds",
+        "burnSubtitleDocumentId",
+        "motionTrack",
+        "outputInitialized"
+      ],
+      "additionalProperties": false
+    },
+    "SubtitleStyle": {
+      "type": "object",
+      "properties": {
+        "fontAssetId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fontFingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "fontFamily": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fontSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "color": {
+          "type": "string"
+        },
+        "outline": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "alignment": {
+          "enum": [
+            "bottom",
+            "center",
+            "top"
+          ]
+        },
+        "lineSpacing": {
+          "type": "number",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "margin": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "fontAssetId",
+        "fontFingerprint",
+        "fontFamily",
+        "fontSize",
+        "color",
+        "outline",
+        "alignment",
+        "lineSpacing",
+        "margin"
+      ],
+      "additionalProperties": false
+    },
+    "SubtitleData": {
+      "type": "object",
+      "properties": {
+        "ticksPerSecond": {
+          "const": 35280000
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "defaultStyle": {
+          "$ref": "#/$defs/SubtitleStyle"
+        },
+        "cues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "start": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "$ref": "#/$defs/TimelineSource"
+              },
+              "asset": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+              }
+            },
+            "required": [
+              "id",
+              "start",
+              "end",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "ticksPerSecond",
+        "language",
+        "defaultStyle",
+        "cues"
+      ],
+      "additionalProperties": false
+    },
+    "SubjectData": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "primaryAsset": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "auxiliaryAssets": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+          }
+        },
+        "voiceAsset": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "description",
+        "primaryAsset",
+        "auxiliaryAssets",
+        "voiceAsset"
+      ],
+      "additionalProperties": false
+    },
+    "MediaEditData": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operationKey": {
+              "const": "image.crop"
+            },
+            "parameterSchemaKey": {
+              "const": "example.crop.v1"
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+              },
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "rectangle": {
+                  "type": "object",
+                  "properties": {
+                    "x": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "rectangle"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "operationKey",
+            "parameterSchemaKey",
+            "sources",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operationKey": {
+              "const": "media.trim"
+            },
+            "parameterSchemaKey": {
+              "const": "m0.trim.v1"
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+              },
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "sourceIn": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "sourceOut": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "ticksPerSecond": {
+                  "const": 35280000
+                }
+              },
+              "required": [
+                "sourceIn",
+                "sourceOut",
+                "ticksPerSecond"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "operationKey",
+            "parameterSchemaKey",
+            "sources",
+            "parameters"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "EditorDocument": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "subject"
+            },
+            "data": {
+              "$ref": "#/$defs/SubjectData"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "ownerNodeId",
+            "kind",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "media_edit"
+            },
+            "data": {
+              "$ref": "#/$defs/MediaEditData"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "ownerNodeId",
+            "kind",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "timeline"
+            },
+            "data": {
+              "$ref": "#/$defs/TimelineData"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "ownerNodeId",
+            "kind",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "subtitle"
+            },
+            "data": {
+              "$ref": "#/$defs/SubtitleData"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "ownerNodeId",
+            "kind",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "motion"
+            },
+            "data": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/EditorData"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "revision",
+            "createdAt",
+            "updatedAt",
+            "ownerNodeId",
+            "kind",
+            "data"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DocumentVersion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "documentId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "subject"
+            },
+            "documentRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "data": {
+              "$ref": "#/$defs/SubjectData"
+            },
+            "operationId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "createdAt",
+            "documentId",
+            "ownerNodeId",
+            "kind",
+            "documentRevision",
+            "data",
+            "operationId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "documentId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "media_edit"
+            },
+            "documentRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "data": {
+              "$ref": "#/$defs/MediaEditData"
+            },
+            "operationId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "createdAt",
+            "documentId",
+            "ownerNodeId",
+            "kind",
+            "documentRevision",
+            "data",
+            "operationId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "documentId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "timeline"
+            },
+            "documentRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "data": {
+              "$ref": "#/$defs/TimelineData"
+            },
+            "operationId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "createdAt",
+            "documentId",
+            "ownerNodeId",
+            "kind",
+            "documentRevision",
+            "data",
+            "operationId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "documentId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "subtitle"
+            },
+            "documentRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "data": {
+              "$ref": "#/$defs/SubtitleData"
+            },
+            "operationId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "createdAt",
+            "documentId",
+            "ownerNodeId",
+            "kind",
+            "documentRevision",
+            "data",
+            "operationId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "schemaVersion": {
+              "const": 1
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            "documentId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "ownerNodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "const": "motion"
+            },
+            "documentRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "data": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/EditorData"
+            },
+            "operationId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "schemaVersion",
+            "createdAt",
+            "documentId",
+            "ownerNodeId",
+            "kind",
+            "documentRevision",
+            "data",
+            "operationId"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "InputSnapshot": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "jobKind": {
+          "enum": [
+            "generation",
+            "media_edit",
+            "timeline_render",
+            "motion_render",
+            "motion_inspect"
+          ]
+        },
+        "targetNode": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nodeId",
+            "kind",
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "configuration": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "generation"
+                },
+                "spec": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/GenerationSpec"
+                },
+                "model": {
+                  "type": "object",
+                  "properties": {
+                    "adapterKey": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "modelId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "capabilityKey": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "adapterVersion": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "publicEndpoint": {
+                      "type": "string"
+                    },
+                    "settingsBinding": {
+                      "type": "object",
+                      "properties": {
+                        "modelConfigId": {
+                          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                        },
+                        "modelRevision": {
+                          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+                        },
+                        "connectionId": {
+                          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                        },
+                        "providerId": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "modelConfigId",
+                        "modelRevision",
+                        "connectionId",
+                        "providerId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "inputKinds": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "enum": [
+                              "text",
+                              "image",
+                              "video",
+                              "audio",
+                              "motion"
+                            ]
+                          },
+                          "uniqueItems": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "adapterKey",
+                    "modelId",
+                    "capabilityKey"
+                  ],
+                  "additionalProperties": false
+                },
+                "requestMapping": {
+                  "type": "object",
+                  "properties": {
+                    "ruleVersion": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "route": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "referenceRoles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "referenceId": {
+                            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                          },
+                          "role": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "referenceId",
+                          "role"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "ruleVersion",
+                    "route",
+                    "referenceRoles"
+                  ],
+                  "additionalProperties": false
+                },
+                "motionGeneration": {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationConfiguration"
+                },
+                "inputResults": {
+                  "type": "object",
+                  "propertyNames": {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                  },
+                  "additionalProperties": {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                  },
+                  "maxProperties": 64
+                }
+              },
+              "required": [
+                "type",
+                "spec",
+                "model"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "spec": {
+                        "properties": {
+                          "kind": {
+                            "const": "motion"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "spec"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "motionGeneration"
+                    ]
+                  },
+                  "else": {
+                    "not": {
+                      "required": [
+                        "motionGeneration"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "media_edit"
+                },
+                "document": {
+                  "$ref": "#/$defs/EditorDocument"
+                }
+              },
+              "required": [
+                "type",
+                "document"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "timeline_render"
+                },
+                "document": {
+                  "$ref": "#/$defs/EditorDocument"
+                },
+                "subtitles": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/EditorDocument"
+                  }
+                },
+                "fonts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                },
+                "compilerVersion": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "motionRendererVersion": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "motionFontFingerprint": {
+                  "anyOf": [
+                    {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "delivery": {
+                  "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/RenderDelivery"
+                }
+              },
+              "required": [
+                "type",
+                "document",
+                "subtitles",
+                "fonts",
+                "compilerVersion",
+                "motionRendererVersion",
+                "motionFontFingerprint",
+                "delivery"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "media_edit"
+                },
+                "operation": {
+                  "$ref": "#/$defs/MediaEditOperation"
+                },
+                "sourceResultVersionId": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                },
+                "sourceRole": {
+                  "enum": [
+                    "material",
+                    "generation"
+                  ]
+                },
+                "processorVersion": {
+                  "const": "local-media-v1"
+                }
+              },
+              "required": [
+                "type",
+                "operation",
+                "sourceResultVersionId",
+                "sourceRole",
+                "processorVersion"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/RenderConfiguration"
+            },
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/InspectionConfiguration"
+            }
+          ]
+        },
+        "resolvedInputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "referenceId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "subjectSlot": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "asset": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+              },
+              "metadata": {
+                "type": "object"
+              },
+              "sourceTrace": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "nodeId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      "kind": {
+                        "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "resultVersionId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "nodeId",
+                      "kind",
+                      "title",
+                      "revision",
+                      "resultVersionId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "nodeId": {
+                        "type": "null"
+                      },
+                      "kind": {
+                        "const": "motion"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "null"
+                      },
+                      "resultVersionId": {
+                        "type": "null"
+                      },
+                      "library": {
+                        "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/SourceIdentity"
+                      }
+                    },
+                    "required": [
+                      "nodeId",
+                      "kind",
+                      "title",
+                      "revision",
+                      "resultVersionId",
+                      "library"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "referenceId",
+              "role",
+              "order",
+              "subjectSlot",
+              "asset",
+              "metadata",
+              "sourceTrace"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "inputFingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "fingerprintVersion": {
+          "const": "input-v1"
+        },
+        "adoptionGuard": {
+          "type": "object",
+          "properties": {
+            "selectionRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "runEpoch": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "configurationVersions": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+              }
+            }
+          },
+          "required": [
+            "selectionRevision",
+            "runEpoch",
+            "configurationVersions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "schemaVersion",
+        "createdAt",
+        "operationId",
+        "jobKind",
+        "targetNode",
+        "configuration",
+        "resolvedInputs",
+        "inputFingerprint",
+        "fingerprintVersion",
+        "adoptionGuard"
+      ],
+      "additionalProperties": false
+    },
+    "Job": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "targetNodeId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "generation",
+            "media_edit",
+            "timeline_render",
+            "asset_import",
+            "motion_render",
+            "motion_inspect",
+            "task_plan"
+          ]
+        },
+        "executorKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputSnapshotId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/Status"
+        },
+        "phase": {
+          "type": "string",
+          "minLength": 1
+        },
+        "progress": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "acceptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "submission": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "enum": [
+                "not_submitted",
+                "submitting",
+                "accepted",
+                "unknown"
+              ]
+            },
+            "remoteTaskId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "remoteTaskId"
+          ],
+          "additionalProperties": false
+        },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "recovery": {
+                  "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/RecoveryBasis"
+                },
+                "executionOutcome": {
+                  "enum": [
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "interrupted"
+                  ]
+                },
+                "outputChecks": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/OutputCheck"
+                  }
+                },
+                "registrationError": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                "download": {
+                  "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/ReadyFile"
+                },
+                "importRequest": {
+                  "$ref": "urn:opendirector:contracts:v1:commands#/$defs/NodesImportFilesCommand"
+                },
+                "motionGeneration": {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationCheckpoint"
+                },
+                "motionInspection": {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/InspectionEvidence"
+                },
+                "motionRenderMetrics": {
+                  "type": "object",
+                  "properties": {
+                    "frames": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "bytes": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "frameRoundTripMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "drawMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "pngMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "hashMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "transportAndWaitMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "streamMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "verificationMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "publicationMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "compositionMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "preparationMilliseconds": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "taskPlan": {
+                  "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PlanCheckpoint"
+                },
+                "scheduling": {
+                  "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/SchedulingObservation"
+                }
+              },
+              "required": [
+                "stage",
+                "attempt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "remoteCancellation": {
+          "enum": [
+            "not_requested",
+            "requested",
+            "confirmed",
+            "unsupported",
+            "unknown"
+          ]
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "outputIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "asset": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+              },
+              "resultVersionId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "technicalCheck": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "passed",
+                      "failed"
+                    ]
+                  },
+                  "synthetic": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "status",
+                  "synthetic"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "outputIndex",
+              "asset",
+              "resultVersionId",
+              "technicalCheck"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "retryOfJobId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "dispatch": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/Dispatch"
+        },
+        "executionId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "controlRequests": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ControlRequest"
+          }
+        },
+        "networkImport": {
+          "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/NetworkInput"
+        },
+        "delivery": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/RenderDownloadDelivery"
+        },
+        "outputNodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "plan": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PlanDefinition"
+        },
+        "archiveOrigin": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "jobId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "required": [
+            "projectId",
+            "jobId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "schemaVersion",
+        "revision",
+        "createdAt",
+        "updatedAt",
+        "operationId",
+        "targetNodeId",
+        "kind",
+        "executorKey",
+        "inputSnapshotId",
+        "status",
+        "phase",
+        "progress",
+        "acceptedAt",
+        "startedAt",
+        "finishedAt",
+        "submission",
+        "checkpoint",
+        "error",
+        "cancelRequested",
+        "remoteCancellation",
+        "outputs"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "queued"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "startedAt": {
+                "type": "null"
+              },
+              "finishedAt": {
+                "type": "null"
+              },
+              "outputs": {
+                "maxItems": 0
+              },
+              "error": {
+                "type": "null"
+              },
+              "checkpoint": {
+                "type": "null"
+              },
+              "submission": {
+                "properties": {
+                  "state": {
+                    "const": "not_submitted"
+                  },
+                  "remoteTaskId": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "running",
+                  "interrupted"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "startedAt": {
+                "type": "string"
+              },
+              "finishedAt": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "startedAt": {
+                "type": "string"
+              },
+              "finishedAt": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "cancelled"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "finishedAt": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "succeeded"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "if": {
+              "required": [
+                "delivery"
+              ]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "motion_render",
+                    "timeline_render"
+                  ]
+                },
+                "outputs": {
+                  "maxItems": 0
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "archiveOrigin"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "delivery": {
+                        "properties": {
+                          "file": {
+                            "type": "null"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "delivery": {
+                        "properties": {
+                          "file": {
+                            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/RenderTemporaryFile"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "motion_inspect",
+                      "task_plan"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "progress": {
+                    "const": 1
+                  },
+                  "error": {
+                    "type": "null"
+                  },
+                  "outputs": {
+                    "maxItems": 0
+                  },
+                  "checkpoint": {
+                    "type": "object",
+                    "allOf": [
+                      {
+                        "if": {
+                          "required": [
+                            "motionInspection"
+                          ]
+                        },
+                        "then": {
+                          "not": {
+                            "required": [
+                              "taskPlan"
+                            ]
+                          }
+                        },
+                        "else": {
+                          "required": [
+                            "taskPlan"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "progress": {
+                    "const": 1
+                  },
+                  "error": {
+                    "type": "null"
+                  },
+                  "outputs": {
+                    "minItems": 1,
+                    "items": {
+                      "properties": {
+                        "technicalCheck": {
+                          "properties": {
+                            "status": {
+                              "const": "passed"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "submission": {
+                "properties": {
+                  "state": {
+                    "const": "not_submitted"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              }
+            },
+            "required": [
+              "submission"
+            ]
+          },
+          "then": {
+            "properties": {
+              "submission": {
+                "properties": {
+                  "remoteTaskId": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "cancelled"
+              },
+              "submission": {
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "submitting",
+                      "accepted",
+                      "unknown"
+                    ]
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "submission"
+            ]
+          },
+          "then": {
+            "properties": {
+              "remoteCancellation": {
+                "const": "confirmed"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "asset_import"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "networkImport"
+            ],
+            "properties": {
+              "targetNodeId": {
+                "type": "null"
+              },
+              "inputSnapshotId": {
+                "type": "null"
+              },
+              "submission": {
+                "properties": {
+                  "state": {
+                    "const": "not_submitted"
+                  }
+                }
+              },
+              "outputs": {
+                "maxItems": 1
+              }
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "task_plan"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "plan"
+              ],
+              "properties": {
+                "targetNodeId": {
+                  "type": "null"
+                },
+                "inputSnapshotId": {
+                  "type": "null"
+                },
+                "outputs": {
+                  "maxItems": 0
+                },
+                "submission": {
+                  "properties": {
+                    "state": {
+                      "const": "not_submitted"
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "networkImport"
+                ]
+              },
+              "properties": {
+                "targetNodeId": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                },
+                "inputSnapshotId": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "delivery"
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "motion_render",
+                  "timeline_render"
+                ]
+              },
+              "outputs": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "outputNodeId"
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "motion_render",
+                  "timeline_render"
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "delivery"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "AdoptionRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "nodeId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "jobId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resultVersionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "auto",
+            "explicit"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "adopted",
+            "retained"
+          ]
+        },
+        "previousResultVersionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selectionRevisionBefore": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "selectionRevisionAfter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "schemaVersion",
+        "createdAt",
+        "nodeId",
+        "operationId",
+        "jobId",
+        "resultVersionId",
+        "mode",
+        "outcome",
+        "previousResultVersionId",
+        "selectionRevisionBefore",
+        "selectionRevisionAfter",
+        "reasons"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectState": {
+      "type": "object",
+      "properties": {
+        "formatVersion": {
+          "const": 2
+        },
+        "project": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Project"
+        },
+        "changeCursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Node"
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Group"
+          }
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Asset"
+          }
+        },
+        "resultVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultVersion"
+          }
+        },
+        "generationSpecs": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/GenerationSpec"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Reference"
+          }
+        },
+        "editorDocuments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EditorDocument"
+          }
+        },
+        "documentVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DocumentVersion"
+          }
+        },
+        "inputSnapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InputSnapshot"
+          }
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Job"
+          }
+        },
+        "adoptionRecords": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdoptionRecord"
+          }
+        },
+        "assetDeletions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssetDeletion"
+          }
+        },
+        "historyStates": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:canvas#/$defs/HistoryState"
+          }
+        }
+      },
+      "required": [
+        "formatVersion",
+        "project",
+        "changeCursor",
+        "nodes",
+        "groups",
+        "assets",
+        "resultVersions",
+        "generationSpecs",
+        "references",
+        "editorDocuments",
+        "documentVersions",
+        "inputSnapshots",
+        "jobs",
+        "adoptionRecords",
+        "assetDeletions",
+        "historyStates"
+      ],
+      "additionalProperties": false
+    },
+    "LegacyProjectState": {
+      "type": "object",
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "project": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Project"
+        },
+        "changeCursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/LegacyNode"
+          }
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Group"
+          }
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Asset"
+          }
+        },
+        "resultVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultVersion"
+          }
+        },
+        "generationSpecs": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/GenerationSpec"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/LegacyReference"
+          }
+        },
+        "editorDocuments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EditorDocument"
+          }
+        },
+        "documentVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DocumentVersion"
+          }
+        },
+        "inputSnapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InputSnapshot"
+          }
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Job"
+          }
+        },
+        "adoptionRecords": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdoptionRecord"
+          }
+        }
+      },
+      "required": [
+        "formatVersion",
+        "project",
+        "changeCursor",
+        "nodes",
+        "groups",
+        "assets",
+        "resultVersions",
+        "generationSpecs",
+        "references",
+        "editorDocuments",
+        "documentVersions",
+        "inputSnapshots",
+        "jobs",
+        "adoptionRecords"
+      ],
+      "additionalProperties": false
+    },
+    "ImportSource": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "assetName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "assetCreatedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "sourceKind": {
+          "enum": [
+            "upload",
+            "manual",
+            "generated",
+            "edited",
+            "rendered",
+            "imported",
+            "downloaded"
+          ]
+        },
+        "originNode": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "kind": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+            },
+            "titleAtCreation": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nodeId",
+            "kind",
+            "titleAtCreation"
+          ],
+          "additionalProperties": false
+        },
+        "networkSource": {
+          "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/Source"
+        }
+      },
+      "required": [
+        "projectId",
+        "projectName",
+        "assetId",
+        "assetName",
+        "fingerprint",
+        "assetCreatedAt",
+        "sourceKind",
+        "originNode"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeletion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "createdAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "assetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "schemaVersion",
+        "createdAt",
+        "assetId",
+        "operationId"
+      ],
+      "additionalProperties": false
+    },
+    "MediaEditOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "const": "image.transform"
+            },
+            "rotation": {
+              "enum": [
+                0,
+                90,
+                180,
+                270
+              ]
+            },
+            "flipHorizontal": {
+              "type": "boolean"
+            },
+            "flipVertical": {
+              "type": "boolean"
+            },
+            "rectangle": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "key",
+            "rotation",
+            "flipHorizontal",
+            "flipVertical",
+            "rectangle"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "const": "media.trim"
+            },
+            "sourceIn": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "sourceOut": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "ticksPerSecond": {
+              "const": 1000000
+            }
+          },
+          "required": [
+            "key",
+            "sourceIn",
+            "sourceOut",
+            "ticksPerSecond"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "const": "video.extract_frames"
+            },
+            "positions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "ticksPerSecond": {
+              "const": 1000000
+            }
+          },
+          "required": [
+            "key",
+            "positions",
+            "ticksPerSecond"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "TimelineSource": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "resultVersionId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "text",
+            "image",
+            "video",
+            "audio",
+            "motion"
+          ]
+        }
+      },
+      "required": [
+        "nodeId",
+        "resultVersionId",
+        "title",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "TimelineMotionTransform": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "y": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "scale"
+      ],
+      "additionalProperties": false
+    },
+    "TimelineMotionClip": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "asset": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+        },
+        "source": {
+          "$ref": "#/$defs/TimelineSource"
+        },
+        "start": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "sourceIn": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "sourceOut": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "transform": {
+          "$ref": "#/$defs/TimelineMotionTransform"
+        }
+      },
+      "required": [
+        "id",
+        "asset",
+        "start",
+        "sourceIn",
+        "sourceOut",
+        "transform"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$ref": "#/$defs/ProjectState"
+}

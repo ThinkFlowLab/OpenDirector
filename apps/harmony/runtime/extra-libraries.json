@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "scope": "SDK runtime support for the selected Agent native dependencies",
+  "files": [
+    {
+      "name": "libc++_shared.so",
+      "sdkRelativePath": "native/llvm/lib/aarch64-linux-ohos/libc++_shared.so",
+      "destination": "lib/libc++_shared.so",
+      "size": 1262504,
+      "sha256": "f9e10eb9b8b560bd82d72a46882a2810ae2bd9d884e39d6db248f343d23649f6",
+      "source": "Existing fixed Harmony SDK 26.0.1",
+      "neededBy": ["tokenizers", "greenlet", "numpy", "pandas"],
+      "deviceVerified": false
+    }
+  ]
+}

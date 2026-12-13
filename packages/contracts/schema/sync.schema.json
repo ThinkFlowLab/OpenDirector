@@ -1,0 +1,441 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:sync",
+  "$defs": {
+    "SnapshotQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "project.snapshot"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "state": {
+          "$ref": "urn:opendirector:contracts:v1:project#/$defs/ProjectState"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "ChangesQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "project.changes"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "after": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256
+            }
+          },
+          "required": [
+            "after",
+            "limit"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "ChangeBatch": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "after": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "cursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "headCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "floorCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "resync_required"
+          ]
+        },
+        "reason": {
+          "enum": [
+            null,
+            "history_truncated",
+            "cursor_ahead",
+            "history_gap"
+          ]
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:commands#/$defs/ChangeSet"
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "after",
+        "cursor",
+        "headCursor",
+        "floorCursor",
+        "status",
+        "reason",
+        "changes"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "ok"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "resync_required"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "changes": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TextDraft": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LegacyTextDraft"
+        },
+        {
+          "$ref": "#/$defs/TextDraftV2"
+        }
+      ]
+    },
+    "TextDraftV2": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "clientId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "text": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "plain",
+            "markdown"
+          ]
+        },
+        "baseResultVersionId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseSelectionRevision": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "importSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImportSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "projectId",
+        "clientId",
+        "nodeId",
+        "text",
+        "format",
+        "baseResultVersionId",
+        "baseSelectionRevision",
+        "importSource",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "TextImportSource": {
+      "type": "object",
+      "properties": {
+        "importToken": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fileFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "decodedTextFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "importToken",
+        "fileName",
+        "fileFingerprint",
+        "decodedTextFingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "LegacyTextDraft": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "clientId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "baseResultVersionId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "projectId",
+        "clientId",
+        "nodeId",
+        "baseResultVersionId",
+        "text",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ImportSource": {
+      "type": "object",
+      "properties": {
+        "importToken": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fileFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "decodedTextFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "importToken",
+        "fileName",
+        "fileFingerprint",
+        "decodedTextFingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "DeltaQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "project.delta"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "after": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+            }
+          },
+          "required": [
+            "after"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "DeltaResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "after": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "cursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "resync_required"
+          ]
+        },
+        "patch": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:opendirector:contracts:v1:project#/$defs/ProjectState"
+            }
+          ]
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "collection": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              }
+            },
+            "required": [
+              "collection",
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "after",
+        "cursor",
+        "status",
+        "patch",
+        "removed"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

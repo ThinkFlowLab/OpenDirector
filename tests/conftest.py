@@ -1,49 +1,16 @@
-"""Bind infrastructure ports before tests construct application services.
-
-Pytest loads this module before importing test modules. Capability markers are
-registered here too, so a gate reads the same everywhere and `pytest -ra` always
-explains why a case was skipped.
-"""
+"""Network/runtime tests never discover or modify the user's real workbench."""
 import pytest
-import socket
-
-pytest_plugins = ['ci_hardware', 'ci_profile']
-
-from opendirector.wiring import configure_runtime
-
-configure_runtime()
+from pathlib import Path
+import os
+import sys
 
 
 @pytest.fixture(autouse=True)
-def optional_capability_endpoint(monkeypatch):
-    """Existing provider doubles predate discovery: never query real hosts.
-
-    Capability tests supply their own transport, including the explicit HTTP
-    transport used by the loopback integration test.
-    """
-    import httpx
-    from opendirector.integrations.capability_probe import CapabilityProbe
-    original = CapabilityProbe.__init__
-    def initialize(self, *args, **kwargs):
-        if kwargs.get('transport') is None:
-            kwargs['transport'] = httpx.MockTransport(lambda request: httpx.Response(404))
-        original(self, *args, **kwargs)
-    monkeypatch.setattr(CapabilityProbe, '__init__', initialize)
-
-
-@pytest.fixture
-def public_cdn(monkeypatch):
-    """Mocked downloads still validate DNS, without depending on public resolvers."""
-    lookup = socket.getaddrinfo
-
-    def resolve(host, port, *args, **kwargs):
-        if host in {'cdn.test', 'cdn.example'}:
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', port))]
-        return lookup(host, port, *args, **kwargs)
-
-    monkeypatch.setattr(socket, 'getaddrinfo', resolve)
-
-
-def pytest_configure(config):
-    config.addinivalue_line('markers', 'requires_ffmpeg: needs a local FFmpeg and ffprobe')
-    config.addinivalue_line('markers', 'requires_posix: needs POSIX filesystem semantics (symlinks, shebang)')
+def isolated_workbench_directories(tmp_path,monkeypatch):
+    if sys.platform in {'win32','darwin'}:
+        monkeypatch.setenv('OPENDIRECTOR_APP_HOME',str(tmp_path/'app'))
+    monkeypatch.setenv("PYTHONPATH",str(Path(__file__).resolve().parents[1])+os.pathsep+os.environ.get("PYTHONPATH",""))
+    for variable,directory in [('XDG_DATA_HOME','data'),('XDG_CONFIG_HOME','config'),
+                               ('XDG_CACHE_HOME','cache'),('XDG_RUNTIME_DIR','run'),
+                               ('OPENDIRECTOR_PROJECTS_DIR','projects')]:
+        monkeypatch.setenv(variable,str(tmp_path/directory))

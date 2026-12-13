@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opendirector-contracts"
+version = "0.1.0"
+description = "Authoritative local OpenDirector JSON contracts and offline validation"
+requires-python = ">=3.11"
+dependencies = ["jsonschema>=4.26,<5", "referencing>=0.37,<1",
+  "rfc3339-validator>=0.1.4,<1", "rfc3986-validator>=0.1.1,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opendirector_contracts"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schema" = "opendirector_contracts/schema"
+"definitions" = "opendirector_contracts/definitions"
+"examples" = "opendirector_contracts/examples"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "schema", "definitions", "examples", "pyproject.toml"]

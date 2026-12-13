@@ -1,0 +1,275 @@
+{
+  "scope": "Expected transitions for future use-case tests; not an implemented state-machine execution trace.",
+  "cases": [
+    {
+      "id": "S01",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "generation.save",
+      "afterRole": "empty",
+      "expected": "no_result",
+      "notes": "Save a draft without committing creation mode."
+    },
+    {
+      "id": "S02",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "reference.add",
+      "afterRole": "empty",
+      "expected": "no_result",
+      "notes": "Empty sources and targets are allowed."
+    },
+    {
+      "id": "S03",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "node.import_file",
+      "afterRole": "material",
+      "expected": "adopted",
+      "notes": "Valid upload registers first formal result."
+    },
+    {
+      "id": "S04",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "upload_failed",
+      "afterRole": "empty",
+      "expected": "no_result",
+      "notes": "Failed preparation does not commit the mode."
+    },
+    {
+      "id": "S05",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "upload_with_incoming_without_confirmation",
+      "afterRole": "empty",
+      "expected": "rejected:REFERENCE_IMPACT_REQUIRED",
+      "notes": "No edge or token is deleted."
+    },
+    {
+      "id": "S06",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "confirmed_upload_with_stale_impact",
+      "afterRole": "empty",
+      "expected": "rejected:IMPACT_CHANGED",
+      "notes": "No partial upload adoption or relation cleanup."
+    },
+    {
+      "id": "S07",
+      "delivery": "first",
+      "beforeRole": "material",
+      "event": "node.import_file",
+      "afterRole": "material",
+      "expected": "adopted",
+      "notes": "Old version retained."
+    },
+    {
+      "id": "S08",
+      "delivery": "first",
+      "beforeRole": "material",
+      "event": "reference.add",
+      "afterRole": "material",
+      "expected": "rejected:CREATION_MODE_CONFLICT",
+      "notes": "Source read access remains possible."
+    },
+    {
+      "id": "S09",
+      "delivery": "first",
+      "beforeRole": "text",
+      "event": "text.import_preview",
+      "afterRole": "text",
+      "expected": "draft_only",
+      "notes": "No formal asset or downstream change."
+    },
+    {
+      "id": "S10",
+      "delivery": "first",
+      "beforeRole": "text",
+      "event": "node.save_text",
+      "afterRole": "text",
+      "expected": "adopted",
+      "notes": "True manual or upload provenance."
+    },
+    {
+      "id": "S11",
+      "delivery": "first",
+      "beforeRole": "text",
+      "event": "save_identical_text",
+      "afterRole": "text",
+      "expected": "no_change",
+      "notes": "No new history or selection change."
+    },
+    {
+      "id": "S12",
+      "delivery": "first",
+      "beforeRole": "text",
+      "event": "save_with_old_selection_baseline",
+      "afterRole": "text",
+      "expected": "rejected:VERSION_CONFLICT",
+      "notes": "Keep local draft."
+    },
+    {
+      "id": "S13",
+      "delivery": "first",
+      "beforeRole": "generation",
+      "event": "node.select_result",
+      "afterRole": "generation",
+      "expected": "selected",
+      "notes": "Keep current config and references."
+    },
+    {
+      "id": "S14",
+      "delivery": "first",
+      "beforeRole": "text",
+      "event": "node.select_result",
+      "afterRole": "text",
+      "expected": "selected",
+      "notes": "A dirty device draft keeps its original baseline."
+    },
+    {
+      "id": "S15",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "move_locked_node",
+      "afterRole": "empty",
+      "expected": "layout_changed",
+      "notes": "No content change."
+    },
+    {
+      "id": "S16",
+      "delivery": "first",
+      "beforeRole": "material",
+      "event": "upload_to_locked_node",
+      "afterRole": "material",
+      "expected": "rejected:NODE_LOCKED",
+      "notes": "No result registered."
+    },
+    {
+      "id": "S17",
+      "delivery": "first",
+      "beforeRole": "empty",
+      "event": "read_locked_source",
+      "afterRole": "empty",
+      "expected": "reference_saved",
+      "notes": "Only target is modified."
+    },
+    {
+      "id": "S18",
+      "delivery": "first",
+      "beforeRole": "text",
+      "event": "nodes.delete",
+      "afterRole": "absent",
+      "expected": "history_retained",
+      "notes": "Remove active config and relations, retain dependencies."
+    },
+    {
+      "id": "S19",
+      "delivery": "first",
+      "beforeRole": "text",
+      "event": "delete_source_of_locked_target",
+      "afterRole": "text",
+      "expected": "rejected:NODE_LOCKED",
+      "notes": "Whole deletion rejected."
+    },
+    {
+      "id": "S20",
+      "delivery": "future",
+      "beforeRole": "empty",
+      "event": "creation.submit",
+      "afterRole": "empty",
+      "expected": "accepted",
+      "notes": "Accepting first generation does not commit mode."
+    },
+    {
+      "id": "S21",
+      "delivery": "future",
+      "beforeRole": "empty",
+      "event": "generation_failed_without_output",
+      "afterRole": "empty",
+      "expected": "no_result",
+      "notes": "Release only when execution is determined finished."
+    },
+    {
+      "id": "S22",
+      "delivery": "future",
+      "beforeRole": "empty",
+      "event": "valid_generation_output",
+      "afterRole": "generation",
+      "expected": "adopted",
+      "notes": "First formal result commits generation mode."
+    },
+    {
+      "id": "S23",
+      "delivery": "future",
+      "beforeRole": "empty",
+      "event": "valid_output_while_locked",
+      "afterRole": "generation",
+      "expected": "retained:TARGET_LOCKED",
+      "notes": "Candidate commits mode without adopting."
+    },
+    {
+      "id": "S24",
+      "delivery": "future",
+      "beforeRole": "empty",
+      "event": "upload_during_accepted_generation",
+      "afterRole": "empty",
+      "expected": "rejected:CREATION_IN_PROGRESS",
+      "notes": "No mixed first-creation race."
+    },
+    {
+      "id": "S25",
+      "delivery": "future",
+      "beforeRole": "generation",
+      "event": "node.import_file",
+      "afterRole": "generation",
+      "expected": "rejected:CREATION_MODE_CONFLICT",
+      "notes": "History switch cannot reset mode."
+    },
+    {
+      "id": "S26",
+      "delivery": "future",
+      "beforeRole": "text",
+      "event": "old_output_after_manual_save",
+      "afterRole": "text",
+      "expected": "retained:SELECTION_CHANGED",
+      "notes": "Newer formal choice protected."
+    },
+    {
+      "id": "S27",
+      "delivery": "future",
+      "beforeRole": "absent",
+      "event": "late_output_after_deletion",
+      "afterRole": "absent",
+      "expected": "retained:TARGET_DELETED",
+      "notes": "No node resurrection."
+    },
+    {
+      "id": "S28",
+      "delivery": "future",
+      "beforeRole": "generation",
+      "event": "adopt_self_referenced_G2",
+      "afterRole": "generation",
+      "expected": "adopted_then_stale",
+      "notes": "Check G1 inputs before adoption; next self input is G2."
+    },
+    {
+      "id": "S29",
+      "delivery": "future",
+      "beforeRole": "generation",
+      "event": "provider_rejects_input",
+      "afterRole": "generation",
+      "expected": "failed:PROVIDER_REJECTED",
+      "notes": "Keep old content and reference configuration."
+    },
+    {
+      "id": "S30",
+      "delivery": "future",
+      "beforeRole": "generation",
+      "event": "adapter_cannot_encode_input",
+      "afterRole": "generation",
+      "expected": "rejected:ADAPTER_INPUT_UNSUPPORTED",
+      "notes": "Never drop or silently convert input."
+    }
+  ]
+}

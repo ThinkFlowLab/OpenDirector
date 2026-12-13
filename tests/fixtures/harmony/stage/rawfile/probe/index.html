@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>OpenDirector 基础环境验证</title>
+  <style>
+    :root{color-scheme:dark;font-family:system-ui,sans-serif;color:#ececf0;background:#101114}
+    *{box-sizing:border-box}body{max-width:1040px;margin:0 auto;padding:24px}
+    h1{font-size:26px;margin:0 0 10px}h2{font-size:17px;margin:0 0 12px}
+    p{color:#a5a7b0;line-height:1.7;margin:8px 0}section{padding:22px;border:1px solid #303138;border-radius:14px;background:#1a1b1f;margin:18px 0}
+    .row{display:flex;justify-content:space-between;gap:20px;padding:12px 0;border-bottom:1px solid #303138}.row:last-child{border:0}
+    .pass{color:#8fcab1}.pending{color:#c9bfdf}code{overflow-wrap:anywhere;font-size:13px;color:#c5c7d0}
+    button{border:1px solid #494650;border-radius:9px;background:#36313f;color:#efecf3;padding:10px 18px;margin:12px 8px 0 0;cursor:pointer}button:disabled{opacity:.45;cursor:default}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:440px;overflow:auto;font-size:13px;line-height:1.6}label{color:#a5a7b0;font-size:14px}.fail{color:#eda8a0}
+    @media(max-width:650px){body{padding:12px}.row{flex-direction:column;gap:6px}}
+  </style>
+</head>
+<body>
+  <h1>固定平台与基础依赖</h1>
+  <p>此页面用于验证 OpenDirector 独立工程与 ArkUI＋ArkWeb 离线界面。各阶段依据实际检查结果验收。</p>
+  <section>
+    <h2>当前页面检查</h2>
+    <div class="row"><span>应用内 HTML 资源</span><span class="pass">页面已显示</span></div>
+    <div class="row"><span>JavaScript 执行</span><span id="script" class="pending">等待执行</span></div>
+    <div class="row"><span>网页运行环境</span><code id="agent">等待读取</code></div>
+  </section>
+  <section>
+    <h2>阶段验收状态</h2>
+    <div class="row"><span>1A 应用构建、签名、安装与页面</span><span class="pending">构建与设备记录分别核对</span></div>
+    <div class="row"><span>平台基线</span><span>API 26 · Kernel 1.13.0 · ARM64</span></div>
+    <div class="row"><span>实际内核与设备架构</span><span class="pending">待设备核对</span></div>
+    <div class="row"><span>1B CPython 3.12.15 私有 HNP</span><span class="pending">已随包准备，等待设备运行</span></div>
+    <div class="row"><span>1C 基础原生依赖</span><span class="pending">已离线准备，等待设备检查</span></div>
+    <div class="row"><span>1D 固化与干净安装复验</span><span class="pending">待前置阶段通过</span></div>
+  </section>
+  <section>
+    <h2>运行设备检查</h2>
+    <p>检查临时文件、SQLite、锁、异步、子进程、契约、原生扩展、图片及 HTTP／流式响应。结果写入应用 filesDir 下的 opendirector-stage1/report.json。</p>
+    <label><input id="network" type="checkbox" checked> 包含公开 HTTPS 连通性检查（需要联网，不调用模型）</label>
+    <div><button id="run" disabled>运行基础检查</button><button id="agent-run" disabled>运行3A Agent检查</button><button id="cancel" disabled>停止检查</button><button id="copy" disabled>复制检查结果</button></div>
+    <p>3A 检查包含原基础检查、固定框架、离线分词、真实 ReAct 与受控模型、aiohttp 本机流式请求。不访问外部模型、不收费、不创建正式项目；报告保存至 opendirector-stage3a/report.json。</p>
+    <p id="status" class="pending">等待原生桥接就绪</p>
+    <pre id="output">尚未运行。</pre>
+  </section>
+  <p>上方原生区域读取当前设备的 API 和系统信息。目标基线为构建配置，不代表实际设备内核已经通过核对。本页面不调用模型、不修改工程数据。</p>
+  <script>
+    document.getElementById('script').textContent='已执行';
+    document.getElementById('script').className='pass';
+    document.getElementById('agent').textContent=navigator.userAgent;
+    const run=document.getElementById('run'), agentRun=document.getElementById('agent-run'), cancel=document.getElementById('cancel');
+    const copy=document.getElementById('copy'), status=document.getElementById('status');
+    const output=document.getElementById('output'); let timer=null;
+    function poll(){
+      try{
+        const value=JSON.parse(OpenDirectorRuntime.read());
+        if(value.running)return;
+        clearInterval(timer);timer=null;run.disabled=false;agentRun.disabled=false;cancel.disabled=true;
+        const result=value.result;
+        if(value.error){status.textContent=value.error;status.className='fail';return;}
+        if(!result){status.textContent='尚未运行';return;}
+        output.textContent=JSON.stringify(result,null,2);copy.disabled=false;
+        status.textContent=result.cancelled?'检查已停止':result.timedOut?'检查超时':result.ok?'检查项通过；仍需核对设备基线与完整验收清单':'存在未通过项，请查看下方实际结果';
+        status.className=result.ok?'pass':'fail';
+      }catch(error){
+        clearInterval(timer);timer=null;run.disabled=false;agentRun.disabled=false;cancel.disabled=true;
+        status.textContent='读取诊断结果失败：'+String(error);status.className='fail';
+      }
+    }
+    function ready(){
+      if(typeof OpenDirectorRuntime==='undefined'){status.textContent='需要在 OpenDirector 鸿蒙应用内运行，普通浏览器没有原生诊断桥接';return;}
+      run.disabled=false;agentRun.disabled=false;status.textContent='诊断已就绪，请点击运行';
+    }
+    function start(agent){
+      try{
+        status.textContent=agent?OpenDirectorRuntime.agentStart():OpenDirectorRuntime.start(document.getElementById('network').checked);
+        status.className='pending';run.disabled=true;agentRun.disabled=true;cancel.disabled=false;copy.disabled=true;
+        output.textContent='正在执行，最多等待 90 秒。';timer=setInterval(poll,500);
+      }catch(error){status.textContent='启动失败：'+String(error);run.disabled=false;agentRun.disabled=false;}
+    }
+    run.onclick=()=>start(false);
+    agentRun.onclick=()=>start(true);
+    cancel.onclick=()=>{OpenDirectorRuntime.cancel();status.textContent='正在停止检查';};
+    copy.onclick=async()=>{
+      try{await navigator.clipboard.writeText(output.textContent);status.textContent='检查结果已复制';}
+      catch(error){status.textContent='系统不允许网页复制；请从应用文件目录获取 report.json 或复制设备日志';}
+    };
+    window.addEventListener('beforeunload',()=>{if(timer){clearInterval(timer);OpenDirectorRuntime.cancel();}});
+    setTimeout(ready,250);
+  </script>
+</body>
+</html>

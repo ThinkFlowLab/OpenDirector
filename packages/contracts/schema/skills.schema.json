@@ -1,0 +1,757 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:skills",
+  "title": "Shared skill catalog and immutable versions",
+  "$defs": {
+    "Selection": {
+      "type": "object",
+      "properties": {
+        "skillId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "skillId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Resource": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "content": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "Document": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Resource"
+          },
+          "maxItems": 32
+        },
+        "requiredTools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "maxItems": 60,
+          "uniqueItems": true
+        },
+        "extraMetadata": {
+          "type": "object",
+          "maxProperties": 125,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 256,
+            "not": {
+              "enum": [
+                "name",
+                "description",
+                "required_tools"
+              ]
+            }
+          },
+          "additionalProperties": {
+            "$ref": "urn:opendirector:contracts:v1:skills#/$defs/MetadataValue"
+          },
+          "minProperties": 1
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "instructions",
+        "resources",
+        "requiredTools"
+      ],
+      "additionalProperties": false
+    },
+    "Metadata": {
+      "type": "object",
+      "properties": {
+        "skillId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "source": {
+          "enum": [
+            "builtin",
+            "user"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "resourceCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "requiredTools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "maxItems": 60,
+          "uniqueItems": true
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "skillId",
+        "source",
+        "version",
+        "fingerprint",
+        "name",
+        "description",
+        "resourceCount",
+        "requiredTools",
+        "readOnly",
+        "updatedAt"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "builtin"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "readOnly": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "readOnly": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Cursor": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "offset",
+        "fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "ListRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "search": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "source": {
+          "enum": [
+            "all",
+            "builtin",
+            "user"
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "contractVersion",
+        "search",
+        "source",
+        "after",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    "ListResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Metadata"
+          },
+          "maxItems": 100
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "items",
+        "total",
+        "nextCursor"
+      ],
+      "additionalProperties": false
+    },
+    "GetRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "skillId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "skillId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "GetResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "skill": {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Metadata"
+        },
+        "document": {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Document"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "skill",
+        "document"
+      ],
+      "additionalProperties": false
+    },
+    "RegisterRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "action": {
+          "const": "register"
+        },
+        "skillId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "document": {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Document"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "action",
+        "skillId",
+        "expectedVersion",
+        "document"
+      ],
+      "additionalProperties": false
+    },
+    "ImportRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "action": {
+          "const": "import"
+        },
+        "skillId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "contentBase64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2796204
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "action",
+        "skillId",
+        "expectedVersion",
+        "filename",
+        "contentBase64"
+      ],
+      "additionalProperties": false
+    },
+    "CopyRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "action": {
+          "const": "copy"
+        },
+        "skillId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "action",
+        "skillId",
+        "version",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "DeleteRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "action": {
+          "const": "delete"
+        },
+        "skillId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "action",
+        "skillId",
+        "expectedVersion"
+      ],
+      "additionalProperties": false
+    },
+    "Action": {
+      "oneOf": [
+        {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/RegisterRequest"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/ImportRequest"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/CopyRequest"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/DeleteRequest"
+        }
+      ]
+    },
+    "ActionResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "action": {
+          "enum": [
+            "register",
+            "import",
+            "copy",
+            "delete"
+          ]
+        },
+        "skill": {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Metadata"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "action",
+        "skill"
+      ],
+      "additionalProperties": false
+    },
+    "ImportPreviewRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "contentBase64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2796204
+        },
+        "targetSkillId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "filename",
+        "contentBase64",
+        "targetSkillId"
+      ],
+      "additionalProperties": false
+    },
+    "ImportPreviewResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "documentFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "match": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Metadata"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Metadata"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetMatchesName": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "documentFingerprint",
+        "name",
+        "description",
+        "match",
+        "target",
+        "targetMatchesName"
+      ],
+      "additionalProperties": false
+    },
+    "ExportRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "skillId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "skillId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "ExportResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "skill": {
+          "$ref": "urn:opendirector:contracts:v1:skills#/$defs/Metadata"
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "contentBase64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2796204
+        }
+      },
+      "required": [
+        "contractVersion",
+        "skill",
+        "filename",
+        "contentBase64"
+      ],
+      "additionalProperties": false
+    },
+    "MetadataValue": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 65536
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:skills#/$defs/MetadataValue"
+          },
+          "maxItems": 256
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "additionalProperties": {
+            "$ref": "urn:opendirector:contracts:v1:skills#/$defs/MetadataValue"
+          },
+          "maxProperties": 128
+        }
+      ]
+    }
+  }
+}

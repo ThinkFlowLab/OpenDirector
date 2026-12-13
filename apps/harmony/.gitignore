@@ -1,0 +1,27 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer
+/.sign
+/paths.local.json
+/source-manifest.json
+/runtime/payload
+/dependencies/wheels
+/.hnp-work
+/hnp
+**/__pycache__
+
+/media/payload
+/media/source-archives
+
+# Generated workbench assets and inventory (scripts/harmony/build_workbench.py).
+/python/workbench/
+/workbench-manifest.json

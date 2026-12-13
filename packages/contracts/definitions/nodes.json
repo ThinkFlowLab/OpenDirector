@@ -1,0 +1,273 @@
+[
+  {
+    "kind": "text",
+    "displayName": "文本",
+    "nodeSchemaRef": "urn:opendirector:contracts:v1:core#/$defs/TextNode",
+    "allowedBindings": [
+      "text"
+    ],
+    "primaryDocumentKinds": [],
+    "resultKinds": [
+      "text"
+    ],
+    "capabilityKeys": [
+      "node.create",
+      "node.move",
+      "node.set_lock",
+      "nodes.delete",
+      "node.rename",
+      "node.resize",
+      "node.set_visibility",
+      "node.set_group",
+      "node.save_text",
+      "node.select_result",
+      "node.create_connected",
+      "reference.add",
+      "reference.remove"
+    ],
+    "initialBinding": {
+      "role": "text",
+      "generationSpecId": null
+    },
+    "sizing": {
+      "mode": "free",
+      "initialSize": {
+        "width": 300,
+        "height": 300
+      },
+      "minWidth": 180,
+      "minHeight": 120
+    }
+  },
+  {
+    "kind": "image",
+    "displayName": "图片",
+    "nodeSchemaRef": "urn:opendirector:contracts:v1:core#/$defs/ImageNode",
+    "allowedBindings": [
+      "empty",
+      "material",
+      "generation"
+    ],
+    "primaryDocumentKinds": [],
+    "resultKinds": [
+      "image"
+    ],
+    "capabilityKeys": [
+      "node.create",
+      "node.move",
+      "node.set_lock",
+      "nodes.delete",
+      "node.rename",
+      "node.set_visibility",
+      "node.set_group",
+      "node.import_file",
+      "node.select_result",
+      "node.create_connected",
+      "reference.add",
+      "reference.remove"
+    ],
+    "initialBinding": {
+      "role": "empty",
+      "generationSpecId": null
+    },
+    "sizing": {
+      "mode": "content_aspect",
+      "initialSize": {
+        "width": 409.6,
+        "height": 409.6
+      },
+      "displayScale": 0.4
+    }
+  },
+  {
+    "kind": "video",
+    "displayName": "视频",
+    "nodeSchemaRef": "urn:opendirector:contracts:v1:core#/$defs/VideoNode",
+    "allowedBindings": [
+      "empty",
+      "material",
+      "generation"
+    ],
+    "primaryDocumentKinds": [],
+    "resultKinds": [
+      "video"
+    ],
+    "capabilityKeys": [
+      "node.create",
+      "node.move",
+      "node.set_lock",
+      "nodes.delete",
+      "node.rename",
+      "node.set_visibility",
+      "node.set_group",
+      "node.import_file",
+      "node.select_result",
+      "node.create_connected",
+      "reference.add",
+      "reference.remove"
+    ],
+    "initialBinding": {
+      "role": "empty",
+      "generationSpecId": null
+    },
+    "sizing": {
+      "mode": "content_aspect",
+      "initialSize": {
+        "width": 546.1333333333333,
+        "height": 307.20000000000005
+      },
+      "displayScale": 0.4
+    }
+  },
+  {
+    "kind": "audio",
+    "displayName": "音频",
+    "nodeSchemaRef": "urn:opendirector:contracts:v1:core#/$defs/AudioNode",
+    "allowedBindings": [
+      "empty",
+      "material",
+      "generation"
+    ],
+    "primaryDocumentKinds": [],
+    "resultKinds": [
+      "audio"
+    ],
+    "capabilityKeys": [
+      "node.create",
+      "node.move",
+      "node.set_lock",
+      "nodes.delete",
+      "node.rename",
+      "node.set_visibility",
+      "node.set_group",
+      "node.import_file",
+      "node.select_result",
+      "node.create_connected",
+      "reference.add",
+      "reference.remove"
+    ],
+    "initialBinding": {
+      "role": "empty",
+      "generationSpecId": null
+    },
+    "sizing": {
+      "mode": "fixed",
+      "initialSize": {
+        "width": 300,
+        "height": 300
+      }
+    }
+  },
+  {
+    "kind": "subject",
+    "displayName": "主体",
+    "nodeSchemaRef": "urn:opendirector:contracts:v1:core#/$defs/SubjectNode",
+    "allowedBindings": [
+      "editor"
+    ],
+    "primaryDocumentKinds": [
+      "subject"
+    ],
+    "resultKinds": [],
+    "capabilityKeys": [
+      "node.create",
+      "node.move",
+      "node.set_lock",
+      "nodes.delete"
+    ]
+  },
+  {
+    "kind": "timeline",
+    "displayName": "时间线",
+    "nodeSchemaRef": "urn:opendirector:contracts:v1:core#/$defs/TimelineNode",
+    "allowedBindings": [
+      "editor"
+    ],
+    "primaryDocumentKinds": [
+      "timeline"
+    ],
+    "resultKinds": [
+      "video"
+    ],
+    "capabilityKeys": [
+      "node.create",
+      "node.move",
+      "node.set_lock",
+      "nodes.delete",
+      "node.rename",
+      "node.set_visibility",
+      "node.set_group",
+      "node.create_connected",
+      "timeline.edit",
+      "timeline.render",
+      "node.select_result"
+    ],
+    "createCommand": "timeline.create",
+    "sizing": {
+      "mode": "timeline_tracks",
+      "initialSize": {
+        "width": 760,
+        "height": 150
+      },
+      "timelineLayout": {
+        "padding": 12,
+        "rulerHeight": 18,
+        "rulerGap": 8,
+        "rowGap": 6,
+        "visualHeight": 56,
+        "audioHeight": 26,
+        "subtitleHeight": 26,
+        "minimumRowsHeight": 56,
+        "borderWidth": 1,
+        "toolbarHeight": 32,
+        "toolbarGap": 10,
+        "actionGap": 8
+      }
+    },
+    "inputKinds": [
+      "text",
+      "image",
+      "video",
+      "audio",
+      "motion"
+    ]
+  },
+  {
+    "kind": "motion",
+    "displayName": "动效",
+    "nodeSchemaRef": "urn:opendirector:contracts:v1:core#/$defs/MotionNode",
+    "allowedBindings": [
+      "editor"
+    ],
+    "primaryDocumentKinds": [
+      "motion"
+    ],
+    "resultKinds": [
+      "motion"
+    ],
+    "capabilityKeys": [
+      "node.create",
+      "node.create_connected",
+      "node.move",
+      "node.rename",
+      "node.set_lock",
+      "node.set_visibility",
+      "node.set_group",
+      "nodes.delete",
+      "node.select_result",
+      "generation.save",
+      "reference.add",
+      "reference.remove",
+      "motion.edit"
+    ],
+    "createCommand": "node.create",
+    "sizing": {
+      "mode": "content_aspect",
+      "initialSize": {
+        "width": 409.6,
+        "height": 230.4
+      },
+      "displayScale": 0.4
+    }
+  }
+]

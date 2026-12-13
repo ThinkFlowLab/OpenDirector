@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "profile": "workbench",
+  "pythonFiles": [
+    "runtime_host.py",
+    "runtime_link.py"
+  ],
+  "rawDirectories": [
+    "startup"
+  ],
+  "mediaExcludePrefixes": [
+    "fixtures/",
+    "codec-fixtures/",
+    "audio-references/"
+  ],
+  "exportExcludePrefixes": [
+    "entry/src/main/resources/rawfile/host/",
+    "entry/src/main/resources/rawfile/probe/"
+  ],
+  "excludeWheelMembers": [
+    "opendirector_local/harmony.py",
+    "opendirector_local/host_transport.py",
+    "opendirector_local/harmony_agent_validation.py",
+    "opendirector_local/harmony_context.py",
+    "opendirector_local/harmony_media.py",
+    "opendirector_local/harmony_codecs.py",
+    "opendirector_local/harmony_media_edits.py",
+    "opendirector_local/harmony_media_faults.py",
+    "opendirector_local/harmony_media_transport.py",
+    "opendirector_local/harmony_timeline.py",
+    "opendirector_local/harmony_playback.py",
+    "opendirector_local/harmony_playback_work.py",
+    "opendirector_local/codec_measure.py",
+    "opendirector_local/media_alignment.py",
+    "opendirector_backend/infrastructure/text_png_probe.py",
+    "opendirector_local/harmony_agent.py",
+    "opendirector_local/harmony_recovery.py",
+    "opendirector_local/harmony_publication.py",
+    "opendirector_local/media_transfers.py",
+    "opendirector_local/harmony_request_faults.py"
+  ]
+}

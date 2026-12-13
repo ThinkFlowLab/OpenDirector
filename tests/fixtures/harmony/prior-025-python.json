@@ -1,0 +1,21 @@
+{
+  "scope": "minimal-historical-python-test-fixture",
+  "applicationVersion": "0.25.0",
+  "sourceHapSha256": "5e97538e1f3b046b7f56ecf49cb6672fa5540b61d32f6b8174fe9d36345b15b2",
+  "fixtureSha256": "5ae2832e8956e64bcba43bd5a103d80f5455407c1f542a664f0cd9b46afb7437",
+  "firstPartyFiles": 221,
+  "extractedKinds": [
+    "local",
+    "backend",
+    "contracts",
+    "connection"
+  ],
+  "excluded": [
+    "native libraries",
+    "runtime",
+    "third-party packages",
+    "signature",
+    "user data"
+  ],
+  "transformation": "Product identifiers and paths renamed; historical behavior retained"
+}

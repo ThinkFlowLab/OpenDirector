@@ -1,0 +1,686 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:web",
+  "$defs": {
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "searches": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "reads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "responseBytes": {
+          "type": "integer",
+          "minimum": 2097152,
+          "maximum": 52428800
+        }
+      },
+      "required": [
+        "searches",
+        "reads",
+        "responseBytes"
+      ],
+      "additionalProperties": false
+    },
+    "Usage": {
+      "type": "object",
+      "properties": {
+        "searches": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "reads": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "responseBytes": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        }
+      },
+      "required": [
+        "searches",
+        "reads",
+        "responseBytes"
+      ],
+      "additionalProperties": false
+    },
+    "Failure": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "SearchArguments": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "maxItems": 5
+        },
+        "freshness": {
+          "enum": [
+            "any",
+            "day",
+            "week",
+            "month",
+            "year"
+          ]
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "query"
+          ],
+          "not": {
+            "required": [
+              "cursor"
+            ]
+          }
+        },
+        {
+          "required": [
+            "cursor"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "query"
+                ]
+              },
+              {
+                "required": [
+                  "domains"
+                ]
+              },
+              {
+                "required": [
+                  "freshness"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "ReadArguments": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https?://"
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "url"
+          ],
+          "not": {
+            "required": [
+              "cursor"
+            ]
+          }
+        },
+        {
+          "required": [
+            "cursor"
+          ],
+          "not": {
+            "required": [
+              "url"
+            ]
+          }
+        }
+      ]
+    },
+    "SearchSource": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https?://"
+        },
+        "snippet": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "publishedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "const": "search_summary"
+        }
+      },
+      "required": [
+        "sourceId",
+        "title",
+        "url",
+        "snippet",
+        "publishedAt",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "Link": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https?://"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "kind": {
+          "enum": [
+            "page",
+            "image",
+            "video",
+            "audio",
+            "candidate"
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "title",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "PageSource": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https?://"
+        },
+        "requestedUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https?://"
+        },
+        "fetchedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "publishedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "evidence": {
+          "const": "page_text"
+        },
+        "contentComplete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sourceId",
+        "title",
+        "url",
+        "requestedUrl",
+        "fetchedAt",
+        "publishedAt",
+        "fingerprint",
+        "evidence",
+        "contentComplete"
+      ],
+      "additionalProperties": false
+    },
+    "SearchData": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "snapshotId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "providerId": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "fetchedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:web#/$defs/SearchSource"
+          },
+          "maxItems": 10
+        },
+        "resultCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "$ref": "urn:opendirector:contracts:v1:web#/$defs/Usage"
+        }
+      },
+      "required": [
+        "requestId",
+        "snapshotId",
+        "query",
+        "providerId",
+        "fetchedAt",
+        "sources",
+        "resultCount",
+        "nextCursor",
+        "usage"
+      ],
+      "additionalProperties": false
+    },
+    "ReadData": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "snapshotId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "source": {
+          "$ref": "urn:opendirector:contracts:v1:web#/$defs/PageSource"
+        },
+        "part": {
+          "enum": [
+            "text",
+            "links"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "offset": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "totalCharacters": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:web#/$defs/Link"
+          },
+          "maxItems": 10
+        },
+        "linkCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextLinksCursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "$ref": "urn:opendirector:contracts:v1:web#/$defs/Usage"
+        }
+      },
+      "required": [
+        "requestId",
+        "snapshotId",
+        "source",
+        "part",
+        "text",
+        "offset",
+        "totalCharacters",
+        "links",
+        "linkCount",
+        "nextCursor",
+        "nextLinksCursor",
+        "usage"
+      ],
+      "additionalProperties": false
+    },
+    "Request": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "scopeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "requestId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operation": {
+          "enum": [
+            "web.search",
+            "web.read"
+          ]
+        },
+        "arguments": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "scopeId",
+        "requestId",
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "operation": {
+              "const": "web.search"
+            },
+            "arguments": {
+              "$ref": "urn:opendirector:contracts:v1:web#/$defs/SearchArguments"
+            }
+          }
+        },
+        {
+          "properties": {
+            "operation": {
+              "const": "web.read"
+            },
+            "arguments": {
+              "$ref": "urn:opendirector:contracts:v1:web#/$defs/ReadArguments"
+            }
+          }
+        }
+      ]
+    },
+    "RequestResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "scopeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "requestId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "status": {
+          "enum": [
+            "dispatched",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "data": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:web#/$defs/SearchData"
+                },
+                {
+                  "$ref": "urn:opendirector:contracts:v1:web#/$defs/ReadData"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:web#/$defs/Failure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "scopeId",
+        "requestId",
+        "status",
+        "data",
+        "error"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "succeeded"
+            },
+            "data": {
+              "type": "object"
+            },
+            "error": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "failed"
+            },
+            "data": {
+              "type": "null"
+            },
+            "error": {
+              "$ref": "urn:opendirector:contracts:v1:web#/$defs/Failure"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "dispatched"
+            },
+            "data": {
+              "type": "null"
+            },
+            "error": {
+              "type": "null"
+            }
+          }
+        }
+      ]
+    },
+    "LookupRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "requestId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "Status": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "const": "bing"
+        },
+        "searchEnabled": {
+          "const": true
+        },
+        "readEnabled": {
+          "const": true
+        },
+        "limits": {
+          "$ref": "urn:opendirector:contracts:v1:web#/$defs/Limits"
+        }
+      },
+      "required": [
+        "providerId",
+        "searchEnabled",
+        "readEnabled",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "StatusResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "status": {
+          "$ref": "urn:opendirector:contracts:v1:web#/$defs/Status"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

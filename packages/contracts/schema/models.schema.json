@@ -1,0 +1,1275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:models",
+  "$defs": {
+    "Provider": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "defaultUrl": {
+          "type": "string"
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Kind"
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "defaultUrl",
+        "kinds"
+      ],
+      "additionalProperties": false
+    },
+    "Model": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "connectionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "providerId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "url": {
+          "type": "string"
+        },
+        "modelName": {
+          "type": "string"
+        },
+        "hasKey": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verification": {
+          "enum": [
+            "untested",
+            "passed",
+            "failed"
+          ]
+        },
+        "testedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usageCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "chat": {
+              "enum": [
+                "verified",
+                "unknown"
+              ]
+            },
+            "streaming": {
+              "enum": [
+                "verified",
+                "unknown"
+              ]
+            },
+            "toolCalls": {
+              "enum": [
+                "verified",
+                "unknown"
+              ]
+            },
+            "mediaInputs": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "$ref": "#/$defs/MediaInputCapability"
+                },
+                "video": {
+                  "$ref": "#/$defs/MediaInputCapability"
+                },
+                "audio": {
+                  "$ref": "#/$defs/MediaInputCapability"
+                }
+              },
+              "required": [
+                "image",
+                "video",
+                "audio"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "chat",
+            "streaming",
+            "toolCalls",
+            "mediaInputs"
+          ],
+          "additionalProperties": false
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        }
+      },
+      "required": [
+        "id",
+        "connectionId",
+        "providerId",
+        "url",
+        "modelName",
+        "hasKey",
+        "revision",
+        "verification",
+        "testedAt",
+        "usageCount",
+        "capabilities",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "Catalog": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Provider"
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Model"
+          }
+        },
+        "defaultModelIds": {
+          "$ref": "#/$defs/DefaultModelIds"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "revision",
+        "providers",
+        "models",
+        "defaultModelIds"
+      ],
+      "additionalProperties": false
+    },
+    "ConnectionInput": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "providerId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "modelName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "keyAction": {
+          "enum": [
+            "keep",
+            "replace",
+            "clear"
+          ]
+        },
+        "apiKey": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        }
+      },
+      "required": [
+        "id",
+        "providerId",
+        "modelName",
+        "keyAction",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "Save": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "save"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "config": {
+          "$ref": "#/$defs/ConnectionInput"
+        },
+        "testToken": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "operationId",
+        "expectedRevision",
+        "config",
+        "testToken"
+      ],
+      "additionalProperties": false
+    },
+    "Delete": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "delete"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "operationId",
+        "expectedRevision",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "Default": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "default"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "operationId",
+        "expectedRevision",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "Discover": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "discover"
+        },
+        "config": {
+          "$ref": "#/$defs/ConnectionInput"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "config"
+      ],
+      "additionalProperties": false
+    },
+    "Test": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "test"
+        },
+        "config": {
+          "$ref": "#/$defs/ConnectionInput"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "config"
+      ],
+      "additionalProperties": false
+    },
+    "Operation": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "operation"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "operationId"
+      ],
+      "additionalProperties": false
+    },
+    "Action": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Save"
+        },
+        {
+          "$ref": "#/$defs/Delete"
+        },
+        {
+          "$ref": "#/$defs/Default"
+        },
+        {
+          "$ref": "#/$defs/Discover"
+        },
+        {
+          "$ref": "#/$defs/Test"
+        },
+        {
+          "$ref": "#/$defs/Operation"
+        },
+        {
+          "$ref": "#/$defs/Voices"
+        }
+      ]
+    },
+    "MutationResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "enum": [
+            "save",
+            "delete",
+            "default"
+          ]
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "catalog": {
+          "$ref": "#/$defs/Catalog"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "operationId",
+        "catalog"
+      ],
+      "additionalProperties": false
+    },
+    "DiscoveryResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "discover"
+        },
+        "models": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "source": {
+          "enum": [
+            "remote",
+            "builtin"
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "models",
+        "kind",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "TestResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "test"
+        },
+        "token": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "testedAt": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "text"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "token",
+        "state",
+        "testedAt",
+        "message",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "OperationResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "operation"
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MutationResponse"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "operationId",
+        "receipt"
+      ],
+      "additionalProperties": false
+    },
+    "ActionResponse": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MutationResponse"
+        },
+        {
+          "$ref": "#/$defs/DiscoveryResponse"
+        },
+        {
+          "$ref": "#/$defs/TestResponse"
+        },
+        {
+          "$ref": "#/$defs/OperationResponse"
+        },
+        {
+          "$ref": "#/$defs/VoicesResponse"
+        }
+      ]
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "content": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reasoning_content": {
+          "type": "string"
+        },
+        "raw": {
+          "type": "object"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "role",
+        "content",
+        "modelId",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "Session": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "modelId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Message"
+          }
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "running",
+            "completed",
+            "cancelled",
+            "failed",
+            "interrupted"
+          ]
+        },
+        "requestId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "modelId",
+        "messages",
+        "state",
+        "requestId",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "ChatState": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Session"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "ChatRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modelId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "sessionId",
+        "modelId",
+        "requestId",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "ChatEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "started"
+            },
+            "sessionId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "modelId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "type",
+            "sessionId",
+            "requestId",
+            "modelId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "delta"
+            },
+            "content": {
+              "type": "string"
+            },
+            "reasoning": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "content",
+            "reasoning"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "finished"
+            },
+            "session": {
+              "$ref": "#/$defs/Session"
+            },
+            "usage": {
+              "type": "object"
+            },
+            "finishReason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "session",
+            "usage",
+            "finishReason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CancelRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "CancelResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "cancelled"
+      ],
+      "additionalProperties": false
+    },
+    "Kind": {
+      "enum": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ]
+    },
+    "DefaultModelIds": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "video": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "audio": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ],
+      "additionalProperties": false
+    },
+    "ImageParameters": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "text_to_image",
+            "image_edit"
+          ],
+          "title": "生成方式"
+        },
+        "aspect_ratio": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "1:1",
+            "3:4",
+            "16:9",
+            "4:3",
+            "9:16",
+            "2:3",
+            "3:2",
+            "21:9"
+          ],
+          "title": "画面比例"
+        },
+        "area": {
+          "type": "string",
+          "enum": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "title": "分辨率"
+        },
+        "size": {
+          "const": "auto"
+        },
+        "n": {
+          "type": "integer",
+          "const": 1
+        },
+        "output_format": {
+          "const": "jpeg"
+        },
+        "output_compression": {
+          "type": "integer",
+          "const": 95
+        },
+        "aigc_watermark": {
+          "const": false
+        },
+        "response_format": {
+          "const": "url"
+        },
+        "stream": {
+          "const": false
+        },
+        "prompt_enhanced": {
+          "const": true
+        }
+      },
+      "required": [
+        "mode",
+        "aspect_ratio",
+        "area",
+        "size",
+        "n",
+        "output_format",
+        "output_compression",
+        "aigc_watermark",
+        "response_format",
+        "stream",
+        "prompt_enhanced"
+      ],
+      "additionalProperties": false
+    },
+    "VideoParameters": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "frames",
+            "reference"
+          ]
+        },
+        "ratio": {
+          "enum": [
+            "adaptive",
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ]
+        },
+        "resolution": {
+          "enum": [
+            "480P",
+            "768P",
+            "2K"
+          ]
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 15
+        },
+        "aigc_watermark": {
+          "const": false
+        },
+        "response_format": {
+          "const": "task"
+        },
+        "prompt_expansion_mode": {
+          "const": "balanced"
+        }
+      },
+      "required": [
+        "mode",
+        "ratio",
+        "resolution",
+        "duration",
+        "aigc_watermark",
+        "response_format",
+        "prompt_expansion_mode"
+      ],
+      "additionalProperties": false
+    },
+    "Voices": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "voices"
+        },
+        "id": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "VoicesResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "action": {
+          "const": "voices"
+        },
+        "modelConfigId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "modelRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "defaultVoiceId": {
+          "enum": [
+            null,
+            "Chinese (Mandarin)_Sweet_Lady"
+          ]
+        },
+        "voices": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "enum": [
+                  "Chinese (Mandarin)_Reliable_Executive",
+                  "Chinese (Mandarin)_News_Anchor",
+                  "Chinese (Mandarin)_Gentleman",
+                  "Chinese (Mandarin)_Warm_Bestie",
+                  "Chinese (Mandarin)_Male_Announcer",
+                  "Chinese (Mandarin)_Sweet_Lady"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "action",
+        "modelConfigId",
+        "modelRevision",
+        "defaultVoiceId",
+        "voices"
+      ],
+      "additionalProperties": false
+    },
+    "AudioParameters": {
+      "type": "object",
+      "properties": {
+        "voice_id": {
+          "oneOf": [
+            {
+              "const": "Chinese (Mandarin)_Reliable_Executive",
+              "title": "沉稳高管"
+            },
+            {
+              "const": "Chinese (Mandarin)_News_Anchor",
+              "title": "新闻女声"
+            },
+            {
+              "const": "Chinese (Mandarin)_Gentleman",
+              "title": "温润男声"
+            },
+            {
+              "const": "Chinese (Mandarin)_Warm_Bestie",
+              "title": "温暖闺蜜"
+            },
+            {
+              "const": "Chinese (Mandarin)_Male_Announcer",
+              "title": "播报男声"
+            },
+            {
+              "const": "Chinese (Mandarin)_Sweet_Lady",
+              "title": "甜美女声"
+            }
+          ]
+        },
+        "speed": {
+          "const": 1
+        },
+        "vol": {
+          "const": 1
+        },
+        "pitch": {
+          "const": 0
+        },
+        "sample_rate": {
+          "const": 32000
+        },
+        "bitrate": {
+          "const": 128000
+        },
+        "format": {
+          "const": "mp3"
+        },
+        "channel": {
+          "const": 1
+        },
+        "stream": {
+          "const": false
+        },
+        "output_format": {
+          "const": "url"
+        },
+        "subtitle_enable": {
+          "const": false
+        }
+      },
+      "required": [
+        "voice_id",
+        "speed",
+        "vol",
+        "pitch",
+        "sample_rate",
+        "bitrate",
+        "format",
+        "channel",
+        "stream",
+        "output_format",
+        "subtitle_enable"
+      ],
+      "additionalProperties": false
+    },
+    "RevisionResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "revision": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "MediaInputCapability": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "enum": [
+            "verified",
+            "unknown",
+            "unsupported"
+          ]
+        },
+        "adapter": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "verified",
+            "unknown",
+            "unsupported"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "visual",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "model",
+        "adapter",
+        "status",
+        "scope"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

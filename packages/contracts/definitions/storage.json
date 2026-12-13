@@ -1,0 +1,146 @@
+[
+  {
+    "collection": "nodes",
+    "recordType": "node",
+    "schemaRef": "urn:opendirector:contracts:v1:core#/$defs/Node",
+    "storageVersion": 3,
+    "mutable": true,
+    "immutableFields": [
+      "kind",
+      "presentation.initialSize"
+    ],
+    "monotonicFields": [
+      "selectionRevision",
+      "runEpoch"
+    ]
+  },
+  {
+    "collection": "groups",
+    "recordType": "group",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/Group",
+    "storageVersion": 1,
+    "mutable": true,
+    "immutableFields": [],
+    "monotonicFields": []
+  },
+  {
+    "collection": "assets",
+    "recordType": "asset",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/Asset",
+    "storageVersion": 1,
+    "mutable": true,
+    "immutableFields": [
+      "kind",
+      "fingerprint",
+      "storageKey",
+      "metadata",
+      "provenance"
+    ],
+    "monotonicFields": []
+  },
+  {
+    "collection": "resultVersions",
+    "recordType": "result_version",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/ResultVersion",
+    "storageVersion": 1,
+    "mutable": false,
+    "immutableFields": [],
+    "monotonicFields": []
+  },
+  {
+    "collection": "generationSpecs",
+    "recordType": "generation_spec",
+    "schemaRef": "urn:opendirector:contracts:v1:core#/$defs/GenerationSpec",
+    "storageVersion": 1,
+    "mutable": true,
+    "immutableFields": [
+      "ownerNodeId",
+      "kind"
+    ],
+    "monotonicFields": []
+  },
+  {
+    "collection": "references",
+    "recordType": "reference",
+    "schemaRef": "urn:opendirector:contracts:v1:core#/$defs/Reference",
+    "storageVersion": 1,
+    "mutable": true,
+    "immutableFields": [
+      "targetSpecId"
+    ],
+    "monotonicFields": []
+  },
+  {
+    "collection": "editorDocuments",
+    "recordType": "editor_document",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/EditorDocument",
+    "storageVersion": 1,
+    "mutable": true,
+    "immutableFields": [
+      "ownerNodeId",
+      "kind"
+    ],
+    "monotonicFields": []
+  },
+  {
+    "collection": "documentVersions",
+    "recordType": "document_version",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/DocumentVersion",
+    "storageVersion": 1,
+    "mutable": false,
+    "immutableFields": [],
+    "monotonicFields": []
+  },
+  {
+    "collection": "inputSnapshots",
+    "recordType": "input_snapshot",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/InputSnapshot",
+    "storageVersion": 1,
+    "mutable": false,
+    "immutableFields": [],
+    "monotonicFields": []
+  },
+  {
+    "collection": "jobs",
+    "recordType": "job",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/Job",
+    "storageVersion": 1,
+    "mutable": true,
+    "immutableFields": [
+      "operationId",
+      "targetNodeId",
+      "inputSnapshotId",
+      "kind"
+    ],
+    "monotonicFields": []
+  },
+  {
+    "collection": "adoptionRecords",
+    "recordType": "adoption_record",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/AdoptionRecord",
+    "storageVersion": 1,
+    "mutable": false,
+    "immutableFields": [],
+    "monotonicFields": []
+  },
+  {
+    "collection": "assetDeletions",
+    "recordType": "asset_deletion",
+    "schemaRef": "urn:opendirector:contracts:v1:project#/$defs/AssetDeletion",
+    "storageVersion": 1,
+    "mutable": false,
+    "immutableFields": [],
+    "monotonicFields": []
+  },
+  {
+    "collection": "historyStates",
+    "recordType": "history_state",
+    "schemaRef": "urn:opendirector:contracts:v1:canvas#/$defs/HistoryState",
+    "storageVersion": 1,
+    "mutable": true,
+    "immutableFields": [],
+    "monotonicFields": [
+      "branchRevision"
+    ]
+  }
+]

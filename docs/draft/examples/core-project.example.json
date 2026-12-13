@@ -1,0 +1,1035 @@
+{
+  "exampleFormatVersion": 1,
+  "description": "R14 的结构投影。媒体描述、文件及任务为合成样例，不是可导入的真实媒体工程。",
+  "syntheticAssets": true,
+  "state": {
+    "formatVersion": 1,
+    "project": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "schemaVersion": 1,
+      "revision": 1,
+      "name": "M0 核心对象示例",
+      "createdAt": "2026-11-07T00:00:00Z",
+      "updatedAt": "2026-11-07T00:00:00Z"
+    },
+    "changeCursor": 20,
+    "nodes": [
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 15,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "image",
+        "title": "A",
+        "presentation": {
+          "x": 40,
+          "y": 40,
+          "width": 352,
+          "height": 198,
+          "zIndex": 0,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "material"
+        },
+        "currentResultVersionId": "00000000-0000-4000-8000-000000000015",
+        "selectionRevision": 8,
+        "runEpoch": 0
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 7,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "video",
+        "title": "B",
+        "presentation": {
+          "x": 480,
+          "y": 40,
+          "width": 352,
+          "height": 198,
+          "zIndex": 0,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "generation",
+          "generationSpecId": "00000000-0000-4000-8000-000000000012"
+        },
+        "currentResultVersionId": "00000000-0000-4000-8000-00000000001d",
+        "selectionRevision": 4,
+        "runEpoch": 2
+      }
+    ],
+    "groups": [],
+    "assets": [
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 1,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "image",
+        "name": "A1",
+        "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+        "storageKey": "assets/00000000-0000-4000-8000-000000000004",
+        "metadata": {
+          "mimeType": "image/png",
+          "sizeBytes": 20,
+          "width": 1280,
+          "height": 720
+        },
+        "provenance": {
+          "sourceKind": "upload",
+          "originNode": {
+            "nodeId": "00000000-0000-4000-8000-000000000002",
+            "kind": "image",
+            "titleAtCreation": "A"
+          },
+          "operationId": "00000000-0000-4000-8000-000000000005",
+          "jobId": null,
+          "inputSnapshotId": null,
+          "sourceAssets": []
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 1,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "image",
+        "name": "A2",
+        "fingerprint": "sha256:bf6e07792c35ee6945e0e453b83449b61f1cb15439319c6c619f22448e4f6c3f",
+        "storageKey": "assets/00000000-0000-4000-8000-000000000006",
+        "metadata": {
+          "mimeType": "image/png",
+          "sizeBytes": 20,
+          "width": 1280,
+          "height": 720
+        },
+        "provenance": {
+          "sourceKind": "upload",
+          "originNode": {
+            "nodeId": "00000000-0000-4000-8000-000000000002",
+            "kind": "image",
+            "titleAtCreation": "A"
+          },
+          "operationId": "00000000-0000-4000-8000-000000000007",
+          "jobId": null,
+          "inputSnapshotId": null,
+          "sourceAssets": []
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 1,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "video",
+        "name": "B1",
+        "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704",
+        "storageKey": "assets/00000000-0000-4000-8000-000000000008",
+        "metadata": {
+          "mimeType": "video/mp4",
+          "sizeBytes": 20,
+          "width": 1280,
+          "height": 720,
+          "duration": {
+            "ticks": 2000,
+            "ticksPerSecond": 1000
+          },
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "hasAudio": false
+        },
+        "provenance": {
+          "sourceKind": "generated",
+          "originNode": {
+            "nodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "video",
+            "titleAtCreation": "B"
+          },
+          "operationId": "00000000-0000-4000-8000-000000000009",
+          "jobId": "00000000-0000-4000-8000-00000000000a",
+          "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+          "sourceAssets": [
+            {
+              "assetId": "00000000-0000-4000-8000-000000000004",
+              "kind": "image",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+            }
+          ]
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000000c",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 1,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "video",
+        "name": "B2",
+        "fingerprint": "sha256:998ee215679a7d255b302b3fb435876655d91cfb72df414497c0330445efc469",
+        "storageKey": "assets/00000000-0000-4000-8000-00000000000c",
+        "metadata": {
+          "mimeType": "video/mp4",
+          "sizeBytes": 20,
+          "width": 1280,
+          "height": 720,
+          "duration": {
+            "ticks": 2000,
+            "ticksPerSecond": 1000
+          },
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "hasAudio": false
+        },
+        "provenance": {
+          "sourceKind": "generated",
+          "originNode": {
+            "nodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "video",
+            "titleAtCreation": "B"
+          },
+          "operationId": "00000000-0000-4000-8000-00000000000d",
+          "jobId": "00000000-0000-4000-8000-00000000000e",
+          "inputSnapshotId": "00000000-0000-4000-8000-00000000000f",
+          "sourceAssets": [
+            {
+              "assetId": "00000000-0000-4000-8000-000000000006",
+              "kind": "image",
+              "fingerprint": "sha256:bf6e07792c35ee6945e0e453b83449b61f1cb15439319c6c619f22448e4f6c3f"
+            }
+          ]
+        }
+      }
+    ],
+    "resultVersions": [
+      {
+        "id": "00000000-0000-4000-8000-000000000013",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 1,
+        "kind": "uploaded",
+        "asset": {
+          "assetId": "00000000-0000-4000-8000-000000000004",
+          "kind": "image",
+          "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+        },
+        "operationId": "00000000-0000-4000-8000-000000000005",
+        "jobId": null,
+        "inputSnapshotId": null,
+        "outputIndex": null,
+        "sourceResultVersionId": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000015",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "sequence": 2,
+        "kind": "uploaded",
+        "asset": {
+          "assetId": "00000000-0000-4000-8000-000000000006",
+          "kind": "image",
+          "fingerprint": "sha256:bf6e07792c35ee6945e0e453b83449b61f1cb15439319c6c619f22448e4f6c3f"
+        },
+        "operationId": "00000000-0000-4000-8000-000000000007",
+        "jobId": null,
+        "inputSnapshotId": null,
+        "outputIndex": null,
+        "sourceResultVersionId": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000001c",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000003",
+        "sequence": 1,
+        "kind": "generated",
+        "asset": {
+          "assetId": "00000000-0000-4000-8000-000000000008",
+          "kind": "video",
+          "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+        },
+        "operationId": "00000000-0000-4000-8000-000000000009",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "outputIndex": 0,
+        "sourceResultVersionId": null
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000001d",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000003",
+        "sequence": 2,
+        "kind": "generated",
+        "asset": {
+          "assetId": "00000000-0000-4000-8000-00000000000c",
+          "kind": "video",
+          "fingerprint": "sha256:998ee215679a7d255b302b3fb435876655d91cfb72df414497c0330445efc469"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000d",
+        "jobId": "00000000-0000-4000-8000-00000000000e",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000f",
+        "outputIndex": 0,
+        "sourceResultVersionId": null
+      }
+    ],
+    "generationSpecs": [
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 1,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "ownerNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "video",
+        "promptParts": [
+          {
+            "type": "text",
+            "text": "生成测试视频，参考以下图像："
+          },
+          {
+            "type": "reference",
+            "referenceId": "00000000-0000-4000-8000-000000000010"
+          }
+        ],
+        "modelBinding": {
+          "modelConfigId": "00000000-0000-4000-8000-000000000011",
+          "modelId": "synthetic-video",
+          "capabilityKey": "example.video.v1"
+        },
+        "parameterSchemaKey": "example.video.parameters.v1",
+        "parameters": {
+          "durationSeconds": 2
+        }
+      }
+    ],
+    "references": [
+      {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 1,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "targetSpecId": "00000000-0000-4000-8000-000000000012",
+        "sourceNodeId": "00000000-0000-4000-8000-000000000002",
+        "binding": "follow_current",
+        "role": "reference",
+        "order": 0
+      }
+    ],
+    "editorDocuments": [
+      {
+        "id": "00000000-0000-4000-8000-000000000017",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 2,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "ownerNodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "media_edit",
+        "data": {
+          "operationKey": "image.crop",
+          "parameterSchemaKey": "example.crop.v1",
+          "sources": [
+            {
+              "assetId": "00000000-0000-4000-8000-000000000006",
+              "kind": "image",
+              "fingerprint": "sha256:bf6e07792c35ee6945e0e453b83449b61f1cb15439319c6c619f22448e4f6c3f"
+            }
+          ],
+          "parameters": {
+            "rectangle": {
+              "x": 0,
+              "y": 0,
+              "width": 600,
+              "height": 400
+            }
+          }
+        }
+      }
+    ],
+    "documentVersions": [
+      {
+        "id": "00000000-0000-4000-8000-000000000019",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "documentId": "00000000-0000-4000-8000-000000000017",
+        "ownerNodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "media_edit",
+        "documentRevision": 1,
+        "data": {
+          "operationKey": "image.crop",
+          "parameterSchemaKey": "example.crop.v1",
+          "sources": [
+            {
+              "assetId": "00000000-0000-4000-8000-000000000004",
+              "kind": "image",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+            }
+          ],
+          "parameters": {
+            "rectangle": {
+              "x": 0,
+              "y": 0,
+              "width": 600,
+              "height": 400
+            }
+          }
+        },
+        "operationId": "00000000-0000-4000-8000-000000000018"
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000001b",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "documentId": "00000000-0000-4000-8000-000000000017",
+        "ownerNodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "media_edit",
+        "documentRevision": 2,
+        "data": {
+          "operationKey": "image.crop",
+          "parameterSchemaKey": "example.crop.v1",
+          "sources": [
+            {
+              "assetId": "00000000-0000-4000-8000-000000000006",
+              "kind": "image",
+              "fingerprint": "sha256:bf6e07792c35ee6945e0e453b83449b61f1cb15439319c6c619f22448e4f6c3f"
+            }
+          ],
+          "parameters": {
+            "rectangle": {
+              "x": 0,
+              "y": 0,
+              "width": 600,
+              "height": 400
+            }
+          }
+        },
+        "operationId": "00000000-0000-4000-8000-00000000001a"
+      }
+    ],
+    "inputSnapshots": [
+      {
+        "id": "00000000-0000-4000-8000-00000000000b",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "jobKind": "generation",
+        "targetNode": {
+          "nodeId": "00000000-0000-4000-8000-000000000003",
+          "kind": "video",
+          "title": "B"
+        },
+        "configuration": {
+          "type": "generation",
+          "spec": {
+            "id": "00000000-0000-4000-8000-000000000012",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "createdAt": "2026-11-07T00:00:00Z",
+            "revision": 1,
+            "updatedAt": "2026-11-07T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "video",
+            "promptParts": [
+              {
+                "type": "text",
+                "text": "生成测试视频，参考以下图像："
+              },
+              {
+                "type": "reference",
+                "referenceId": "00000000-0000-4000-8000-000000000010"
+              }
+            ],
+            "modelBinding": {
+              "modelConfigId": "00000000-0000-4000-8000-000000000011",
+              "modelId": "synthetic-video",
+              "capabilityKey": "example.video.v1"
+            },
+            "parameterSchemaKey": "example.video.parameters.v1",
+            "parameters": {
+              "durationSeconds": 2
+            }
+          },
+          "model": {
+            "adapterKey": "example-only",
+            "modelId": "synthetic-video",
+            "capabilityKey": "example.video.v1"
+          }
+        },
+        "resolvedInputs": [
+          {
+            "referenceId": "00000000-0000-4000-8000-000000000010",
+            "role": "reference",
+            "order": 0,
+            "subjectSlot": null,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000004",
+              "kind": "image",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+            },
+            "metadata": {
+              "mimeType": "image/png",
+              "sizeBytes": 20,
+              "width": 1280,
+              "height": 720
+            },
+            "sourceTrace": {
+              "nodeId": "00000000-0000-4000-8000-000000000002",
+              "kind": "image",
+              "title": "A",
+              "revision": 10,
+              "resultVersionId": "00000000-0000-4000-8000-000000000013"
+            }
+          }
+        ],
+        "inputFingerprint": "sha256:af3d4980ab2f0c6d7ce54367ce9741ff82b545333e5f34e50d22f41046df9f49",
+        "fingerprintVersion": "input-v1",
+        "adoptionGuard": {
+          "selectionRevision": 0,
+          "runEpoch": 1,
+          "configurationVersions": [
+            {
+              "objectType": "generation_spec",
+              "id": "00000000-0000-4000-8000-000000000012",
+              "revision": 1
+            },
+            {
+              "objectType": "reference",
+              "id": "00000000-0000-4000-8000-000000000010",
+              "revision": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000000f",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000016",
+        "jobKind": "generation",
+        "targetNode": {
+          "nodeId": "00000000-0000-4000-8000-000000000003",
+          "kind": "video",
+          "title": "B"
+        },
+        "configuration": {
+          "type": "generation",
+          "spec": {
+            "id": "00000000-0000-4000-8000-000000000012",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "createdAt": "2026-11-07T00:00:00Z",
+            "revision": 1,
+            "updatedAt": "2026-11-07T00:00:00Z",
+            "ownerNodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "video",
+            "promptParts": [
+              {
+                "type": "text",
+                "text": "生成测试视频，参考以下图像："
+              },
+              {
+                "type": "reference",
+                "referenceId": "00000000-0000-4000-8000-000000000010"
+              }
+            ],
+            "modelBinding": {
+              "modelConfigId": "00000000-0000-4000-8000-000000000011",
+              "modelId": "synthetic-video",
+              "capabilityKey": "example.video.v1"
+            },
+            "parameterSchemaKey": "example.video.parameters.v1",
+            "parameters": {
+              "durationSeconds": 2
+            }
+          },
+          "model": {
+            "adapterKey": "example-only",
+            "modelId": "synthetic-video",
+            "capabilityKey": "example.video.v1"
+          }
+        },
+        "resolvedInputs": [
+          {
+            "referenceId": "00000000-0000-4000-8000-000000000010",
+            "role": "reference",
+            "order": 0,
+            "subjectSlot": null,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000006",
+              "kind": "image",
+              "fingerprint": "sha256:bf6e07792c35ee6945e0e453b83449b61f1cb15439319c6c619f22448e4f6c3f"
+            },
+            "metadata": {
+              "mimeType": "image/png",
+              "sizeBytes": 20,
+              "width": 1280,
+              "height": 720
+            },
+            "sourceTrace": {
+              "nodeId": "00000000-0000-4000-8000-000000000002",
+              "kind": "image",
+              "title": "A",
+              "revision": 11,
+              "resultVersionId": "00000000-0000-4000-8000-000000000015"
+            }
+          }
+        ],
+        "inputFingerprint": "sha256:e075b8139149d305ba8bb3a79ff67840b2b336209ae4b8a27f4f5b2febd7bbfe",
+        "fingerprintVersion": "input-v1",
+        "adoptionGuard": {
+          "selectionRevision": 1,
+          "runEpoch": 2,
+          "configurationVersions": [
+            {
+              "objectType": "generation_spec",
+              "id": "00000000-0000-4000-8000-000000000012",
+              "revision": 1
+            },
+            {
+              "objectType": "reference",
+              "id": "00000000-0000-4000-8000-000000000010",
+              "revision": 1
+            }
+          ]
+        }
+      }
+    ],
+    "jobs": [
+      {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000000e",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000016",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000f",
+        "status": "succeeded",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J2"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-00000000000c",
+              "kind": "video",
+              "fingerprint": "sha256:998ee215679a7d255b302b3fb435876655d91cfb72df414497c0330445efc469"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001d",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    ],
+    "adoptionRecords": [
+      {
+        "id": "00000000-0000-4000-8000-00000000001e",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000005",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000013",
+        "mode": "auto",
+        "outcome": "adopted",
+        "previousResultVersionId": null,
+        "selectionRevisionBefore": 0,
+        "selectionRevisionAfter": 1,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000001f",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000007",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000015",
+        "mode": "auto",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-000000000013",
+        "selectionRevisionBefore": 1,
+        "selectionRevisionAfter": 2,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000020",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000020",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000013",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-000000000015",
+        "selectionRevisionBefore": 2,
+        "selectionRevisionAfter": 3,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000021",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000021",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000015",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-000000000013",
+        "selectionRevisionBefore": 3,
+        "selectionRevisionAfter": 4,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000022",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000022",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000013",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-000000000015",
+        "selectionRevisionBefore": 4,
+        "selectionRevisionAfter": 5,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000023",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000023",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000015",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-000000000013",
+        "selectionRevisionBefore": 5,
+        "selectionRevisionAfter": 6,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000024",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000013",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-000000000015",
+        "selectionRevisionBefore": 6,
+        "selectionRevisionAfter": 7,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000025",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "operationId": "00000000-0000-4000-8000-000000000025",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-000000000015",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-000000000013",
+        "selectionRevisionBefore": 7,
+        "selectionRevisionAfter": 8,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000026",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000003",
+        "operationId": "00000000-0000-4000-8000-000000000009",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+        "mode": "auto",
+        "outcome": "adopted",
+        "previousResultVersionId": null,
+        "selectionRevisionBefore": 0,
+        "selectionRevisionAfter": 1,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000027",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000003",
+        "operationId": "00000000-0000-4000-8000-00000000000d",
+        "jobId": "00000000-0000-4000-8000-00000000000e",
+        "resultVersionId": "00000000-0000-4000-8000-00000000001d",
+        "mode": "auto",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-00000000001c",
+        "selectionRevisionBefore": 1,
+        "selectionRevisionAfter": 2,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000029",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000003",
+        "operationId": "00000000-0000-4000-8000-000000000028",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-00000000001d",
+        "selectionRevisionBefore": 2,
+        "selectionRevisionAfter": 3,
+        "reasons": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000002b",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "nodeId": "00000000-0000-4000-8000-000000000003",
+        "operationId": "00000000-0000-4000-8000-00000000002a",
+        "jobId": null,
+        "resultVersionId": "00000000-0000-4000-8000-00000000001d",
+        "mode": "explicit",
+        "outcome": "adopted",
+        "previousResultVersionId": "00000000-0000-4000-8000-00000000001c",
+        "selectionRevisionBefore": 3,
+        "selectionRevisionAfter": 4,
+        "reasons": []
+      }
+    ]
+  },
+  "referenceExtractionExample": {
+    "description": "独立分支，不属于主 state；引用 A1 不转移其来源。",
+    "node": {
+      "id": "00000000-0000-4000-8000-00000000002d",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "schemaVersion": 1,
+      "createdAt": "2026-11-07T00:00:00Z",
+      "revision": 1,
+      "updatedAt": "2026-11-07T00:00:00Z",
+      "kind": "image",
+      "title": "E",
+      "presentation": {
+        "x": 480,
+        "y": 40,
+        "width": 352,
+        "height": 198,
+        "zIndex": 0,
+        "groupId": null,
+        "visible": true
+      },
+      "locked": false,
+      "binding": {
+        "role": "material"
+      },
+      "currentResultVersionId": "00000000-0000-4000-8000-00000000002c",
+      "selectionRevision": 1,
+      "runEpoch": 0
+    },
+    "resultVersion": {
+      "id": "00000000-0000-4000-8000-00000000002c",
+      "projectId": "00000000-0000-4000-8000-000000000001",
+      "schemaVersion": 1,
+      "createdAt": "2026-11-07T00:00:00Z",
+      "nodeId": "00000000-0000-4000-8000-00000000002d",
+      "sequence": 1,
+      "kind": "referenced",
+      "asset": {
+        "assetId": "00000000-0000-4000-8000-000000000004",
+        "kind": "image",
+        "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+      },
+      "operationId": "00000000-0000-4000-8000-00000000002e",
+      "jobId": null,
+      "inputSnapshotId": null,
+      "outputIndex": null,
+      "sourceResultVersionId": "00000000-0000-4000-8000-000000000013"
+    }
+  },
+  "invalidCases": [
+    {
+      "id": "owner-mismatch",
+      "path": "/state/generationSpecs/0/ownerNodeId",
+      "value": "00000000-0000-4000-8000-000000000002",
+      "expectedViolation": "generation_owner_binding_mismatch"
+    },
+    {
+      "id": "wrong-node-result",
+      "path": "/state/nodes/1/currentResultVersionId",
+      "value": "00000000-0000-4000-8000-000000000013",
+      "expectedViolation": "selected_result_wrong_owner"
+    },
+    {
+      "id": "missing-source",
+      "path": "/state/references/0/sourceNodeId",
+      "value": "00000000-0000-4000-8000-00000000002f",
+      "expectedViolation": "current_reference_source_missing"
+    },
+    {
+      "id": "fingerprint-mismatch",
+      "path": "/state/inputSnapshots/0/resolvedInputs/0/asset/fingerprint",
+      "value": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "expectedViolation": "fixed_asset_identity_mismatch"
+    }
+  ],
+  "labels": {
+    "project": "00000000-0000-4000-8000-000000000001",
+    "A": "00000000-0000-4000-8000-000000000002",
+    "B": "00000000-0000-4000-8000-000000000003",
+    "A1": "00000000-0000-4000-8000-000000000004",
+    "import-A1": "00000000-0000-4000-8000-000000000005",
+    "A2": "00000000-0000-4000-8000-000000000006",
+    "import-A2": "00000000-0000-4000-8000-000000000007",
+    "B1": "00000000-0000-4000-8000-000000000008",
+    "complete-J1": "00000000-0000-4000-8000-000000000009",
+    "J1": "00000000-0000-4000-8000-00000000000a",
+    "snapshot-J1": "00000000-0000-4000-8000-00000000000b",
+    "B2": "00000000-0000-4000-8000-00000000000c",
+    "complete-J2": "00000000-0000-4000-8000-00000000000d",
+    "J2": "00000000-0000-4000-8000-00000000000e",
+    "snapshot-J2": "00000000-0000-4000-8000-00000000000f",
+    "ref-A-B": "00000000-0000-4000-8000-000000000010",
+    "example-model-config": "00000000-0000-4000-8000-000000000011",
+    "spec-B": "00000000-0000-4000-8000-000000000012",
+    "version-A1": "00000000-0000-4000-8000-000000000013",
+    "submit-J1": "00000000-0000-4000-8000-000000000014",
+    "version-A2": "00000000-0000-4000-8000-000000000015",
+    "submit-J2": "00000000-0000-4000-8000-000000000016",
+    "edit-A": "00000000-0000-4000-8000-000000000017",
+    "save-document-1": "00000000-0000-4000-8000-000000000018",
+    "document-version-D1": "00000000-0000-4000-8000-000000000019",
+    "save-document-2": "00000000-0000-4000-8000-00000000001a",
+    "document-version-D2": "00000000-0000-4000-8000-00000000001b",
+    "version-B1": "00000000-0000-4000-8000-00000000001c",
+    "version-B2": "00000000-0000-4000-8000-00000000001d",
+    "A-initial-1": "00000000-0000-4000-8000-00000000001e",
+    "A-initial-2": "00000000-0000-4000-8000-00000000001f",
+    "A-prelude": "00000000-0000-4000-8000-000000000020",
+    "A-R05": "00000000-0000-4000-8000-000000000021",
+    "A-R09": "00000000-0000-4000-8000-000000000022",
+    "A-R10": "00000000-0000-4000-8000-000000000023",
+    "A-R11": "00000000-0000-4000-8000-000000000024",
+    "A-R14": "00000000-0000-4000-8000-000000000025",
+    "adopt-B1": "00000000-0000-4000-8000-000000000026",
+    "adopt-B2": "00000000-0000-4000-8000-000000000027",
+    "select-history-B1": "00000000-0000-4000-8000-000000000028",
+    "select-B1": "00000000-0000-4000-8000-000000000029",
+    "select-history-B2": "00000000-0000-4000-8000-00000000002a",
+    "select-B2": "00000000-0000-4000-8000-00000000002b",
+    "version-E-reference": "00000000-0000-4000-8000-00000000002c",
+    "E": "00000000-0000-4000-8000-00000000002d",
+    "extract-A1": "00000000-0000-4000-8000-00000000002e",
+    "missing-node": "00000000-0000-4000-8000-00000000002f"
+  }
+}

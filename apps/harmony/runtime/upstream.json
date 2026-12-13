@@ -1,0 +1,235 @@
+{
+  "repository": "https://gitcode.com/OpenHarmonyPCDeveloper/cpython",
+  "license": "PSF-2.0",
+  "artifact": {
+    "version": "3.12.15",
+    "kernel": "1.13.0",
+    "filename": "python-3.12.15-ohos-aarch64.tar.gz",
+    "sha256": "2b392bb2145d7190acd28e735f2b51a852aa2773c3e798930edc97448bfacdc0",
+    "size": 38042803,
+    "min_os_api": 26,
+    "provides": [
+      "python3.12",
+      "python3.12-config",
+      "python3",
+      "python",
+      "pip3",
+      "pip"
+    ],
+    "requires": [],
+    "conflicts": [],
+    "install": {
+      "prefix": "{home}/usr/local/{name}/{version}",
+      "steps": [
+        {
+          "id": "download",
+          "action": "download",
+          "title": "下载制品",
+          "weight": 30
+        },
+        {
+          "id": "verify",
+          "action": "verify_sha256",
+          "title": "校验完整性",
+          "weight": 5
+        },
+        {
+          "id": "extract",
+          "action": "extract",
+          "title": "解压部署",
+          "weight": 25,
+          "params": {
+            "dest": "{prefix}"
+          }
+        },
+        {
+          "id": "chmod",
+          "action": "chmod_bin",
+          "title": "执行权限",
+          "weight": 5,
+          "params": {
+            "dir": "{prefix}/bin"
+          }
+        },
+        {
+          "id": "current",
+          "action": "symlink",
+          "title": "版本切换链接",
+          "weight": 3,
+          "params": {
+            "link": "{home}/usr/local/{name}/current",
+            "to": "{version}",
+            "relative": true,
+            "condition": "if_no_valid"
+          }
+        },
+        {
+          "id": "ensurepip",
+          "action": "ensurepip",
+          "title": "引导 pip",
+          "weight": 7,
+          "params": {
+            "bin": "{prefix}/bin/python{major_minor}"
+          }
+        },
+        {
+          "id": "linkbin",
+          "action": "link_bin",
+          "title": "链接全局命令",
+          "weight": 10,
+          "params": {
+            "links": [
+              {
+                "from": "{prefix}/bin/python3.12",
+                "to": "{home}/usr/local/bin/python3"
+              },
+              {
+                "from": "{prefix}/bin/python3.12",
+                "to": "{home}/usr/local/bin/python"
+              },
+              {
+                "from": "{prefix}/bin/pip3.12",
+                "to": "{home}/usr/local/bin/pip3"
+              },
+              {
+                "from": "{prefix}/bin/pip3.12",
+                "to": "{home}/usr/local/bin/pip"
+              }
+            ]
+          }
+        },
+        {
+          "id": "env",
+          "action": "shell_rc",
+          "title": "配置环境变量",
+          "weight": 5,
+          "params": {
+            "block_id": "ohpcd devenv",
+            "lines": [
+              "export PATH=$HOME/usr/local/{name}/current/bin:$HOME/usr/local/bin:$PATH",
+              "export LD_LIBRARY_PATH=$HOME/usr/local/python/current/lib:$LD_LIBRARY_PATH"
+            ]
+          }
+        },
+        {
+          "id": "check",
+          "action": "exec_check",
+          "title": "版本验证",
+          "weight": 5,
+          "params": {
+            "cmd": "{prefix}/bin/python{major_minor} --version",
+            "expect_stdout_prefix": "Python {major_minor}."
+          }
+        },
+        {
+          "id": "pipcheck",
+          "action": "exec_check",
+          "title": "pip 验证",
+          "weight": 3,
+          "optional": true,
+          "params": {
+            "cmd": "{prefix}/bin/python{major_minor} -m pip --version",
+            "expect_stdout_prefix": "pip"
+          }
+        }
+      ]
+    },
+    "source_trace": {
+      "url": "https://www.python.org/ftp/python/3.12.15/Python-3.12.15.tgz",
+      "sha256": "de1a241a519e0a3374fea98988d0b52c886743f9d953f23be8269cc7b59c5fab",
+      "patches_commit": "见 build-meta.json（series 3.12.15@k1.13，81 补丁）"
+    },
+    "build_trace": {
+      "compiler": "clang 15.0.4",
+      "built_at": "2026-11-09T21:10:00Z",
+      "series": "3.12.15@k1.13",
+      "patches": 80,
+      "branch": "cpython 3.12.15 (one-shot build.sh)"
+    },
+    "changelog": [
+      {
+        "version": "3.12.15",
+        "date": "2026-10-10",
+        "note": "Update to 3.12.15 (upstream security fixes through 3.12.15)."
+      },
+      {
+        "version": "3.12.15",
+        "date": "2026-10-12",
+        "note": "Fix: venv broken when invoked via PATH integration symlink (pyvenv.cfg home resolution)"
+      },
+      {
+        "version": "3.12.15",
+        "date": "2026-10-12",
+        "note": "Size reduction: relink modules with per-module dependencies (169MB→30MB) Bundled libintl.a for C extension gettext support (fixes -lintl link failures). Added libpython3.12.so symlink and libintl.h in python include dir."
+      },
+      {
+        "version": "3.12.15",
+        "date": "2026-11-10",
+        "note": "Artifact normalized to install-protocol v2: bin keeps only versioned binaries (python3.12/python3.12-config/pydoc3.12); pip bootstrapped via ensurepip install step (no bundled pip entry, shebang-safe). pydoc shebang env-fixed. pydoc removed from bin (use python -m pydoc); bin = python{mm} + python{mm}-config only. Pre-installed pip removed from site-packages (ensurepip now bootstraps from zero, generating bin entries). link_bin from → versioned entities only."
+      },
+      {
+        "version": "3.12.15",
+        "date": "2026-11-16",
+        "note": "Dynamic main binary rebuild: python3.12 → libpython3.12.so.1.0 (SONAME set), modules DT_NEEDED libpython, binascii DT_NEEDED libz. Third-party C extensions with DT_NEEDED libpython3.12.so.1.0 resolve at runtime. libz.so shipped (real implementation from conan static)."
+      }
+    ],
+    "url": "https://atomgit.com/OpenHarmonyPCDeveloper/cpython/releases/download/v3.12.15/python-3.12.15-ohos-aarch64.tar.gz",
+    "activate": {
+      "steps": [
+        {
+          "id": "relink",
+          "action": "symlink",
+          "title": "切换活跃版本",
+          "weight": 3,
+          "params": {
+            "link": "{home}/usr/local/{name}/current",
+            "to": "{version}",
+            "relative": true,
+            "condition": "always"
+          }
+        },
+        {
+          "id": "heal",
+          "action": "link_bin",
+          "title": "修复命令链接",
+          "weight": 10,
+          "params": {
+            "links": [
+              {
+                "from": "../python/current/bin/python3.12",
+                "to": "{home}/usr/local/bin/python3"
+              },
+              {
+                "from": "../python/current/bin/python3.12",
+                "to": "{home}/usr/local/bin/python"
+              },
+              {
+                "from": "../python/current/bin/pip3.12",
+                "to": "{home}/usr/local/bin/pip3"
+              },
+              {
+                "from": "../python/current/bin/pip3.12",
+                "to": "{home}/usr/local/bin/pip"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "uninstall": {
+      "on_last_removed": "clear_current_and_block",
+      "auto_activate": "highest_remaining",
+      "steps": [
+        {
+          "id": "rm",
+          "action": "remove_dir",
+          "title": "移除安装目录",
+          "weight": 10,
+          "params": {
+            "target": "{prefix}"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+.node-toolbar{position:fixed;z-index:35;border:1px solid #ffffff1c;border-radius:10px;background:#252527;box-shadow:0 5px 18px #0004;transform-origin:top left;overflow:hidden;user-select:none;-webkit-user-select:none}
+.node-toolbar-content{display:flex;align-items:center;gap:8px;width:max-content;padding:4px}
+.node-toolbar-editing,.node-toolbar-files{display:flex;align-items:center;gap:2px;flex:none}
+.node-toolbar button{display:flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:#d6d5dc;font-family:inherit;font-size:12px;white-space:nowrap;cursor:pointer}
+.node-toolbar button .icon{width:16px;height:16px;flex:none}
+.node-toolbar button:hover:not(:disabled){background:#ffffff10;color:#fff}
+.node-toolbar button:focus-visible{outline:1px solid #ffffff80;outline-offset:-1px;background:#ffffff10}
+.node-toolbar button:disabled{color:#929297;opacity:.52;cursor:default}
+.node-toolbar-divider{height:18px;width:1px;flex:none;background:#ffffff32}

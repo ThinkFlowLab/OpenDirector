@@ -1,0 +1,5 @@
+.generation-section-footer{position:relative;flex:none;margin-inline:calc(-1 * var(--generation-section-padding,16px));margin-block-end:calc(-1 * var(--generation-section-padding,16px));padding:12px var(--generation-section-padding,16px) var(--generation-section-padding,16px);background:#00000014}
+.generation-section-footer::before{content:"";position:absolute;top:0;left:var(--generation-section-padding,16px);right:var(--generation-section-padding,16px);height:1px;background:#ffffff10;pointer-events:none}
+
+.generation-reference-role{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.7);color:#eee;border-radius:4px;padding:1px 4px;font-size:11px;line-height:16px;pointer-events:none}
+.historical-reference{position:relative}

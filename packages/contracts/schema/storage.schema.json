@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:storage",
+  "$defs": {
+    "CollectionDefinition": {
+      "type": "object",
+      "properties": {
+        "collection": {
+          "type": "string",
+          "pattern": "^[a-z][a-zA-Z0-9_]*$"
+        },
+        "recordType": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "schemaRef": {
+          "type": "string",
+          "format": "uri-reference"
+        },
+        "storageVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "mutable": {
+          "type": "boolean"
+        },
+        "immutableFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "monotonicFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "collection",
+        "recordType",
+        "schemaRef",
+        "storageVersion",
+        "mutable",
+        "immutableFields",
+        "monotonicFields"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

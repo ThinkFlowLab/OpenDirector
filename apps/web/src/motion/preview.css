@@ -1,0 +1,6 @@
+.motion-preview,.motion-thumbnail{position:relative;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background-color:#202124;background-image:linear-gradient(45deg,#ffffff07 25%,transparent 25%),linear-gradient(-45deg,#ffffff07 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#ffffff07 75%),linear-gradient(-45deg,transparent 75%,#ffffff07 75%);background-size:16px 16px;background-position:0 0,0 8px,8px -8px,-8px 0}
+.motion-picture{position:absolute;inset:0;pointer-events:none}
+.motion-preview>.node-media,.motion-thumbnail>.node-media{display:block;width:100%;height:100%;object-fit:contain}
+.motion-thumbnail{display:flex;align-items:center;justify-content:center}
+.motion-preview-error{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;width:100%;height:100%;padding:12px;box-sizing:border-box;color:#b7b9c1;font-size:12px;text-align:center;overflow:auto}
+.motion-preview-error button{padding:5px 9px;border:1px solid #ffffff25;border-radius:6px;background:#ffffff08;color:inherit;font:inherit}

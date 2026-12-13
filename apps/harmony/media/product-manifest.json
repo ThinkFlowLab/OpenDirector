@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 1,
+  "stage": "4B-codecs",
+  "target": "aarch64-linux-ohos",
+  "sdk": "26.0.1",
+  "ffmpeg": "8.0.1",
+  "license": "GPL-2.0-or-later",
+  "sources": [
+    {
+      "filename": "ffmpeg-8.0.1.tar.xz",
+      "url": "https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz",
+      "sha256": "05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41",
+      "size": 11388848
+    },
+    {
+      "filename": "freetype-2.14.1.tar.xz",
+      "url": "https://download.savannah.gnu.org/releases/freetype/freetype-2.14.1.tar.xz",
+      "sha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc",
+      "size": 2664948
+    },
+    {
+      "filename": "harfbuzz-12.2.0.tar.xz",
+      "url": "https://github.com/harfbuzz/harfbuzz/releases/download/12.2.0/harfbuzz-12.2.0.tar.xz",
+      "sha256": "ecb603aa426a8b24665718667bda64a84c1504db7454ee4cadbd362eea64e545",
+      "size": 18221900
+    },
+    {
+      "filename": "x264-stable.tar.gz",
+      "url": "https://code.videolan.org/videolan/x264/-/archive/stable/x264-stable.tar.gz",
+      "sha256": "1108b94cd4c6943bc569afff1f8ec8c6034594a80d2baebc2b043bb438847485",
+      "size": 1038613
+    },
+    {
+      "filename": "libwebp-1.6.0.tar.gz",
+      "url": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz",
+      "sha256": "e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564",
+      "size": 4296070,
+      "profiles": [
+        "4b-codecs"
+      ]
+    },
+    {
+      "filename": "libvpx-1.15.2.tar.gz",
+      "url": "https://github.com/webmproject/libvpx/archive/refs/tags/v1.15.2.tar.gz",
+      "sha256": "26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa",
+      "size": 5630368,
+      "profiles": [
+        "4b-codecs"
+      ]
+    },
+    {
+      "filename": "opus-1.5.2.tar.gz",
+      "url": "https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz",
+      "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1",
+      "size": 7839412,
+      "profiles": [
+        "4b-codecs"
+      ]
+    },
+    {
+      "filename": "libogg-1.3.6.tar.xz",
+      "url": "https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.xz",
+      "sha256": "5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061",
+      "size": 439952,
+      "profiles": [
+        "4b-codecs"
+      ]
+    },
+    {
+      "filename": "libvorbis-1.3.7.tar.xz",
+      "url": "https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz",
+      "sha256": "b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b",
+      "size": 1203792,
+      "profiles": [
+        "4b-codecs"
+      ]
+    },
+    {
+      "filename": "lame-3.100.tar.gz",
+      "url": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+      "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e",
+      "size": 1524133,
+      "profiles": [
+        "4b-codecs"
+      ]
+    }
+  ],
+  "zlibSource": {
+    "repository": "https://github.com/madler/zlib",
+    "ref": "v1.3.1",
+    "version": "1.3.1",
+    "license": "zlib",
+    "files": [
+      {
+        "path": "adler32.c",
+        "git_blob_sha": "04b81d29bad1691878648d7ae1680726abd905e4"
+      },
+      {
+        "path": "compress.c",
+        "git_blob_sha": "f43bacf7ab97073455a08bfed03408851682bf22"
+      },
+      {
+        "path": "crc32.c",
+        "git_blob_sha": "6c38f5c04c6a87e711ecb50b668e17131fa8fae2"
+      },
+      {
+        "path": "deflate.c",
+        "git_blob_sha": "012ea8148e8d21cf515a9ff47d4af719d049b276"
+      },
+      {
+        "path": "gzclose.c",
+        "git_blob_sha": "48d6a86f04b6ea57f7158c19694023a9948438da"
+      },
+      {
+        "path": "gzlib.c",
+        "git_blob_sha": "983153cc8e4965072ec32bbfbc5512fce1d31f9d"
+      },
+      {
+        "path": "gzread.c",
+        "git_blob_sha": "4168cbc88752e139155e4b039511a2fb643c61fd"
+      },
+      {
+        "path": "gzwrite.c",
+        "git_blob_sha": "435b4621b5349f2a98b92cff5fe7d9f6cd7ced59"
+      },
+      {
+        "path": "infback.c",
+        "git_blob_sha": "e7b25b307a3072e0259b02de2dc5e8ac94a68fac"
+      },
+      {
+        "path": "inffast.c",
+        "git_blob_sha": "9354676e786ee7a6a31668adf9d25c712d57e657"
+      },
+      {
+        "path": "inflate.c",
+        "git_blob_sha": "94ecff015a9be7d28d19ba7b2547e2563a1680c5"
+      },
+      {
+        "path": "inftrees.c",
+        "git_blob_sha": "98cfe164458c40c1d6dd3867039fda7105edafed"
+      },
+      {
+        "path": "trees.c",
+        "git_blob_sha": "6a523ef34e3cf29f5dd01b787660ab48bd6f697d"
+      },
+      {
+        "path": "uncompr.c",
+        "git_blob_sha": "5e256663b4511cdbfa52487f8f54e3c8de013119"
+      },
+      {
+        "path": "zutil.c",
+        "git_blob_sha": "b1c5d2d3c6daf5a4b7a337dafe3e862ca177b41c"
+      },
+      {
+        "path": "zconf.h",
+        "git_blob_sha": "62adc8d8431f2f9149ae0b1583915e21a28dd8b5"
+      },
+      {
+        "path": "zlib.h",
+        "git_blob_sha": "8d4b932eaf6a0fbb8133b3ab49ba5ef587059fa0"
+      },
+      {
+        "path": "zutil.h",
+        "git_blob_sha": "48dd7febae65eeeaad7794f0a9317bcd054c107f"
+      },
+      {
+        "path": "deflate.h",
+        "git_blob_sha": "300c6ada62b82e4984dd59a931c694db8636bd8f"
+      },
+      {
+        "path": "gzguts.h",
+        "git_blob_sha": "eba72085bb756bc4fac374c59e8f5fdd1e660eab"
+      },
+      {
+        "path": "inffast.h",
+        "git_blob_sha": "49c6d156c5c652dbd9e2e6aff90e20eb279a2b37"
+      },
+      {
+        "path": "inffixed.h",
+        "git_blob_sha": "d6283277694802ce7938f537f12990d6eead4924"
+      },
+      {
+        "path": "inflate.h",
+        "git_blob_sha": "f127b6b1fa5f7d0266e3b502701948dfd3c6abc8"
+      },
+      {
+        "path": "inftrees.h",
+        "git_blob_sha": "396f74b5da798ab1daf8039d748c5334735fed58"
+      },
+      {
+        "path": "trees.h",
+        "git_blob_sha": "d35639d82a27807e49ea35c334f8bbcf64720f82"
+      },
+      {
+        "path": "crc32.h",
+        "git_blob_sha": "137df68d616c5ed38913579ba37b4e4c533fa903"
+      },
+      {
+        "path": "LICENSE",
+        "git_blob_sha": "ab8ee6f71428c3e4646b12b64ad387cde33462e5"
+      }
+    ]
+  },
+  "fontSource": {
+    "id": "noto-sans-cjk-sc-regular",
+    "family": "Noto Sans CJK SC",
+    "version": "2.004",
+    "filename": "NotoSansCJKsc-Regular.otf",
+    "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+    "release": "https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004",
+    "commit": "523d033d6cb47f4a80c58a35753646f5c3608a78",
+    "fingerprint": "sha256:2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+    "size": 16437364,
+    "mimeType": "font/otf",
+    "license": "OFL-1.1",
+    "licenseSource": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE",
+    "parser": {
+      "package": "fonttools",
+      "version": "4.68.0",
+      "source": "https://github.com/fonttools/fonttools/releases/tag/4.68.0",
+      "securityNotes": "Static SFNT only; no XML, designspace, variable fonts, collections, or system fallback. Updates require review of upstream security advisories."
+    }
+  },
+  "configure": [
+    "/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/sources/unpacked/ffmpeg-8.0.1/configure",
+    "--prefix=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/prefix",
+    "--cc=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/wrappers/cc",
+    "--cxx=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/wrappers/cxx",
+    "--ar=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/build-tools/root/usr/lib/llvm-20/bin/llvm-ar",
+    "--nm=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/build-tools/root/usr/lib/llvm-20/bin/llvm-nm",
+    "--ranlib=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/build-tools/root/usr/lib/llvm-20/bin/llvm-ranlib",
+    "--strip=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/build-tools/root/usr/lib/llvm-20/bin/llvm-strip",
+    "--enable-cross-compile",
+    "--target-os=linux",
+    "--arch=aarch64",
+    "--disable-autodetect",
+    "--enable-gpl",
+    "--enable-libx264",
+    "--enable-libfreetype",
+    "--enable-libharfbuzz",
+    "--enable-zlib",
+    "--disable-shared",
+    "--enable-static",
+    "--enable-pic",
+    "--disable-doc",
+    "--disable-debug",
+    "--disable-ffplay",
+    "--disable-network",
+    "--disable-asm",
+    "--enable-pthreads",
+    "--pkg-config=/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/build-tools/root/usr/bin/pkgconf",
+    "--pkg-config-flags=--static",
+    "--extra-cflags=-I/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/prefix/include",
+    "--extra-ldflags=-L/home/wuzhf9/workspace/ai_video/OpenDirector2.0/.local/harmony-4a/prefix/lib",
+    "--extra-libs=-lc++_static -lc++abi -lunwind -lm",
+    "--enable-libwebp",
+    "--enable-libmp3lame",
+    "--enable-libvorbis",
+    "--enable-libopus",
+    "--enable-libvpx"
+  ],
+  "compiler": "Ubuntu clang version 20.1.2 (0ubuntu1~24.04.3)",
+  "files": [
+    {
+      "path": "bin/ffmpeg",
+      "size": 27623304,
+      "sha256": "767e24edbcf7e4132b06831366ff80242a17d0dc97a71e84f08a03da35d17cc9"
+    },
+    {
+      "path": "bin/ffprobe",
+      "size": 27451208,
+      "sha256": "b30b8e18bf11cd9fcef942a953c5782f38f48312ceaa0fabee63e585337c6809"
+    },
+    {
+      "path": "fonts/LICENSE.txt",
+      "size": 4301,
+      "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+    },
+    {
+      "path": "fonts/NotoSansCJKsc-Regular.otf",
+      "size": 16437364,
+      "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+    },
+    {
+      "path": "licenses/FFmpeg-GPLv2.txt",
+      "size": 18092,
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+    },
+    {
+      "path": "licenses/FreeType-FTL.txt",
+      "size": 6743,
+      "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+    },
+    {
+      "path": "licenses/FreeType-GPLv2.txt",
+      "size": 17994,
+      "sha256": "c4120c6752c910c299e3bd9cb3a46ff262c268303ca2069b61f92f10a5656c18"
+    },
+    {
+      "path": "licenses/HarfBuzz-COPYING.txt",
+      "size": 1971,
+      "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"
+    },
+    {
+      "path": "licenses/LAME-COPYING.txt",
+      "size": 25284,
+      "sha256": "bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd"
+    },
+    {
+      "path": "licenses/Ogg-COPYING.txt",
+      "size": 1466,
+      "sha256": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814"
+    },
+    {
+      "path": "licenses/Opus-COPYING.txt",
+      "size": 1945,
+      "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+    },
+    {
+      "path": "licenses/Vorbis-COPYING.txt",
+      "size": 1470,
+      "sha256": "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a"
+    },
+    {
+      "path": "licenses/WebP-COPYING.txt",
+      "size": 1496,
+      "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+    },
+    {
+      "path": "licenses/WebP-PATENTS.txt",
+      "size": 1436,
+      "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+    },
+    {
+      "path": "licenses/libvpx-LICENSE.txt",
+      "size": 1537,
+      "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615"
+    },
+    {
+      "path": "licenses/libvpx-PATENTS.txt",
+      "size": 1436,
+      "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+    },
+    {
+      "path": "licenses/x264-COPYING.txt",
+      "size": 17992,
+      "sha256": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+    },
+    {
+      "path": "licenses/zlib-LICENSE.txt",
+      "size": 1002,
+      "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+    }
+  ],
+  "deviceExecuted": false,
+  "codecBuildPolicy": {
+    "libvpx": "NEON/dotprod/i8mm/SVE/SVE2 and runtime CPU detection disabled",
+    "webp": "SIMD disabled",
+    "opus": "upstream aarch64 NEON baseline; DRED and OSCE disabled",
+    "threads": "editor encode commands use one output thread"
+  },
+  "profile": "workbench"
+}

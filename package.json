@@ -1,46 +1,31 @@
 {
-  "name": "opendirector",
-  "version": "0.1.8",
+  "name": "opendirector-workspace",
   "private": true,
+  "version": "0.1.0",
   "type": "module",
   "engines": {
-    "node": ">=24.22.1"
+    "node": ">=24.22.1 <25"
   },
+  "workspaces": [
+    "apps/web",
+    "packages/contracts"
+  ],
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test \"tests/web/**/*.test.ts\"",
-    "check:i18n": "node scripts/check-i18n.mjs",
-    "check:browser-locale": "node scripts/check-browser-locale.mjs",
-    "check:browser-manifest": "node scripts/check-browser-manifest.mjs",
-    "test:browser": "node scripts/run-browser-suite.mjs"
-  },
-  "dependencies": {
-    "@lobehub/icons-static-svg": "1.102.0",
-    "@mediabunny/aac-encoder": "1.62.1",
-    "@xyflow/react": "12.12.0",
-    "mdast-util-from-markdown": "2.1.0",
-    "mediabunny": "1.62.1",
-    "opencode-ai": "1.19.5",
-    "parse5": "7.3.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "streamdown": "2.5.0",
-    "three": "0.186.1"
+    "contracts:generate": "python -m opendirector_contracts export && node packages/contracts/scripts/generate.mjs",
+    "contracts:check": "python -m opendirector_contracts check && python -m opendirector_contracts export --check && node packages/contracts/scripts/generate.mjs --check",
+    "typecheck": "npm run typecheck --workspace @opendirector/web",
+    "dev": "npm run dev --workspace @opendirector/web",
+    "build": "npm run contracts:check && npm run build --workspace @opendirector/web",
+    "test": "node --test --test-isolation=none packages/contracts/tests-js/*.test.mjs apps/web/tests/*.test.mjs"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
+    "@types/node": "24.19.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
-    "@types/three": "0.186.0",
-    "@vitejs/plugin-react": "5.2.0",
-    "prettier": "3.8.3",
-    "typescript": "5.8.3",
-    "vite": "6.4.4"
-  },
-  "allowScripts": {
-    "esbuild@0.25.12": true,
-    "opencode-ai@1.19.5": true
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "6.2.1",
+    "json-schema-to-typescript": "16.0.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.6"
   }
 }

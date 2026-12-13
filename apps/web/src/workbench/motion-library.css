@@ -1,0 +1,19 @@
+.motion-library{display:flex;flex-direction:column;overflow:hidden}
+.motion-library-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));align-content:start;gap:18px;flex:1;min-height:0;overflow:auto}
+.motion-library-card{min-width:0;display:flex;flex-direction:column;gap:10px}
+.motion-library-card-title{padding:0 2px;border:0;background:none;color:#e7e7ec;text-align:left;font-size:14px;line-height:22px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
+.motion-library-card-preview{position:relative;aspect-ratio:16/9;overflow:hidden;border:1px solid #34343a;border-radius:10px;background:repeating-conic-gradient(#242426 0% 25%,#29292c 0% 50%) 0 0/16px 16px;cursor:pointer}
+.motion-library-card-preview:hover{border-color:#777180}
+.motion-library-detail-preview{position:relative;flex:1;min-height:0;margin:0 24px;overflow:hidden;background:repeating-conic-gradient(#242426 0% 25%,#29292c 0% 50%) 0 0/16px 16px;border-radius:10px}
+.motion-library .motion-preview{position:absolute;inset:0;width:100%;height:100%}
+.motion-library .motion-preview>.node-media{width:100%;height:100%;object-fit:contain}
+.motion-library-metadata{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;padding:16px 24px;color:#aaaab4;font-size:12px;flex:none}
+.motion-library-metadata p{width:100%;margin:0;line-height:1.6;overflow-wrap:anywhere}
+.motion-library .library-footer{padding-top:18px}
+.motion-library-save{width:min(460px,100%)}
+.motion-library-save form{display:flex;flex-direction:column;gap:18px;padding:0 24px 24px}
+.motion-library-save label{display:flex;flex-direction:column;gap:8px;color:#c6c6d0;font-size:13px}
+.motion-library-save input,.motion-library-save textarea{font:inherit;box-sizing:border-box;width:100%;padding:10px 12px;color:#eee;background:#171719;border:1px solid #3b3b42;border-radius:8px}
+.motion-library-save textarea{min-height:90px;resize:vertical}
+.motion-library-save footer{display:flex;justify-content:flex-end;gap:10px}
+@media(max-width:600px){.motion-library-detail-preview{margin:0 14px}.motion-library-metadata{padding:12px 14px}}

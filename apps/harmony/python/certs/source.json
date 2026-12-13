@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/certifi/python-certifi",
+  "files": [
+    {
+      "path": "certifi/cacert.pem",
+      "git_blob_sha": "7b1cc2d81b6a3ae341aeb34225a0bb03842c53c6",
+      "bundled_path": "cacert.pem",
+      "sha256": "2ef52ad56b4803e264045c915e55c236cbfa045b84b81efefc218a19eb44bd2b"
+    },
+    {
+      "path": "LICENSE",
+      "git_blob_sha": "62b076cdee58ec8f34034141ba0befd9015b0c7e",
+      "bundled_path": "LICENSE",
+      "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7"
+    }
+  ],
+  "license": "MPL-2.0",
+  "retrieved": "2026-11-18"
+}

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opendirector-local"
+version = "0.1.0"
+description = "Cross-platform single-user OpenDirector host and composition root"
+requires-python = ">=3.11"
+dependencies = ["opendirector-backend==0.1.0", "fastapi>=0.162,<1", "uvicorn>=0.54,<1"]
+
+[project.optional-dependencies]
+agent = ["opendirector-backend[agent]==0.1.0"]
+harmony = ["cryptography==50.0.2"]
+
+[project.scripts]
+opendirector-local = "opendirector_local.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opendirector_local"]

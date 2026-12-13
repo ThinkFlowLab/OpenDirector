@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opendirector-cli"
+version = "0.1.0"
+description = "Thin command-line client for the local OpenDirector workbench"
+requires-python = ">=3.11"
+dependencies = ["opendirector-contracts==0.1.0", "opendirector-connection==0.1.0"]
+
+[project.scripts]
+opendirector = "opendirector_cli.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opendirector_cli"]

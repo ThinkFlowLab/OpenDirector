@@ -1,0 +1,225 @@
+{
+  "valid": [
+    {
+      "name": "fixed Bing status without configuration",
+      "schema": "StatusResponse",
+      "value": {
+        "contractVersion": 1,
+        "status": {
+          "providerId": "bing",
+          "searchEnabled": true,
+          "readEnabled": true,
+          "limits": {
+            "searches": 6,
+            "reads": 12,
+            "responseBytes": 10485760
+          }
+        }
+      }
+    },
+    {
+      "name": "web.search",
+      "schema": "Request",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "scopeId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "operation": "web.search",
+        "arguments": {
+          "query": "电影构图",
+          "limit": 5
+        }
+      }
+    },
+    {
+      "name": "web.read",
+      "schema": "Request",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "scopeId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "operation": "web.read",
+        "arguments": {
+          "url": "https://example.com/"
+        }
+      }
+    },
+    {
+      "name": "SearchArguments",
+      "schema": "SearchArguments",
+      "value": {
+        "query": "参考"
+      }
+    },
+    {
+      "name": "ReadArguments",
+      "schema": "ReadArguments",
+      "value": {
+        "url": "https://example.com/"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "web.search unknown argument",
+      "schema": "Request",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "scopeId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "operation": "web.search",
+        "arguments": {
+          "query": "电影构图",
+          "limit": 5,
+          "headers": {
+            "Cookie": "secret"
+          }
+        }
+      }
+    },
+    {
+      "name": "web.search unknown operation",
+      "schema": "Request",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "scopeId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "operation": "web.download",
+        "arguments": {
+          "query": "电影构图",
+          "limit": 5
+        }
+      }
+    },
+    {
+      "name": "web.read unknown argument",
+      "schema": "Request",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "scopeId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "operation": "web.read",
+        "arguments": {
+          "url": "https://example.com/",
+          "headers": {
+            "Cookie": "secret"
+          }
+        }
+      }
+    },
+    {
+      "name": "web.read unknown operation",
+      "schema": "Request",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "scopeId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "operation": "web.download",
+        "arguments": {
+          "url": "https://example.com/"
+        }
+      }
+    },
+    {
+      "name": "SearchArguments empty",
+      "schema": "SearchArguments",
+      "value": {}
+    },
+    {
+      "name": "SearchArguments contradictory",
+      "schema": "SearchArguments",
+      "value": {
+        "query": "参考",
+        "cursor": "opaque"
+      }
+    },
+    {
+      "name": "ReadArguments empty",
+      "schema": "ReadArguments",
+      "value": {}
+    },
+    {
+      "name": "ReadArguments contradictory",
+      "schema": "ReadArguments",
+      "value": {
+        "url": "https://example.com/",
+        "cursor": "opaque"
+      }
+    },
+    {
+      "name": "status rejects providerId",
+      "schema": "StatusResponse",
+      "value": {
+        "contractVersion": 1,
+        "status": {
+          "providerId": "bocha",
+          "searchEnabled": true,
+          "readEnabled": true,
+          "limits": {
+            "searches": 6,
+            "reads": 12,
+            "responseBytes": 10485760
+          }
+        }
+      }
+    },
+    {
+      "name": "status rejects searchEnabled",
+      "schema": "StatusResponse",
+      "value": {
+        "contractVersion": 1,
+        "status": {
+          "providerId": "bing",
+          "searchEnabled": false,
+          "readEnabled": true,
+          "limits": {
+            "searches": 6,
+            "reads": 12,
+            "responseBytes": 10485760
+          }
+        }
+      }
+    },
+    {
+      "name": "status rejects readEnabled",
+      "schema": "StatusResponse",
+      "value": {
+        "contractVersion": 1,
+        "status": {
+          "providerId": "bing",
+          "searchEnabled": true,
+          "readEnabled": false,
+          "limits": {
+            "searches": 6,
+            "reads": 12,
+            "responseBytes": 10485760
+          }
+        }
+      }
+    },
+    {
+      "name": "status rejects apiKey",
+      "schema": "StatusResponse",
+      "value": {
+        "contractVersion": 1,
+        "status": {
+          "providerId": "bing",
+          "searchEnabled": true,
+          "readEnabled": true,
+          "limits": {
+            "searches": 6,
+            "reads": 12,
+            "responseBytes": 10485760
+          },
+          "apiKey": "unused"
+        }
+      }
+    }
+  ]
+}

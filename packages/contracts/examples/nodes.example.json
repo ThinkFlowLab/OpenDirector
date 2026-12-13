@@ -1,0 +1,191 @@
+{
+  "description": "六种节点的独立结构样例，非完整工程；主文档存在性由对象图校验补充。",
+  "valid": [
+    {
+      "name": "text",
+      "schema": "Node",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000012c",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 2,
+        "revision": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "text",
+        "title": "text",
+        "presentation": {
+          "x": 0,
+          "y": 0,
+          "width": 300,
+          "height": 180,
+          "zIndex": 0,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "text",
+          "generationSpecId": null
+        },
+        "currentResultVersionId": null,
+        "selectionRevision": 0,
+        "runEpoch": 0
+      }
+    },
+    {
+      "name": "image",
+      "schema": "Node",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000012d",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 2,
+        "revision": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "image",
+        "title": "image",
+        "presentation": {
+          "x": 320,
+          "y": 0,
+          "width": 300,
+          "height": 180,
+          "zIndex": 1,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "empty",
+          "generationSpecId": null
+        },
+        "currentResultVersionId": null,
+        "selectionRevision": 0,
+        "runEpoch": 0
+      }
+    },
+    {
+      "name": "video",
+      "schema": "Node",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000012e",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 2,
+        "revision": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "video",
+        "title": "video",
+        "presentation": {
+          "x": 640,
+          "y": 0,
+          "width": 300,
+          "height": 180,
+          "zIndex": 2,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "empty",
+          "generationSpecId": null
+        },
+        "currentResultVersionId": null,
+        "selectionRevision": 0,
+        "runEpoch": 0
+      }
+    },
+    {
+      "name": "audio",
+      "schema": "Node",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000012f",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 2,
+        "revision": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "audio",
+        "title": "audio",
+        "presentation": {
+          "x": 960,
+          "y": 0,
+          "width": 300,
+          "height": 180,
+          "zIndex": 3,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "empty",
+          "generationSpecId": null
+        },
+        "currentResultVersionId": null,
+        "selectionRevision": 0,
+        "runEpoch": 0
+      }
+    },
+    {
+      "name": "subject",
+      "schema": "Node",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000130",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "revision": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "subject",
+        "title": "subject",
+        "presentation": {
+          "x": 1280,
+          "y": 0,
+          "width": 300,
+          "height": 180,
+          "zIndex": 4,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "editor",
+          "documentId": "00000000-0000-4000-8000-000000000194"
+        },
+        "currentResultVersionId": null,
+        "selectionRevision": 0,
+        "runEpoch": 0
+      }
+    },
+    {
+      "name": "timeline",
+      "schema": "Node",
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000131",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "revision": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "kind": "timeline",
+        "title": "timeline",
+        "presentation": {
+          "x": 1600,
+          "y": 0,
+          "width": 300,
+          "height": 180,
+          "zIndex": 5,
+          "groupId": null,
+          "visible": true
+        },
+        "locked": false,
+        "binding": {
+          "role": "editor",
+          "documentId": "00000000-0000-4000-8000-000000000195"
+        },
+        "currentResultVersionId": null,
+        "selectionRevision": 0,
+        "runEpoch": 0
+      }
+    }
+  ]
+}

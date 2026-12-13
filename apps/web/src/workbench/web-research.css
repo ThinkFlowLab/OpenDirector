@@ -1,0 +1,6 @@
+.agent-web-sources {margin:12px 0;color:#a5a2ae;font-size:12px;}
+.agent-web-sources>summary {cursor:pointer;}
+.agent-web-sources ol {list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;}
+.agent-web-sources li {display:flex;min-width:0;flex-direction:column;gap:3px;padding:8px 10px;border:1px solid #ffffff12;border-radius:7px;}
+.agent-web-sources a {color:#c4b8e4;text-decoration:none;overflow-wrap:anywhere;}
+.agent-web-sources small {color:#90909a;font-size:11px;}
