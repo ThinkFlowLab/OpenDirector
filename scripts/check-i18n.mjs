@@ -20,13 +20,18 @@ const sourceRoots = [join(root, "apps", "web", "src")];
 // toolText.ts, toolTaskText.ts, toolReasonText.ts, providerPresets.ts,
 // modelDescriptions.ts, creationPreviewText.ts, assistantToolText.ts and
 // generationFailureText.ts are translation tables for data, not UI copy.
+// The *Ar.ts siblings hold the Arabic halves of those tables (Chinese
+// lookup keys included) and are skipped for the same reason.
 const skip = [
   /[\\/]i18n[\\/]messages[\\/]/,
   /[\\/]toolText\.ts$/,
+  /[\\/]toolTextAr\.ts$/,
   /[\\/]toolTaskText\.ts$/,
   /[\\/]toolReasonText\.ts$/,
+  /[\\/]toolReasonTextAr\.ts$/,
   /[\\/]providerPresets\.ts$/,
   /[\\/]modelDescriptions\.ts$/,
+  /[\\/]modelDescriptionsAr\.ts$/,
   /[\\/]creationPreviewText\.ts$/,
   /[\\/]assistantToolText\.ts$/,
   /[\\/]capabilityErrorText\.ts$/,
