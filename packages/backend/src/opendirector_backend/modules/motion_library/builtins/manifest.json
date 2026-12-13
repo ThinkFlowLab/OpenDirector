@@ -1,0 +1,18 @@
+[
+  {
+    "libraryId": "3524146b-688f-5605-9f9d-31aa411b121f",
+    "version": 1,
+    "name": "头像对焦轮换",
+    "description": "由 video-shotcraft 的 avatar-bracket-carousel 转换，保留原模板主要构图与节奏。",
+    "file": "avatar-bracket-carousel.json",
+    "updatedAt": "2026-12-08T00:00:00Z"
+  },
+  {
+    "libraryId": "c8910b9d-1407-5dc2-9be2-75007eb8872f",
+    "version": 1,
+    "name": "节拍列表 · 主题换肤",
+    "description": "由 video-shotcraft 的 beat-step-list-theme-cycle 转换，保留原模板主要构图与节奏。",
+    "file": "beat-step-list-theme-cycle.json",
+    "updatedAt": "2026-12-08T00:00:00Z"
+  }
+]

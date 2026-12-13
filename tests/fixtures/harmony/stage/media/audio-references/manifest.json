@@ -1,0 +1,21 @@
+{
+  "scope": "same-audio-packet-reference-without-video",
+  "references": [
+    {
+      "path": "audio-references/mp4.m4a",
+      "size": 9853,
+      "sha256": "5caa2ad5d9fd21718c6d14391c39fcf39efc65fc9e3de96c9dd5ff367527988e",
+      "source": "flash.mp4",
+      "sourceSha256": "42b04981aadd1649a0298e6881c826e747aaff2416fa6ce9da41aab4fc0bef6d",
+      "packetPayloadsUnchanged": true
+    },
+    {
+      "path": "audio-references/webm.webm",
+      "size": 35923,
+      "sha256": "224169f2641f8ef060c7908cd13a13fe5014d9c16e1fe2f0dda8c95156ddcab3",
+      "source": "flash.webm",
+      "sourceSha256": "0ee74c968c30ff74d7bc3304817f8ce798d2da6bc5fa92fac59853c0a2b19278",
+      "packetPayloadsUnchanged": true
+    }
+  ]
+}

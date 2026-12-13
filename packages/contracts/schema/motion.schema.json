@@ -1,0 +1,6825 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:motion",
+  "$defs": {
+    "Bundle": {
+      "type": "object",
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "rendererVersion": {
+          "const": "motion-2d-v1"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "scene": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "ticksPerSecond": {
+              "const": 35280000
+            },
+            "frameRate": {
+              "const": {
+                "numerator": 30,
+                "denominator": 1
+              }
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21168000000
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "layers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "parentId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "width": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 8192
+                  },
+                  "height": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 8192
+                  },
+                  "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 21168000000
+                  },
+                  "sourceIn": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 21168000000
+                  },
+                  "sourceOut": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 21168000000
+                  },
+                  "sourceDuration": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 21168000000
+                  },
+                  "pose": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "scale": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 100
+                      },
+                      "rotation": {
+                        "type": "number",
+                        "minimum": -36000,
+                        "maximum": 36000
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "scale",
+                      "rotation"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "anchors": {
+                    "type": "object",
+                    "maxProperties": 16,
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                    },
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "label",
+                  "parentId",
+                  "width",
+                  "height",
+                  "start",
+                  "sourceIn",
+                  "sourceOut",
+                  "sourceDuration",
+                  "pose",
+                  "anchors"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "ticksPerSecond",
+            "frameRate",
+            "duration",
+            "seed",
+            "layers"
+          ],
+          "additionalProperties": false
+        },
+        "resources": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "additionalProperties": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+          }
+        },
+        "spatialPolicy": {
+          "$ref": "#/$defs/SpatialPolicy"
+        }
+      },
+      "required": [
+        "formatVersion",
+        "rendererVersion",
+        "source",
+        "scene",
+        "resources"
+      ],
+      "additionalProperties": false
+    },
+    "Metadata": {
+      "type": "object",
+      "properties": {
+        "mimeType": {
+          "const": "application/vnd.opendirector.motion+json"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "duration": {
+          "type": "object",
+          "properties": {
+            "ticks": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21168000000
+            },
+            "ticksPerSecond": {
+              "const": 35280000
+            }
+          },
+          "required": [
+            "ticks",
+            "ticksPerSecond"
+          ],
+          "additionalProperties": false
+        },
+        "frameRate": {
+          "const": {
+            "numerator": 30,
+            "denominator": 1
+          }
+        },
+        "rendererVersion": {
+          "const": "motion-2d-v1"
+        },
+        "layerCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "mimeType",
+        "sizeBytes",
+        "width",
+        "height",
+        "duration",
+        "frameRate",
+        "rendererVersion",
+        "layerCount",
+        "dependencies"
+      ],
+      "additionalProperties": false
+    },
+    "EditorData": {
+      "type": "object",
+      "properties": {
+        "baseResultVersionId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseSelectionRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bundle": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "undoStack": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "maxItems": 100
+        },
+        "redoStack": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "maxItems": 100
+        },
+        "loaded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "baseResultVersionId",
+        "baseSelectionRevision",
+        "bundle",
+        "undoStack",
+        "redoStack",
+        "loaded"
+      ],
+      "additionalProperties": false
+    },
+    "EditCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "motion.edit"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          },
+          "maxItems": 256
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "baseResultVersionId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "baseSelectionRevision": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+            },
+            "operation": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "const": "save"
+                    },
+                    "bundle": {
+                      "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "bundle"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "const": "transform"
+                    },
+                    "layerId": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                    },
+                    "pose": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": -1000000,
+                          "maximum": 1000000
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": -1000000,
+                          "maximum": 1000000
+                        },
+                        "scale": {
+                          "type": "number",
+                          "minimum": 0.01,
+                          "maximum": 100
+                        },
+                        "rotation": {
+                          "type": "number",
+                          "minimum": -36000,
+                          "maximum": 36000
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y",
+                        "scale",
+                        "rotation"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "layerId",
+                    "pose"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "const": "move"
+                    },
+                    "layerId": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 21168000000
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "layerId",
+                    "start"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "const": "trim"
+                    },
+                    "layerId": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 21168000000
+                    },
+                    "sourceIn": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 21168000000
+                    },
+                    "sourceOut": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 21168000000
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "layerId",
+                    "start",
+                    "sourceIn",
+                    "sourceOut"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "enum": [
+                        "undo",
+                        "redo"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "enum": [
+                        "publish",
+                        "discard",
+                        "rebase"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "const": "patch"
+                    },
+                    "patch": {
+                      "$ref": "#/$defs/Patch"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "patch"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "nodeId",
+            "baseResultVersionId",
+            "baseSelectionRevision",
+            "operation"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "RenderCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "motion.render"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          },
+          "maxItems": 256
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "background": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}$"
+            },
+            "delivery": {
+              "enum": [
+                "video_node",
+                "download"
+              ]
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096
+            }
+          },
+          "required": [
+            "nodeId",
+            "resultVersionId",
+            "background"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "GetQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "motion.get"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "includeProgram": {
+              "type": "boolean"
+            },
+            "includeBundle": {
+              "type": "boolean"
+            },
+            "scope": {
+              "enum": [
+                "formal",
+                "working"
+              ]
+            },
+            "includeContent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "nodeId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "GetResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "resultVersionId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bundle": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          },
+          "maxItems": 256
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:canvas#/$defs/EditorOperation"
+          },
+          "maxItems": 256
+        },
+        "canRender": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/CompiledProgram"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion#/$defs/ToolAvailability"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "working": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "baseResultVersionId": {
+                  "anyOf": [
+                    {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "baseSelectionRevision": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "dirty": {
+                  "type": "boolean"
+                },
+                "conflict": {
+                  "type": "boolean"
+                },
+                "undoCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "redoCount": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "baseResultVersionId",
+                "baseSelectionRevision",
+                "revision",
+                "dirty",
+                "conflict",
+                "undoCount",
+                "redoCount"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostic": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content": {
+          "$ref": "#/$defs/ContentProjection"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "nodeId",
+        "resultVersionId",
+        "bundle",
+        "expectedVersions",
+        "operations",
+        "canRender",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "PlanQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "motion.plan"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "includeProgram": {
+              "type": "boolean"
+            },
+            "includeBundle": {
+              "type": "boolean"
+            },
+            "scope": {
+              "enum": [
+                "formal",
+                "working"
+              ]
+            },
+            "delivery": {
+              "enum": [
+                "image_node",
+                "video_node",
+                "download"
+              ]
+            },
+            "frame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 107999
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096
+            },
+            "background": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}$"
+            },
+            "frames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 107999
+              }
+            }
+          },
+          "required": [
+            "nodeId"
+          ],
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "frame",
+              "frames"
+            ]
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "PlanResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "resultVersionId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bundle": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          },
+          "maxItems": 256
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:canvas#/$defs/EditorOperation"
+          },
+          "maxItems": 256
+        },
+        "canRender": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/CompiledProgram"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion#/$defs/ToolAvailability"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "working": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "baseResultVersionId": {
+                  "anyOf": [
+                    {
+                      "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "baseSelectionRevision": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "dirty": {
+                  "type": "boolean"
+                },
+                "conflict": {
+                  "type": "boolean"
+                },
+                "undoCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "redoCount": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "baseResultVersionId",
+                "baseSelectionRevision",
+                "revision",
+                "dirty",
+                "conflict",
+                "undoCount",
+                "redoCount"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostic": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/FrozenPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "nodeId",
+        "resultVersionId",
+        "bundle",
+        "expectedVersions",
+        "operations",
+        "canRender",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "RenderConfiguration": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "motion_render"
+        },
+        "sourceResultVersionId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "rendererVersion": {
+          "const": "motion-2d-v1"
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}$"
+        },
+        "output": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/OutputSettings"
+        },
+        "fontFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "type",
+        "sourceResultVersionId",
+        "rendererVersion",
+        "background"
+      ],
+      "additionalProperties": false
+    },
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "ratio": {
+          "type": "string",
+          "enum": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "default": "16:9"
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 15,
+          "default": 8
+        },
+        "resolution": {
+          "type": "string",
+          "enum": [
+            "720p",
+            "1080p",
+            "2K"
+          ],
+          "default": "720p"
+        },
+        "visualStyle": {
+          "type": "string",
+          "enum": [
+            "none",
+            "pixel",
+            "storybook",
+            "editorial",
+            "commercial",
+            "particles",
+            "glitch",
+            "explainer"
+          ],
+          "default": "none"
+        }
+      },
+      "required": [
+        "ratio",
+        "duration"
+      ],
+      "additionalProperties": false
+    },
+    "CompiledProgram": {
+      "type": "object",
+      "properties": {
+        "rendererVersion": {
+          "const": "motion-2d-v1"
+        },
+        "sourceFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "scene": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle/properties/scene"
+        },
+        "resources": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle/properties/resources"
+        },
+        "calls": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 512,
+          "items": {
+            "$ref": "#/$defs/CompiledCall"
+          }
+        },
+        "fontFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "spatialPolicy": {
+          "$ref": "#/$defs/SpatialPolicy"
+        }
+      },
+      "required": [
+        "rendererVersion",
+        "sourceFingerprint",
+        "scene",
+        "resources",
+        "calls"
+      ],
+      "additionalProperties": false
+    },
+    "ToolAvailability": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "enum": [
+            "extractFrame",
+            "exportVideo",
+            "download"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "available",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "AssetQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "motion.asset"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assetId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            }
+          },
+          "required": [
+            "assetId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "AssetResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "assetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "program": {
+          "$ref": "#/$defs/CompiledProgram"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "assetId",
+        "fingerprint",
+        "program"
+      ],
+      "additionalProperties": false
+    },
+    "OutputSettings": {
+      "type": "object",
+      "properties": {
+        "delivery": {
+          "enum": [
+            "image_node",
+            "video_node",
+            "download"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 4096
+        },
+        "frameRate": {
+          "const": 30
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 107999
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frames": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 107999
+          }
+        },
+        "padToEven": {
+          "const": true
+        }
+      },
+      "required": [
+        "delivery",
+        "width",
+        "height",
+        "frameRate",
+        "frame"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "frames"
+            ]
+          },
+          "then": {
+            "properties": {
+              "delivery": {
+                "const": "image_node"
+              },
+              "frame": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "padToEven"
+            ]
+          },
+          "then": {
+            "properties": {
+              "delivery": {
+                "enum": [
+                  "video_node",
+                  "download"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "FrozenPlan": {
+      "type": "object",
+      "properties": {
+        "sourceResultVersionId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "sourceAsset": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+        },
+        "rendererVersion": {
+          "const": "motion-2d-v1"
+        },
+        "output": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/OutputSettings"
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}$"
+        },
+        "frameCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 108000
+        },
+        "inputFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "sourceResultVersionId",
+        "sourceAsset",
+        "rendererVersion",
+        "output",
+        "background",
+        "frameCount",
+        "inputFingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "ExtractFrameCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "motion.extract_frame"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          },
+          "maxItems": 256
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "frame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 107999
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096
+            },
+            "frames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 107999
+              }
+            }
+          },
+          "required": [
+            "nodeId",
+            "resultVersionId"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "frames"
+                ]
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "frame"
+                  ]
+                }
+              },
+              "else": {
+                "required": [
+                  "frame"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationLimits": {
+      "type": "object",
+      "properties": {
+        "maxRepairs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "maxRequests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "taskTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6000
+        },
+        "requestTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1800
+        },
+        "checkTimeoutSeconds": {
+          "const": 30
+        },
+        "probeTimeoutSeconds": {
+          "const": 60
+        },
+        "maxInputTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128000
+        },
+        "maxOutputTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 131072
+        },
+        "maxTotalTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 800000
+        },
+        "maxResponseBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "maxCandidateBytes": {
+          "const": 1048576
+        },
+        "maxRetainedBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        },
+        "retentionHours": {
+          "const": 168
+        },
+        "maxDiagnostics": {
+          "const": 32
+        },
+        "maxProbeFrames": {
+          "const": 24
+        },
+        "maxSessions": {
+          "const": 1
+        },
+        "maxLayers": {
+          "const": 128
+        },
+        "maxCalls": {
+          "const": 512
+        },
+        "maxAnimationSegments": {
+          "const": 256
+        },
+        "maxPathSegments": {
+          "const": 256
+        },
+        "maxEffectRadius": {
+          "const": 64
+        },
+        "maxOffscreenPixels": {
+          "const": 8294400
+        },
+        "maxResourceBytes": {
+          "const": 67108864
+        },
+        "maxVisualRefinements": {
+          "const": 1
+        },
+        "baseRepairs": {
+          "const": 2
+        }
+      },
+      "required": [
+        "maxRepairs",
+        "maxRequests",
+        "taskTimeoutSeconds",
+        "requestTimeoutSeconds",
+        "checkTimeoutSeconds",
+        "probeTimeoutSeconds",
+        "maxInputTokens",
+        "maxOutputTokens",
+        "maxTotalTokens",
+        "maxResponseBytes",
+        "maxCandidateBytes",
+        "maxRetainedBytes",
+        "retentionHours",
+        "maxDiagnostics",
+        "maxProbeFrames",
+        "maxSessions",
+        "maxLayers",
+        "maxCalls",
+        "maxAnimationSegments",
+        "maxPathSegments",
+        "maxEffectRadius",
+        "maxOffscreenPixels",
+        "maxResourceBytes"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationConfiguration": {
+      "type": "object",
+      "properties": {
+        "policyVersion": {
+          "const": "motion-generation-v1"
+        },
+        "promptVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "checkerVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "rendererVersion": {
+          "const": "motion-2d-v1"
+        },
+        "capabilityVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 176400000,
+              "maximum": 529200000
+            },
+            "ticksPerSecond": {
+              "const": 35280000
+            },
+            "frameRate": {
+              "const": {
+                "numerator": 30,
+                "denominator": 1
+              }
+            }
+          },
+          "required": [
+            "width",
+            "height",
+            "duration",
+            "ticksPerSecond",
+            "frameRate"
+          ],
+          "additionalProperties": false
+        },
+        "workingDocument": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "revision": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+            }
+          },
+          "required": [
+            "id",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "resultVersionId": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                },
+                "asset": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+                }
+              },
+              "required": [
+                "resultVersionId",
+                "asset"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fontFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/AssetRef"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "limits": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationLimits"
+        },
+        "spatialPolicy": {
+          "$ref": "#/$defs/SpatialPolicy"
+        },
+        "requestPolicy": {
+          "$ref": "#/$defs/GenerationRequestPolicy"
+        },
+        "authorFormat": {
+          "const": "motion.author.v1"
+        },
+        "authorCompiler": {
+          "const": "motion-author-compiler-v1"
+        },
+        "recovery": {
+          "type": "object",
+          "properties": {
+            "sourceJobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sourceInputFingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "candidate": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationArtifact"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "author": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationArtifact"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "compilation": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationArtifact"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "diagnostics": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationDiagnostic"
+              }
+            },
+            "feedback": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "sourceJobId",
+            "sourceInputFingerprint",
+            "candidate",
+            "author",
+            "compilation",
+            "diagnostics"
+          ],
+          "additionalProperties": false
+        },
+        "visualStyle": {
+          "$ref": "#/$defs/FrozenVisualStyle"
+        }
+      },
+      "required": [
+        "policyVersion",
+        "promptVersion",
+        "checkerVersion",
+        "rendererVersion",
+        "capabilityVersion",
+        "output",
+        "workingDocument",
+        "base",
+        "fontFingerprint",
+        "resources",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationArtifact": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        }
+      },
+      "required": [
+        "token",
+        "fingerprint",
+        "sizeBytes"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationDiagnostic": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "enum": [
+            "request",
+            "parse",
+            "check",
+            "resource",
+            "evaluate",
+            "draw",
+            "publish"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "repairable": {
+          "type": "boolean"
+        },
+        "candidateFingerprint": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "layerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "authorFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "related": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "path"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 2048
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "layerId": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "field": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "expected": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "actual": {
+                "type": "string",
+                "maxLength": 512
+              }
+            }
+          }
+        },
+        "field": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "expected": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "actual": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "stage",
+        "code",
+        "message",
+        "repairable",
+        "candidateFingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationRound": {
+      "type": "object",
+      "properties": {
+        "round": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "requestId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "state": {
+          "enum": [
+            "not_submitted",
+            "submitting",
+            "accepted",
+            "completed",
+            "unknown",
+            "rejected"
+          ]
+        },
+        "response": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationArtifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finishReason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "type": "object",
+          "properties": {
+            "inputTokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "outputTokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reasoningTokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "contentBytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "inputTokens",
+            "outputTokens"
+          ],
+          "additionalProperties": false
+        },
+        "executionId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "estimatedInputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "budget": {
+          "type": "object",
+          "properties": {
+            "textTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "imageTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "imageCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "requestBytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "inputTokenLimit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "imageEstimateSource": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "textTokens",
+            "imageTokens",
+            "imageCount",
+            "requestBytes",
+            "inputTokenLimit",
+            "imageEstimateSource"
+          ],
+          "additionalProperties": false
+        },
+        "baseCandidate": {
+          "$ref": "#/$defs/GenerationArtifact"
+        },
+        "purpose": {
+          "enum": [
+            "generate",
+            "repair",
+            "refine"
+          ]
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "elapsedMilliseconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "baseAuthor": {
+          "$ref": "#/$defs/GenerationArtifact"
+        }
+      },
+      "required": [
+        "round",
+        "requestId",
+        "state",
+        "response",
+        "finishReason",
+        "usage",
+        "executionId",
+        "estimatedInputTokens"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationEvidence": {
+      "type": "object",
+      "properties": {
+        "candidateFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "configurationFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "rendererVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "checkerVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 449
+          },
+          "minItems": 1,
+          "maxItems": 24
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "review": {
+          "$ref": "#/$defs/Review"
+        },
+        "repeatChecks": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "comparisonVersion": {
+                "const": "rgba8-aa-v1"
+              },
+              "byteExact": {
+                "type": "boolean"
+              },
+              "maxChannelDifference": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "changedPixels": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 829
+              }
+            },
+            "required": [
+              "frame",
+              "comparisonVersion",
+              "byteExact",
+              "maxChannelDifference",
+              "changedPixels"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "candidateFingerprint",
+        "configurationFingerprint",
+        "rendererVersion",
+        "checkerVersion",
+        "frames",
+        "passed"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationCheckpoint": {
+      "type": "object",
+      "properties": {
+        "policyVersion": {
+          "const": "motion-generation-v1"
+        },
+        "startedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "stage": {
+          "enum": [
+            "requesting",
+            "parsing",
+            "checking",
+            "probing",
+            "repairing",
+            "publishing",
+            "outputs_ready",
+            "reviewing"
+          ]
+        },
+        "rounds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationRound"
+          },
+          "minItems": 0,
+          "maxItems": 6
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationArtifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationDiagnostic"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "elapsedMilliseconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "visualBase": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "candidate",
+            "evidence"
+          ],
+          "properties": {
+            "candidate": {
+              "$ref": "#/$defs/GenerationArtifact"
+            },
+            "evidence": {
+              "$ref": "#/$defs/GenerationEvidence"
+            }
+          }
+        },
+        "author": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GenerationArtifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compilation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GenerationArtifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stageMilliseconds": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "enum": [
+              "requesting",
+              "parsing",
+              "checking",
+              "probing",
+              "repairing",
+              "reviewing",
+              "publishing",
+              "outputs_ready"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "required": [
+        "policyVersion",
+        "startedAt",
+        "stage",
+        "rounds",
+        "candidate",
+        "evidence",
+        "diagnostics",
+        "elapsedMilliseconds"
+      ],
+      "additionalProperties": false
+    },
+    "Path": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "oneOf": [
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "const": "M"
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              }
+            ],
+            "items": false,
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "const": "L"
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              }
+            ],
+            "items": false,
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "const": "Q"
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              }
+            ],
+            "items": false,
+            "minItems": 5,
+            "maxItems": 5
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "const": "C"
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              }
+            ],
+            "items": false,
+            "minItems": 7,
+            "maxItems": 7
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "const": "Z"
+              }
+            ],
+            "items": false,
+            "minItems": 1,
+            "maxItems": 1
+          }
+        ]
+      }
+    },
+    "Gradient": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "linear"
+            },
+            "from": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "to": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "stops": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+                  }
+                },
+                "required": [
+                  "at",
+                  "color"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "to",
+            "stops"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "radial"
+            },
+            "from": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                }
+              ],
+              "items": false,
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "to": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                }
+              ],
+              "items": false,
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "stops": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+                  }
+                },
+                "required": [
+                  "at",
+                  "color"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "to",
+            "stops"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SpatialPose": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -36000,
+            "maximum": 36000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "position",
+        "rotation",
+        "scale"
+      ],
+      "additionalProperties": false
+    },
+    "SpatialCamera": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "target": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "up": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "near": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 1000
+            },
+            "far": {
+              "type": "number",
+              "minimum": 0.002,
+              "maximum": 100000
+            },
+            "projection": {
+              "const": "perspective"
+            },
+            "fov": {
+              "type": "number",
+              "minimum": 5,
+              "maximum": 120
+            }
+          },
+          "required": [
+            "position",
+            "target",
+            "up",
+            "near",
+            "far",
+            "projection",
+            "fov"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "target": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "up": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "near": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 1000
+            },
+            "far": {
+              "type": "number",
+              "minimum": 0.002,
+              "maximum": 100000
+            },
+            "projection": {
+              "const": "orthographic"
+            },
+            "height": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10000
+            }
+          },
+          "required": [
+            "position",
+            "target",
+            "up",
+            "near",
+            "far",
+            "projection",
+            "height"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SpatialDistribution": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "grid",
+            "box",
+            "sphere",
+            "ring"
+          ]
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "type",
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "SpatialGeometry": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "plane",
+            "box",
+            "sphere",
+            "cylinder",
+            "cone",
+            "torus",
+            "knot",
+            "orbit"
+          ]
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "segments": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 64
+        }
+      },
+      "required": [
+        "type",
+        "size",
+        "segments"
+      ],
+      "additionalProperties": false
+    },
+    "SpatialSurface": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "calls": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "enum": [
+                  "rect",
+                  "oval",
+                  "text",
+                  "line",
+                  "image"
+                ]
+              },
+              "args": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 6,
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 1024
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "maxItems": 64
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "calls"
+      ],
+      "additionalProperties": false
+    },
+    "SpatialMaterial": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "basic",
+            "standard"
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?$"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "metalness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "emissive": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?$"
+        },
+        "texture": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            {
+              "$ref": "#/$defs/SpatialSurface"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "color",
+        "opacity",
+        "roughness",
+        "metalness",
+        "emissive",
+        "texture"
+      ],
+      "additionalProperties": false
+    },
+    "SpatialObject": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "group"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "#/$defs/SpatialPose"
+            }
+          },
+          "required": [
+            "kind",
+            "parentId",
+            "pose"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "plane",
+                "mesh"
+              ]
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "#/$defs/SpatialPose"
+            },
+            "geometry": {
+              "$ref": "#/$defs/SpatialGeometry"
+            },
+            "material": {
+              "$ref": "#/$defs/SpatialMaterial"
+            }
+          },
+          "required": [
+            "kind",
+            "parentId",
+            "pose",
+            "geometry",
+            "material"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "points",
+                "shader"
+              ]
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "#/$defs/SpatialPose"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "distribution": {
+              "$ref": "#/$defs/SpatialDistribution"
+            },
+            "destination": {
+              "$ref": "#/$defs/SpatialDistribution"
+            },
+            "behavior": {
+              "enum": [
+                "static",
+                "wave",
+                "orbit",
+                "assemble"
+              ]
+            },
+            "amplitude": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "frequency": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "speed": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            },
+            "size": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 10
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?$"
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "kind",
+            "parentId",
+            "pose",
+            "count",
+            "seed",
+            "distribution",
+            "destination",
+            "behavior",
+            "amplitude",
+            "frequency",
+            "speed",
+            "size",
+            "color",
+            "opacity"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "light"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "#/$defs/SpatialPose"
+            },
+            "type": {
+              "enum": [
+                "ambient",
+                "directional"
+              ]
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}$"
+            },
+            "intensity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "kind",
+            "parentId",
+            "pose",
+            "type",
+            "color",
+            "intensity"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SpatialPolicy": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "motion-spatial-v1"
+        },
+        "threeVersion": {
+          "const": "0.187.0"
+        },
+        "shaderVersion": {
+          "const": "motion-particles-v1"
+        },
+        "colorPipeline": {
+          "const": "linear-rgba8-straight-srgb-v1"
+        },
+        "maxViewports": {
+          "const": 8
+        },
+        "maxActiveViewports": {
+          "const": 4
+        },
+        "maxObjects": {
+          "const": 128
+        },
+        "maxTriangles": {
+          "const": 200000
+        },
+        "maxGeometryTriangles": {
+          "const": 32768
+        },
+        "maxParticles": {
+          "const": 16384
+        },
+        "maxSystemParticles": {
+          "const": 8192
+        },
+        "maxSurfaceCalls": {
+          "const": 256
+        },
+        "maxTexturePixels": {
+          "const": 33554432
+        },
+        "maxGpuBytes": {
+          "const": 268435456
+        },
+        "maxGpuTextureBytes": {
+          "const": 134217728
+        },
+        "maxOffscreenPixels": {
+          "const": 8294400
+        },
+        "maxLights": {
+          "const": 4
+        }
+      },
+      "required": [
+        "version",
+        "threeVersion",
+        "shaderVersion",
+        "colorPipeline",
+        "maxViewports",
+        "maxActiveViewports",
+        "maxObjects",
+        "maxTriangles",
+        "maxGeometryTriangles",
+        "maxParticles",
+        "maxSystemParticles",
+        "maxSurfaceCalls",
+        "maxTexturePixels",
+        "maxGpuBytes",
+        "maxGpuTextureBytes",
+        "maxOffscreenPixels",
+        "maxLights"
+      ],
+      "additionalProperties": false
+    },
+    "GenerationRequestPolicy": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^motion-request-v[1-9][0-9]*$",
+          "maxLength": 64
+        },
+        "thinking": {
+          "enum": [
+            null,
+            "disabled",
+            "enabled",
+            "adaptive"
+          ]
+        },
+        "reasoningEffort": {
+          "enum": [
+            null,
+            "low",
+            "medium",
+            "high",
+            "max"
+          ]
+        },
+        "imageTokens": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "imageEstimateSource": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxRequestBytes": {
+          "type": "integer",
+          "minimum": 4096,
+          "maximum": 67108864
+        }
+      },
+      "required": [
+        "version",
+        "thinking",
+        "reasoningEffort",
+        "imageTokens",
+        "imageEstimateSource",
+        "maxRequestBytes"
+      ],
+      "additionalProperties": false
+    },
+    "Patch": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "motion.patch.v1"
+        },
+        "baseFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "layers": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "properties": {
+              "layerId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              },
+              "changes": {
+                "type": "object",
+                "minProperties": 1,
+                "properties": {
+                  "label": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/label"
+                  },
+                  "parentId": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/parentId"
+                  },
+                  "width": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/width"
+                  },
+                  "height": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/height"
+                  },
+                  "start": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/start"
+                  },
+                  "sourceIn": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/sourceIn"
+                  },
+                  "sourceOut": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/sourceOut"
+                  },
+                  "sourceDuration": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/sourceDuration"
+                  },
+                  "pose": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/pose"
+                  },
+                  "anchors": {
+                    "$ref": "#/$defs/Bundle/properties/scene/properties/layers/items/properties/anchors"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "layerId",
+              "changes"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "calls": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 511
+              },
+              "call": {
+                "$ref": "#/$defs/SourceCall"
+              }
+            },
+            "required": [
+              "index",
+              "call"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "scene": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "$ref": "#/$defs/Bundle/properties/scene/properties/width"
+            },
+            "height": {
+              "$ref": "#/$defs/Bundle/properties/scene/properties/height"
+            },
+            "duration": {
+              "$ref": "#/$defs/Bundle/properties/scene/properties/duration"
+            },
+            "seed": {
+              "$ref": "#/$defs/Bundle/properties/scene/properties/seed"
+            }
+          },
+          "minProperties": 1,
+          "additionalProperties": false
+        },
+        "removeFields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 256,
+            "pattern": "^/"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "baseFingerprint"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "layers"
+          ],
+          "properties": {
+            "layers": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "calls"
+          ],
+          "properties": {
+            "calls": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "source"
+          ]
+        },
+        {
+          "required": [
+            "scene"
+          ]
+        },
+        {
+          "required": [
+            "removeFields"
+          ]
+        },
+        {
+          "maxProperties": 2
+        }
+      ],
+      "not": {
+        "required": [
+          "source",
+          "calls"
+        ]
+      }
+    },
+    "LayerStyle": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "fontWeight": {
+          "enum": [
+            400,
+            700
+          ]
+        },
+        "letterSpacing": {
+          "type": "number",
+          "minimum": -16,
+          "maximum": 64
+        },
+        "lineHeight": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 3
+        },
+        "textAlign": {
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ]
+        },
+        "wrapWidth": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "prefix": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "suffix": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "dash": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1024
+          }
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+        },
+        "clipDirection": {
+          "enum": [
+            "horizontal",
+            "vertical"
+          ]
+        },
+        "textUnit": {
+          "enum": [
+            "codepoint",
+            "word"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Sequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "property",
+        "from",
+        "to",
+        "start",
+        "end",
+        "ease"
+      ],
+      "properties": {
+        "property": {
+          "enum": [
+            "offsetX",
+            "offsetY",
+            "zoom",
+            "angle",
+            "opacity",
+            "progress",
+            "scaleX",
+            "scaleY",
+            "width",
+            "height",
+            "radius",
+            "reveal",
+            "blur",
+            "textProgress",
+            "counter",
+            "dashOffset",
+            "pathProgress",
+            "color",
+            "sampleProgress",
+            "noiseProgress"
+          ]
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18000
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 18000
+        },
+        "ease": {
+          "enum": [
+            "linear",
+            "power2.out",
+            "power2.inOut",
+            "sine.inOut",
+            "power3.out",
+            "sine.out",
+            "expo.out"
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "stagger": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 900
+        },
+        "repeat": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "delay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 900
+        },
+        "yoyo": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SourceCall": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CompiledCall"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "args"
+          ],
+          "properties": {
+            "op": {
+              "const": "sequence"
+            },
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "$ref": "#/$defs/Sequence"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2,
+              "items": false
+            }
+          }
+        }
+      ]
+    },
+    "Review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "sourceFingerprint",
+        "visualPassed",
+        "facts",
+        "issues",
+        "sampledFrames",
+        "contact",
+        "refinement",
+        "images"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^motion-review-v[1-9][0-9]*$",
+          "maxLength": 64
+        },
+        "sourceFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "visualPassed": {
+          "type": "null"
+        },
+        "facts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "layerCount",
+            "textCalls",
+            "imageCalls",
+            "subjectLayers",
+            "informationMotionLayers"
+          ],
+          "properties": {
+            "layerCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 512
+            },
+            "textCalls": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 512
+            },
+            "imageCalls": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 512
+            },
+            "subjectLayers": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 512
+            },
+            "informationMotionLayers": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 512
+            }
+          }
+        },
+        "issues": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "code",
+              "level",
+              "layerId",
+              "message"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{16}$"
+              },
+              "code": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "level": {
+                "const": "suggestion"
+              },
+              "layerId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 64
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 1024
+              }
+            }
+          }
+        },
+        "sampledFrames": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "frame",
+              "pngFingerprint",
+              "meanChange"
+            ],
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 107999
+              },
+              "pngFingerprint": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+              },
+              "meanChange": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 255
+              }
+            }
+          }
+        },
+        "contact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GenerationArtifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refinement": {
+          "enum": [
+            "not_requested",
+            "skipped_budget",
+            "completed",
+            "retained_technical_base"
+          ]
+        },
+        "images": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "layerId",
+              "resourceName",
+              "sourceTitle",
+              "width",
+              "height",
+              "drawWidth",
+              "drawHeight"
+            ],
+            "properties": {
+              "layerId": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "resourceName": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "sourceTitle": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000
+              },
+              "height": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000
+              },
+              "drawWidth": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000
+              },
+              "drawHeight": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000
+              }
+            }
+          }
+        },
+        "metrics": {
+          "$ref": "#/$defs/ReviewMetrics"
+        }
+      }
+    },
+    "ReviewQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "motion.review"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "scope": {
+              "enum": [
+                "formal",
+                "working"
+              ]
+            }
+          },
+          "required": [
+            "nodeId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "nodeId",
+        "resultVersionId",
+        "review",
+        "evidenceSourceJobId"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "resultVersionId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Review"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidenceSourceJobId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "CompiledCall": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "background",
+            "rect",
+            "oval",
+            "text",
+            "line",
+            "image",
+            "rayburst",
+            "tween",
+            "path",
+            "clip",
+            "shadow",
+            "blur",
+            "viewport",
+            "object",
+            "spatial",
+            "style",
+            "follow",
+            "sample",
+            "noise"
+          ]
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                "maxItems": 64
+              },
+              {
+                "$ref": "#/$defs/Path"
+              },
+              {
+                "$ref": "#/$defs/Gradient"
+              },
+              {
+                "$ref": "#/$defs/SpatialCamera"
+              },
+              {
+                "$ref": "#/$defs/SpatialObject"
+              },
+              {
+                "$ref": "#/$defs/LayerStyle"
+              },
+              {
+                "$ref": "#/$defs/SampleEffect"
+              },
+              {
+                "$ref": "#/$defs/NoiseEffect"
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "op",
+        "args"
+      ],
+      "additionalProperties": false
+    },
+    "SampleEffect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "rows",
+        "seed",
+        "spread",
+        "size",
+        "shape",
+        "settle"
+      ],
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 128
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 128
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "spread": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "size": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 4
+        },
+        "shape": {
+          "enum": [
+            "square",
+            "circle"
+          ]
+        },
+        "settle": {
+          "type": "boolean"
+        }
+      }
+    },
+    "NoiseEffect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "rows",
+        "seed",
+        "softness",
+        "direction",
+        "strength"
+      ],
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 128
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 128
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "softness": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 1
+        },
+        "direction": {
+          "enum": [
+            "horizontal",
+            "vertical",
+            "radial",
+            "random"
+          ]
+        },
+        "strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "ContentField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "label",
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "path": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              {
+                "type": "string",
+                "maxLength": 64
+              }
+            ]
+          }
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "kind": {
+          "enum": [
+            "number",
+            "text",
+            "color",
+            "choice",
+            "boolean"
+          ]
+        },
+        "value": {
+          "type": [
+            "number",
+            "string",
+            "boolean"
+          ],
+          "maxLength": 1024
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "label"
+            ],
+            "properties": {
+              "value": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean"
+                ],
+                "maxLength": 64
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 128
+              }
+            }
+          }
+        }
+      }
+    },
+    "ContentProjection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "calls",
+        "items"
+      ],
+      "properties": {
+        "calls": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 512,
+          "items": {
+            "$ref": "#/$defs/SourceCall"
+          }
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 8192,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "layerId",
+              "label",
+              "callIndex",
+              "fields"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "layerId": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "callIndex": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 511
+              },
+              "call": {
+                "$ref": "#/$defs/SourceCall"
+              },
+              "fields": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "$ref": "#/$defs/ContentField"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ReviewMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "groupCount",
+        "leafLayerCount",
+        "callCount",
+        "drawCalls",
+        "singleDrawLeafLayers",
+        "fullSpanLayerCount",
+        "referenceShortSide",
+        "frames"
+      ],
+      "properties": {
+        "groupCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "leafLayerCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "callCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "drawCalls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "singleDrawLeafLayers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "fullSpanLayerCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "referenceShortSide": {
+          "const": 1080
+        },
+        "frames": {
+          "type": "array",
+          "maxItems": 24,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 107999
+              },
+              "visibleLayers": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 128
+              },
+              "visibleTextCalls": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "smallTextCalls": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "minTextSizePx": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "maxTextSizePx": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            },
+            "required": [
+              "frame",
+              "visibleLayers",
+              "visibleTextCalls",
+              "smallTextCalls",
+              "minTextSizePx",
+              "maxTextSizePx"
+            ]
+          }
+        }
+      }
+    },
+    "AuthorCamera": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "target": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "up": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "near": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 1000
+            },
+            "far": {
+              "type": "number",
+              "minimum": 0.002,
+              "maximum": 100000
+            },
+            "projection": {
+              "const": "perspective"
+            },
+            "fov": {
+              "type": "number",
+              "minimum": 5,
+              "maximum": 120
+            }
+          },
+          "required": [
+            "position",
+            "target",
+            "projection"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "target": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "up": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "near": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 1000
+            },
+            "far": {
+              "type": "number",
+              "minimum": 0.002,
+              "maximum": 100000
+            },
+            "projection": {
+              "const": "orthographic"
+            },
+            "height": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10000
+            }
+          },
+          "required": [
+            "position",
+            "target",
+            "projection"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AuthorGeometry": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "plane",
+            "box",
+            "sphere",
+            "cylinder",
+            "cone",
+            "torus",
+            "knot",
+            "orbit"
+          ]
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000
+          },
+          "minItems": 2,
+          "maxItems": 3
+        },
+        "segments": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 64
+        }
+      },
+      "required": [
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "AuthorMaterial": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "basic",
+            "standard"
+          ]
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?$"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "metalness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "emissive": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?$"
+        },
+        "texture": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            {
+              "$ref": "#/$defs/SpatialSurface"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "color"
+      ],
+      "additionalProperties": false
+    },
+    "AuthorSpatialPose": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -36000,
+            "maximum": 36000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "AuthorObject": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "group"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorSpatialPose"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "plane",
+                "mesh"
+              ]
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorSpatialPose"
+            },
+            "geometry": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorGeometry"
+            },
+            "material": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorMaterial"
+            }
+          },
+          "required": [
+            "kind",
+            "geometry",
+            "material"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "points",
+                "shader"
+              ]
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorSpatialPose"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "distribution": {
+              "$ref": "#/$defs/SpatialDistribution"
+            },
+            "destination": {
+              "$ref": "#/$defs/SpatialDistribution"
+            },
+            "behavior": {
+              "enum": [
+                "static",
+                "wave",
+                "orbit",
+                "assemble"
+              ]
+            },
+            "amplitude": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "frequency": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "speed": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            },
+            "size": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 10
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?$"
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "kind",
+            "count",
+            "seed",
+            "distribution",
+            "destination",
+            "behavior",
+            "amplitude",
+            "frequency",
+            "speed",
+            "size",
+            "color",
+            "opacity"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "light"
+            },
+            "parentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pose": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorSpatialPose"
+            },
+            "type": {
+              "enum": [
+                "ambient",
+                "directional"
+              ]
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}$"
+            },
+            "intensity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "kind",
+            "type",
+            "color",
+            "intensity"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AuthorCall": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "rect"
+            },
+            "x": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "width": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "height": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000,
+              "default": 0
+            },
+            "fill": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Paint"
+            }
+          },
+          "required": [
+            "op",
+            "x",
+            "y",
+            "width",
+            "height",
+            "fill"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "x",
+            "y",
+            "width",
+            "height",
+            "radius",
+            "fill"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "oval"
+            },
+            "cx": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "cy": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "rx": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "ry": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "fill": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Paint"
+            }
+          },
+          "required": [
+            "op",
+            "cx",
+            "cy",
+            "rx",
+            "ry",
+            "fill"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "cx",
+            "cy",
+            "rx",
+            "ry",
+            "fill"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "text"
+            },
+            "x": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "baseline": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "size": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "fill": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Paint"
+            }
+          },
+          "required": [
+            "op",
+            "x",
+            "baseline",
+            "size",
+            "text",
+            "fill"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "x",
+            "baseline",
+            "size",
+            "text",
+            "fill"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "line"
+            },
+            "points": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 64,
+              "items": {
+                "type": "number",
+                "minimum": -1000000,
+                "maximum": 1000000
+              }
+            },
+            "thickness": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "stroke": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Paint"
+            }
+          },
+          "required": [
+            "op",
+            "points",
+            "thickness",
+            "stroke"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "points",
+            "thickness",
+            "stroke"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "image"
+            },
+            "resource": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            "x": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "width": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "height": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            }
+          },
+          "required": [
+            "op",
+            "resource",
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "resource",
+            "x",
+            "y",
+            "width",
+            "height"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "rayburst"
+            },
+            "x": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "fill": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Paint"
+            }
+          },
+          "required": [
+            "op",
+            "x",
+            "y",
+            "radius",
+            "count",
+            "fill"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "x",
+            "y",
+            "radius",
+            "count",
+            "fill"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "path"
+            },
+            "segments": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Path"
+            },
+            "fill": {
+              "oneOf": [
+                {
+                  "const": "none"
+                },
+                {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Paint"
+                }
+              ],
+              "default": "none"
+            },
+            "stroke": {
+              "oneOf": [
+                {
+                  "const": "none"
+                },
+                {
+                  "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Paint"
+                }
+              ],
+              "default": "none"
+            },
+            "thickness": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000,
+              "default": 1
+            }
+          },
+          "required": [
+            "op",
+            "segments"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "segments",
+            "fill",
+            "stroke",
+            "thickness"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "clip"
+            },
+            "segments": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Path"
+            }
+          },
+          "required": [
+            "op",
+            "segments"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "segments"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "shadow"
+            },
+            "offsetX": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "offsetY": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "color": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "op",
+            "offsetX",
+            "offsetY",
+            "radius",
+            "color"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "offsetX",
+            "offsetY",
+            "radius",
+            "color"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "blur"
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            }
+          },
+          "required": [
+            "op",
+            "radius"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "radius"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "style"
+            },
+            "spec": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/LayerStyle"
+            }
+          },
+          "required": [
+            "op",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "sample"
+            },
+            "spec": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/SampleEffect"
+            }
+          },
+          "required": [
+            "op",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "noise"
+            },
+            "spec": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/NoiseEffect"
+            }
+          },
+          "required": [
+            "op",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "follow"
+            },
+            "segments": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Path"
+            }
+          },
+          "required": [
+            "op",
+            "segments"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "segments"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "sequence"
+            },
+            "spec": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Sequence"
+            }
+          },
+          "required": [
+            "op",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "tween"
+            },
+            "property": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/TweenProperty",
+              "description": "color or a registered scalar property; values and target compatibility are checked by the compiler."
+            },
+            "from": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  }
+                }
+              ]
+            },
+            "to": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  }
+                }
+              ]
+            },
+            "startFrame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            },
+            "endFrame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "ease": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/TweenEase",
+              "default": "linear"
+            }
+          },
+          "required": [
+            "op",
+            "property",
+            "from",
+            "to"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "property",
+            "from",
+            "to",
+            "startFrame",
+            "endFrame",
+            "ease"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "viewport"
+            },
+            "camera": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorCamera"
+            }
+          },
+          "required": [
+            "op",
+            "camera"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "camera"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "object"
+            },
+            "objectId": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            "spec": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorObject"
+            }
+          },
+          "required": [
+            "op",
+            "objectId",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "objectId",
+            "spec"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "spatial"
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            "property": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/SpatialProperty"
+            },
+            "from": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  }
+                }
+              ]
+            },
+            "to": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "minimum": -1000000,
+                  "maximum": 1000000
+                },
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  }
+                }
+              ]
+            },
+            "startFrame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            },
+            "endFrame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "ease": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/SpatialEase",
+              "default": "linear"
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "property",
+            "from",
+            "to"
+          ],
+          "additionalProperties": false,
+          "x-runtime-fields": [
+            "target",
+            "property",
+            "from",
+            "to",
+            "startFrame",
+            "endFrame",
+            "ease"
+          ]
+        }
+      ]
+    },
+    "AuthorLayer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 8192
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 8192
+        },
+        "pose": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 100
+            },
+            "rotation": {
+              "type": "number",
+              "minimum": -36000,
+              "maximum": 36000
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "anchors": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -1000000,
+              "maximum": 1000000
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "startFrame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "durationFrames": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "sourceInFrame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "sourceDurationFrames": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "content": {
+          "type": "array",
+          "maxItems": 511,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorCall"
+          }
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "AuthorDocument": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": "motion.author.v1"
+        },
+        "background": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "resources": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "additionalProperties": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "maxProperties": 128
+        },
+        "layers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion#/$defs/AuthorLayer"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "background",
+        "layers"
+      ],
+      "additionalProperties": false
+    },
+    "AuthorPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "baseFingerprint",
+        "changes"
+      ],
+      "properties": {
+        "format": {
+          "const": "motion.author.patch.v1"
+        },
+        "baseFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "value"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 256
+              },
+              "value": {}
+            }
+          }
+        }
+      }
+    },
+    "RepairPlanQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "motion.repair_plan"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sourceJobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "feedback": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "nodeId",
+            "sourceJobId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "RepairPlanResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "sourceJobId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "canRepair": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputFingerprint": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersions": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationDiagnostic"
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "nodeId",
+        "sourceJobId",
+        "canRepair",
+        "reason",
+        "inputFingerprint",
+        "expectedVersions",
+        "diagnostics"
+      ],
+      "additionalProperties": false
+    },
+    "RepairCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "motion.repair"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          },
+          "maxItems": 256
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sourceJobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "inputFingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "feedback": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "nodeId",
+            "sourceJobId",
+            "inputFingerprint"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "InspectionSource": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "enum": [
+            "formal",
+            "working",
+            "candidate"
+          ]
+        },
+        "sourceFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "resultVersionId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourceJobId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "candidateFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "documentId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "revision": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+        }
+      },
+      "required": [
+        "scope",
+        "sourceFingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "InspectionConfiguration": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "motion_inspect"
+        },
+        "inspectionVersion": {
+          "const": "motion-inspection-v1"
+        },
+        "rendererVersion": {
+          "const": "motion-2d-v1"
+        },
+        "bundle": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle"
+        },
+        "source": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/InspectionSource"
+        },
+        "frames": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1799
+          }
+        },
+        "fontFingerprint": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "inspectionVersion",
+        "rendererVersion",
+        "bundle",
+        "source",
+        "frames",
+        "fontFingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "InspectionEvidence": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": "motion-inspection-v1"
+        },
+        "inputFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "source": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/InspectionSource"
+        },
+        "frames": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1799
+          }
+        },
+        "contact": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/GenerationArtifact"
+        },
+        "review": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Review"
+        }
+      },
+      "required": [
+        "version",
+        "inputFingerprint",
+        "source",
+        "frames",
+        "contact",
+        "review"
+      ],
+      "additionalProperties": false
+    },
+    "InspectPlanQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "motion.inspect_plan"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "scope": {
+              "enum": [
+                "formal",
+                "working",
+                "candidate"
+              ]
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sourceJobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "frames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1799
+              }
+            },
+            "expectedCandidateFingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            }
+          },
+          "required": [
+            "nodeId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "InspectPlanResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "canInspect": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputFingerprint": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersions": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          }
+        },
+        "frames": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1799
+          }
+        },
+        "cachedJobId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "nodeId",
+        "canInspect",
+        "reason",
+        "inputFingerprint",
+        "expectedVersions",
+        "frames",
+        "cachedJobId"
+      ],
+      "additionalProperties": false
+    },
+    "InspectCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "motion.inspect"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          },
+          "maxItems": 256
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "scope": {
+              "enum": [
+                "formal",
+                "working",
+                "candidate"
+              ]
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sourceJobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "frames": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1799
+              }
+            },
+            "inputFingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "expectedCandidateFingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            }
+          },
+          "required": [
+            "nodeId",
+            "inputFingerprint"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "InspectionQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "motion.inspection"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "includeContact": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "InspectionResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "jobId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "interrupted",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/InspectionEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contact": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1400000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "jobId",
+        "nodeId",
+        "status",
+        "evidence",
+        "contact"
+      ],
+      "additionalProperties": false
+    },
+    "TweenProperty": {
+      "type": "string",
+      "enum": [
+        "offsetX",
+        "offsetY",
+        "zoom",
+        "angle",
+        "opacity",
+        "progress",
+        "scaleX",
+        "scaleY",
+        "width",
+        "height",
+        "radius",
+        "reveal",
+        "blur",
+        "textProgress",
+        "counter",
+        "dashOffset",
+        "pathProgress",
+        "sampleProgress",
+        "noiseProgress",
+        "color"
+      ],
+      "x-ranges": {
+        "offsetX": [
+          -8192,
+          8192
+        ],
+        "offsetY": [
+          -8192,
+          8192
+        ],
+        "zoom": [
+          0.01,
+          100
+        ],
+        "angle": [
+          -36000,
+          36000
+        ],
+        "opacity": [
+          0,
+          1
+        ],
+        "progress": [
+          0,
+          1
+        ],
+        "scaleX": [
+          0.01,
+          100
+        ],
+        "scaleY": [
+          0.01,
+          100
+        ],
+        "width": [
+          0,
+          8192
+        ],
+        "height": [
+          0,
+          8192
+        ],
+        "radius": [
+          0,
+          4096
+        ],
+        "reveal": [
+          0,
+          1
+        ],
+        "blur": [
+          0,
+          64
+        ],
+        "textProgress": [
+          0,
+          1
+        ],
+        "counter": [
+          -1000000,
+          1000000
+        ],
+        "dashOffset": [
+          -8192,
+          8192
+        ],
+        "pathProgress": [
+          0,
+          1
+        ],
+        "sampleProgress": [
+          0,
+          1
+        ],
+        "noiseProgress": [
+          0,
+          1
+        ]
+      }
+    },
+    "SpatialProperty": {
+      "type": "string",
+      "enum": [
+        "position",
+        "rotation",
+        "scale",
+        "opacity",
+        "target",
+        "fov",
+        "height",
+        "progress",
+        "brightness",
+        "size"
+      ],
+      "x-ranges": {
+        "position": [
+          -10000,
+          10000
+        ],
+        "rotation": [
+          -36000,
+          36000
+        ],
+        "scale": [
+          0.01,
+          100
+        ],
+        "opacity": [
+          0,
+          1
+        ],
+        "target": [
+          -10000,
+          10000
+        ],
+        "fov": [
+          5,
+          120
+        ],
+        "height": [
+          0.01,
+          10000
+        ],
+        "progress": [
+          0,
+          1
+        ],
+        "brightness": [
+          0,
+          4
+        ],
+        "size": [
+          0.001,
+          10
+        ]
+      },
+      "x-vector-properties": [
+        "position",
+        "rotation",
+        "target"
+      ]
+    },
+    "TweenEase": {
+      "type": "string",
+      "enum": [
+        "expo.out",
+        "linear",
+        "power2.inOut",
+        "power2.out",
+        "power3.out",
+        "sine.inOut",
+        "sine.out"
+      ]
+    },
+    "SpatialEase": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "power2.out",
+        "power2.inOut",
+        "sine.inOut"
+      ]
+    },
+    "Paint": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Gradient"
+        }
+      ]
+    },
+    "FrozenVisualStyle": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "pixel",
+            "storybook",
+            "editorial",
+            "commercial",
+            "particles",
+            "glitch",
+            "explainer"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "directive": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "directive"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

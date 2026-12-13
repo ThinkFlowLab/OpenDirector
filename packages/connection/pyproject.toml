@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opendirector-connection"
+version = "0.1.0"
+description = "Local discovery shared by the OpenDirector host and independent clients"
+requires-python = ">=3.11"
+dependencies = ["opendirector-contracts==0.1.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opendirector_connection"]

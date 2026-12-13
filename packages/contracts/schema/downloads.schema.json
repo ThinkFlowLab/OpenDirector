@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:downloads",
+  "$defs": {
+    "SourceReference": {
+      "type": "object",
+      "properties": {
+        "snapshotId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "sourceId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "snapshotId",
+        "sourceId"
+      ],
+      "additionalProperties": false
+    },
+    "Input": {
+      "type": "object",
+      "properties": {
+        "scopeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sourcePage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sourceRef": {
+          "type": "object",
+          "properties": {
+            "snapshotId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sourceId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            }
+          },
+          "required": [
+            "snapshotId",
+            "sourceId"
+          ],
+          "additionalProperties": false
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "scopeId",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkInput": {
+      "type": "object",
+      "properties": {
+        "scopeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sourcePage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "sourceRef": {
+          "type": "object",
+          "properties": {
+            "snapshotId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sourceId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            }
+          },
+          "required": [
+            "snapshotId",
+            "sourceId"
+          ],
+          "additionalProperties": false
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "limits": {
+          "const": {
+            "files": 6,
+            "fileBytes": 536870912,
+            "responseBytes": 1073741824,
+            "timeoutSeconds": 300
+          }
+        }
+      },
+      "required": [
+        "scopeId",
+        "url",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "sourcePage": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requestedUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "finalUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "fetchedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "author": {
+          "type": "null"
+        },
+        "license": {
+          "type": "null"
+        },
+        "sourceRef": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "snapshotId": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                },
+                "sourceId": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                }
+              },
+              "required": [
+                "snapshotId",
+                "sourceId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sourcePage",
+        "requestedUrl",
+        "finalUrl",
+        "fetchedAt",
+        "fingerprint",
+        "title",
+        "author",
+        "license",
+        "sourceRef"
+      ],
+      "additionalProperties": false
+    },
+    "ReadyFile": {
+      "type": "object",
+      "properties": {
+        "importToken": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "sizeBytes": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "video",
+            "audio"
+          ]
+        },
+        "source": {
+          "$ref": "urn:opendirector:contracts:v1:downloads#/$defs/Source"
+        }
+      },
+      "required": [
+        "importToken",
+        "fileName",
+        "sizeBytes",
+        "fingerprint",
+        "kind",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "Settings": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "limits": {
+          "const": {
+            "files": 6,
+            "fileBytes": 536870912,
+            "responseBytes": 1073741824,
+            "timeoutSeconds": 300
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "enabled",
+        "limits"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

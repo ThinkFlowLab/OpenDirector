@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "scope": "development-fixtures-only",
+  "files": [
+    {
+      "path": "audio-references/manifest.json",
+      "size": 717,
+      "sha256": "eff6f5f72c597632a3ddb82a5059e7b157519d3fda0e53a0425ab6b82a98d431"
+    },
+    {
+      "path": "audio-references/mp4.m4a",
+      "size": 9853,
+      "sha256": "5caa2ad5d9fd21718c6d14391c39fcf39efc65fc9e3de96c9dd5ff367527988e"
+    },
+    {
+      "path": "audio-references/webm.webm",
+      "size": 35923,
+      "sha256": "224169f2641f8ef060c7908cd13a13fe5014d9c16e1fe2f0dda8c95156ddcab3"
+    },
+    {
+      "path": "codec-fixtures/alpha.webp",
+      "size": 84,
+      "sha256": "449c67271473fad8ff09dd9eeca30c2b7b2c6fd2a96876c503b37d659883d5dd"
+    },
+    {
+      "path": "codec-fixtures/flash.mp4",
+      "size": 147928,
+      "sha256": "42b04981aadd1649a0298e6881c826e747aaff2416fa6ce9da41aab4fc0bef6d"
+    },
+    {
+      "path": "codec-fixtures/flash.webm",
+      "size": 244189,
+      "sha256": "0ee74c968c30ff74d7bc3304817f8ce798d2da6bc5fa92fac59853c0a2b19278"
+    },
+    {
+      "path": "codec-fixtures/tone-opus.ogg",
+      "size": 34624,
+      "sha256": "4b72edc09bf03ea2f610caffde0c2b7eaf66fd92a5c58ab22120cd6645518b06"
+    },
+    {
+      "path": "codec-fixtures/tone-vorbis.ogg",
+      "size": 5449,
+      "sha256": "495d6489a360e42e149ee820005675347c896a44950a0f399356592875807841"
+    },
+    {
+      "path": "codec-fixtures/tone.mp3",
+      "size": 32492,
+      "sha256": "eb9a0593accc7ca5d164ebd6b9d79549fa957273573b882e38408022f220e7c4"
+    },
+    {
+      "path": "fixtures/bgm.wav",
+      "size": 1152078,
+      "sha256": "7cd127244a9c0e5d2ccb9da70992647645d1c9f21182bd6dbb868cecd5d0440c"
+    },
+    {
+      "path": "fixtures/clip-a.mp4",
+      "size": 30786,
+      "sha256": "a2a165fc271130afc2f8407ef6b82330221d3c504c3ff8c7764e02197e507ed1"
+    },
+    {
+      "path": "fixtures/clip-b.mp4",
+      "size": 26760,
+      "sha256": "7ce9c112be0e1a9f7d9072380b180ed029495dcd1c62252af407225fadc19d79"
+    },
+    {
+      "path": "fixtures/image.jpg",
+      "size": 8782,
+      "sha256": "86b9205d62ddd9b9f2da184cd738d77e69fdd3ed591a821fb35b2df0b468585a"
+    },
+    {
+      "path": "fixtures/image.png",
+      "size": 10965,
+      "sha256": "4bba8b5948a07dc2a2b3cf6786435c0daabb41a6fb76aa2a9a103ac2456140cd"
+    },
+    {
+      "path": "fixtures/voice.wav",
+      "size": 768078,
+      "sha256": "f810cb14875f58cb1ea4848fa79a6c9282ba8a04ce8b35ca8f778854c18cb182"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "usage": "Provider identification in model configuration; original official documentation icons, stored locally without alteration.",
+  "assets": [
+    {
+      "file": "deepseek.svg",
+      "source": "https://api-docs.deepseek.com/img/favicon.svg",
+      "page": "https://api-docs.deepseek.com/",
+      "sha256": "0bf5e13ce954f13423a692f083f5cb0f4bcfde35c8b812f64efe89dabfdaed20"
+    },
+    {
+      "file": "minimax.png",
+      "source": "https://platform.minimax.io/docs/mintlify-assets/_mintlify/favicons/minimax-cac98058/-WSO_KEoennf5XoM/_generated/favicon-dark/android-chrome-192x192.png",
+      "page": "https://platform.minimax.io/docs",
+      "sha256": "0aae2ffc825290a09480fc96764af962158fef670a7e8059c25b5413f0354489"
+    }
+  ]
+}

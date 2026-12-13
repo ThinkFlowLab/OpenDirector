@@ -1,0 +1,1612 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:jobs",
+  "$defs": {
+    "Status": {
+      "enum": [
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "RecoveryMode": {
+      "enum": [
+        "restart_local",
+        "poll_remote",
+        "register_outputs",
+        "download_outputs",
+        "continue_motion"
+      ]
+    },
+    "RecoveryBasis": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "restart_local"
+            },
+            "publicationIds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              }
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "poll_remote"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "register_outputs"
+            },
+            "publicationIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "mode",
+            "publicationIds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "download_outputs"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "continue_motion"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ExecutorCapabilities": {
+      "type": "object",
+      "properties": {
+        "cancel": {
+          "type": "boolean"
+        },
+        "reconcile": {
+          "type": "boolean"
+        },
+        "resumeModes": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/RecoveryMode"
+          },
+          "uniqueItems": true
+        },
+        "motionDeliveries": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "image_node",
+              "video_node",
+              "download"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "cancel",
+        "reconcile",
+        "resumeModes"
+      ],
+      "additionalProperties": false
+    },
+    "ActionAvailability": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            },
+            "required": [
+              "available"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": false
+              }
+            },
+            "required": [
+              "available"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Actions": {
+      "type": "object",
+      "properties": {
+        "cancel": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ActionAvailability"
+        },
+        "reconcile": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ActionAvailability"
+        },
+        "resume": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ActionAvailability"
+        }
+      },
+      "required": [
+        "cancel",
+        "reconcile",
+        "resume"
+      ],
+      "additionalProperties": false
+    },
+    "Observation": {
+      "type": "object",
+      "properties": {
+        "job": {
+          "$ref": "urn:opendirector:contracts:v1:project#/$defs/Job"
+        },
+        "actions": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/Actions"
+        },
+        "holdsResources": {
+          "type": "boolean"
+        },
+        "scheduling": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/SchedulingObservation"
+        }
+      },
+      "required": [
+        "job",
+        "actions",
+        "holdsResources"
+      ],
+      "additionalProperties": false
+    },
+    "PageCursor": {
+      "type": "object",
+      "properties": {
+        "acceptedAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "jobId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "acceptedAt",
+        "jobId"
+      ],
+      "additionalProperties": false
+    },
+    "ListPayload": {
+      "type": "object",
+      "properties": {
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/Status"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "targetNodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PageCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bucket": {
+          "enum": [
+            "active",
+            "attention",
+            "finished"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ListQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "job.list"
+        },
+        "payload": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ListPayload"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "GetQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "job.get"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "WaitQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "job.wait"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "afterRevision": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30000
+            }
+          },
+          "required": [
+            "jobId",
+            "afterRevision",
+            "timeoutMs"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "ListResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/Observation"
+          }
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PageCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "items",
+        "nextCursor",
+        "changeCursor"
+      ],
+      "additionalProperties": false
+    },
+    "GetResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "task": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/Observation"
+        },
+        "inputSnapshot": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:project#/$defs/InputSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "adoptions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:project#/$defs/AdoptionRecord"
+          }
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "task",
+        "inputSnapshot",
+        "adoptions",
+        "changeCursor"
+      ],
+      "additionalProperties": false
+    },
+    "WaitResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "task": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/Observation"
+        },
+        "timedOut": {
+          "type": "boolean"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "task",
+        "timedOut",
+        "changeCursor"
+      ],
+      "additionalProperties": false
+    },
+    "CancelCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "job.cancel"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "objectType": {
+                "const": "job"
+              },
+              "id": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "revision": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+              }
+            },
+            "required": [
+              "objectType",
+              "id",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "projectId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "ReconcileCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "job.reconcile"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "objectType": {
+                "const": "job"
+              },
+              "id": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "revision": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+              }
+            },
+            "required": [
+              "objectType",
+              "id",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "projectId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "ResumeCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "job.resume"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "objectType": {
+                "const": "job"
+              },
+              "id": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "revision": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+              }
+            },
+            "required": [
+              "objectType",
+              "id",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "projectId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "Query": {
+      "oneOf": [
+        {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ListQuery"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/GetQuery"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/WaitQuery"
+        }
+      ]
+    },
+    "ControlCommand": {
+      "oneOf": [
+        {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/CancelCommand"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ReconcileCommand"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/ResumeCommand"
+        }
+      ]
+    },
+    "Record": {
+      "$ref": "urn:opendirector:contracts:v1:project#/$defs/Job"
+    },
+    "Dispatch": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "ready",
+            "held"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "host_restart",
+                "executor_unavailable",
+                "resume_required",
+                "awaiting_registration",
+                "registration_failed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "ready"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "held"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "OutputManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "jobId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "inputSnapshotId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "executionId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "outputIndex": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "kind": {
+          "enum": [
+            "text",
+            "image",
+            "video",
+            "audio",
+            "motion"
+          ]
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "sizeBytes": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "stagingToken": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "createdAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "projectId",
+        "jobId",
+        "inputSnapshotId",
+        "executionId",
+        "outputIndex",
+        "kind",
+        "fingerprint",
+        "sizeBytes",
+        "stagingToken",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "EventCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "job.record_event"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "objectType": {
+                "const": "job"
+              },
+              "id": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "revision": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Revision"
+              }
+            },
+            "required": [
+              "objectType",
+              "id",
+              "revision"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "executionId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "event": {
+              "enum": [
+                "hold",
+                "claim",
+                "progress",
+                "submission",
+                "cancel_request",
+                "cancel_confirm",
+                "interrupt",
+                "fail",
+                "resume",
+                "reconcile",
+                "outputs_ready",
+                "outputs_registered",
+                "control",
+                "registration_failed",
+                "registration_recovery"
+              ]
+            }
+          },
+          "required": [
+            "jobId",
+            "executionId",
+            "event"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "projectId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "OutputCheck": {
+      "type": "object",
+      "properties": {
+        "manifestId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "outputIndex": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "manifestId",
+        "outputIndex",
+        "fingerprint",
+        "status",
+        "error"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "passed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "error": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PublicationManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "jobId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "inputSnapshotId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "executionOutcome": {
+          "enum": [
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "output": {
+                "$ref": "#/$defs/OutputManifest"
+              },
+              "asset": {
+                "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+              },
+              "resultVersionId": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              }
+            },
+            "required": [
+              "output",
+              "asset",
+              "resultVersionId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/OutputCheck"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "jobId",
+        "inputSnapshotId",
+        "executionOutcome",
+        "entries",
+        "checks"
+      ],
+      "additionalProperties": false
+    },
+    "ControlRequest": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "action": {
+          "enum": [
+            "cancel",
+            "reconcile",
+            "resume"
+          ]
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "unknown",
+            "failed"
+          ]
+        },
+        "createdAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operationId",
+        "action",
+        "state",
+        "createdAt",
+        "error"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "resume"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "const": "completed"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "failed",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "error": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RenderTemporaryFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{32,128}$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "mimeType": {
+          "const": "video/mp4"
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483648
+        },
+        "expiresAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "technicalCheck": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "passed"
+            },
+            "synthetic": {
+              "const": false
+            }
+          },
+          "required": [
+            "status",
+            "synthetic"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "token",
+        "fileName",
+        "mimeType",
+        "fingerprint",
+        "sizeBytes",
+        "expiresAt",
+        "technicalCheck"
+      ],
+      "additionalProperties": false
+    },
+    "RenderDownloadDelivery": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "const": "download"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/RenderTemporaryFile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "file"
+      ],
+      "additionalProperties": false
+    },
+    "RenderDelivery": {
+      "enum": [
+        "video_node",
+        "download"
+      ]
+    },
+    "PlanBinding": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/(payload|expectedVersions)/[^\\s]{1,500}$"
+        },
+        "value": {
+          "enum": [
+            "asset",
+            "resultVersionId",
+            "nodeId",
+            "inspection",
+            "download",
+            "receipt",
+            "candidateFingerprint",
+            "jobId"
+          ]
+        },
+        "outputIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "when": {
+          "enum": [
+            "completed",
+            "candidate"
+          ]
+        },
+        "select": {
+          "type": "string",
+          "pattern": "^/[^\\s]{1,500}$"
+        },
+        "requireCurrent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "path",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "PlanStep": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "command": {
+          "enum": [
+            "node.create",
+            "node.save_text",
+            "generation.save",
+            "reference.add",
+            "creation.submit",
+            "media.edit",
+            "asset.import_url",
+            "motion.edit",
+            "motion.inspect",
+            "motion.render",
+            "motion.extract_frame",
+            "motion.repair",
+            "timeline.edit",
+            "timeline.render",
+            "subtitle.edit"
+          ]
+        },
+        "payload": {
+          "type": "object"
+        },
+        "expectedVersions": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/ExpectedVersions"
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "uniqueItems": true,
+          "maxItems": 64
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PlanBinding"
+          },
+          "maxItems": 64
+        },
+        "requireNoIssues": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "payload",
+        "expectedVersions"
+      ],
+      "additionalProperties": false
+    },
+    "PlanDefinition": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PlanStep"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "title",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "PlanStepExecution": {
+      "type": "object",
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "submitted",
+            "completed",
+            "failed",
+            "blocked",
+            "attention"
+          ]
+        },
+        "request": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/Command"
+        },
+        "receipt": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/Receipt"
+        },
+        "jobIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "stepId",
+        "operationId",
+        "status",
+        "jobIds"
+      ],
+      "additionalProperties": false
+    },
+    "PlanCheckpoint": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PlanStepExecution"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "PlanSubmitCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "task.plan.submit"
+        },
+        "expectedVersions": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/ExpectedVersions"
+        },
+        "payload": {
+          "$ref": "urn:opendirector:contracts:v1:jobs#/$defs/PlanDefinition"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "SchedulingObservation": {
+      "type": "object",
+      "properties": {
+        "waitReason": {
+          "enum": [
+            "finished",
+            "needs_attention",
+            "resources",
+            "dependencies",
+            "remote",
+            "executing",
+            "worker",
+            "queued"
+          ]
+        },
+        "resources": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "model",
+              "remote",
+              "frames",
+              "heavy",
+              "transfer"
+            ]
+          }
+        },
+        "phaseMilliseconds": {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "remote": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "frames": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "heavy": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "transfer": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "queueWaitMilliseconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "resourceWaitMilliseconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "waitReason",
+        "resources",
+        "phaseMilliseconds",
+        "queueWaitMilliseconds",
+        "resourceWaitMilliseconds"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

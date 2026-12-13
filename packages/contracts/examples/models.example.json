@@ -1,0 +1,411 @@
+{
+  "valid": [
+    {
+      "name": "empty-model-settings",
+      "schema": "Catalog",
+      "value": {
+        "contractVersion": 1,
+        "revision": 0,
+        "providers": [],
+        "models": [],
+        "defaultModelIds": {
+          "text": null,
+          "image": null,
+          "video": null,
+          "audio": null
+        }
+      }
+    },
+    {
+      "name": "model-config-save",
+      "schema": "Action",
+      "value": {
+        "contractVersion": 1,
+        "action": "save",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "expectedRevision": 0,
+        "config": {
+          "id": null,
+          "providerId": "deepseek",
+          "modelName": "example-model",
+          "keyAction": "replace",
+          "apiKey": "example-only",
+          "kind": "text"
+        },
+        "testToken": null
+      }
+    },
+    {
+      "name": "chat-request",
+      "schema": "ChatRequest",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "10000000-0000-4000-8000-000000000001",
+        "sessionId": null,
+        "modelId": "10000000-0000-4000-8000-000000000001",
+        "requestId": "10000000-0000-4000-8000-000000000001",
+        "text": "hello"
+      }
+    },
+    {
+      "name": "chat-text-and-reasoning-delta",
+      "schema": "ChatEvent",
+      "value": {
+        "type": "delta",
+        "content": "hello",
+        "reasoning": ""
+      }
+    },
+    {
+      "name": "image-config-manual-model",
+      "schema": "Action",
+      "value": {
+        "contractVersion": 1,
+        "action": "save",
+        "operationId": "10000000-0000-4000-8000-000000000010",
+        "expectedRevision": 0,
+        "config": {
+          "id": null,
+          "kind": "image",
+          "providerId": "minimax",
+          "modelName": "future-image-model",
+          "keyAction": "clear"
+        },
+        "testToken": null
+      }
+    },
+    {
+      "name": "image-models-builtin-discovery",
+      "schema": "DiscoveryResponse",
+      "value": {
+        "contractVersion": 1,
+        "action": "discover",
+        "kind": "image",
+        "source": "builtin",
+        "models": [
+          {
+            "id": "MiniMax-H3-Image",
+            "name": "MiniMax-H3-Image"
+          },
+          {
+            "id": "MiniMax-H3-Image-Highspeed",
+            "name": "MiniMax-H3-Image-Highspeed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "image-generation-defaults-one-image-1k",
+      "schema": "ImageParameters",
+      "value": {
+        "mode": "text_to_image",
+        "aspect_ratio": "auto",
+        "area": "1K",
+        "size": "auto",
+        "n": 1,
+        "output_format": "jpeg",
+        "output_compression": 95,
+        "aigc_watermark": false,
+        "response_format": "url",
+        "stream": false,
+        "prompt_enhanced": true
+      }
+    },
+    {
+      "name": "video-models-builtin-discovery",
+      "schema": "DiscoveryResponse",
+      "value": {
+        "contractVersion": 1,
+        "action": "discover",
+        "kind": "video",
+        "source": "builtin",
+        "models": [
+          {
+            "id": "MiniMax-H3",
+            "name": "MiniMax-H3"
+          },
+          {
+            "id": "MiniMax-H3-Highspeed",
+            "name": "MiniMax-H3-Highspeed"
+          },
+          {
+            "id": "MiniMax-H3-Lite",
+            "name": "MiniMax-H3-Lite"
+          },
+          {
+            "id": "MiniMax-H3-Max",
+            "name": "MiniMax-H3-Max"
+          }
+        ]
+      }
+    },
+    {
+      "name": "video-config-manual-model",
+      "schema": "Action",
+      "value": {
+        "contractVersion": 1,
+        "action": "save",
+        "operationId": "10000000-0000-4000-8000-000000000011",
+        "expectedRevision": 0,
+        "config": {
+          "id": null,
+          "kind": "video",
+          "providerId": "minimax",
+          "modelName": "future-video-model",
+          "keyAction": "clear"
+        },
+        "testToken": null
+      }
+    },
+    {
+      "name": "video-generation-default-parameters",
+      "schema": "VideoParameters",
+      "value": {
+        "mode": "reference",
+        "ratio": "16:9",
+        "resolution": "768P",
+        "duration": 5,
+        "aigc_watermark": false,
+        "response_format": "task",
+        "prompt_expansion_mode": "balanced"
+      }
+    },
+    {
+      "name": "query-system-voices",
+      "schema": "Action",
+      "value": {
+        "contractVersion": 1,
+        "action": "voices",
+        "id": "10000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "filtered-system-voices",
+      "schema": "VoicesResponse",
+      "value": {
+        "contractVersion": 1,
+        "action": "voices",
+        "modelConfigId": "10000000-0000-4000-8000-000000000001",
+        "modelRevision": 1,
+        "defaultVoiceId": "Chinese (Mandarin)_Sweet_Lady",
+        "voices": [
+          {
+            "id": "Chinese (Mandarin)_Reliable_Executive",
+            "name": "沉稳高管"
+          },
+          {
+            "id": "Chinese (Mandarin)_News_Anchor",
+            "name": "新闻女声"
+          },
+          {
+            "id": "Chinese (Mandarin)_Gentleman",
+            "name": "温润男声"
+          },
+          {
+            "id": "Chinese (Mandarin)_Warm_Bestie",
+            "name": "温暖闺蜜"
+          },
+          {
+            "id": "Chinese (Mandarin)_Male_Announcer",
+            "name": "播报男声"
+          },
+          {
+            "id": "Chinese (Mandarin)_Sweet_Lady",
+            "name": "甜美女声"
+          }
+        ]
+      }
+    },
+    {
+      "name": "default-audio-parameters",
+      "schema": "AudioParameters",
+      "value": {
+        "voice_id": "Chinese (Mandarin)_Sweet_Lady",
+        "speed": 1,
+        "vol": 1,
+        "pitch": 0,
+        "sample_rate": 32000,
+        "bitrate": 128000,
+        "format": "mp3",
+        "channel": 1,
+        "stream": false,
+        "output_format": "url",
+        "subtitle_enable": false
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "model-force-rejected",
+      "schema": "Action",
+      "value": {
+        "contractVersion": 1,
+        "action": "save",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "expectedRevision": 0,
+        "config": {
+          "id": null,
+          "providerId": "deepseek",
+          "modelName": "example-model",
+          "keyAction": "replace",
+          "apiKey": "example-only",
+          "kind": "text"
+        },
+        "testToken": null,
+        "force": true
+      }
+    },
+    {
+      "name": "model-negative-baseline",
+      "schema": "Action",
+      "value": {
+        "contractVersion": 1,
+        "action": "save",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "expectedRevision": -1,
+        "config": {
+          "id": null,
+          "providerId": "deepseek",
+          "modelName": "example-model",
+          "keyAction": "replace",
+          "apiKey": "example-only",
+          "kind": "text"
+        },
+        "testToken": null
+      }
+    },
+    {
+      "name": "model-client-url-rejected",
+      "schema": "Action",
+      "value": {
+        "contractVersion": 1,
+        "action": "save",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "expectedRevision": 0,
+        "config": {
+          "id": null,
+          "providerId": "deepseek",
+          "modelName": "example-model",
+          "keyAction": "replace",
+          "apiKey": "example-only",
+          "url": "https://untrusted.example/v1",
+          "kind": "text"
+        },
+        "testToken": null
+      }
+    },
+    {
+      "name": "image-multiple-outputs-not-open",
+      "schema": "ImageParameters",
+      "value": {
+        "mode": "text_to_image",
+        "aspect_ratio": "auto",
+        "area": "1K",
+        "size": "auto",
+        "n": 2,
+        "output_format": "jpeg",
+        "output_compression": 95,
+        "aigc_watermark": false,
+        "response_format": "url",
+        "stream": false,
+        "prompt_enhanced": true
+      }
+    },
+    {
+      "name": "image-extra-parameter-not-open",
+      "schema": "ImageParameters",
+      "value": {
+        "mode": "text_to_image",
+        "aspect_ratio": "auto",
+        "area": "1K",
+        "size": "auto",
+        "n": 1,
+        "output_format": "jpeg",
+        "output_compression": 95,
+        "aigc_watermark": false,
+        "response_format": "url",
+        "stream": false,
+        "prompt_enhanced": true,
+        "seed": 1
+      }
+    },
+    {
+      "name": "image-invalid-mode",
+      "schema": "ImageParameters",
+      "value": {
+        "mode": "automatic",
+        "aspect_ratio": "auto",
+        "area": "1K",
+        "size": "auto",
+        "n": 1,
+        "output_format": "jpeg",
+        "output_compression": 95,
+        "aigc_watermark": false,
+        "response_format": "url",
+        "stream": false,
+        "prompt_enhanced": true
+      }
+    },
+    {
+      "name": "video-multiple-outputs-not-exposed",
+      "schema": "VideoParameters",
+      "value": {
+        "mode": "reference",
+        "ratio": "16:9",
+        "resolution": "768P",
+        "duration": 5,
+        "aigc_watermark": false,
+        "response_format": "task",
+        "prompt_expansion_mode": "balanced",
+        "n": 2
+      }
+    },
+    {
+      "name": "video-noninteger-duration",
+      "schema": "VideoParameters",
+      "value": {
+        "mode": "reference",
+        "ratio": "16:9",
+        "resolution": "768P",
+        "duration": 5.5,
+        "aigc_watermark": false,
+        "response_format": "task",
+        "prompt_expansion_mode": "balanced"
+      }
+    },
+    {
+      "name": "audio-voice-outside-first-release",
+      "schema": "AudioParameters",
+      "value": {
+        "voice_id": "other",
+        "speed": 1,
+        "vol": 1,
+        "pitch": 0,
+        "sample_rate": 32000,
+        "bitrate": 128000,
+        "format": "mp3",
+        "channel": 1,
+        "stream": false,
+        "output_format": "url",
+        "subtitle_enable": false
+      }
+    },
+    {
+      "name": "audio-speed-not-configurable",
+      "schema": "AudioParameters",
+      "value": {
+        "voice_id": "Chinese (Mandarin)_Sweet_Lady",
+        "speed": 2,
+        "vol": 1,
+        "pitch": 0,
+        "sample_rate": 32000,
+        "bitrate": 128000,
+        "format": "mp3",
+        "channel": 1,
+        "stream": false,
+        "output_format": "url",
+        "subtitle_enable": false
+      }
+    }
+  ]
+}

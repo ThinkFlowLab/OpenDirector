@@ -1,0 +1,73 @@
+import type {ReactNode} from 'react';
+
+const shapes = {
+  play: <path d="m8 5 11 7-11 7Z"/>,
+  pause: <><path d="M8 5v14M16 5v14"/></>,
+  volume: <><path d="m11 4-6 5H2v6h3l6 5ZM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></>,
+  muted: <><path d="m11 4-6 5H2v6h3l6 5Zm5 5 6 6m0-6-6 6"/></>,
+  lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></>,
+  group: <><rect x="3" y="3" width="18" height="18" rx="3" strokeDasharray="3 3"/><path d="M8 9h8m-8 6h8"/></>,
+  text: <path d="M5 5h14M12 5v14M8 19h8M5 5v3m14-3v3"/>,
+  image: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></>,
+  video: <><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m10 8 6 4-6 4Z"/></>,
+  // One flowing stroke stays recognizable at toolbar and node-title sizes.
+  motion: <path strokeWidth="3" d="M17.9 3.7C13.4 3.7 5.9 8.9 5.4 11.5c-.8 2.9 8.5-2.6 12.5-1.4 3.5 1.2-6.7 5-7.9 7.6-1.4 2.8 1.5 3.5 4.5 1.4"/>,
+  audio: <path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4"/>,
+  subject: <><rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="9" r="3"/><path d="M7 19v-2a5 5 0 0 1 10 0v2"/></>,
+  timeline: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v6m6-6v6m-7 4h4m3 0h3m-10 3h8"/></>,
+  node: <><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6m-3-3v6"/></>,
+  canvas: <><rect x="2" y="8" width="6" height="8" rx="1.5"/><rect x="16" y="2" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/><path d="M8 12h3a2 2 0 0 0 2-2V7a2 2 0 0 1 2-2h1M11 12a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1"/></>,
+  lightbulb: <><path d="M9 18v-1.5c0-1.2-.7-2.3-1.6-3.2a6.5 6.5 0 1 1 9.2 0c-.9.9-1.6 2-1.6 3.2V18ZM9 21h6m-4 2h2"/></>,
+  book: <><path d="M12 5C8 3 5 3 2 4v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-3-1-6-1-10 1Zm0 0v15"/></>,
+  motionLibrary: <path d="m12 2.5 9 4.5v10l-9 4.5-9-4.5v-10ZM3 7l9 4.5 9-4.5M12 11.5v10M7.5 4.75l9 4.5"/>,
+  folder: <path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7h18"/>,
+  upload: <path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>,
+  download: <path d="M12 3v13m-5-5 5 5 5-5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>,
+  crop: <><path d="M6 3v13a2 2 0 0 0 2 2h13M3 6h13a2 2 0 0 1 2 2v13"/><path d="m14 3 7 7"/></>,
+  trimLeft: <><path d="M10 4v16M6 4h4m-4 16h4M14 12h7m-3-3 3 3-3 3"/><path d="M3 7v2m0 3v2m0 3v1"/></>,
+  trimRight: <><path d="M14 4v16m0-16h4m-4 16h4M3 12h7M6 9l-3 3 3 3"/><path d="M21 7v2m0 3v2m0 3v1"/></>,
+  magnet: <><path d="M5 3v10a7 7 0 0 0 14 0V3h-5v10a2 2 0 0 1-4 0V3ZM5 8h5m4 0h5"/></>,
+  audioAdd: <><path d="M3 8v8m4-11v14m4-11v8m7-5v10m-5-5h10"/></>,
+  arrowDown: <path d="M12 3v18m-6-6 6 6 6-6"/>,
+  scissors: <><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 13 13M8 16 21 3"/></>,
+  frame: <><path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></>,
+  search: <><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></>,
+  locate: <><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></>,
+  undo: <path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12h-3"/>,
+  redo: <path d="m16 4 5 5-5 5m5-5H10a6 6 0 0 0 0 12h3"/>,
+  history: <><path d="M3 4v5h5M3.7 8a9 9 0 1 1-.2 7"/><path d="M12 7v5l3 2"/></>,
+  tasks: <><rect x="4" y="3" width="16" height="18" rx="3"/><path d="m7 8 1 1 2-2m3 1h4m-10 6 1 1 2-2m3 1h4"/></>,
+  settings: <><path d="m10 3-.6 2.1-2 .9-2-.8-2 3.5L5 10v2l-1.6 1.3 2 3.5 2-.7 2 .9.6 2.1h4l.6-2.1 2-.9 2 .7 2-3.5L19 12v-2l1.6-1.3-2-3.5-2 .8-2-.9L14 3Z"/><circle cx="12" cy="11" r="3"/></>,
+  pointer: <path d="m5 3 14 9-7 2-3 7Z"/>,
+  hand: <path d="M8 12V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-5a2 2 0 0 1 4 0v9c0 4-3 7-7 7-3 0-4-1-6-3l-4-5a2 2 0 0 1 3-3l2 2"/>,
+  minus: <path d="M5 12h14"/>,
+  plus: <path d="M5 12h14M12 5v14"/>,
+  fit: <><path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></>,
+  chevron: <path d="m7 10 5 5 5-5"/>,
+  collapse: <><path d="m3 21 6-6m0 5v-5H4m17-12-6 6m0-5v5h5"/></>,
+  expand: <path d="M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"/>,
+  at: <><circle cx="11" cy="12" r="4"/><path d="M15 8v6a2.5 2.5 0 0 0 5 0v-2a9 9 0 1 0-4 7.5"/></>,
+  cube: <><path d="m12 3 9 5-9 5-9-5ZM3 8v9l9 5 9-5V8M12 13v9"/></>,
+  arrowUp: <path d="M12 21V3m-6 6 6-6 6 6"/>,
+  chevronRight: <path d="m9 6 6 6-6 6"/>,
+  close: <path d="m6 6 12 12M6 18 18 6"/>,
+  check: <path d="m5 12 4 4L19 6"/>,
+  trash: <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></>,
+  sparkles: <><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/><path d="m20 2 .5 1.5L22 4l-1.5.5L20 6l-.5-1.5L18 4l1.5-.5Z"/></>,
+  help: <><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.3 1.7c-1 .8-1.8 1.2-1.8 2.8m0 3h.01"/></>,
+  exit: <><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m6-13 5 5-5 5M8 12h12"/></>,
+  refresh: <><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.8L21 8"/><path d="M16 8h5V3"/></>,
+  reconnect: <><path d="M3 12a9 9 0 0 1 15.36-6.36L21 8m0 4a9 9 0 0 1-15.36 6.36L3 16"/><path d="M21 3v5h-5M3 21v-5h5"/></>,
+  globe: <><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></>,
+  moon: <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>,
+  project: <><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></>,
+  rename: <><path d="m14 5 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/><path d="M13 21h8"/></>,
+} satisfies Record<string, ReactNode>;
+
+export type IconName = keyof typeof shapes;
+export function Icon({name, className = ''}: {name: IconName; className?: string}) {
+  return <svg className={`icon ${className}`} width="20" height="20" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {shapes[name]}
+  </svg>;
+}

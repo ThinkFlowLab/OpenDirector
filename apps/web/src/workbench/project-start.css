@@ -1,0 +1,17 @@
+.project-start{position:absolute;inset:84px 24px 24px;z-index:15;display:grid;place-items:center;pointer-events:none;}
+.project-start-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:min(100%,500px);transform:translateY(-24px);pointer-events:auto;}
+.project-start-options button{display:flex;align-items:center;justify-content:center;gap:12px;min-width:0;border:1px solid #ffffff1c;border-radius:12px;background:#1c1d20ed;color:#ededef;box-shadow:0 6px 24px #0002;transition:background-color 140ms,border-color 140ms;}
+.project-start-options button:hover:not(:disabled){background:#27282ded;border-color:#ffffff38;}
+.project-start-options button:focus-visible{outline:2px solid #c4bdd6;outline-offset:4px;}
+.project-start-mode{min-height:76px;padding:14px 16px;text-align:left;}
+.project-start-mode>.icon{width:24px;height:24px;flex:none;color:#cec8df;}
+.project-start-mode>span{display:flex;flex-direction:column;gap:5px;min-width:0;}
+.project-start-mode strong{font-size:16px;font-weight:550;}
+.project-start-mode small{font-size:11px;line-height:1.6;color:#92939c;}
+.project-start-settings{grid-column:1/-1;min-height:56px;padding:12px 16px;font-size:15px;}
+.project-start-settings>.icon{width:20px;height:20px;color:#a9a7b2;}
+.workbench--project-start .creation-rail,.workbench--project-start .viewport-controls,.workbench--project-start .chat-trigger{display:none;}
+.workbench--project-start .canvas-surface[data-suspended="true"]{visibility:visible;pointer-events:none;}
+@media(max-width:600px){.project-start{inset:130px 24px 24px;}.project-start-options{grid-template-columns:1fr;max-width:320px;}}
+@media(max-height:520px){.project-start-options{transform:none;}}
+@media(prefers-reduced-motion:reduce){.project-start-options button{transition:none;}}

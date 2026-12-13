@@ -1,0 +1,274 @@
+[
+  {
+    "path": "apps/web/src/workbench/TimelinePlayer.tsx",
+    "sourceSha256": "03d2ed18b5c43dba2020fec32381bd9451bf4a00c553756d1f8c3ce3a77c0b66",
+    "edits": [
+      {
+        "start": 15,
+        "end": 15,
+        "expected": [],
+        "replacement": [
+          "export interface TimelinePlaybackEvidence {event:string;timelineSeconds:number;contextState:string|null;contextTime:number|null;clockPlaying?:boolean;clockSeconds?:number;synchronizingSeconds?:number;error?:string;triggerKey?:string;attempt?:number;waitingKind?:string|null;media:{key:string;assetId:string;kind:string;native:boolean;sourceUrl:string;stage:string;failedDuring:string|null;originReady:boolean;clockHttpStatus:number|null;networkState:number;starting:boolean;mediaError:{code:number|null;message:string}|null;requests:{status:number|null;durationMs:number;transferBytes:number}[];time:number;target:number|null;rate:number;paused:boolean;readyState:number;seeking:boolean;warming?:boolean;elementId?:string;joinSeeks?:number;joinElapsedMs?:number;joinSeekCostSeconds?:number;audioPath?:string;graphConnected:boolean;gain:number|null;graphError:string|null}[]}\n"
+        ]
+      },
+      {
+        "start": 16,
+        "end": 16,
+        "expected": [],
+        "replacement": [
+          "export interface TimelineResourceEvidence {event:'timeline-disposed';mediaCount:number;playingAfterPause:number;sourcesRemaining:number;contextState:string;framesStopped:boolean;errors:string[]}\n"
+        ]
+      },
+      {
+        "start": 20,
+        "end": 21,
+        "expected": [
+          "const PreparedMedia=memo(function PreparedMedia({pid,assetId,identity,kind,native,visible=false,register,wake}:{pid:string;assetId:string;identity:string;kind:'video'|'audio';native:boolean;visible?:boolean;register:(key:string,entry:Entry|null)=>void;wake:()=>void}){\n"
+        ],
+        "replacement": [
+          "const PreparedMedia=memo(function PreparedMedia({pid,assetId,identity,kind,native,visible=false,register,wake,observe}:{pid:string;assetId:string;identity:string;kind:'video'|'audio';native:boolean;visible?:boolean;register:(key:string,entry:Entry|null)=>void;wake:()=>void;observe:(event:string,entry:Entry)=>void}){\n"
+        ]
+      },
+      {
+        "start": 27,
+        "end": 29,
+        "expected": [
+          "    if(native)void origin(pid,assetId).then(offset=>{if(active){entry.offset=offset;entry.originReady=true;entry.clockHttpStatus=200;if(!entry.error)entry.stage='media-load';wake()}}).catch(e=>{if(active){entry.error=String(e.message??e);entry.clockHttpStatus=e.httpStatus;entry.failedDuring='source-clock';entry.stage='source-clock-error';wake()}});\n",
+          "    const error=()=>{entry.failedDuring=entry.stage;entry.error=el.error?.message||'素材无法解码，请检查素材文件。';entry.stage='media-load-error';wake()};\n"
+        ],
+        "replacement": [
+          "    if(native)void origin(pid,assetId).then(offset=>{if(active){entry.offset=offset;entry.originReady=true;entry.clockHttpStatus=200;if(!entry.error)entry.stage='media-load';wake()}}).catch(e=>{if(active){entry.error=String(e.message??e);entry.clockHttpStatus=e.httpStatus;entry.failedDuring='source-clock';entry.stage='source-clock-error';observe('source-clock-error',entry);wake()}});\n",
+          "    const error=()=>{entry.failedDuring=entry.stage;entry.error=el.error?.message||'素材无法解码，请检查素材文件。';entry.stage='media-load-error';observe('media-load-error',entry);wake()};\n"
+        ]
+      },
+      {
+        "start": 33,
+        "end": 34,
+        "expected": [
+          "  },[pid,assetId,identity,native,register,wake]);\n"
+        ],
+        "replacement": [
+          "  },[pid,assetId,identity,native,register,wake,observe]);\n"
+        ]
+      },
+      {
+        "start": 46,
+        "end": 47,
+        "expected": [
+          "export function TimelinePlayer({projectId,nodeId,plan,autoPlay=false,overlay=false,onPosition,onTransport,ref}:{projectId:string;nodeId:string;plan:CanvasTimelinePlan;autoPlay?:boolean;overlay?:boolean;onPosition?:(tick:number)=>void;onTransport?:(event:TimelineTransportEvent,tick:number)=>void;ref?:Ref<TimelinePlayerHandle>}){\n"
+        ],
+        "replacement": [
+          "export function TimelinePlayer({projectId,nodeId,plan,autoPlay=false,overlay=false,onPosition,onTransport,onDiagnostics,onResources,ref}:{projectId:string;nodeId:string;plan:CanvasTimelinePlan;autoPlay?:boolean;overlay?:boolean;onPosition?:(tick:number)=>void;onTransport?:(event:TimelineTransportEvent,tick:number)=>void;onDiagnostics?:(evidence:TimelinePlaybackEvidence)=>void;onResources?:(evidence:TimelineResourceEvidence)=>void;ref?:Ref<TimelinePlayerHandle>}){\n"
+        ]
+      },
+      {
+        "start": 62,
+        "end": 63,
+        "expected": [
+          "  const resumeAfterReload=useRef(false);\n"
+        ],
+        "replacement": [
+          "  const resumeAfterReload=useRef(false),retryPending=useRef(false),reloadAttempt=useRef(0);\n"
+        ]
+      },
+      {
+        "start": 67,
+        "end": 68,
+        "expected": [
+          "  const latest=useRef({plan,index,sound,onPosition,onTransport,center});latest.current={plan,index,sound,onPosition,onTransport,center};\n"
+        ],
+        "replacement": [
+          "  const latest=useRef({plan,index,sound,onPosition,onTransport,onDiagnostics,center});latest.current={plan,index,sound,onPosition,onTransport,onDiagnostics,center};\n",
+          "  const resourceObserver=useRef(onResources);resourceObserver.current=onResources;\n"
+        ]
+      },
+      {
+        "start": 73,
+        "end": 73,
+        "expected": [],
+        "replacement": [
+          "  const entryObserver=useRef<(event:string,entry:Entry)=>void>(()=>{});\n",
+          "  const observeEntry=useCallback((event:string,entry:Entry)=>entryObserver.current(event,entry),[]);\n",
+          "  const evidenceAt=useRef(0),synchronizingTick=useRef(0);\n",
+          "  function evidence(event:string,error?:string,triggerKey?:string){if(!__OPENDIRECTOR_MEDIA_DIAGNOSTICS__||!latest.current.onDiagnostics)return;\n",
+          "    latest.current.onDiagnostics({event,error,triggerKey,attempt:reloadAttempt.current,waitingKind:waitKind.current,clockSeconds:clock.current.current()/TICKS,synchronizingSeconds:synchronizingTick.current/TICKS,timelineSeconds:position.current/TICKS,contextState:context.current?.state??null,contextTime:context.current?.currentTime??null,clockPlaying:clock.current.playing,\n",
+          "      media:[...media.current].map(([key,e])=>{const sourceUrl=e.element.currentSrc||e.element.getAttribute('src')||'';\n",
+          "        const requests=performance.getEntriesByName(new URL(sourceUrl||'.',location.href).href).filter(r=>r instanceof PerformanceResourceTiming).slice(-3).map(r=>({status:(r as PerformanceResourceTiming&{responseStatus?:number}).responseStatus??null,durationMs:r.duration,transferBytes:(r as PerformanceResourceTiming).transferSize}));\n",
+          "        return {key,assetId:e.assetId,kind:e.video?'video':'audio',native:e.native,sourceUrl,stage:e.stage,failedDuring:e.failedDuring??null,originReady:e.originReady,clockHttpStatus:e.clockHttpStatus??null,networkState:e.element.networkState,starting:!!e.starting,mediaError:e.error||e.element.error?{code:e.element.error?.code??null,message:e.error||e.element.error?.message||''}:null,requests,time:e.element.currentTime,target:e.target??null,rate:e.element.playbackRate,paused:e.element.paused,readyState:e.element.readyState,seeking:e.element.seeking,warming:!!e.warming,elementId:e.element.dataset.elementId,joinSeeks:e.joinSeeks??0,joinElapsedMs:e.joinSince===undefined?0:performance.now()-e.joinSince,joinSeekCostSeconds:e.joinSeekCost??0,audioPath:e.video?'shared-video':'audio-element',graphConnected:!!e.source&&!!e.gain&&!e.graphError,gain:e.gain?.gain.value??null,graphError:e.graphError??null}})});\n",
+          "  }\n",
+          "  entryObserver.current=(event,entry)=>evidence(event,entry.error,entry.identity);\n"
+        ]
+      },
+      {
+        "start": 106,
+        "end": 107,
+        "expected": [
+          "  function fail(message:string,entry?:Entry){if(failed.current)return;failed.current=true;pause();setFailure(message);latest.current.center.notify({key:`timeline-playback:${key}`,level:'error',message:`时间线预览失败：${message}`})}\n"
+        ],
+        "replacement": [
+          "  function fail(message:string,entry?:Entry){if(failed.current)return;evidence('failure',message,entry?.identity);failed.current=true;retryPending.current=false;pause();setFailure(message);latest.current.center.notify({key:`timeline-playback:${key}`,level:'error',message:`时间线预览失败：${message}`})}\n"
+        ]
+      },
+      {
+        "start": 108,
+        "end": 109,
+        "expected": [
+          "    pause();\n"
+        ],
+        "replacement": [
+          "    pause();evidence('retry-requested');\n"
+        ]
+      },
+      {
+        "start": 110,
+        "end": 111,
+        "expected": [
+          "    failed.current=false;setFailure(null);exact.current=true;resumeAfterReload.current=true;\n"
+        ],
+        "replacement": [
+          "    failed.current=false;setFailure(null);exact.current=true;reloadAttempt.current++;retryPending.current=true;resumeAfterReload.current=true;\n"
+        ]
+      },
+      {
+        "start": 157,
+        "end": 158,
+        "expected": [
+          "    if(!entry.reportedAudioError){entry.reportedAudioError=true;}\n"
+        ],
+        "replacement": [
+          "    if(!entry.reportedAudioError){entry.reportedAudioError=true;evidence('audio-track-error',message,entry.identity)}\n"
+        ]
+      },
+      {
+        "start": 162,
+        "end": 163,
+        "expected": [
+          "    if(entry.video){audioNotice(key);entry.graphError=undefined;entry.reportedAudioError=false;if(context.current)void context.current.resume().catch(()=>{});wake();return}\n"
+        ],
+        "replacement": [
+          "    if(entry.video){evidence('audio-retry-requested',undefined,key);audioNotice(key);entry.graphError=undefined;entry.reportedAudioError=false;if(context.current)void context.current.resume().catch(()=>{});wake();return}\n"
+        ]
+      },
+      {
+        "start": 165,
+        "end": 166,
+        "expected": [
+          "    audioNotice(key);\n"
+        ],
+        "replacement": [
+          "    evidence('audio-retry-requested',undefined,key);audioNotice(key);\n"
+        ]
+      },
+      {
+        "start": 213,
+        "end": 215,
+        "expected": [
+          "      e.source.disconnect();e.gain.disconnect();e.source.connect(e.gain);e.gain.connect(context.current.destination);e.graphError=undefined;\n",
+          "    }catch(error){e.graphError=String(error);audioFail(e,e.graphError)}\n"
+        ],
+        "replacement": [
+          "      e.source.disconnect();e.gain.disconnect();e.source.connect(e.gain);e.gain.connect(context.current.destination);e.graphError=undefined;evidence('audio-graph-connected');\n",
+          "    }catch(error){e.graphError=String(error);evidence('audio-graph-error');audioFail(e,e.graphError)}\n"
+        ]
+      },
+      {
+        "start": 276,
+        "end": 279,
+        "expected": [
+          "    const entries=[...media.current.values()],ctx=context.current;\n",
+          "    for(const entry of entries){try{entry.source?.disconnect();entry.gain?.disconnect();entry.element.pause();entry.element.removeAttribute('src');entry.element.load()}catch{}}\n",
+          "    if(ctx&&ctx.state!=='closed')void ctx.close().catch(()=>{});\n"
+        ],
+        "replacement": [
+          "    const entries=[...media.current.values()],ctx=context.current,errors:string[]=[];\n",
+          "    for(const entry of entries){try{entry.source?.disconnect();entry.gain?.disconnect();entry.element.pause();entry.element.removeAttribute('src');entry.element.load()}catch(error){errors.push(String(error))}}\n",
+          "    const report=()=>__OPENDIRECTOR_MEDIA_DIAGNOSTICS__&&resourceObserver.current?.({event:'timeline-disposed',mediaCount:entries.length,playingAfterPause:entries.filter(e=>!e.element.paused).length,sourcesRemaining:entries.filter(e=>!!e.element.getAttribute('src')).length,contextState:ctx?.state??'not-created',framesStopped:true,errors});\n",
+          "    if(ctx&&ctx.state!=='closed')void ctx.close().then(report).catch(error=>{errors.push(String(error));report()});else report();\n"
+        ]
+      },
+      {
+        "start": 289,
+        "end": 290,
+        "expected": [
+          "    const result=synchronize(candidate);if(failed.current)return;\n"
+        ],
+        "replacement": [
+          "    if(__OPENDIRECTOR_MEDIA_DIAGNOSTICS__)synchronizingTick.current=candidate;const result=synchronize(candidate);if(__OPENDIRECTOR_MEDIA_DIAGNOSTICS__&&latest.current.onDiagnostics&&now-evidenceAt.current>=500){evidenceAt.current=now;evidence('sample')}if(failed.current)return;\n"
+        ]
+      },
+      {
+        "start": 293,
+        "end": 293,
+        "expected": [],
+        "replacement": [
+          "    if(retryPending.current&&result.ready&&clock.current.playing){retryPending.current=false;evidence('retry-playing')}\n"
+        ]
+      },
+      {
+        "start": 311,
+        "end": 312,
+        "expected": [
+          "      {videos.map(run=><PreparedMedia key={run.key+':'+reloadVersion} pid={projectId} assetId={run.assetId} identity={run.key} kind=\"video\" native visible={visual?.kind==='video'&&index.videoFor(visual)?.key===run.key} register={register} wake={wake}/>)}\n"
+        ],
+        "replacement": [
+          "      {videos.map(run=><PreparedMedia key={run.key+':'+reloadVersion} pid={projectId} assetId={run.assetId} identity={run.key} kind=\"video\" native visible={visual?.kind==='video'&&index.videoFor(visual)?.key===run.key} register={register} wake={wake} observe={observeEntry}/>)}\n"
+        ]
+      },
+      {
+        "start": 315,
+        "end": 316,
+        "expected": [
+          "    {prepared.audio.filter(row=>!row.native).map(row=><PreparedMedia key={index.audioKey(row)+':'+reloadVersion+':'+(audioReload[index.audioKey(row)]??0)} pid={projectId} assetId={row.assetId} identity={index.audioKey(row)} kind=\"audio\" native={row.native} register={register} wake={wake}/>)}\n"
+        ],
+        "replacement": [
+          "    {prepared.audio.filter(row=>!row.native).map(row=><PreparedMedia key={index.audioKey(row)+':'+reloadVersion+':'+(audioReload[index.audioKey(row)]??0)} pid={projectId} assetId={row.assetId} identity={index.audioKey(row)} kind=\"audio\" native={row.native} register={register} wake={wake} observe={observeEntry}/>)}\n"
+        ]
+      }
+    ]
+  },
+  {
+    "path": "apps/web/src/workbench/PreviewMedia.tsx",
+    "sourceSha256": "d49a063e543d11407c8894cd7cfef514d58e40ca1f15da9a2f5c29150980bec7",
+    "edits": [
+      {
+        "start": 56,
+        "end": 57,
+        "expected": [
+          "type PreviewProps={asset:ProjectAsset;id:string;nodeId:string;onFailure?:(failed:boolean)=>void;onReady?:()=>void;compact?:boolean;hoverActive?:boolean;autoplayOnHover?:boolean};\n"
+        ],
+        "replacement": [
+          "export type PreviewResourceEvidence={event:'media-disposed';id:string;kind:string;paused:boolean;sourceRemoved:boolean;error?:string};\n",
+          "type PreviewProps={asset:ProjectAsset;id:string;nodeId:string;onFailure?:(failed:boolean)=>void;onReady?:()=>void;compact?:boolean;hoverActive?:boolean;autoplayOnHover?:boolean;onResources?:(value:PreviewResourceEvidence)=>void};\n"
+        ]
+      },
+      {
+        "start": 62,
+        "end": 63,
+        "expected": [
+          "function AvailablePreviewMedia({asset,id,nodeId,onFailure,onReady,compact=false,hoverActive=false,autoplayOnHover=true}:PreviewProps){\n"
+        ],
+        "replacement": [
+          "function AvailablePreviewMedia({asset,id,nodeId,onFailure,onReady,compact=false,hoverActive=false,autoplayOnHover=true,onResources}:PreviewProps){\n"
+        ]
+      },
+      {
+        "start": 72,
+        "end": 72,
+        "expected": [],
+        "replacement": [
+          "  const resourceObserver=useRef(onResources);resourceObserver.current=onResources;\n"
+        ]
+      },
+      {
+        "start": 90,
+        "end": 91,
+        "expected": [
+          "    return()=>{unregister?.();element.pause();element.removeAttribute('src');element.load()};\n"
+        ],
+        "replacement": [
+          "    return()=>{unregister?.();element.pause();element.removeAttribute('src');element.load();if(__OPENDIRECTOR_MEDIA_DIAGNOSTICS__)resourceObserver.current?.({event:'media-disposed',id,kind:asset.kind,paused:element.paused,sourceRemoved:!element.getAttribute('src')})};\n"
+        ]
+      }
+    ]
+  }
+]

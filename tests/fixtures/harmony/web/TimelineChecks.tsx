@@ -1,0 +1,39 @@
+import {useEffect,useRef,useState} from 'react';
+import type {CanvasTimelinePlan,ProjectAsset} from '@opendirector/contracts';
+import {sessionFetch} from '../../../../apps/web/src/client/local';
+import {PreviewMedia} from './ObservedPlayers';
+import {TimelinePlayer} from './ObservedPlayers';
+
+type Check={name:string;status:string;detail:unknown;elapsedMs:number};
+type Report={requestId:string;projectId:string|null;timelineNodeId?:string;primaryOutput?:{asset:{assetId:string}};status:string;passed:boolean;checks:Check[];activity?:{check:string;phase:string};error?:string;formalRenderJobs:number};
+type State={stage:string;report:Report|null;plan:CanvasTimelinePlan|null;jobs:{job:{id:string;status:string};adoptions:unknown[]}[]};
+const route='/api/v1/validation/media-4c';
+const titles:Record<string,string>={'bundle-integrity':'随包媒体完整性','formal-source-imports':'正式素材与来源清单','formal-timeline-plan':'正式编排与冻结计划','formal-render':'正式时间线渲染','output-streams-frames':'成片编码、时长与帧数','visual-order-fit-alpha':'画面顺序、裁剪、比例与透明度','audio-mix-gain-mute':'BGM、旁白、增益与原声静音','chinese-subtitle-boundaries':'中文字幕与跨镜头边界','black-tail':'画面结束后的字幕黑色尾段','render-rejections':'空编排与过期版本拒绝','queued':'排队取消','cancel_child':'运行取消与子进程回收','failed_encode':'受控编码失败','hold_result':'编排变化时保留旧快照成果','render_handoff':'原渲染交接恢复','formal-records-reopen':'正式记录、原回执与项目重开'};
+const statuses:Record<string,string>={running:'进行中',finished:'检查完成',failed:'检查失败',interrupted:'中断待继续',stopped:'已停止',queued:'排队中',succeeded:'成功',cancelled:'已取消',passed:'通过'};
+async function api(path:string,value?:unknown){const response=await sessionFetch(path,value?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)}:{});const data=await response.json();if(!response.ok)throw Error(data.message??response.statusText);return data}
+export function TimelineChecks(){
+ const [state,setState]=useState<State>({stage:'4C',report:null,plan:null,jobs:[]}),[plan,setPlan]=useState<CanvasTimelinePlan|null>(null),[asset,setAsset]=useState<ProjectAsset|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('正在读取 4C 检查记录'),[copied,setCopied]=useState(''),[mode,setMode]=useState<'export'|'timeline'>('export'),[mounted,setMounted]=useState(true);
+ const observations=useRef<unknown[]>([]),loaded=useRef(''),active=useRef(true);
+ function log(value:unknown){observations.current.push({at:new Date().toISOString(),value});if(observations.current.length>240)observations.current.shift()}
+ async function refresh(){const value:State=await api(route);if(!active.current)return value;setState(value);setPlan(old=>old?.fingerprint===value.plan?.fingerprint?old:value.plan);
+  const stamp=(value.report?.projectId??'')+':'+(value.report?.primaryOutput?.asset.assetId??'');
+  if(!value.report?.primaryOutput){setAsset(null);loaded.current=''}
+  if(stamp!==loaded.current&&value.report?.projectId&&value.report.primaryOutput){const snapshot=await api('/api/v1/query',{contractVersion:1,projectId:value.report.projectId,query:'project.snapshot',payload:{}});if(active.current){setAsset(snapshot.state.assets.find((a:ProjectAsset)=>a.id===value.report!.primaryOutput!.asset.assetId)??null);loaded.current=stamp}}
+  return value}
+ useEffect(()=>{active.current=true;let first=true;let timer:ReturnType<typeof setTimeout>;async function poll(){try{await refresh();if(first&&active.current){first=false;setMessage('点击运行检查，完成后观看并试听正式成片')}}catch(e){if(active.current)setMessage(String(e))}if(active.current)timer=setTimeout(()=>void poll(),2000)}void poll();return()=>{active.current=false;clearTimeout(timer)}},[]);
+ async function action(mode:'start'|'resume'|'stop'){setBusy(true);try{let id=state.report?.requestId;if(mode==='start'){id=sessionStorage.getItem('media4c-request')??crypto.randomUUID();sessionStorage.setItem('media4c-request',id)}await api(route+'/'+mode,{contractVersion:1,requestId:id});if(mode==='start')sessionStorage.removeItem('media4c-request');await refresh();setMessage(mode==='stop'?'已请求停止本轮渲染，正式来源和已完成成片保留':mode==='resume'?'正在核对并继续原检查，沿用原任务与回执':'检查已提交；720p 合成需要等待，请保留宿主运行');log({event:mode,requestId:id})}catch(e){setMessage(String(e))}finally{setBusy(false)}}
+ async function copy(){const latest=await refresh();const report=latest.report;const summary={stage:'4C',scope:'browser-observation-formal-timeline',observedAt:new Date().toISOString(),userAgent:navigator.userAgent,userAcceptancePending:true,report:report?{requestId:report.requestId,projectId:report.projectId,timelineNodeId:report.timelineNodeId,status:report.status,passed:report.passed,checks:report.checks,formalRenderJobs:report.formalRenderJobs,error:report.error}:null,jobs:latest.jobs,observations:observations.current,liveModelRequests:0};const text=JSON.stringify(summary,null,2);setCopied(text);try{await navigator.clipboard.writeText(text);setMessage('4C 验收摘要已复制')}catch{setMessage('请复制下方验收摘要')}}
+ const report=state.report,pid=report?.projectId;
+ return <section aria-label="4C 时间线合成"><h2>4C · 正式时间线合成</h2><p>12 秒受控小样：横图 → 有声 MP4 → 原声静音的 WebM → 透明竖图。BGM 全片，旁白占位音 2～8 秒，中文字幕跨镜头显示。素材为固定测试图与提示音，不调用生成模型。</p>
+ <nav><button disabled={busy||report?.status==='running'} onClick={()=>void action('start')}>运行 4C 检查</button><button disabled={busy||report?.status!=='running'} onClick={()=>void action('stop')}>停止 4C 检查</button>{(report?.status==='failed'||report?.status==='interrupted')&&<button disabled={busy} onClick={()=>void action('resume')}>复核并继续原 4C 检查</button>}<button onClick={()=>void copy().catch(e=>setMessage(String(e)))}>复制 4C 摘要</button></nav>
+ <p role="status">{message}</p><p data-testid="timeline-check-state">时间线合成：{statuses[report?.status??'']??'未运行'} · {report?.passed?'自动检查通过':'待验收'}</p>
+ {report?.status==='running'&&report.activity&&<p>当前：{titles[report.activity.check]??report.activity.check}</p>}{report?.error&&<p className="check-error">{report.error}</p>}
+ {report&&<details><summary>检查结果：{report.checks.filter(c=>c.status==='passed').length} 项通过</summary><ul>{report.checks.map(c=><li key={c.name}>{titles[c.name]??c.name} · {statuses[c.status]??c.status} · {c.elapsedMs} ms<details><summary>检查详情</summary><pre>{JSON.stringify(c.detail,null,2)}</pre></details></li>)}</ul></details>}
+ {plan&&pid&&report?.timelineNodeId&&<><nav><button aria-pressed={mode==='export'} onClick={()=>{setMode('export');setMounted(true)}}>正式导出成片</button><button aria-pressed={mode==='timeline'} onClick={()=>{setMode('timeline');setMounted(true)}}>实时多轨编排</button><button onClick={()=>{setMounted(!mounted);log({event:mounted?'preview-close':'preview-open'})}}>{mounted?'关闭合成预览':'重新打开合成预览'}</button></nav>
+ <div className="player" data-testid="timeline-composition-preview" onPlayCapture={e=>log({event:e.type,mode})} onPauseCapture={e=>log({event:e.type,mode})} onErrorCapture={()=>log({event:'media-error',mode})}>
+ {mounted&&(mode==='timeline'?<TimelinePlayer projectId={pid} nodeId={report.timelineNodeId} plan={plan} onTransport={(event,tick)=>log({event,tick,mode})} onDiagnostics={v=>{if(v.event!=='sample')log(v)}}/>:asset?<div className="single"><PreviewMedia key={asset.id} asset={asset} id={'4c:'+asset.id} nodeId={report.timelineNodeId} onFailure={failed=>{if(failed){setMessage('成片预览失败，请保留检查摘要');log({event:'preview-failed',assetId:asset.id})}}}/></div>:<p>正式成片尚未完成，请等待渲染。</p>)}
+ </div><p>预览沿用原播放器的默认静音设置，请先点击取消静音。请观看并试听正式成片，核对中文字幕、镜头边界和两路声音；实时多轨编排可对照查看，二者验收结果分别记录。4D 将集中验证播放与退出回收。</p>
+ <details><summary>正式编排摘要</summary><pre>{JSON.stringify({output:plan.output,durationSeconds:plan.duration/plan.ticksPerSecond,visual:plan.visual,audio:plan.audio,subtitles:plan.subtitles},null,2)}</pre></details></>}
+ {state.jobs.length>0&&<details><summary>本轮正式渲染任务：{state.jobs.length} 项</summary><ul>{state.jobs.map(({job})=><li key={job.id}>{job.id.slice(0,8)} · {statuses[job.status]??job.status}</li>)}</ul><p>排队取消、运行取消和受控编码失败为预期测试，以各项检查结论判断。</p></details>}
+ {copied&&<textarea aria-label="4C 验收摘要" readOnly value={copied}/>}</section>
+}

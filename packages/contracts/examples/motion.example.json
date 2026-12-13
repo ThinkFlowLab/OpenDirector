@@ -1,0 +1,815 @@
+{
+  "description": "动效步骤一固定二维分镜及契约反例；不声明浏览器渲染执行能力。",
+  "valid": [
+    {
+      "name": "layer-local-time",
+      "schema": "Bundle",
+      "value": {
+        "formatVersion": 1,
+        "rendererVersion": "motion-2d-v1",
+        "source": "export default function motion(api) { api.background(\"transparent\"); api.rect(\"card\",0,0,100,60,8,\"#c7000b\"); api.tween(\"card\",\"opacity\",0,1,0,30,\"linear\"); }",
+        "resources": {},
+        "scene": {
+          "width": 1280,
+          "height": 720,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "duration": 282240000,
+          "seed": 0,
+          "layers": [
+            {
+              "id": "card",
+              "label": "卡片",
+              "parentId": null,
+              "width": 100,
+              "height": 60,
+              "start": 70560000,
+              "sourceIn": 0,
+              "sourceOut": 141120000,
+              "sourceDuration": 211680000,
+              "pose": {
+                "x": 20,
+                "y": 20,
+                "scale": 1,
+                "rotation": 0
+              },
+              "anchors": {
+                "center": [
+                  50,
+                  30
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "independent-history",
+      "schema": "EditorData",
+      "value": {
+        "baseResultVersionId": null,
+        "baseSelectionRevision": 0,
+        "bundle": null,
+        "loaded": true,
+        "undoStack": [],
+        "redoStack": []
+      }
+    },
+    {
+      "name": "standalone-export-configuration",
+      "schema": "RenderConfiguration",
+      "value": {
+        "type": "motion_render",
+        "sourceResultVersionId": "00000000-0000-4000-8000-000000000001",
+        "rendererVersion": "motion-2d-v1",
+        "background": "#000000"
+      }
+    },
+    {
+      "name": "compiled-transparent-card",
+      "schema": "CompiledProgram",
+      "value": {
+        "rendererVersion": "motion-2d-v1",
+        "sourceFingerprint": "sha256:e4fd060e2375d88ce41f5503a7e9a01f180c3be8c461edc1ad534d35f154b5e6",
+        "scene": {
+          "width": 1280,
+          "height": 720,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "duration": 282240000,
+          "seed": 0,
+          "layers": [
+            {
+              "id": "card",
+              "label": "卡片",
+              "parentId": null,
+              "width": 100,
+              "height": 60,
+              "start": 70560000,
+              "sourceIn": 0,
+              "sourceOut": 141120000,
+              "sourceDuration": 211680000,
+              "pose": {
+                "x": 20,
+                "y": 20,
+                "scale": 1,
+                "rotation": 0
+              },
+              "anchors": {
+                "center": [
+                  50,
+                  30
+                ]
+              }
+            }
+          ]
+        },
+        "resources": {},
+        "calls": [
+          {
+            "op": "background",
+            "args": [
+              "transparent"
+            ]
+          },
+          {
+            "op": "rect",
+            "args": [
+              "card",
+              0,
+              0,
+              100,
+              60,
+              8,
+              "#c7000b"
+            ]
+          },
+          {
+            "op": "tween",
+            "args": [
+              "card",
+              "opacity",
+              0,
+              1,
+              0,
+              30,
+              "linear"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "motion-parameters-16:9",
+      "schema": "Parameters",
+      "value": {
+        "ratio": "16:9",
+        "duration": 8
+      }
+    },
+    {
+      "name": "motion-parameters-5",
+      "schema": "Parameters",
+      "value": {
+        "ratio": "9:16",
+        "duration": 5
+      }
+    },
+    {
+      "name": "motion-parameters-15",
+      "schema": "Parameters",
+      "value": {
+        "ratio": "1:1",
+        "duration": 15
+      }
+    },
+    {
+      "name": "asset-query",
+      "schema": "AssetQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "motion.asset",
+        "payload": {
+          "assetId": "00000000-0000-4000-8000-000000000001"
+        }
+      }
+    },
+    {
+      "name": "asset-response",
+      "schema": "AssetResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "assetId": "00000000-0000-4000-8000-000000000001",
+        "fingerprint": "sha256:e4fd060e2375d88ce41f5503a7e9a01f180c3be8c461edc1ad534d35f154b5e6",
+        "program": {
+          "rendererVersion": "motion-2d-v1",
+          "sourceFingerprint": "sha256:e4fd060e2375d88ce41f5503a7e9a01f180c3be8c461edc1ad534d35f154b5e6",
+          "scene": {
+            "width": 1280,
+            "height": 720,
+            "ticksPerSecond": 35280000,
+            "frameRate": {
+              "numerator": 30,
+              "denominator": 1
+            },
+            "duration": 282240000,
+            "seed": 0,
+            "layers": [
+              {
+                "id": "card",
+                "label": "卡片",
+                "parentId": null,
+                "width": 100,
+                "height": 60,
+                "start": 70560000,
+                "sourceIn": 0,
+                "sourceOut": 141120000,
+                "sourceDuration": 211680000,
+                "pose": {
+                  "x": 20,
+                  "y": 20,
+                  "scale": 1,
+                  "rotation": 0
+                },
+                "anchors": {
+                  "center": [
+                    50,
+                    30
+                  ]
+                }
+              }
+            ]
+          },
+          "resources": {},
+          "calls": [
+            {
+              "op": "background",
+              "args": [
+                "transparent"
+              ]
+            },
+            {
+              "op": "rect",
+              "args": [
+                "card",
+                0,
+                0,
+                100,
+                60,
+                8,
+                "#c7000b"
+              ]
+            },
+            {
+              "op": "tween",
+              "args": [
+                "card",
+                "opacity",
+                0,
+                1,
+                0,
+                30,
+                "linear"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "output-video_node",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "video_node",
+        "width": 1280,
+        "height": 720,
+        "frameRate": 30,
+        "frame": null
+      }
+    },
+    {
+      "name": "output-download",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "download",
+        "width": 1280,
+        "height": 720,
+        "frameRate": 30,
+        "frame": null
+      }
+    },
+    {
+      "name": "output-image_node",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "image_node",
+        "width": 1280,
+        "height": 720,
+        "frameRate": 30,
+        "frame": 90
+      }
+    },
+    {
+      "name": "original-even-padding",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "video_node",
+        "width": 1282,
+        "height": 722,
+        "frameRate": 30,
+        "frame": null,
+        "padToEven": true
+      }
+    },
+    {
+      "name": "frozen-generation-policy",
+      "schema": "GenerationConfiguration",
+      "value": {
+        "policyVersion": "motion-generation-v1",
+        "promptVersion": "motion-author-v1",
+        "checkerVersion": "motion-check-v1",
+        "rendererVersion": "motion-2d-v1",
+        "capabilityVersion": "motion-2d-extended-v1",
+        "output": {
+          "width": 1280,
+          "height": 720,
+          "duration": 282240000,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          }
+        },
+        "workingDocument": {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "revision": 1
+        },
+        "base": null,
+        "fontFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resources": [],
+        "limits": {
+          "maxRepairs": 2,
+          "maxRequests": 3,
+          "taskTimeoutSeconds": 600,
+          "requestTimeoutSeconds": 180,
+          "checkTimeoutSeconds": 30,
+          "probeTimeoutSeconds": 60,
+          "maxInputTokens": 24000,
+          "maxOutputTokens": 16000,
+          "maxTotalTokens": 120000,
+          "maxResponseBytes": 262144,
+          "maxCandidateBytes": 1048576,
+          "maxRetainedBytes": 8388608,
+          "retentionHours": 168,
+          "maxDiagnostics": 32,
+          "maxProbeFrames": 24,
+          "maxSessions": 1,
+          "maxLayers": 128,
+          "maxCalls": 512,
+          "maxAnimationSegments": 256,
+          "maxPathSegments": 256,
+          "maxEffectRadius": 64,
+          "maxOffscreenPixels": 8294400,
+          "maxResourceBytes": 67108864
+        },
+        "spatialPolicy": {
+          "version": "motion-spatial-v1",
+          "threeVersion": "0.187.0",
+          "shaderVersion": "motion-particles-v1",
+          "colorPipeline": "linear-rgba8-straight-srgb-v1",
+          "maxViewports": 8,
+          "maxActiveViewports": 4,
+          "maxObjects": 128,
+          "maxTriangles": 200000,
+          "maxGeometryTriangles": 32768,
+          "maxParticles": 16384,
+          "maxSystemParticles": 8192,
+          "maxSurfaceCalls": 256,
+          "maxTexturePixels": 33554432,
+          "maxGpuBytes": 268435456,
+          "maxGpuTextureBytes": 134217728,
+          "maxOffscreenPixels": 8294400,
+          "maxLights": 4
+        }
+      }
+    },
+    {
+      "name": "initial-generation-checkpoint",
+      "schema": "GenerationCheckpoint",
+      "value": {
+        "policyVersion": "motion-generation-v1",
+        "startedAt": "2026-12-05T10:00:00Z",
+        "stage": "requesting",
+        "rounds": [],
+        "candidate": null,
+        "evidence": null,
+        "diagnostics": [],
+        "elapsedMilliseconds": 0
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unsupported-renderer",
+      "schema": "Bundle",
+      "value": {
+        "formatVersion": 1,
+        "rendererVersion": "unregistered",
+        "source": "export default function motion(api) { api.background(\"#000000\"); api.rect(\"card\",0,0,100,60,8,\"#c7000b\"); api.tween(\"card\",\"opacity\",0,1,0,30,\"linear\"); }",
+        "resources": {},
+        "scene": {
+          "width": 1280,
+          "height": 720,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "duration": 282240000,
+          "seed": 0,
+          "layers": [
+            {
+              "id": "card",
+              "label": "卡片",
+              "parentId": null,
+              "width": 100,
+              "height": 60,
+              "start": 70560000,
+              "sourceIn": 0,
+              "sourceOut": 141120000,
+              "sourceDuration": 211680000,
+              "pose": {
+                "x": 20,
+                "y": 20,
+                "scale": 1,
+                "rotation": 0
+              },
+              "anchors": {
+                "center": [
+                  50,
+                  30
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "missing-source-range",
+      "schema": "Bundle",
+      "value": {
+        "formatVersion": 1,
+        "rendererVersion": "motion-2d-v1",
+        "source": "export default function motion(api) { api.background(\"#000000\"); api.rect(\"card\",0,0,100,60,8,\"#c7000b\"); api.tween(\"card\",\"opacity\",0,1,0,30,\"linear\"); }",
+        "resources": {},
+        "scene": {
+          "width": 1280,
+          "height": 720,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "duration": 282240000,
+          "seed": 0,
+          "layers": [
+            {
+              "id": "card",
+              "label": "卡片",
+              "parentId": null,
+              "width": 100,
+              "height": 60,
+              "start": 70560000,
+              "sourceIn": 0,
+              "sourceOut": 141120000,
+              "pose": {
+                "x": 20,
+                "y": 20,
+                "scale": 1,
+                "rotation": 0
+              },
+              "anchors": {
+                "center": [
+                  50,
+                  30
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invalid-parameters-4:3-8",
+      "schema": "Parameters",
+      "value": {
+        "ratio": "4:3",
+        "duration": 8
+      }
+    },
+    {
+      "name": "invalid-parameters-16:9-4",
+      "schema": "Parameters",
+      "value": {
+        "ratio": "16:9",
+        "duration": 4
+      }
+    },
+    {
+      "name": "invalid-parameters-16:9-16",
+      "schema": "Parameters",
+      "value": {
+        "ratio": "16:9",
+        "duration": 16
+      }
+    },
+    {
+      "name": "invalid-parameters-16:9-1.5",
+      "schema": "Parameters",
+      "value": {
+        "ratio": "16:9",
+        "duration": 1.5
+      }
+    },
+    {
+      "name": "compiled-unknown-command",
+      "schema": "CompiledProgram",
+      "value": {
+        "rendererVersion": "motion-2d-v1",
+        "sourceFingerprint": "sha256:e4fd060e2375d88ce41f5503a7e9a01f180c3be8c461edc1ad534d35f154b5e6",
+        "scene": {
+          "width": 1280,
+          "height": 720,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          },
+          "duration": 282240000,
+          "seed": 0,
+          "layers": [
+            {
+              "id": "card",
+              "label": "卡片",
+              "parentId": null,
+              "width": 100,
+              "height": 60,
+              "start": 70560000,
+              "sourceIn": 0,
+              "sourceOut": 141120000,
+              "sourceDuration": 211680000,
+              "pose": {
+                "x": 20,
+                "y": 20,
+                "scale": 1,
+                "rotation": 0
+              },
+              "anchors": {
+                "center": [
+                  50,
+                  30
+                ]
+              }
+            }
+          ]
+        },
+        "resources": {},
+        "calls": [
+          {
+            "op": "background",
+            "args": [
+              "transparent"
+            ]
+          },
+          {
+            "op": "eval",
+            "args": [
+              "card",
+              0,
+              0,
+              100,
+              60,
+              8,
+              "#c7000b"
+            ]
+          },
+          {
+            "op": "tween",
+            "args": [
+              "card",
+              "opacity",
+              0,
+              1,
+              0,
+              30,
+              "linear"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "asset-query-rejects-node-selector",
+      "schema": "AssetQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "motion.asset",
+        "payload": {
+          "assetId": "00000000-0000-4000-8000-000000000001",
+          "nodeId": "00000000-0000-4000-8000-000000000001"
+        }
+      }
+    },
+    {
+      "name": "invalid-output-frameRate",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "image_node",
+        "width": 1280,
+        "height": 720,
+        "frameRate": 60,
+        "frame": 90
+      }
+    },
+    {
+      "name": "invalid-output-delivery",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "asset",
+        "width": 1280,
+        "height": 720,
+        "frameRate": 30,
+        "frame": 90
+      }
+    },
+    {
+      "name": "invalid-output-frame",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "image_node",
+        "width": 1280,
+        "height": 720,
+        "frameRate": 30,
+        "frame": -1
+      }
+    },
+    {
+      "name": "invalid-output-width",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "image_node",
+        "width": 0,
+        "height": 720,
+        "frameRate": 30,
+        "frame": 90
+      }
+    },
+    {
+      "name": "padding-is-video-only",
+      "schema": "OutputSettings",
+      "value": {
+        "delivery": "image_node",
+        "width": 1282,
+        "height": 722,
+        "frameRate": 30,
+        "frame": null,
+        "padToEven": true
+      }
+    },
+    {
+      "name": "missing-font",
+      "schema": "GenerationConfiguration",
+      "value": {
+        "policyVersion": "motion-generation-v1",
+        "promptVersion": "motion-author-v1",
+        "checkerVersion": "motion-check-v1",
+        "rendererVersion": "motion-2d-v1",
+        "capabilityVersion": "motion-2d-extended-v1",
+        "output": {
+          "width": 1280,
+          "height": 720,
+          "duration": 282240000,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          }
+        },
+        "workingDocument": {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "revision": 1
+        },
+        "base": null,
+        "resources": [],
+        "limits": {
+          "maxRepairs": 2,
+          "maxRequests": 3,
+          "taskTimeoutSeconds": 600,
+          "requestTimeoutSeconds": 180,
+          "checkTimeoutSeconds": 30,
+          "probeTimeoutSeconds": 60,
+          "maxInputTokens": 24000,
+          "maxOutputTokens": 16000,
+          "maxTotalTokens": 120000,
+          "maxResponseBytes": 262144,
+          "maxCandidateBytes": 1048576,
+          "maxRetainedBytes": 8388608,
+          "retentionHours": 168,
+          "maxDiagnostics": 32,
+          "maxProbeFrames": 24,
+          "maxSessions": 1,
+          "maxLayers": 128,
+          "maxCalls": 512,
+          "maxAnimationSegments": 256,
+          "maxPathSegments": 256,
+          "maxEffectRadius": 64,
+          "maxOffscreenPixels": 8294400,
+          "maxResourceBytes": 67108864
+        },
+        "spatialPolicy": {
+          "version": "motion-spatial-v1",
+          "threeVersion": "0.187.0",
+          "shaderVersion": "motion-particles-v1",
+          "colorPipeline": "linear-rgba8-straight-srgb-v1",
+          "maxViewports": 8,
+          "maxActiveViewports": 4,
+          "maxObjects": 128,
+          "maxTriangles": 200000,
+          "maxGeometryTriangles": 32768,
+          "maxParticles": 16384,
+          "maxSystemParticles": 8192,
+          "maxSurfaceCalls": 256,
+          "maxTexturePixels": 33554432,
+          "maxGpuBytes": 268435456,
+          "maxGpuTextureBytes": 134217728,
+          "maxOffscreenPixels": 8294400,
+          "maxLights": 4
+        }
+      }
+    },
+    {
+      "name": "raised-budget",
+      "schema": "GenerationConfiguration",
+      "value": {
+        "policyVersion": "motion-generation-v1",
+        "promptVersion": "motion-author-v1",
+        "checkerVersion": "motion-check-v1",
+        "rendererVersion": "motion-2d-v1",
+        "capabilityVersion": "motion-2d-extended-v1",
+        "output": {
+          "width": 1280,
+          "height": 720,
+          "duration": 282240000,
+          "ticksPerSecond": 35280000,
+          "frameRate": {
+            "numerator": 30,
+            "denominator": 1
+          }
+        },
+        "workingDocument": {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "revision": 1
+        },
+        "base": null,
+        "fontFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resources": [],
+        "limits": {
+          "maxRepairs": 2,
+          "maxRequests": 7,
+          "taskTimeoutSeconds": 600,
+          "requestTimeoutSeconds": 180,
+          "checkTimeoutSeconds": 30,
+          "probeTimeoutSeconds": 60,
+          "maxInputTokens": 24000,
+          "maxOutputTokens": 16000,
+          "maxTotalTokens": 120000,
+          "maxResponseBytes": 262144,
+          "maxCandidateBytes": 1048576,
+          "maxRetainedBytes": 8388608,
+          "retentionHours": 168,
+          "maxDiagnostics": 32,
+          "maxProbeFrames": 24,
+          "maxSessions": 1,
+          "maxLayers": 128,
+          "maxCalls": 512,
+          "maxAnimationSegments": 256,
+          "maxPathSegments": 256,
+          "maxEffectRadius": 64,
+          "maxOffscreenPixels": 8294400,
+          "maxResourceBytes": 67108864
+        },
+        "spatialPolicy": {
+          "version": "motion-spatial-v1",
+          "threeVersion": "0.187.0",
+          "shaderVersion": "motion-particles-v1",
+          "colorPipeline": "linear-rgba8-straight-srgb-v1",
+          "maxViewports": 8,
+          "maxActiveViewports": 4,
+          "maxObjects": 128,
+          "maxTriangles": 200000,
+          "maxGeometryTriangles": 32768,
+          "maxParticles": 16384,
+          "maxSystemParticles": 8192,
+          "maxSurfaceCalls": 256,
+          "maxTexturePixels": 33554432,
+          "maxGpuBytes": 268435456,
+          "maxGpuTextureBytes": 134217728,
+          "maxOffscreenPixels": 8294400,
+          "maxLights": 4
+        }
+      }
+    }
+  ]
+}

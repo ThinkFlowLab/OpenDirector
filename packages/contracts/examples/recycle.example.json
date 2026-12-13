@@ -1,0 +1,182 @@
+{
+  "valid": [
+    {
+      "name": "回收条目保留原工程身份",
+      "schema": "Entry",
+      "value": {
+        "trashId": "11111111-1111-4111-8111-111111111111",
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "revision": 1,
+          "name": "M0 核心对象示例",
+          "createdAt": "2026-11-07T00:00:00Z",
+          "updatedAt": "2026-11-07T00:00:00Z"
+        },
+        "deletedAt": "2026-11-07T00:00:00Z"
+      }
+    },
+    {
+      "name": "回收列表与问题",
+      "schema": "List",
+      "value": {
+        "contractVersion": 1,
+        "items": [
+          {
+            "trashId": "11111111-1111-4111-8111-111111111111",
+            "project": {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "schemaVersion": 1,
+              "revision": 1,
+              "name": "M0 核心对象示例",
+              "createdAt": "2026-11-07T00:00:00Z",
+              "updatedAt": "2026-11-07T00:00:00Z"
+            },
+            "deletedAt": "2026-11-07T00:00:00Z"
+          }
+        ],
+        "issues": [],
+        "emptyBatches": []
+      }
+    },
+    {
+      "name": "删除前检查带待核对操作",
+      "schema": "DeleteCheck",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "revision": 1,
+          "name": "M0 核心对象示例",
+          "createdAt": "2026-11-07T00:00:00Z",
+          "updatedAt": "2026-11-07T00:00:00Z"
+        },
+        "allowed": false,
+        "reasons": [
+          {
+            "code": "PROJECT_RECEIPT_PENDING",
+            "message": "请先核对。"
+          }
+        ],
+        "pendingOperationIds": [
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      }
+    },
+    {
+      "name": "显式确认已读取回执",
+      "schema": "Acknowledge",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    {
+      "name": "确认结果",
+      "schema": "Acknowledged",
+      "value": {
+        "contractVersion": 1,
+        "acknowledged": true
+      }
+    },
+    {
+      "name": "empty-fixed-scope-request",
+      "schema": "EmptyRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "items": [
+          {
+            "trashId": "00000000-0000-4000-8000-000000000002",
+            "projectId": "00000000-0000-4000-8000-000000000003",
+            "revision": 2
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "不接受目录路径作为回收身份",
+      "schema": "Entry",
+      "value": {
+        "trashId": "../outside",
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "revision": 1,
+          "name": "M0 核心对象示例",
+          "createdAt": "2026-11-07T00:00:00Z",
+          "updatedAt": "2026-11-07T00:00:00Z"
+        },
+        "deletedAt": "2026-11-07T00:00:00Z"
+      }
+    },
+    {
+      "name": "不接受未声明的永久删除选项",
+      "schema": "Acknowledge",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "22222222-2222-4222-8222-222222222222",
+        "purge": true
+      }
+    },
+    {
+      "name": "回收列表必须声明契约版本",
+      "schema": "List",
+      "value": {
+        "items": [],
+        "issues": []
+      }
+    },
+    {
+      "name": "不接受重复待核对操作",
+      "schema": "DeleteCheck",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "revision": 1,
+          "name": "M0 核心对象示例",
+          "createdAt": "2026-11-07T00:00:00Z",
+          "updatedAt": "2026-11-07T00:00:00Z"
+        },
+        "allowed": false,
+        "reasons": [
+          {
+            "code": "PROJECT_RECEIPT_PENDING",
+            "message": "请先核对。"
+          }
+        ],
+        "pendingOperationIds": [
+          "22222222-2222-4222-8222-222222222222",
+          "22222222-2222-4222-8222-222222222222"
+        ]
+      }
+    },
+    {
+      "name": "empty-cleanup-request-with-no-confirmed-items",
+      "schema": "EmptyRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "items": []
+      }
+    },
+    {
+      "name": "retry-cannot-expand-cleanup-scope",
+      "schema": "EmptyRetryRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "items": []
+      }
+    }
+  ]
+}

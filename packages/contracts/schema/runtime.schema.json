@@ -1,0 +1,460 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:runtime",
+  "$defs": {
+    "NodeTypeDefinition": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]*$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nodeSchemaRef": {
+          "type": "string",
+          "format": "uri-reference"
+        },
+        "allowedBindings": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "empty",
+              "material",
+              "generation",
+              "editor",
+              "text"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "primaryDocumentKinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "resultKinds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/MediaKind"
+          },
+          "uniqueItems": true
+        },
+        "capabilityKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "initialBinding": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "enum": [
+                "text",
+                "empty"
+              ]
+            },
+            "generationSpecId": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "role",
+            "generationSpecId"
+          ],
+          "additionalProperties": false
+        },
+        "referenceTargets": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]*$"
+          },
+          "description": "Derived generation-reference target kinds from registered participation and binding capabilities; not a model input compatibility list."
+        },
+        "sizing": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "free",
+                "content_aspect",
+                "fixed",
+                "timeline_tracks"
+              ]
+            },
+            "initialSize": {
+              "type": "object",
+              "properties": {
+                "width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            "minWidth": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "minHeight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "timelineLayout": {
+              "$ref": "#/$defs/TimelineNodeLayout"
+            },
+            "displayScale": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "mode",
+            "initialSize"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "timeline_tracks"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "timelineLayout"
+                ]
+              }
+            }
+          ]
+        },
+        "createCommand": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputKinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "kind",
+        "displayName",
+        "nodeSchemaRef",
+        "allowedBindings",
+        "primaryDocumentKinds",
+        "resultKinds",
+        "capabilityKeys"
+      ],
+      "additionalProperties": false
+    },
+    "Availability": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plannedMilestone": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "reason",
+        "plannedMilestone"
+      ],
+      "additionalProperties": false
+    },
+    "NodeTypeInfo": {
+      "type": "object",
+      "properties": {
+        "definition": {
+          "$ref": "#/$defs/NodeTypeDefinition"
+        },
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        }
+      },
+      "required": [
+        "definition",
+        "availability"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityInfo": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "query",
+            "command"
+          ]
+        },
+        "schemaRef": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "schemaRef",
+        "availability"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityCatalog": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "nodeTypes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeTypeInfo"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CapabilityInfo"
+          }
+        },
+        "projectFormats": {
+          "type": "array",
+          "items": {
+            "const": 2
+          },
+          "uniqueItems": true
+        },
+        "documentEditors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DocumentEditor"
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "nodeTypes",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "HealthResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "application": {
+          "const": "OpenDirector"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "starting",
+            "ready",
+            "recovering",
+            "stopping",
+            "stopped",
+            "failed"
+          ]
+        },
+        "platform": {
+          "type": "string",
+          "minLength": 1
+        },
+        "browserSupport": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "chrome",
+              "chromium",
+              "arkweb"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "contractVersion",
+        "application",
+        "version",
+        "status",
+        "platform",
+        "browserSupport"
+      ],
+      "additionalProperties": false
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]+$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "capability": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "recovery": {
+          "const": "query_operation"
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "code",
+        "message",
+        "capability",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "DocumentEditor": {
+      "type": "object",
+      "properties": {
+        "nodeKind": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/NodeKind"
+        },
+        "documentKind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operationKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "readQuery": {
+          "const": "document.get"
+        },
+        "saveCommand": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executeCommand": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        }
+      },
+      "required": [
+        "nodeKind",
+        "documentKind",
+        "operationKey",
+        "readQuery",
+        "saveCommand",
+        "executeCommand",
+        "availability"
+      ],
+      "additionalProperties": false
+    },
+    "TimelineNodeLayout": {
+      "const": {
+        "padding": 12,
+        "rulerHeight": 18,
+        "rulerGap": 8,
+        "rowGap": 6,
+        "visualHeight": 56,
+        "audioHeight": 26,
+        "subtitleHeight": 26,
+        "minimumRowsHeight": 56,
+        "borderWidth": 1,
+        "toolbarHeight": 32,
+        "toolbarGap": 10,
+        "actionGap": 8
+      }
+    }
+  }
+}

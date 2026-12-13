@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "OpenDirector 创作工作台"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "OpenDirector 创作工作台"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "OpenDirector"
+    }
+  ]
+}

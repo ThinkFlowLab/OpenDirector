@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "OpenDirector HarmonyOS runtime diagnostics",
+  "main": "",
+  "author": "OpenDirector",
+  "license": "",
+  "dependencies": {
+    "libopendirectorprobe.so": "file:./src/main/cpp/types/libopendirectorprobe"
+  }
+}

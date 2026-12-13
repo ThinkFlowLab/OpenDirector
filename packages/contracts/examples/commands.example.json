@@ -1,0 +1,3075 @@
+{
+  "description": "结构样例，不代表执行过命令。accepted/rejected 分属独立分支。",
+  "valid": [
+    {
+      "name": "move",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "node.move",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "revision": 15
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "x": 240,
+          "y": 80
+        }
+      }
+    },
+    {
+      "name": "applied",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "command": "node.move",
+        "outcome": "applied",
+        "changeCursor": 21,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "action": "updated",
+            "revision": 16
+          }
+        ],
+        "jobIds": [],
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "resultVersionId": null,
+          "jobId": null
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "version-conflict",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "command": "node.move",
+        "outcome": "rejected",
+        "changeCursor": 20,
+        "changes": [],
+        "jobIds": [],
+        "location": null,
+        "error": {
+          "code": "VERSION_CONFLICT",
+          "message": "节点已被修改，请回读。",
+          "violations": [
+            {
+              "path": "/expectedVersions/0",
+              "code": "VERSION_CONFLICT",
+              "objectId": "00000000-0000-4000-8000-000000000002"
+            }
+          ],
+          "recovery": "reread_and_resubmit"
+        }
+      }
+    },
+    {
+      "name": "submit",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000066",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "creation.submit",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "revision": 15
+          },
+          {
+            "objectType": "generation_spec",
+            "id": "00000000-0000-4000-8000-00000000000c",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "source": "generation",
+          "specId": "00000000-0000-4000-8000-00000000000c"
+        }
+      }
+    },
+    {
+      "name": "accepted",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000066",
+        "command": "creation.submit",
+        "outcome": "accepted",
+        "changeCursor": 21,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "action": "updated",
+            "revision": 16
+          }
+        ],
+        "jobIds": [
+          "00000000-0000-4000-8000-0000000000c9"
+        ],
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "resultVersionId": null,
+          "jobId": "00000000-0000-4000-8000-0000000000c9"
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "change-set",
+      "schema": "ChangeSet",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "cursor": 21,
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "committedAt": "2026-11-07T00:00:00Z",
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "action": "updated",
+            "revision": 16
+          }
+        ]
+      }
+    },
+    {
+      "name": "project-create",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": null,
+        "operationId": "00000000-0000-4000-8000-000000000102",
+        "command": "project.create",
+        "expectedVersions": [],
+        "payload": {
+          "name": "新工程"
+        }
+      }
+    },
+    {
+      "name": "project-rename",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000102",
+        "command": "project.rename",
+        "expectedVersions": [
+          {
+            "objectType": "project",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "name": "新工程"
+        }
+      }
+    },
+    {
+      "name": "project-create-receipt",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000102",
+        "command": "project.create",
+        "outcome": "applied",
+        "changeCursor": 1,
+        "changes": [
+          {
+            "objectType": "project",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "action": "created",
+            "revision": 1
+          }
+        ],
+        "jobIds": [],
+        "location": null,
+        "error": null
+      }
+    },
+    {
+      "name": "operation-query",
+      "schema": "OperationQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": null,
+        "query": "operation.get",
+        "payload": {
+          "operationId": "00000000-0000-4000-8000-000000000102"
+        }
+      }
+    },
+    {
+      "name": "operation-found",
+      "schema": "OperationResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000102",
+        "status": "found",
+        "receipt": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "operationId": "00000000-0000-4000-8000-000000000102",
+          "command": "project.create",
+          "outcome": "applied",
+          "changeCursor": 1,
+          "changes": [
+            {
+              "objectType": "project",
+              "id": "00000000-0000-4000-8000-000000000001",
+              "action": "created",
+              "revision": 1
+            }
+          ],
+          "jobIds": [],
+          "location": null,
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "asset-register-file",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000201",
+        "command": "asset.register_file",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "revision": 15
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "importToken": "00000000-0000-4000-8000-000000000200",
+          "name": "示例素材"
+        }
+      }
+    },
+    {
+      "name": "画布回收契约 project.trash Command",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "22222222-2222-4222-8222-222222222222",
+        "command": "project.trash",
+        "expectedVersions": [
+          {
+            "objectType": "project",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "revision": 1
+          }
+        ],
+        "payload": {}
+      }
+    },
+    {
+      "name": "画布回收契约 project.trash Receipt",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "22222222-2222-4222-8222-222222222222",
+        "command": "project.trash",
+        "outcome": "applied",
+        "changeCursor": 2,
+        "changes": [],
+        "jobIds": [],
+        "location": null,
+        "error": null
+      }
+    },
+    {
+      "name": "画布回收契约 project.restore Command",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "22222222-2222-4222-8222-222222222222",
+        "command": "project.restore",
+        "expectedVersions": [
+          {
+            "objectType": "project",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "trashId": "11111111-1111-4111-8111-111111111111"
+        }
+      }
+    },
+    {
+      "name": "画布回收契约 project.restore Receipt",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "22222222-2222-4222-8222-222222222222",
+        "command": "project.restore",
+        "outcome": "applied",
+        "changeCursor": 2,
+        "changes": [],
+        "jobIds": [],
+        "location": null,
+        "error": null
+      }
+    },
+    {
+      "name": "generation-save-first-config",
+      "schema": "GenerationSaveCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "command": "generation.save",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000001388",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388",
+          "specId": null,
+          "promptParts": [
+            {
+              "type": "text",
+              "text": "生成指令"
+            }
+          ],
+          "modelBinding": null,
+          "parameterSchemaKey": null,
+          "parameters": {}
+        }
+      }
+    },
+    {
+      "name": "generation-save-null-config-replayable",
+      "schema": "ReplayableCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "command": "generation.save",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000001388",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388",
+          "specId": null,
+          "promptParts": [
+            {
+              "type": "text",
+              "text": "生成指令"
+            }
+          ],
+          "modelBinding": null,
+          "parameterSchemaKey": null,
+          "parameters": {}
+        }
+      }
+    },
+    {
+      "name": "same-project-add-assets",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-00000000232a",
+                "kind": "image",
+                "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "title": "历史图片",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "same-project-add-assets-receipt",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "command": "nodes.add_assets",
+        "outcome": "applied",
+        "changeCursor": 22,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-00000000232b",
+            "action": "created",
+            "revision": 1
+          }
+        ],
+        "jobIds": [],
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-00000000232b",
+          "resultVersionId": "00000000-0000-4000-8000-00000000232c",
+          "jobId": null,
+          "items": [
+            {
+              "assetId": "00000000-0000-4000-8000-00000000232a",
+              "nodeId": "00000000-0000-4000-8000-00000000232b",
+              "resultVersionId": "00000000-0000-4000-8000-00000000232c"
+            }
+          ]
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "node-default-name",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002391",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersions": [],
+        "command": "node.create",
+        "payload": {
+          "kind": "image",
+          "position": {
+            "x": 10,
+            "y": 20
+          }
+        }
+      }
+    },
+    {
+      "name": "connected-default-name",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002391",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersions": [],
+        "command": "node.create_connected",
+        "payload": {
+          "kind": "image",
+          "position": {
+            "x": 10,
+            "y": 20
+          },
+          "anchorNodeId": "00000000-0000-4000-8000-000000000002",
+          "direction": "downstream"
+        }
+      }
+    },
+    {
+      "name": "asset-default-name",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-00000000232a",
+                "kind": "image",
+                "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cross-project-add-assets",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-00000000232a",
+                "kind": "image",
+                "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            }
+          ],
+          "sourceProjectId": "00000000-0000-4000-8000-00000000238c"
+        }
+      }
+    },
+    {
+      "name": "cross-project-add-assets-receipt",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "command": "nodes.add_assets",
+        "outcome": "applied",
+        "changeCursor": 22,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-00000000232b",
+            "action": "created",
+            "revision": 1
+          }
+        ],
+        "jobIds": [],
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-00000000232b",
+          "resultVersionId": "00000000-0000-4000-8000-00000000232c",
+          "jobId": null,
+          "items": [
+            {
+              "assetId": "00000000-0000-4000-8000-00000000238d",
+              "nodeId": "00000000-0000-4000-8000-00000000232b",
+              "resultVersionId": "00000000-0000-4000-8000-00000000232c",
+              "sourceProjectId": "00000000-0000-4000-8000-00000000238c",
+              "sourceAssetId": "00000000-0000-4000-8000-00000000232a"
+            }
+          ]
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "batch-file-import",
+      "schema": "NodesImportFilesCommand",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.import_files",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "asset-delete",
+      "schema": "AssetsDeleteCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002502",
+        "command": "assets.delete",
+        "expectedVersions": [
+          {
+            "objectType": "asset",
+            "id": "00000000-0000-4000-8000-000000002501",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "assetIds": [
+            "00000000-0000-4000-8000-000000002501"
+          ],
+          "impactFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "internal-job-operation",
+      "schema": "OperationRecord",
+      "value": {
+        "schemaVersion": 1,
+        "requestFingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "request": {
+          "contractVersion": 1,
+          "operationId": "00000000-0000-4000-8000-000000000014",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "command": "job.record_event",
+          "expectedVersions": [
+            {
+              "objectType": "job",
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "revision": 1
+            }
+          ],
+          "payload": {
+            "jobId": "00000000-0000-4000-8000-00000000000a",
+            "executionId": "00000000-0000-4000-8000-00000000000a",
+            "event": "claim"
+          }
+        },
+        "receipt": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "operationId": "00000000-0000-4000-8000-000000000014",
+          "command": "job.record_event",
+          "outcome": "applied",
+          "changeCursor": 1,
+          "changes": [
+            {
+              "objectType": "job",
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "action": "updated",
+              "revision": 2
+            }
+          ],
+          "jobIds": [],
+          "location": {
+            "nodeId": "00000000-0000-4000-8000-000000000003",
+            "jobId": "00000000-0000-4000-8000-00000000000a",
+            "resultVersionId": null
+          },
+          "error": null
+        },
+        "origin": "system",
+        "committedAt": "2026-11-07T00:00:00Z"
+      }
+    },
+    {
+      "name": "ordered-history-undo",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000003",
+        "command": "history.undo",
+        "expectedVersions": [],
+        "payload": {
+          "historyRevision": 0,
+          "actionId": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "name": "ordered-history-redo",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000003",
+        "command": "history.redo",
+        "expectedVersions": [],
+        "payload": {
+          "historyRevision": 0,
+          "actionId": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "name": "reference-add-with-atomic-prompt-insertion",
+      "schema": "ReferenceAddCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000002",
+        "command": "reference.add",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000004",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "sourceNodeId": "00000000-0000-4000-8000-000000000003",
+          "targetNodeId": "00000000-0000-4000-8000-000000000004",
+          "role": "reference",
+          "promptInsertion": {
+            "start": 0,
+            "end": 0,
+            "expectedParts": []
+          }
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown-field",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "node.move",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "revision": 15
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "x": 240,
+          "y": 80,
+          "force": true
+        }
+      }
+    },
+    {
+      "name": "wrong-id",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "not-an-id",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "node.move",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "revision": 15
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "x": 240,
+          "y": 80
+        }
+      }
+    },
+    {
+      "name": "unsafe-integer",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "node.move",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "revision": 9007199254740992
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "x": 240,
+          "y": 80
+        }
+      }
+    },
+    {
+      "name": "accepted-without-job",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000066",
+        "command": "creation.submit",
+        "outcome": "accepted",
+        "changeCursor": 21,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "action": "updated",
+            "revision": 16
+          }
+        ],
+        "jobIds": [],
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "resultVersionId": null,
+          "jobId": "00000000-0000-4000-8000-0000000000c9"
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "rejected-with-changes",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "command": "node.move",
+        "outcome": "rejected",
+        "changeCursor": 20,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "action": "updated",
+            "revision": 16
+          }
+        ],
+        "jobIds": [],
+        "location": null,
+        "error": {
+          "code": "VERSION_CONFLICT",
+          "message": "节点已被修改，请回读。",
+          "violations": [
+            {
+              "path": "/expectedVersions/0",
+              "code": "VERSION_CONFLICT",
+              "objectId": "00000000-0000-4000-8000-000000000002"
+            }
+          ],
+          "recovery": "reread_and_resubmit"
+        }
+      }
+    },
+    {
+      "name": "unknown-command",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000065",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "table.update",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000002",
+            "revision": 15
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "x": 240,
+          "y": 80
+        }
+      }
+    },
+    {
+      "name": "create-cannot-have-existing-versions",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": null,
+        "operationId": "00000000-0000-4000-8000-000000000102",
+        "command": "project.create",
+        "expectedVersions": [
+          {
+            "objectType": "project",
+            "id": "00000000-0000-4000-8000-000000000001",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "name": "新工程"
+        }
+      }
+    },
+    {
+      "name": "found-must-have-receipt",
+      "schema": "OperationResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000102",
+        "status": "found",
+        "receipt": null
+      }
+    },
+    {
+      "name": "generation-save-reference-is-not-node-id",
+      "schema": "GenerationSaveCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "command": "generation.save",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000001388",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388",
+          "specId": null,
+          "promptParts": [
+            {
+              "type": "reference",
+              "nodeId": "00000000-0000-4000-8000-000000001388"
+            }
+          ],
+          "modelBinding": null,
+          "parameterSchemaKey": null,
+          "parameters": {}
+        }
+      }
+    },
+    {
+      "name": "generation-save-cannot-replace-references",
+      "schema": "GenerationSaveCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "10000000-0000-4000-8000-000000000001",
+        "command": "generation.save",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000001388",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388",
+          "specId": null,
+          "promptParts": [
+            {
+              "type": "text",
+              "text": "生成指令"
+            }
+          ],
+          "modelBinding": null,
+          "parameterSchemaKey": null,
+          "parameters": {},
+          "references": []
+        }
+      }
+    },
+    {
+      "name": "add-assets-empty",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": []
+        }
+      }
+    },
+    {
+      "name": "add-assets-unexpected-source-project",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-00000000232a",
+                "kind": "image",
+                "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "title": "历史图片",
+              "position": {
+                "x": 100,
+                "y": 200
+              },
+              "sourceProjectId": "00000000-0000-4000-8000-00000000232b"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add-assets-missing-fingerprint",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-00000000232a",
+                "kind": "image"
+              },
+              "title": "历史图片",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add-assets-missing-item-receipt",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "command": "nodes.add_assets",
+        "outcome": "applied",
+        "changeCursor": 22,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-00000000232b",
+            "action": "created",
+            "revision": 1
+          }
+        ],
+        "jobIds": [],
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-00000000232b",
+          "resultVersionId": "00000000-0000-4000-8000-00000000232c",
+          "jobId": null
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "node-default-name-reject-null",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002391",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersions": [],
+        "command": "node.create",
+        "payload": {
+          "kind": "image",
+          "position": {
+            "x": 10,
+            "y": 20
+          },
+          "title": null
+        }
+      }
+    },
+    {
+      "name": "connected-default-name-reject-null",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002391",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersions": [],
+        "command": "node.create_connected",
+        "payload": {
+          "kind": "image",
+          "position": {
+            "x": 10,
+            "y": 20
+          },
+          "anchorNodeId": "00000000-0000-4000-8000-000000000002",
+          "direction": "downstream",
+          "title": null
+        }
+      }
+    },
+    {
+      "name": "asset-default-name-reject-null",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-00000000232a",
+                "kind": "image",
+                "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "position": {
+                "x": 100,
+                "y": 200
+              },
+              "title": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cross-project-source-null",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.add_assets",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-00000000232a",
+                "kind": "image",
+                "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            }
+          ],
+          "sourceProjectId": null
+        }
+      }
+    },
+    {
+      "name": "cross-project-incomplete-item-mapping",
+      "schema": "Receipt",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "command": "nodes.add_assets",
+        "outcome": "applied",
+        "changeCursor": 22,
+        "changes": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-00000000232b",
+            "action": "created",
+            "revision": 1
+          }
+        ],
+        "jobIds": [],
+        "location": {
+          "nodeId": "00000000-0000-4000-8000-00000000232b",
+          "resultVersionId": "00000000-0000-4000-8000-00000000232c",
+          "jobId": null,
+          "items": [
+            {
+              "assetId": "00000000-0000-4000-8000-00000000238d",
+              "nodeId": "00000000-0000-4000-8000-00000000232b",
+              "resultVersionId": "00000000-0000-4000-8000-00000000232c",
+              "sourceProjectId": "00000000-0000-4000-8000-00000000238c"
+            }
+          ]
+        },
+        "error": null
+      }
+    },
+    {
+      "name": "batch-file-import-empty",
+      "schema": "NodesImportFilesCommand",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.import_files",
+        "expectedVersions": [],
+        "payload": {
+          "items": []
+        }
+      }
+    },
+    {
+      "name": "batch-file-import-too-many",
+      "schema": "NodesImportFilesCommand",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.import_files",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            },
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "batch-file-server-path",
+      "schema": "NodesImportFilesCommand",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000002329",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "nodes.import_files",
+        "expectedVersions": [],
+        "payload": {
+          "items": [
+            {
+              "importToken": "00000000-0000-4000-8000-000000002400",
+              "name": "示例.png",
+              "position": {
+                "x": 100,
+                "y": 200
+              },
+              "filePath": "/tmp/input.png"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "asset-delete-empty",
+      "schema": "AssetsDeleteCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002502",
+        "command": "assets.delete",
+        "expectedVersions": [
+          {
+            "objectType": "asset",
+            "id": "00000000-0000-4000-8000-000000002501",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "assetIds": [],
+          "impactFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "asset-delete-duplicate",
+      "schema": "AssetsDeleteCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002502",
+        "command": "assets.delete",
+        "expectedVersions": [
+          {
+            "objectType": "asset",
+            "id": "00000000-0000-4000-8000-000000002501",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "assetIds": [
+            "00000000-0000-4000-8000-000000002501",
+            "00000000-0000-4000-8000-000000002501"
+          ],
+          "impactFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "asset-delete-no-impact",
+      "schema": "AssetsDeleteCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000002502",
+        "command": "assets.delete",
+        "expectedVersions": [
+          {
+            "objectType": "asset",
+            "id": "00000000-0000-4000-8000-000000002501",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "assetIds": [
+            "00000000-0000-4000-8000-000000002501"
+          ]
+        }
+      }
+    },
+    {
+      "name": "client-cannot-submit-internal-fact",
+      "schema": "ReplayableCommand",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "job.record_event",
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a",
+          "executionId": "00000000-0000-4000-8000-00000000000a",
+          "event": "claim"
+        }
+      }
+    },
+    {
+      "name": "internal-fact-is-system-only",
+      "schema": "OperationRecord",
+      "value": {
+        "schemaVersion": 1,
+        "requestFingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "request": {
+          "contractVersion": 1,
+          "operationId": "00000000-0000-4000-8000-000000000014",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "command": "job.record_event",
+          "expectedVersions": [
+            {
+              "objectType": "job",
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "revision": 1
+            }
+          ],
+          "payload": {
+            "jobId": "00000000-0000-4000-8000-00000000000a",
+            "executionId": "00000000-0000-4000-8000-00000000000a",
+            "event": "claim"
+          }
+        },
+        "receipt": {
+          "contractVersion": 1,
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "operationId": "00000000-0000-4000-8000-000000000014",
+          "command": "job.record_event",
+          "outcome": "applied",
+          "changeCursor": 1,
+          "changes": [
+            {
+              "objectType": "job",
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "action": "updated",
+              "revision": 2
+            }
+          ],
+          "jobIds": [],
+          "location": {
+            "nodeId": "00000000-0000-4000-8000-000000000003",
+            "jobId": "00000000-0000-4000-8000-00000000000a",
+            "resultVersionId": null
+          },
+          "error": null
+        },
+        "origin": "ui",
+        "committedAt": "2026-11-07T00:00:00Z"
+      }
+    },
+    {
+      "name": "history-cannot-supply-arbitrary-restore-patches",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000003",
+        "command": "history.undo",
+        "expectedVersions": [],
+        "payload": {
+          "historyRevision": 0,
+          "actionId": "00000000-0000-4000-8000-000000000002",
+          "patches": []
+        }
+      }
+    },
+    {
+      "name": "history-requires-an-exact-next-action",
+      "schema": "Command",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000003",
+        "command": "history.undo",
+        "expectedVersions": [],
+        "payload": {
+          "historyRevision": 0
+        }
+      }
+    },
+    {
+      "name": "reference-insertion-rejects-extra-fields",
+      "schema": "ReferenceAddCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000002",
+        "command": "reference.add",
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000000004",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "sourceNodeId": "00000000-0000-4000-8000-000000000003",
+          "targetNodeId": "00000000-0000-4000-8000-000000000004",
+          "role": "reference",
+          "promptInsertion": {
+            "start": 0,
+            "end": 0,
+            "expectedParts": [],
+            "ignoreVersion": true
+          }
+        }
+      }
+    }
+  ]
+}

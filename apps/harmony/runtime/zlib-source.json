@@ -1,0 +1,116 @@
+{
+  "repository": "https://github.com/madler/zlib",
+  "ref": "v1.3.1",
+  "version": "1.3.1",
+  "license": "zlib",
+  "files": [
+    {
+      "path": "adler32.c",
+      "git_blob_sha": "04b81d29bad1691878648d7ae1680726abd905e4"
+    },
+    {
+      "path": "compress.c",
+      "git_blob_sha": "f43bacf7ab97073455a08bfed03408851682bf22"
+    },
+    {
+      "path": "crc32.c",
+      "git_blob_sha": "6c38f5c04c6a87e711ecb50b668e17131fa8fae2"
+    },
+    {
+      "path": "deflate.c",
+      "git_blob_sha": "012ea8148e8d21cf515a9ff47d4af719d049b276"
+    },
+    {
+      "path": "gzclose.c",
+      "git_blob_sha": "48d6a86f04b6ea57f7158c19694023a9948438da"
+    },
+    {
+      "path": "gzlib.c",
+      "git_blob_sha": "983153cc8e4965072ec32bbfbc5512fce1d31f9d"
+    },
+    {
+      "path": "gzread.c",
+      "git_blob_sha": "4168cbc88752e139155e4b039511a2fb643c61fd"
+    },
+    {
+      "path": "gzwrite.c",
+      "git_blob_sha": "435b4621b5349f2a98b92cff5fe7d9f6cd7ced59"
+    },
+    {
+      "path": "infback.c",
+      "git_blob_sha": "e7b25b307a3072e0259b02de2dc5e8ac94a68fac"
+    },
+    {
+      "path": "inffast.c",
+      "git_blob_sha": "9354676e786ee7a6a31668adf9d25c712d57e657"
+    },
+    {
+      "path": "inflate.c",
+      "git_blob_sha": "94ecff015a9be7d28d19ba7b2547e2563a1680c5"
+    },
+    {
+      "path": "inftrees.c",
+      "git_blob_sha": "98cfe164458c40c1d6dd3867039fda7105edafed"
+    },
+    {
+      "path": "trees.c",
+      "git_blob_sha": "6a523ef34e3cf29f5dd01b787660ab48bd6f697d"
+    },
+    {
+      "path": "uncompr.c",
+      "git_blob_sha": "5e256663b4511cdbfa52487f8f54e3c8de013119"
+    },
+    {
+      "path": "zutil.c",
+      "git_blob_sha": "b1c5d2d3c6daf5a4b7a337dafe3e862ca177b41c"
+    },
+    {
+      "path": "zconf.h",
+      "git_blob_sha": "62adc8d8431f2f9149ae0b1583915e21a28dd8b5"
+    },
+    {
+      "path": "zlib.h",
+      "git_blob_sha": "8d4b932eaf6a0fbb8133b3ab49ba5ef587059fa0"
+    },
+    {
+      "path": "zutil.h",
+      "git_blob_sha": "48dd7febae65eeeaad7794f0a9317bcd054c107f"
+    },
+    {
+      "path": "deflate.h",
+      "git_blob_sha": "300c6ada62b82e4984dd59a931c694db8636bd8f"
+    },
+    {
+      "path": "gzguts.h",
+      "git_blob_sha": "eba72085bb756bc4fac374c59e8f5fdd1e660eab"
+    },
+    {
+      "path": "inffast.h",
+      "git_blob_sha": "49c6d156c5c652dbd9e2e6aff90e20eb279a2b37"
+    },
+    {
+      "path": "inffixed.h",
+      "git_blob_sha": "d6283277694802ce7938f537f12990d6eead4924"
+    },
+    {
+      "path": "inflate.h",
+      "git_blob_sha": "f127b6b1fa5f7d0266e3b502701948dfd3c6abc8"
+    },
+    {
+      "path": "inftrees.h",
+      "git_blob_sha": "396f74b5da798ab1daf8039d748c5334735fed58"
+    },
+    {
+      "path": "trees.h",
+      "git_blob_sha": "d35639d82a27807e49ea35c334f8bbcf64720f82"
+    },
+    {
+      "path": "crc32.h",
+      "git_blob_sha": "137df68d616c5ed38913579ba37b4e4c533fa903"
+    },
+    {
+      "path": "LICENSE",
+      "git_blob_sha": "ab8ee6f71428c3e4646b12b64ad387cde33462e5"
+    }
+  ]
+}

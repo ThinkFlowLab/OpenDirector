@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3600" height="2280" viewBox="0 0 3600 2280" role="img" aria-labelledby="title description">
+<title id="title">OpenDirector 2.0 当前代码架构</title>
+<desc id="description">浏览器、鸿蒙和 CLI 经本机接口连接共享 Python 业务宿主。宿主包含创作领域、工程状态、命令与任务执行、openJiuwen ReAct 和平台适配；本机保存工程及应用级数据，外部服务包括 DeepSeek、MiniMax 和网络研究。浅色三栏卡片布局，参考用户提供的架构图风格。</desc>
+<metadata>{&quot;basis&quot;: &quot;current working tree&quot;, &quot;date&quot;: &quot;2026-12-09&quot;, &quot;sources&quot;: [&quot;apps/web/src/workbench/Workbench.tsx&quot;, &quot;apps/local/src/opendirector_local/bootstrap.py&quot;, &quot;apps/local/src/opendirector_local/harmony_workbench.py&quot;, &quot;apps/local/src/opendirector_local/transport.py&quot;, &quot;apps/local/src/opendirector_local/sync_transport.py&quot;, &quot;packages/backend/src/opendirector_backend/kernel/commands.py&quot;, &quot;packages/backend/src/opendirector_backend/infrastructure/project_store.py&quot;, &quot;packages/backend/src/opendirector_backend/modules/assistant/engine.py&quot;, &quot;packages/backend/src/opendirector_backend/modules/assistant/tool_bridge.py&quot;, &quot;packages/backend/src/opendirector_backend/modules/models/provider.py&quot;, &quot;packages/backend/src/opendirector_backend/modules/motion_library/service.py&quot;, &quot;packages/backend/src/opendirector_backend/infrastructure/motion_frames.py&quot;, &quot;packages/backend/src/opendirector_backend/modules/jobs/render_products.py&quot;, &quot;packages/backend/src/opendirector_backend/modules/jobs/render_downloads.py&quot;]}</metadata>
+<defs>
+  <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F0F4FF"/><stop offset=".55" stop-color="#F8F8FD"/><stop offset="1" stop-color="#F6F3FE"/></linearGradient>
+  <filter id="shadow" x="-10%" y="-15%" width="120%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#273653" flood-opacity=".055"/></filter>
+  <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#9AA6BF"/></marker>
+</defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+
+<rect x="0" y="0" width="3600" height="2280" rx="0" fill="url(#background)"/>
+<text x="1800.0" y="92" font-size="66" font-weight="700" fill="#1D293D" text-anchor="middle">OpenDirector 2.0 架构</text>
+<text x="1800.0" y="142" font-size="29" font-weight="400" fill="#637591" text-anchor="middle">本机业务运行时 · 多入口共享 · 桌面 / 鸿蒙</text>
+<rect x="72" y="190" width="540" height="1708" rx="42" fill="white" stroke="#DBE2F2" stroke-width="3" filter="url(#shadow)"/>
+<rect x="704" y="190" width="2110" height="1708" rx="42" fill="white" stroke="#DBE2F2" stroke-width="3" filter="url(#shadow)"/>
+<rect x="2906" y="190" width="622" height="1708" rx="42" fill="white" stroke="#DBE2F2" stroke-width="3" filter="url(#shadow)"/>
+<text x="114" y="274" font-size="40" font-weight="700" fill="#1D293D" text-anchor="start">Endpoints 入口</text>
+<text x="744" y="274" font-size="42" font-weight="700" fill="#1D293D" text-anchor="start">本机业务宿主 · Local Host</text>
+<text x="2774" y="272" font-size="29" font-weight="400" fill="#637591" text-anchor="end">Python · FastAPI</text>
+<text x="2946" y="274" font-size="35" font-weight="700" fill="#1D293D" text-anchor="start">模型与网络 · External</text>
+<rect x="114" y="316" width="456" height="122" rx="24" fill="white" stroke="#DFE6F6" stroke-width="2" filter="url(#shadow)"/>
+<g transform="translate(144 353) scale(1.8333333333333333)" fill="none" stroke="#637591" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6 6.5h.1M9 6.5h.1"/></g>
+<text x="216" y="369" font-size="34" font-weight="700" fill="#1D293D" text-anchor="start">浏览器工作台</text>
+<text x="216" y="407" font-size="21" font-weight="400" fill="#637591" text-anchor="start">Chrome / Chromium</text>
+<rect x="114" y="462" width="456" height="122" rx="24" fill="white" stroke="#DFE6F6" stroke-width="2" filter="url(#shadow)"/>
+<g transform="translate(144 499) scale(1.8333333333333333)" fill="none" stroke="#637591" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></g>
+<text x="216" y="515" font-size="34" font-weight="700" fill="#1D293D" text-anchor="start">鸿蒙应用</text>
+<text x="216" y="553" font-size="21" font-weight="400" fill="#637591" text-anchor="start">ArkTS / ArkWeb · 同一工作台</text>
+<rect x="114" y="608" width="456" height="122" rx="24" fill="white" stroke="#DFE6F6" stroke-width="2" filter="url(#shadow)"/>
+<g transform="translate(144 645) scale(1.8333333333333333)" fill="none" stroke="#637591" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="m6 8 4 4-4 4m7 0h5"/></g>
+<text x="216" y="661" font-size="34" font-weight="700" fill="#1D293D" text-anchor="start">CLI 命令行</text>
+<text x="216" y="699" font-size="21" font-weight="400" fill="#637591" text-anchor="start">opendirector · 独立客户端</text>
+<rect x="114" y="790" width="456" height="706" rx="28" fill="#FBFCFF" stroke="#E2E8F6" stroke-width="2"/>
+<g transform="translate(149 830) scale(1.4583333333333333)" fill="none" stroke="#637591" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7l10-5Zm-10 10 10 5 10-5M2 17l10 5 10-5"/></g>
+<text x="204" y="861" font-size="31" font-weight="700" fill="#1D293D" text-anchor="start">共享 React 工作台</text>
+<text x="342" y="916" font-size="25" font-weight="400" fill="#637591" text-anchor="middle">TypeScript · XYFlow</text>
+<text x="342" y="1010" font-size="28" font-weight="400" fill="#637591" text-anchor="middle">画布 · 节点 · 引用关系</text>
+<text x="342" y="1100" font-size="28" font-weight="400" fill="#637591" text-anchor="middle">时间线 · 动效编辑器</text>
+<text x="342" y="1190" font-size="28" font-weight="400" fill="#637591" text-anchor="middle">AI 助手 · 任务与成果</text>
+<text x="342" y="1280" font-size="28" font-weight="400" fill="#637591" text-anchor="middle">素材库 · 技能库 · 动效库</text>
+<text x="342" y="1370" font-size="28" font-weight="400" fill="#637591" text-anchor="middle">模型设置 · 工程与回收站</text>
+<rect x="114" y="1550" width="456" height="286" rx="28" fill="#F8FAFF" stroke="#E2E8F6" stroke-width="2"/>
+<text x="342" y="1620" font-size="32" font-weight="700" fill="#1D293D" text-anchor="middle">本机服务连接</text>
+<text x="342" y="1686" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">HTTP API · SSE 变更流</text>
+<text x="342" y="1744" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">会话校验 · 断线重连</text>
+<text x="342" y="1792" font-size="23" font-weight="400" fill="#8390A9" text-anchor="middle">UI 与 CLI 共享业务事实</text>
+<path d="M614 982 L698 982" fill="none" stroke="#8390A9" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="744" y="316" width="2030" height="300" rx="32" fill="#E7F5EC"/>
+<text x="774" y="378" font-size="36" font-weight="700" fill="#1D293D" text-anchor="start">创作能力</text>
+<text x="936.0" y="378" font-size="29" font-weight="400" fill="#637591" text-anchor="start">· Creative capabilities</text>
+<rect x="774.0" y="410" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1012.75" y="461.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">素材导入与管理</text>
+<rect x="1271.5" y="410" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1510.25" y="461.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">文 · 图 · 音 · 视频生成</text>
+<rect x="1769.0" y="410" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2007.75" y="461.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">节点画布与引用</text>
+<rect x="2266.5" y="410" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2505.25" y="461.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">时间线剪辑与合成</text>
+<rect x="774.0" y="510" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1012.75" y="561.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">媒体编辑与裁剪</text>
+<rect x="1271.5" y="510" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1510.25" y="561.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">2D / 3D 动效编辑</text>
+<rect x="1769.0" y="510" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2007.75" y="561.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">动效库保存与复用</text>
+<rect x="2266.5" y="510" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2505.25" y="561.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">取帧 · 视频输出</text>
+<path d="m1747 634 12 12 12-12" fill="none" stroke="#A4B0C7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="744" y="674" width="2030" height="300" rx="32" fill="#FBEFDE"/>
+<text x="774" y="736" font-size="36" font-weight="700" fill="#1D293D" text-anchor="start">工程与运行状态</text>
+<text x="1044.0" y="736" font-size="29" font-weight="400" fill="#637591" text-anchor="start">· State &amp; records</text>
+<rect x="774.0" y="768" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1012.75" y="819.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">节点 · 引用 · 生成配置</text>
+<rect x="1271.5" y="768" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1510.25" y="819.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">编辑文档 · 动效工作稿</text>
+<rect x="1769.0" y="768" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2007.75" y="819.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">Job · 输入快照 · 成果</text>
+<rect x="2266.5" y="768" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2505.25" y="819.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">结果版本 · 采用记录</text>
+<rect x="774.0" y="868" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1012.75" y="919.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">对象修订 · 画布历史</text>
+<rect x="1271.5" y="868" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1510.25" y="919.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">素材指纹 · 来源证据</text>
+<rect x="1769.0" y="868" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2007.75" y="919.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">操作回执 · 提交与变更</text>
+<rect x="2266.5" y="868" width="477.5" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2505.25" y="919.8" font-size="30" font-weight="400" fill="#1D293D" text-anchor="middle">会话 · Run · 工具账本</text>
+<path d="m1747 992 12 12 12-12" fill="none" stroke="#A4B0C7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="744" y="1032" width="2030" height="402" rx="32" fill="#EEE9FC"/>
+<text x="774" y="1094" font-size="36" font-weight="700" fill="#1D293D" text-anchor="start">共享业务内核</text>
+<text x="1008.0" y="1094" font-size="29" font-weight="400" fill="#637591" text-anchor="start">· Commands, queries &amp; execution</text>
+<rect x="774.0" y="1126" width="643.3333333333334" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1095.6666666666667" y="1178.16" font-size="31" font-weight="400" fill="#1D293D" text-anchor="middle">契约校验与能力目录</text>
+<rect x="1437.3333333333335" y="1126" width="643.3333333333334" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1759.0000000000002" y="1178.16" font-size="31" font-weight="400" fill="#1D293D" text-anchor="middle">命令分发 / 查询服务</text>
+<rect x="2100.666666666667" y="1126" width="643.3333333333334" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2422.3333333333335" y="1178.16" font-size="31" font-weight="400" fill="#1D293D" text-anchor="middle">幂等回执 / 对象版本</text>
+<rect x="774.0" y="1226" width="643.3333333333334" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1095.6666666666667" y="1278.16" font-size="31" font-weight="400" fill="#1D293D" text-anchor="middle">后台任务 / 停止与恢复</text>
+<rect x="1437.3333333333335" y="1226" width="643.3333333333334" height="82" rx="20" fill="white" stroke="#7D66FF" stroke-width="3" filter="url(#shadow)"/>
+<circle cx="1465.3333333333335" cy="1267.0" r="7" fill="#DD409C"/>
+<text x="1759.0000000000002" y="1278.16" font-size="31" font-weight="400" fill="#1D293D" text-anchor="middle">openJiuwen ReAct / 技能</text>
+<rect x="2100.666666666667" y="1226" width="643.3333333333334" height="82" rx="20" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="2422.3333333333335" y="1278.16" font-size="31" font-weight="400" fill="#1D293D" text-anchor="middle">ToolBridge / 读写依据</text>
+<rect x="774" y="1342" width="1970" height="64" rx="18" fill="white" stroke="#E3E8F5" stroke-width="2" filter="url(#shadow)"/>
+<text x="1759" y="1385" font-size="30" font-weight="700" fill="#1D293D" text-anchor="middle">UI / HTTP / CLI / Agent 复用业务服务、校验和回执</text>
+<path d="m1747 1452 12 12 12-12" fill="none" stroke="#A4B0C7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="744" y="1492" width="2030" height="366" rx="32" fill="#EAF1FC"/>
+<text x="774" y="1554" font-size="36" font-weight="700" fill="#1D293D" text-anchor="start">平台适配与本地执行</text>
+<text x="1149" y="1554" font-size="29" font-weight="400" fill="#637591" text-anchor="start">· Platform adapters</text>
+<rect x="774" y="1588" width="975" height="164" rx="22" fill="white" stroke="#DCE5F7" stroke-width="2" filter="url(#shadow)"/>
+<text x="802" y="1638" font-size="32" font-weight="700" fill="#1D293D" text-anchor="start">桌面运行</text>
+<text x="802" y="1683" font-size="28" font-weight="400" fill="#637591" text-anchor="start">Linux / WSL · Playwright / Chromium</text>
+<text x="802" y="1724" font-size="27" font-weight="400" fill="#637591" text-anchor="start">本地文件 · 进程 · FFmpeg / FFprobe</text>
+<rect x="1769" y="1588" width="975" height="164" rx="22" fill="white" stroke="#DCE5F7" stroke-width="2" filter="url(#shadow)"/>
+<text x="1797" y="1638" font-size="32" font-weight="700" fill="#1D293D" text-anchor="start">鸿蒙运行</text>
+<text x="1797" y="1683" font-size="28" font-weight="400" fill="#637591" text-anchor="start">ArkTS / ArkWeb · MotionFrameHost</text>
+<text x="1797" y="1724" font-size="27" font-weight="400" fill="#637591" text-anchor="start">Python HNP · 沙箱路径 · ASSET 凭据</text>
+<text x="1759" y="1816" font-size="29" font-weight="400" fill="#637591" text-anchor="middle">共享动效绘制器：SVG / GSAP / Three.js    ·    媒体处理：FFmpeg / FFprobe</text>
+<rect x="2946" y="316" width="542" height="420" rx="34" fill="white" stroke="#7D66FF" stroke-width="3" filter="url(#shadow)"/>
+<g transform="translate(3190 358) scale(2.25)" fill="none" stroke="#7D66FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/></g>
+<text x="3217" y="483" font-size="43" font-weight="700" fill="#1D293D" text-anchor="middle">模型服务 API</text>
+<text x="3217" y="547" font-size="33" font-weight="400" fill="#637591" text-anchor="middle">DeepSeek · MiniMax</text>
+<text x="3217" y="604" font-size="28" font-weight="400" fill="#637591" text-anchor="middle">文本 · 图像 · 音频 · 视频</text>
+<text x="3217" y="668" font-size="25" font-weight="400" fill="#8390A9" text-anchor="middle">按模型与供应商能力接入</text>
+<rect x="2976" y="778" width="482" height="74" rx="37" fill="#FFF8ED" stroke="#F1BC73" stroke-width="2"/>
+<text x="3217" y="826" font-size="29" font-weight="400" fill="#AD6E14" text-anchor="middle">生成前固定输入快照</text>
+<path d="M2816 524 L2900 524" fill="none" stroke="#8390A9" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="2946" y="918" width="542" height="350" rx="34" fill="#FBFCFF" stroke="#C6D0EB" stroke-width="2" stroke-dasharray="7 6"/>
+<g transform="translate(3191 954) scale(2.1666666666666665)" fill="none" stroke="#8390A9" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></g>
+<text x="3217" y="1075" font-size="37" font-weight="700" fill="#1D293D" text-anchor="middle">网络研究与导入</text>
+<text x="3217" y="1136" font-size="28" font-weight="400" fill="#637591" text-anchor="middle">Bing 搜索 · 网页读取</text>
+<text x="3217" y="1190" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">URL 素材下载 · 来源证据</text>
+<path d="M2816 1094 L2900 1094" fill="none" stroke="#8390A9" stroke-width="3" marker-end="url(#arrow)"/>
+<rect x="2946" y="1330" width="542" height="506" rx="30" fill="#FCFBFF" stroke="#E6E0F6" stroke-width="2"/>
+<text x="3217" y="1402" font-size="34" font-weight="700" fill="#1D293D" text-anchor="middle">配置与调用边界</text>
+<text x="3217" y="1482" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">模型配置保存在本机</text>
+<text x="3217" y="1552" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">凭据不进入工程文件</text>
+<text x="3217" y="1622" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">鸿蒙 ASSET 保护凭据</text>
+<text x="3217" y="1692" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">任务与工具保留原请求身份</text>
+<text x="3217" y="1762" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">未知结果先核对原操作</text>
+<path d="M72 1950 L3528 1950" fill="none" stroke="#CDD6EB" stroke-width="2" stroke-dasharray="7 6"/>
+<rect x="1512" y="1924" width="576" height="52" rx="0" fill="#F7F8FD"/>
+<text x="1800" y="1960" font-size="27" font-weight="400" fill="#637591" text-anchor="middle">本机数据与外部请求边界</text>
+<rect x="72" y="1998" width="1692" height="202" rx="32" fill="#E8F7EF" stroke="#9DD9B5" stroke-width="3" stroke-dasharray="7 5"/>
+<g transform="translate(116 2040) scale(1.7916666666666667)" fill="none" stroke="#31935E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></g>
+<text x="190" y="2074" font-size="38" font-weight="700" fill="#1D293D" text-anchor="start">留在本机</text>
+<text x="390" y="2074" font-size="29" font-weight="400" fill="#637591" text-anchor="start">· Local persistence</text>
+<text x="190" y="2130" font-size="29" font-weight="400" fill="#637591" text-anchor="start">工程 SQLite · 素材文件 · 操作历史 · 变更集</text>
+<text x="190" y="2175" font-size="27" font-weight="400" fill="#637591" text-anchor="start">应用级存储：助手账本 · 技能库 · 动效库 · 模型配置</text>
+<rect x="1810" y="1998" width="1718" height="202" rx="32" fill="#FEF2E0" stroke="#EDC184" stroke-width="3" stroke-dasharray="7 5"/>
+<g transform="translate(1854 2040) scale(1.7916666666666667)" fill="none" stroke="#C88B2E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 8 4v6c0 5-5 8-8 10-3-2-8-5-8-10V6l8-4Z"/><path d="m8 12 3 3 5-6"/></g>
+<text x="1928" y="2074" font-size="38" font-weight="700" fill="#1D293D" text-anchor="start">外部请求</text>
+<text x="2128" y="2074" font-size="29" font-weight="400" fill="#637591" text-anchor="start">· Model &amp; network calls</text>
+<text x="1928" y="2130" font-size="28" font-weight="400" fill="#637591" text-anchor="start">所选模型的提示词与素材 · 搜索词 · 网页与下载 URL</text>
+<text x="1928" y="2175" font-size="27" font-weight="400" fill="#637591" text-anchor="start">固定生成输入 · 记录调用依据 · 未知提交不自动重发</text>
+<text x="72" y="2247" font-size="23" font-weight="400" fill="#8390A9" text-anchor="start">基于当前工作区代码 · 2026-12-09</text>
+<text x="3528" y="2247" font-size="23" font-weight="400" fill="#8390A9" text-anchor="end">前端共享 · 业务共享 · 平台差异在适配层</text>
+</g></svg>

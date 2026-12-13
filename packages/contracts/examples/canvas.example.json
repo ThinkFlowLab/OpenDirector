@@ -1,0 +1,1066 @@
+{
+  "valid": [
+    {
+      "name": "node-search-query",
+      "schema": "SearchQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "node.search",
+        "payload": {
+          "search": "text",
+          "limit": 50
+        }
+      }
+    },
+    {
+      "name": "node-search-response",
+      "schema": "SearchResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "items": [
+          {
+            "node": {
+              "id": "00000000-0000-4000-8000-00000000012c",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "schemaVersion": 2,
+              "revision": 1,
+              "createdAt": "2026-11-07T00:00:00Z",
+              "updatedAt": "2026-11-07T00:00:00Z",
+              "kind": "text",
+              "title": "text",
+              "presentation": {
+                "x": 0,
+                "y": 0,
+                "width": 300,
+                "height": 180,
+                "zIndex": 0,
+                "groupId": null,
+                "visible": true
+              },
+              "locked": false,
+              "binding": {
+                "role": "text",
+                "generationSpecId": null
+              },
+              "currentResultVersionId": null,
+              "selectionRevision": 0,
+              "runEpoch": 0
+            },
+            "asset": null
+          }
+        ],
+        "total": 1,
+        "counts": {
+          "text": 1
+        },
+        "nextAfter": null
+      }
+    },
+    {
+      "name": "generation-get-query",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "generation.get",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388"
+        }
+      }
+    },
+    {
+      "name": "generation-get-without-config",
+      "schema": "GenerationGetResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 0,
+        "nodeId": "00000000-0000-4000-8000-000000001388",
+        "node": {
+          "id": "00000000-0000-4000-8000-000000001388",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 2,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "revision": 1,
+          "updatedAt": "2026-11-07T00:00:00Z",
+          "kind": "text",
+          "title": "M0 text",
+          "presentation": {
+            "x": 40,
+            "y": 300,
+            "width": 300,
+            "height": 180,
+            "zIndex": 0,
+            "groupId": null,
+            "visible": true
+          },
+          "locked": false,
+          "binding": {
+            "role": "text",
+            "generationSpecId": null
+          },
+          "currentResultVersionId": "00000000-0000-4000-8000-000000001391",
+          "selectionRevision": 1,
+          "runEpoch": 0
+        },
+        "spec": null,
+        "references": [],
+        "expectedVersions": [
+          {
+            "objectType": "node",
+            "id": "00000000-0000-4000-8000-000000001388",
+            "revision": 1
+          }
+        ],
+        "operations": [
+          {
+            "key": "generation.save",
+            "available": true,
+            "reason": null
+          }
+        ],
+        "modelAvailability": {
+          "available": false,
+          "reason": "not_configured"
+        }
+      }
+    },
+    {
+      "name": "版本详情查询",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "node.result_detail",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "resultVersionId": "00000000-0000-4000-8000-000000000013"
+        }
+      },
+      "schema": "ResultDetailQuery"
+    },
+    {
+      "name": "手动版本详情",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 20,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "result": {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "sequence": 1,
+          "kind": "uploaded",
+          "asset": {
+            "assetId": "00000000-0000-4000-8000-000000000004",
+            "kind": "image",
+            "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+          },
+          "operationId": "00000000-0000-4000-8000-000000000005",
+          "jobId": null,
+          "inputSnapshotId": null,
+          "outputIndex": null,
+          "sourceResultVersionId": null
+        },
+        "asset": {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "revision": 1,
+          "updatedAt": "2026-11-07T00:00:00Z",
+          "kind": "image",
+          "name": "A1",
+          "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+          "storageKey": "assets/00000000-0000-4000-8000-000000000004",
+          "metadata": {
+            "mimeType": "image/png",
+            "sizeBytes": 20,
+            "width": 1280,
+            "height": 720
+          },
+          "provenance": {
+            "sourceKind": "upload",
+            "originNode": {
+              "nodeId": "00000000-0000-4000-8000-000000000002",
+              "kind": "image",
+              "titleAtCreation": "A"
+            },
+            "operationId": "00000000-0000-4000-8000-000000000005",
+            "jobId": null,
+            "inputSnapshotId": null,
+            "sourceAssets": []
+          }
+        },
+        "assetStatus": "available",
+        "isCurrent": false,
+        "isLatest": true,
+        "origin": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "titleAtCreation": "A",
+          "currentTitle": "A",
+          "state": "visible"
+        },
+        "snapshot": null,
+        "evidenceState": "not_applicable",
+        "historicalInputs": [],
+        "current": {
+          "node": {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "createdAt": "2026-11-07T00:00:00Z",
+            "revision": 15,
+            "updatedAt": "2026-11-07T00:00:00Z",
+            "kind": "image",
+            "title": "A",
+            "presentation": {
+              "x": 40,
+              "y": 40,
+              "width": 352,
+              "height": 198,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "material",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": "00000000-0000-4000-8000-000000000015",
+            "selectionRevision": 8,
+            "runEpoch": 0
+          },
+          "spec": null,
+          "references": []
+        },
+        "comparison": {
+          "state": "not_applicable",
+          "changedFields": [],
+          "inputs": []
+        },
+        "canAdopt": false,
+        "adoptionReason": "ALREADY_CURRENT"
+      },
+      "schema": "ResultDetailResponse"
+    },
+    {
+      "name": "编辑上下文查询",
+      "schema": "EditorContextQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "node.editor_context",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388"
+        }
+      }
+    },
+    {
+      "name": "无文档不自动创建",
+      "schema": "EditorContextResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 20,
+        "nodeId": "00000000-0000-4000-8000-000000001388",
+        "node": {
+          "id": "00000000-0000-4000-8000-000000001388",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 2,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "revision": 1,
+          "updatedAt": "2026-11-07T00:00:00Z",
+          "kind": "text",
+          "title": "M0 text",
+          "presentation": {
+            "x": 40,
+            "y": 300,
+            "width": 300,
+            "height": 180,
+            "zIndex": 0,
+            "groupId": null,
+            "visible": true
+          },
+          "locked": false,
+          "binding": {
+            "role": "text",
+            "generationSpecId": null
+          },
+          "currentResultVersionId": "00000000-0000-4000-8000-000000001391",
+          "selectionRevision": 1,
+          "runEpoch": 0
+        },
+        "state": "not_bound",
+        "primaryDocumentId": null,
+        "documents": [],
+        "operations": [
+          {
+            "key": "node.save_text",
+            "available": true,
+            "reason": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "已有文档查询",
+      "schema": "DocumentGetQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "document.get",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "documentId": "00000000-0000-4000-8000-000000000017",
+          "revision": 2
+        }
+      }
+    },
+    {
+      "name": "文档保持只读",
+      "schema": "DocumentGetResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 20,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "nodeRevision": 15,
+        "documentId": "00000000-0000-4000-8000-000000000017",
+        "document": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "revision": 2,
+          "updatedAt": "2026-11-07T00:00:00Z",
+          "ownerNodeId": "00000000-0000-4000-8000-000000000002",
+          "kind": "media_edit",
+          "data": {
+            "operationKey": "image.crop",
+            "parameterSchemaKey": "example.crop.v1",
+            "sources": [
+              {
+                "assetId": "00000000-0000-4000-8000-000000000006",
+                "kind": "image",
+                "fingerprint": "sha256:bf6e07792c35ee6945e0e453b83449b61f1cb15439319c6c619f22448e4f6c3f"
+              }
+            ],
+            "parameters": {
+              "rectangle": {
+                "x": 0,
+                "y": 0,
+                "width": 600,
+                "height": 400
+              }
+            }
+          }
+        },
+        "context": {
+          "documentId": "00000000-0000-4000-8000-000000000017",
+          "kind": "media_edit",
+          "revision": 2,
+          "primary": false,
+          "editor": null,
+          "editable": false,
+          "editingReason": "not_implemented",
+          "operations": [
+            {
+              "key": "document.get",
+              "available": true,
+              "reason": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "generation-catalog-query",
+      "schema": "GenerationCatalogQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "generation.catalog",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "name": "generation-catalog-metadata-without-executor",
+      "schema": "GenerationCatalogResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "text",
+        "modelSettingsRevision": 1,
+        "defaultModelConfigId": "00000000-0000-4000-8000-000000000003",
+        "items": [
+          {
+            "modelConfigId": "00000000-0000-4000-8000-000000000003",
+            "modelId": "sample-model",
+            "modelRevision": 1,
+            "providerId": "sample",
+            "hasKey": true,
+            "capabilities": [
+              {
+                "key": "text.sample",
+                "kind": "text",
+                "adapterKey": "sample",
+                "adapterVersion": "1.0",
+                "inputKinds": [
+                  "text"
+                ],
+                "parameterSchemaKey": null,
+                "parameterSchema": null,
+                "defaults": {},
+                "execution": {
+                  "available": false,
+                  "reason": "EXECUTOR_UNAVAILABLE"
+                },
+                "controls": {
+                  "cancel": false,
+                  "reconcile": false,
+                  "resumeModes": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "generation-catalog-known-model-inputs",
+      "schema": "GenerationCatalogResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "text",
+        "modelSettingsRevision": 1,
+        "defaultModelConfigId": "00000000-0000-4000-8000-000000000003",
+        "items": [
+          {
+            "modelConfigId": "00000000-0000-4000-8000-000000000003",
+            "modelId": "sample-model",
+            "modelRevision": 1,
+            "providerId": "sample",
+            "hasKey": true,
+            "capabilities": [
+              {
+                "key": "text.sample",
+                "kind": "text",
+                "adapterKey": "sample",
+                "adapterVersion": "1.0",
+                "inputKinds": [
+                  "text"
+                ],
+                "parameterSchemaKey": null,
+                "parameterSchema": null,
+                "defaults": {},
+                "execution": {
+                  "available": false,
+                  "reason": "EXECUTOR_UNAVAILABLE"
+                },
+                "controls": {
+                  "cancel": false,
+                  "reconcile": false,
+                  "resumeModes": []
+                },
+                "modelInputKinds": [
+                  "text",
+                  "image"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "generation-catalog-unknown-model-inputs",
+      "schema": "GenerationCatalogResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "text",
+        "modelSettingsRevision": 1,
+        "defaultModelConfigId": "00000000-0000-4000-8000-000000000003",
+        "items": [
+          {
+            "modelConfigId": "00000000-0000-4000-8000-000000000003",
+            "modelId": "sample-model",
+            "modelRevision": 1,
+            "providerId": "sample",
+            "hasKey": true,
+            "capabilities": [
+              {
+                "key": "text.sample",
+                "kind": "text",
+                "adapterKey": "sample",
+                "adapterVersion": "1.0",
+                "inputKinds": [
+                  "text"
+                ],
+                "parameterSchemaKey": null,
+                "parameterSchema": null,
+                "defaults": {},
+                "execution": {
+                  "available": false,
+                  "reason": "EXECUTOR_UNAVAILABLE"
+                },
+                "controls": {
+                  "cancel": false,
+                  "reconcile": false,
+                  "resumeModes": []
+                },
+                "modelInputKinds": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "history-paged-read",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "history.list",
+        "payload": {
+          "limit": 50
+        }
+      }
+    },
+    {
+      "name": "history-empty-state",
+      "schema": "HistoryListResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "revision": 0,
+        "nextBefore": null,
+        "items": [],
+        "undo": {
+          "actionId": null,
+          "summary": null,
+          "available": false,
+          "reason": null,
+          "nodeIds": []
+        },
+        "redo": {
+          "actionId": null,
+          "summary": null,
+          "available": false,
+          "reason": null,
+          "nodeIds": []
+        }
+      }
+    },
+    {
+      "name": "history-status-query",
+      "schema": "HistoryStatusQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "history.status",
+        "payload": {}
+      }
+    },
+    {
+      "name": "history-status-response",
+      "schema": "HistoryStatusResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "revision": 0,
+        "undo": {
+          "actionId": null,
+          "summary": null,
+          "nodeIds": [],
+          "available": false,
+          "reason": null
+        },
+        "redo": {
+          "actionId": null,
+          "summary": null,
+          "nodeIds": [],
+          "available": false,
+          "reason": null
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "node-search-invalid-limit",
+      "schema": "SearchQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "node.search",
+        "payload": {
+          "limit": 0
+        }
+      }
+    },
+    {
+      "name": "node-search-invalid-search",
+      "schema": "SearchQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "node.search",
+        "payload": {
+          "search": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      }
+    },
+    {
+      "name": "generation-get-rejects-cursor-write",
+      "schema": "GenerationGetQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "generation.get",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388",
+          "cursor": 2
+        }
+      }
+    },
+    {
+      "name": "generation-get-requires-baseline",
+      "schema": "GenerationGetResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 0,
+        "nodeId": "00000000-0000-4000-8000-000000001388",
+        "node": {
+          "id": "00000000-0000-4000-8000-000000001388",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 2,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "revision": 1,
+          "updatedAt": "2026-11-07T00:00:00Z",
+          "kind": "text",
+          "title": "M0 text",
+          "presentation": {
+            "x": 40,
+            "y": 300,
+            "width": 300,
+            "height": 180,
+            "zIndex": 0,
+            "groupId": null,
+            "visible": true
+          },
+          "locked": false,
+          "binding": {
+            "role": "text",
+            "generationSpecId": null
+          },
+          "currentResultVersionId": "00000000-0000-4000-8000-000000001391",
+          "selectionRevision": 1,
+          "runEpoch": 0
+        },
+        "spec": null,
+        "references": [],
+        "expectedVersions": [],
+        "operations": [
+          {
+            "key": "generation.save",
+            "available": true,
+            "reason": null
+          }
+        ],
+        "modelAvailability": {
+          "available": false,
+          "reason": "not_configured"
+        }
+      }
+    },
+    {
+      "name": "详情只接受明确版本身份",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "node.result_detail",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "resultVersionId": "00000000-0000-4000-8000-000000000013",
+          "force": true
+        }
+      },
+      "schema": "ResultDetailQuery"
+    },
+    {
+      "name": "详情不混淆隐藏和删除",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 20,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "result": {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "sequence": 1,
+          "kind": "uploaded",
+          "asset": {
+            "assetId": "00000000-0000-4000-8000-000000000004",
+            "kind": "image",
+            "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+          },
+          "operationId": "00000000-0000-4000-8000-000000000005",
+          "jobId": null,
+          "inputSnapshotId": null,
+          "outputIndex": null,
+          "sourceResultVersionId": null
+        },
+        "asset": {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "revision": 1,
+          "updatedAt": "2026-11-07T00:00:00Z",
+          "kind": "image",
+          "name": "A1",
+          "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+          "storageKey": "assets/00000000-0000-4000-8000-000000000004",
+          "metadata": {
+            "mimeType": "image/png",
+            "sizeBytes": 20,
+            "width": 1280,
+            "height": 720
+          },
+          "provenance": {
+            "sourceKind": "upload",
+            "originNode": {
+              "nodeId": "00000000-0000-4000-8000-000000000002",
+              "kind": "image",
+              "titleAtCreation": "A"
+            },
+            "operationId": "00000000-0000-4000-8000-000000000005",
+            "jobId": null,
+            "inputSnapshotId": null,
+            "sourceAssets": []
+          }
+        },
+        "assetStatus": "hidden",
+        "isCurrent": false,
+        "isLatest": true,
+        "origin": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "titleAtCreation": "A",
+          "currentTitle": "A",
+          "state": "visible"
+        },
+        "snapshot": null,
+        "evidenceState": "not_applicable",
+        "historicalInputs": [],
+        "current": {
+          "node": {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 2,
+            "createdAt": "2026-11-07T00:00:00Z",
+            "revision": 15,
+            "updatedAt": "2026-11-07T00:00:00Z",
+            "kind": "image",
+            "title": "A",
+            "presentation": {
+              "x": 40,
+              "y": 40,
+              "width": 352,
+              "height": 198,
+              "zIndex": 0,
+              "groupId": null,
+              "visible": true
+            },
+            "locked": false,
+            "binding": {
+              "role": "material",
+              "generationSpecId": null
+            },
+            "currentResultVersionId": "00000000-0000-4000-8000-000000000015",
+            "selectionRevision": 8,
+            "runEpoch": 0
+          },
+          "spec": null,
+          "references": []
+        },
+        "comparison": {
+          "state": "not_applicable",
+          "changedFields": [],
+          "inputs": []
+        },
+        "canAdopt": false,
+        "adoptionReason": "ALREADY_CURRENT"
+      },
+      "schema": "ResultDetailResponse"
+    },
+    {
+      "name": "上下文不接受强制写入",
+      "schema": "EditorContextQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "node.editor_context",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000001388",
+          "force": true
+        }
+      }
+    },
+    {
+      "name": "文档版本须有效",
+      "schema": "DocumentGetQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "document.get",
+        "payload": {
+          "nodeId": "00000000-0000-4000-8000-000000000002",
+          "documentId": "00000000-0000-4000-8000-000000000017",
+          "revision": 0
+        }
+      }
+    },
+    {
+      "name": "generation-catalog-rejects-credentials",
+      "schema": "GenerationCatalogResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "text",
+        "modelSettingsRevision": 1,
+        "defaultModelConfigId": "00000000-0000-4000-8000-000000000003",
+        "items": [
+          {
+            "modelConfigId": "00000000-0000-4000-8000-000000000003",
+            "modelId": "sample-model",
+            "modelRevision": 1,
+            "providerId": "sample",
+            "hasKey": true,
+            "capabilities": [
+              {
+                "key": "text.sample",
+                "kind": "text",
+                "adapterKey": "sample",
+                "adapterVersion": "1.0",
+                "inputKinds": [
+                  "text"
+                ],
+                "parameterSchemaKey": null,
+                "parameterSchema": null,
+                "defaults": {},
+                "execution": {
+                  "available": false,
+                  "reason": "EXECUTOR_UNAVAILABLE"
+                },
+                "controls": {
+                  "cancel": false,
+                  "reconcile": false,
+                  "resumeModes": []
+                }
+              }
+            ],
+            "apiKey": "forbidden-example-secret"
+          }
+        ]
+      }
+    },
+    {
+      "name": "generation-capability-rejects-unknown-input",
+      "schema": "GenerationCatalogResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "text",
+        "modelSettingsRevision": 1,
+        "defaultModelConfigId": "00000000-0000-4000-8000-000000000003",
+        "items": [
+          {
+            "modelConfigId": "00000000-0000-4000-8000-000000000003",
+            "modelId": "sample-model",
+            "modelRevision": 1,
+            "providerId": "sample",
+            "hasKey": true,
+            "capabilities": [
+              {
+                "key": "text.sample",
+                "kind": "text",
+                "adapterKey": "sample",
+                "adapterVersion": "1.0",
+                "inputKinds": [
+                  "subject"
+                ],
+                "parameterSchemaKey": null,
+                "parameterSchema": null,
+                "defaults": {},
+                "execution": {
+                  "available": false,
+                  "reason": "EXECUTOR_UNAVAILABLE"
+                },
+                "controls": {
+                  "cancel": false,
+                  "reconcile": false,
+                  "resumeModes": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "generation-unavailable-requires-reason",
+      "schema": "GenerationCatalogResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "text",
+        "modelSettingsRevision": 1,
+        "defaultModelConfigId": "00000000-0000-4000-8000-000000000003",
+        "items": [
+          {
+            "modelConfigId": "00000000-0000-4000-8000-000000000003",
+            "modelId": "sample-model",
+            "modelRevision": 1,
+            "providerId": "sample",
+            "hasKey": true,
+            "capabilities": [
+              {
+                "key": "text.sample",
+                "kind": "text",
+                "adapterKey": "sample",
+                "adapterVersion": "1.0",
+                "inputKinds": [
+                  "text"
+                ],
+                "parameterSchemaKey": null,
+                "parameterSchema": null,
+                "defaults": {},
+                "execution": {
+                  "available": false,
+                  "reason": null
+                },
+                "controls": {
+                  "cancel": false,
+                  "reconcile": false,
+                  "resumeModes": []
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "generation-catalog-invalid-model-input-kind",
+      "schema": "GenerationCatalogResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 1,
+        "nodeId": "00000000-0000-4000-8000-000000000002",
+        "kind": "text",
+        "modelSettingsRevision": 1,
+        "defaultModelConfigId": "00000000-0000-4000-8000-000000000003",
+        "items": [
+          {
+            "modelConfigId": "00000000-0000-4000-8000-000000000003",
+            "modelId": "sample-model",
+            "modelRevision": 1,
+            "providerId": "sample",
+            "hasKey": true,
+            "capabilities": [
+              {
+                "key": "text.sample",
+                "kind": "text",
+                "adapterKey": "sample",
+                "adapterVersion": "1.0",
+                "inputKinds": [
+                  "text"
+                ],
+                "parameterSchemaKey": null,
+                "parameterSchema": null,
+                "defaults": {},
+                "execution": {
+                  "available": false,
+                  "reason": "EXECUTOR_UNAVAILABLE"
+                },
+                "controls": {
+                  "cancel": false,
+                  "reconcile": false,
+                  "resumeModes": []
+                },
+                "modelInputKinds": [
+                  "binary"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "history-read-limit-is-bounded",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "history.list",
+        "payload": {
+          "limit": 101
+        }
+      }
+    },
+    {
+      "name": "history-has-no-arbitrary-restore-query",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "history.restore",
+        "payload": {
+          "limit": 50
+        }
+      }
+    },
+    {
+      "name": "history-status-does-not-request-a-page",
+      "schema": "HistoryStatusQuery",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "history.status",
+        "payload": {
+          "limit": 50
+        }
+      }
+    }
+  ]
+}

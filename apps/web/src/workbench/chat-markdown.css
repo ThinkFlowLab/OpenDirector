@@ -1,0 +1,23 @@
+.chat-message-content.chat-markdown {min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.7;}
+.chat-markdown>:first-child {margin-top:0;}
+.chat-markdown>:last-child {margin-bottom:0;}
+.chat-markdown p {margin:.65em 0;}
+.chat-markdown :is(h1,h2,h3,h4,h5,h6) {margin:1.05em 0 .45em;line-height:1.4;font-weight:600;}
+.chat-markdown h1 {font-size:1.35em;}
+.chat-markdown h2 {font-size:1.22em;}
+.chat-markdown :is(h3,h4,h5,h6) {font-size:1.08em;}
+.chat-markdown :is(ul,ol) {margin:.6em 0;padding-left:1.65em;}
+.chat-markdown li {margin:.22em 0;}
+.chat-markdown li>p {margin:.25em 0;}
+.chat-markdown a {color:#c4b8e4;text-decoration:underline;text-underline-offset:3px;}
+.chat-markdown blockquote {margin:.7em 0;padding:.1em .9em;border-left:2px solid #ffffff35;color:#b6b4bc;}
+.chat-markdown code {padding:.1em .3em;border-radius:4px;background:#ffffff0c;font-size:.91em;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
+.chat-markdown pre {max-width:100%;margin:.7em 0;padding:12px;overflow:auto;border-radius:8px;background:#101012;white-space:pre;}
+.chat-markdown pre code {padding:0;background:transparent;}
+.chat-markdown-table {max-width:100%;overflow:auto;margin:.7em 0;}
+.chat-markdown table {width:100%;border-collapse:collapse;font-size:.94em;}
+.chat-markdown :is(th,td) {padding:7px 10px;border:1px solid #ffffff20;vertical-align:top;text-align:left;}
+.chat-markdown th {background:#ffffff08;font-weight:600;}
+.chat-markdown hr {margin:1em 0;border:0;border-top:1px solid #ffffff24;}
+.chat-markdown .task-list-item {list-style:none;}
+.chat-markdown input[type=checkbox] {margin-right:.45em;accent-color:#c4b8e4;}

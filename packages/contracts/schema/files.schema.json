@@ -1,0 +1,1687 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:files",
+  "$defs": {
+    "AudioWaveformData": {
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "const": "peak-v1-512"
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "duration": {
+          "type": "object",
+          "properties": {
+            "ticks": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "ticksPerSecond": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "ticks",
+            "ticksPerSecond"
+          ],
+          "additionalProperties": false
+        },
+        "peaks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 512,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "required": [
+        "algorithm",
+        "fingerprint",
+        "duration",
+        "peaks"
+      ],
+      "additionalProperties": false
+    },
+    "AudioWaveformResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "assetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "waveform": {
+          "$ref": "#/$defs/AudioWaveformData"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "assetId",
+        "waveform"
+      ],
+      "additionalProperties": false
+    },
+    "UploadKind": {
+      "enum": [
+        "text",
+        "image",
+        "video",
+        "audio",
+        "motion"
+      ]
+    },
+    "UploadReceipt": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "contractVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "importToken": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "kind": {
+              "const": "text"
+            },
+            "fingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "encoding": {
+                  "const": "utf-8"
+                },
+                "format": {
+                  "enum": [
+                    "plain",
+                    "markdown"
+                  ]
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "encoding",
+                "format"
+              ],
+              "additionalProperties": false
+            },
+            "createdAt": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "contractVersion",
+            "projectId",
+            "importToken",
+            "kind",
+            "fingerprint",
+            "metadata",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "contractVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "importToken": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "kind": {
+              "const": "image"
+            },
+            "fingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "displayAspectRatio": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                },
+                "displaySize": {
+                  "type": "object",
+                  "properties": {
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            "createdAt": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "contractVersion",
+            "projectId",
+            "importToken",
+            "kind",
+            "fingerprint",
+            "metadata",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "contractVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "importToken": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "kind": {
+              "const": "video"
+            },
+            "fingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "duration": {
+                  "type": "object",
+                  "properties": {
+                    "ticks": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ticksPerSecond": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "ticks",
+                    "ticksPerSecond"
+                  ],
+                  "additionalProperties": false
+                },
+                "frameRate": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                },
+                "hasAudio": {
+                  "type": "boolean"
+                },
+                "displayAspectRatio": {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Rational"
+                },
+                "displaySize": {
+                  "type": "object",
+                  "properties": {
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "width",
+                    "height"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "width",
+                "height",
+                "duration",
+                "frameRate",
+                "hasAudio"
+              ],
+              "additionalProperties": false
+            },
+            "createdAt": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "contractVersion",
+            "projectId",
+            "importToken",
+            "kind",
+            "fingerprint",
+            "metadata",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "contractVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "importToken": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "kind": {
+              "const": "audio"
+            },
+            "fingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "mimeType": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "duration": {
+                  "type": "object",
+                  "properties": {
+                    "ticks": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "ticksPerSecond": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "ticks",
+                    "ticksPerSecond"
+                  ],
+                  "additionalProperties": false
+                },
+                "sampleRate": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "channels": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "mimeType",
+                "sizeBytes",
+                "duration",
+                "sampleRate",
+                "channels"
+              ],
+              "additionalProperties": false
+            },
+            "createdAt": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "contractVersion",
+            "projectId",
+            "importToken",
+            "kind",
+            "fingerprint",
+            "metadata",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "contractVersion": {
+              "const": 1
+            },
+            "projectId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "importToken": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "kind": {
+              "const": "motion"
+            },
+            "fingerprint": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+            },
+            "metadata": {
+              "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Metadata"
+            },
+            "createdAt": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "contractVersion",
+            "projectId",
+            "importToken",
+            "kind",
+            "fingerprint",
+            "metadata",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PublishManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "request": {
+          "$ref": "urn:opendirector:contracts:v1:files#/$defs/PublicationCommand"
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "asset": {
+          "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+        },
+        "importToken": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "request",
+        "requestFingerprint",
+        "asset",
+        "importToken"
+      ],
+      "additionalProperties": false
+    },
+    "RecoveryOptions": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "resume": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "resume"
+      ],
+      "additionalProperties": false
+    },
+    "RecoveryReport": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "anyOf": [
+                  {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "assetId": {
+                "anyOf": [
+                  {
+                    "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "committed",
+                  "rejected",
+                  "resumed",
+                  "issue"
+                ]
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId",
+              "assetId",
+              "status",
+              "code"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "PublicationCommand": {
+      "oneOf": [
+        {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/AssetRegisterCommand"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/NodeSaveTextCommand"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/NodeImportFileCommand"
+        },
+        {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/EditCommand"
+        }
+      ]
+    },
+    "AssetOrigin": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "titleAtCreation": {
+          "type": "string"
+        },
+        "currentTitle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "visible",
+            "hidden",
+            "deleted"
+          ]
+        }
+      },
+      "required": [
+        "nodeId",
+        "titleAtCreation",
+        "currentTitle",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "AssetEntry": {
+      "type": "object",
+      "properties": {
+        "asset": {
+          "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+        },
+        "origin": {
+          "$ref": "#/$defs/AssetOrigin"
+        },
+        "currentUseCount": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "resultVersionCount": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "deletion": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:project#/$defs/AssetDeletion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cleanupPending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "asset",
+        "origin",
+        "currentUseCount",
+        "resultVersionCount"
+      ],
+      "additionalProperties": false
+    },
+    "AssetUsage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": [
+                "current_node",
+                "result_version"
+              ]
+            },
+            "nodeId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "nodeTitle": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "nodeState": {
+              "enum": [
+                "visible",
+                "hidden",
+                "deleted"
+              ]
+            },
+            "resultVersionId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "sequence": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+            }
+          },
+          "required": [
+            "type",
+            "nodeId",
+            "nodeTitle",
+            "nodeState",
+            "resultVersionId",
+            "sequence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "dependency"
+            },
+            "collection": {
+              "type": "string"
+            },
+            "objectId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "field": {
+              "type": "string"
+            },
+            "usage": {
+              "type": "string"
+            },
+            "nodeId": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "jobIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "collection",
+            "objectId",
+            "field",
+            "usage",
+            "nodeId",
+            "jobIds"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AssetListQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "asset.list"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "after": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "changeCursor": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/UploadKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "search": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "includeDeleted": {
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "AssetListResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssetEntry"
+          },
+          "maxItems": 200
+        },
+        "total": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "nextAfter": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "items",
+        "total",
+        "nextAfter"
+      ],
+      "additionalProperties": false
+    },
+    "AssetGetQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "asset.get"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assetId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "changeCursor": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "assetId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "AssetGetResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "assetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "entry": {
+          "$ref": "#/$defs/AssetEntry"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "assetId",
+        "entry"
+      ],
+      "additionalProperties": false
+    },
+    "AssetUsagesQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "asset.usages"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assetId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "after": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "changeCursor": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "assetId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "AssetUsagesResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "assetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "scope": {
+          "enum": [
+            "current_nodes_and_result_versions",
+            "project_dependencies"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssetUsage"
+          },
+          "maxItems": 200
+        },
+        "total": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "nextAfter": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "assetId",
+        "scope",
+        "items",
+        "total",
+        "nextAfter"
+      ],
+      "additionalProperties": false
+    },
+    "AssetSummaryQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "asset.summary"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "AssetSummaryResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "total": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "counts": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+          }
+        },
+        "cover": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssetEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "total",
+        "counts",
+        "cover"
+      ],
+      "additionalProperties": false
+    },
+    "ArchivePrepareInput": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "assetIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "contractVersion",
+        "assetIds"
+      ],
+      "additionalProperties": false
+    },
+    "ArchivePrepared": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "assetIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        },
+        "downloadToken": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "expiresAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "sizeBytes": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "assetIds",
+        "downloadToken",
+        "expiresAt",
+        "sizeBytes"
+      ],
+      "additionalProperties": false
+    },
+    "AssetCopyEntry": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+        },
+        "targetAssetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "source",
+        "targetAssetId"
+      ],
+      "additionalProperties": false
+    },
+    "AssetCopyManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "request": {
+          "allOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:commands#/$defs/NodesAddAssetsCommand"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "payload": {
+                  "type": "object",
+                  "required": [
+                    "sourceProjectId"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "sourceProjectName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/AssetCopyEntry"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "request",
+        "requestFingerprint",
+        "sourceProjectName",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "FileImportPolicy": {
+      "const": {
+        "extensions": {
+          "text": [
+            "txt",
+            "md"
+          ],
+          "image": [
+            "png",
+            "jpg",
+            "jpeg",
+            "webp"
+          ],
+          "video": [
+            "mp4",
+            "webm"
+          ],
+          "audio": [
+            "wav",
+            "mp3",
+            "ogg",
+            "flac"
+          ]
+        },
+        "maxFiles": 200,
+        "maxFileBytes": 2147483648,
+        "maxBatchBytes": 8589934592,
+        "codecs": {
+          "video/mp4": {
+            "video": [
+              "h264"
+            ],
+            "audio": [
+              "aac",
+              "mp3"
+            ]
+          },
+          "video/webm": {
+            "video": [
+              "vp8",
+              "vp9",
+              "av1"
+            ],
+            "audio": [
+              "opus",
+              "vorbis"
+            ]
+          },
+          "audio/wav": {
+            "audio": [
+              "pcm_u8",
+              "pcm_s16le",
+              "pcm_s24le",
+              "pcm_s32le",
+              "pcm_f32le",
+              "pcm_f64le"
+            ]
+          },
+          "audio/mpeg": {
+            "audio": [
+              "mp3"
+            ]
+          },
+          "audio/ogg": {
+            "audio": [
+              "vorbis",
+              "opus"
+            ]
+          },
+          "audio/flac": {
+            "audio": [
+              "flac"
+            ]
+          }
+        }
+      }
+    },
+    "FileImportEntry": {
+      "type": "object",
+      "properties": {
+        "upload": {
+          "$ref": "#/$defs/UploadReceipt"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "targetAssetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        }
+      },
+      "required": [
+        "upload",
+        "name",
+        "targetAssetId"
+      ],
+      "additionalProperties": false
+    },
+    "FileImportManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "request": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/NodesImportFilesCommand"
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/FileImportEntry"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "request",
+        "requestFingerprint",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeleteReason": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "objectId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "objectId"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeleteItem": {
+      "type": "object",
+      "properties": {
+        "asset": {
+          "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+        },
+        "deletion": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:project#/$defs/AssetDeletion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cleanupPending": {
+          "type": "boolean"
+        },
+        "currentNodeIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          }
+        },
+        "resultVersionCount": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "dependencyCount": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "activeJobIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssetDeleteReason"
+          }
+        }
+      },
+      "required": [
+        "asset",
+        "deletion",
+        "cleanupPending",
+        "currentNodeIds",
+        "resultVersionCount",
+        "dependencyCount",
+        "activeJobIds",
+        "reasons"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeleteImpact": {
+      "type": "object",
+      "properties": {
+        "assetIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AssetDeleteItem"
+          }
+        },
+        "currentNodeCount": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "resultVersionCount": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "dependencyCount": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "bytesToClean": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "allowed": {
+          "type": "boolean"
+        },
+        "impactFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "expectedVersions": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/ExpectedVersions"
+        }
+      },
+      "required": [
+        "assetIds",
+        "items",
+        "currentNodeCount",
+        "resultVersionCount",
+        "dependencyCount",
+        "bytesToClean",
+        "allowed",
+        "impactFingerprint",
+        "expectedVersions"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeletePreviewQuery": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "query": {
+          "const": "assets.delete_preview"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "assetIds": {
+              "type": "array",
+              "items": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              },
+              "minItems": 1,
+              "maxItems": 200,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "assetIds"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "query",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeletePreviewResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "changeCursor": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Counter"
+        },
+        "impact": {
+          "$ref": "#/$defs/AssetDeleteImpact"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "changeCursor",
+        "impact"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeleteManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "request": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/AssetsDeleteCommand"
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "createdAt": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Timestamp"
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "asset": {
+                "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+              },
+              "deletionId": {
+                "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+              }
+            },
+            "required": [
+              "asset",
+              "deletionId"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "request",
+        "requestFingerprint",
+        "createdAt",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "AssetDeletion": {
+      "$ref": "urn:opendirector:contracts:v1:project#/$defs/AssetDeletion"
+    },
+    "VideoFramesResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "assetId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "ticksPerSecond": {
+          "const": 1000000
+        },
+        "positions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uniqueItems": true
+        },
+        "sourceOffsetTicks": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "assetId",
+        "fingerprint",
+        "ticksPerSecond",
+        "positions",
+        "sourceOffsetTicks"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

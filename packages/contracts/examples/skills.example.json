@@ -1,0 +1,499 @@
+{
+  "valid": [
+    {
+      "name": "skills Selection",
+      "schema": "Selection",
+      "value": {
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "version": null
+      }
+    },
+    {
+      "name": "skills Document",
+      "schema": "Document",
+      "value": {
+        "name": "规范分镜",
+        "description": "按固定字段组织分镜",
+        "instructions": "每个镜头列出画面、动作和对白。",
+        "resources": [],
+        "requiredTools": [
+          "node_read"
+        ]
+      }
+    },
+    {
+      "name": "skills Metadata",
+      "schema": "Metadata",
+      "value": {
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "source": "builtin",
+        "version": 1,
+        "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "规范分镜",
+        "description": "按固定字段组织分镜",
+        "resourceCount": 0,
+        "requiredTools": [
+          "node_read"
+        ],
+        "readOnly": true,
+        "updatedAt": "2026-11-22T00:00:00Z"
+      }
+    },
+    {
+      "name": "skills ListRequest",
+      "schema": "ListRequest",
+      "value": {
+        "contractVersion": 1,
+        "search": "",
+        "source": "all",
+        "after": null,
+        "limit": 20
+      }
+    },
+    {
+      "name": "skills ListResponse",
+      "schema": "ListResponse",
+      "value": {
+        "contractVersion": 1,
+        "items": [
+          {
+            "skillId": "00000000-0000-4000-8000-000000000001",
+            "source": "builtin",
+            "version": 1,
+            "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "规范分镜",
+            "description": "按固定字段组织分镜",
+            "resourceCount": 0,
+            "requiredTools": [
+              "node_read"
+            ],
+            "readOnly": true,
+            "updatedAt": "2026-11-22T00:00:00Z"
+          }
+        ],
+        "total": 1,
+        "nextCursor": null
+      }
+    },
+    {
+      "name": "skills GetRequest",
+      "schema": "GetRequest",
+      "value": {
+        "contractVersion": 1,
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "version": null
+      }
+    },
+    {
+      "name": "skills GetResponse",
+      "schema": "GetResponse",
+      "value": {
+        "contractVersion": 1,
+        "skill": {
+          "skillId": "00000000-0000-4000-8000-000000000001",
+          "source": "builtin",
+          "version": 1,
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "resourceCount": 0,
+          "requiredTools": [
+            "node_read"
+          ],
+          "readOnly": true,
+          "updatedAt": "2026-11-22T00:00:00Z"
+        },
+        "document": {
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "instructions": "每个镜头列出画面、动作和对白。",
+          "resources": [],
+          "requiredTools": [
+            "node_read"
+          ]
+        }
+      }
+    },
+    {
+      "name": "skills RegisterRequest",
+      "schema": "RegisterRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "register",
+        "skillId": null,
+        "expectedVersion": null,
+        "document": {
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "instructions": "每个镜头列出画面、动作和对白。",
+          "resources": [],
+          "requiredTools": [
+            "node_read"
+          ]
+        }
+      }
+    },
+    {
+      "name": "skills ImportRequest",
+      "schema": "ImportRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "import",
+        "skillId": null,
+        "expectedVersion": null,
+        "filename": "SKILL.md",
+        "contentBase64": "YQ=="
+      }
+    },
+    {
+      "name": "skills CopyRequest",
+      "schema": "CopyRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "copy",
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "version": null,
+        "name": "我的分镜规范"
+      }
+    },
+    {
+      "name": "skills DeleteRequest",
+      "schema": "DeleteRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "delete",
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersion": 1
+      }
+    },
+    {
+      "name": "skills ActionResponse",
+      "schema": "ActionResponse",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "register",
+        "skill": {
+          "skillId": "00000000-0000-4000-8000-000000000001",
+          "source": "builtin",
+          "version": 1,
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "resourceCount": 0,
+          "requiredTools": [
+            "node_read"
+          ],
+          "readOnly": true,
+          "updatedAt": "2026-11-22T00:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "skills ImportPreviewRequest",
+      "schema": "ImportPreviewRequest",
+      "value": {
+        "contractVersion": 1,
+        "filename": "example.txt",
+        "contentBase64": "eA==",
+        "targetSkillId": null
+      }
+    },
+    {
+      "name": "skills ImportPreviewResponse",
+      "schema": "ImportPreviewResponse",
+      "value": {
+        "contractVersion": 1,
+        "documentFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "规范",
+        "description": "说明",
+        "match": null,
+        "target": null,
+        "targetMatchesName": false
+      }
+    },
+    {
+      "name": "skills ExportRequest",
+      "schema": "ExportRequest",
+      "value": {
+        "contractVersion": 1,
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "version": null
+      }
+    },
+    {
+      "name": "skills Document additional metadata",
+      "schema": "Document",
+      "value": {
+        "name": "规范分镜",
+        "description": "按固定字段组织分镜",
+        "instructions": "每个镜头列出画面、动作和对白。",
+        "resources": [],
+        "requiredTools": [
+          "node_read"
+        ],
+        "extraMetadata": {
+          "author": "作者",
+          "tags": [
+            "video",
+            "image"
+          ],
+          "options": {
+            "platform": [
+              "desktop",
+              "harmony"
+            ]
+          },
+          "empty": null,
+          "count": 0,
+          "enabled": false
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "skills reject extra Selection",
+      "schema": "Selection",
+      "value": {
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "version": null,
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra Document",
+      "schema": "Document",
+      "value": {
+        "name": "规范分镜",
+        "description": "按固定字段组织分镜",
+        "instructions": "每个镜头列出画面、动作和对白。",
+        "resources": [],
+        "requiredTools": [
+          "node_read"
+        ],
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra Metadata",
+      "schema": "Metadata",
+      "value": {
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "source": "builtin",
+        "version": 1,
+        "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "规范分镜",
+        "description": "按固定字段组织分镜",
+        "resourceCount": 0,
+        "requiredTools": [
+          "node_read"
+        ],
+        "readOnly": true,
+        "updatedAt": "2026-11-22T00:00:00Z",
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra ListRequest",
+      "schema": "ListRequest",
+      "value": {
+        "contractVersion": 1,
+        "search": "",
+        "source": "all",
+        "after": null,
+        "limit": 20,
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra ListResponse",
+      "schema": "ListResponse",
+      "value": {
+        "contractVersion": 1,
+        "items": [
+          {
+            "skillId": "00000000-0000-4000-8000-000000000001",
+            "source": "builtin",
+            "version": 1,
+            "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "规范分镜",
+            "description": "按固定字段组织分镜",
+            "resourceCount": 0,
+            "requiredTools": [
+              "node_read"
+            ],
+            "readOnly": true,
+            "updatedAt": "2026-11-22T00:00:00Z"
+          }
+        ],
+        "total": 1,
+        "nextCursor": null,
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra GetRequest",
+      "schema": "GetRequest",
+      "value": {
+        "contractVersion": 1,
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "version": null,
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra GetResponse",
+      "schema": "GetResponse",
+      "value": {
+        "contractVersion": 1,
+        "skill": {
+          "skillId": "00000000-0000-4000-8000-000000000001",
+          "source": "builtin",
+          "version": 1,
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "resourceCount": 0,
+          "requiredTools": [
+            "node_read"
+          ],
+          "readOnly": true,
+          "updatedAt": "2026-11-22T00:00:00Z"
+        },
+        "document": {
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "instructions": "每个镜头列出画面、动作和对白。",
+          "resources": [],
+          "requiredTools": [
+            "node_read"
+          ]
+        },
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra RegisterRequest",
+      "schema": "RegisterRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "register",
+        "skillId": null,
+        "expectedVersion": null,
+        "document": {
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "instructions": "每个镜头列出画面、动作和对白。",
+          "resources": [],
+          "requiredTools": [
+            "node_read"
+          ]
+        },
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra ImportRequest",
+      "schema": "ImportRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "import",
+        "skillId": null,
+        "expectedVersion": null,
+        "filename": "SKILL.md",
+        "contentBase64": "YQ==",
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra CopyRequest",
+      "schema": "CopyRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "copy",
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "version": null,
+        "unknown": true,
+        "name": "我的分镜规范"
+      }
+    },
+    {
+      "name": "skills reject extra DeleteRequest",
+      "schema": "DeleteRequest",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "delete",
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "expectedVersion": 1,
+        "unknown": true
+      }
+    },
+    {
+      "name": "skills reject extra ActionResponse",
+      "schema": "ActionResponse",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000001",
+        "action": "register",
+        "skill": {
+          "skillId": "00000000-0000-4000-8000-000000000001",
+          "source": "builtin",
+          "version": 1,
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "name": "规范分镜",
+          "description": "按固定字段组织分镜",
+          "resourceCount": 0,
+          "requiredTools": [
+            "node_read"
+          ],
+          "readOnly": true,
+          "updatedAt": "2026-11-22T00:00:00Z"
+        },
+        "unknown": true
+      }
+    },
+    {
+      "name": "builtins are read only",
+      "schema": "Metadata",
+      "value": {
+        "skillId": "00000000-0000-4000-8000-000000000001",
+        "source": "builtin",
+        "version": 1,
+        "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "规范分镜",
+        "description": "按固定字段组织分镜",
+        "resourceCount": 0,
+        "requiredTools": [
+          "node_read"
+        ],
+        "readOnly": false,
+        "updatedAt": "2026-11-22T00:00:00Z"
+      }
+    },
+    {
+      "name": "extra metadata cannot shadow known fields",
+      "schema": "Document",
+      "value": {
+        "name": "规范分镜",
+        "description": "按固定字段组织分镜",
+        "instructions": "每个镜头列出画面、动作和对白。",
+        "resources": [],
+        "requiredTools": [
+          "node_read"
+        ],
+        "extraMetadata": {
+          "name": "shadow"
+        }
+      }
+    }
+  ]
+}

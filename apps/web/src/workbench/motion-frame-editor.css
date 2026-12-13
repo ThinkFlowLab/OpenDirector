@@ -1,0 +1,13 @@
+.workspace-dialog.motion-frame-dialog{width:min(948px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 24px);overflow:auto;background:transparent;border:0;box-shadow:none}
+.motion-frame-dialog>.dialog-heading{padding:0 0 6px;min-height:32px;flex-shrink:0}
+.motion-frame-dialog>.dialog-heading h2{font-size:15px;text-shadow:0 1px 4px #000}
+.motion-frame-editor{gap:20px;pointer-events:auto}
+.motion-frame-editor .media-time-preview{width:100%;height:min(500px,calc(100dvh - 230px));min-height:100px;border-radius:0}
+.motion-frame-editor .media-time-preview canvas{display:block;flex-shrink:0;background:repeating-conic-gradient(#303033 0% 25%,#252527 0% 50%) 0/16px 16px}
+.motion-frame-editor .media-time-controls{width:min(820px,100%)}
+.motion-frame-editor .media-time-track{outline-offset:3px}
+.motion-frame-editor .media-frame-list{overflow:visible;min-width:220px}
+.motion-frame-editor .media-time-footer .media-edit-confirm{margin-left:6px}
+@media(max-width:650px){.motion-frame-editor .media-time-footer{flex-wrap:wrap;row-gap:10px}.motion-frame-editor .media-frame-list{flex:1;min-width:220px}.motion-frame-editor .media-frame-actions{margin-left:auto}}
+
+.motion-frame-footer-actions{display:flex;align-items:center;flex-shrink:0;margin-left:auto}

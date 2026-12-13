@@ -1,0 +1,1689 @@
+{
+  "description": "M3-01 契约正反例；不代表已开放任务执行或公共路由。",
+  "valid": [
+    {
+      "name": "success",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown-progress",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "running",
+        "phase": "executing",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "queued",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "queued",
+        "phase": "queued",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": null,
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "safe-local-recovery",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "interrupted",
+        "phase": "executing",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": {
+          "stage": "executing",
+          "attempt": 1,
+          "recovery": {
+            "mode": "restart_local"
+          }
+        },
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "failed",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "failed",
+        "phase": "executing",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": null,
+        "error": {
+          "code": "EXECUTION_FAILED",
+          "message": "test evidence"
+        },
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "cancelled-before-start",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "cancelled",
+        "phase": "queued",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": null,
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": true,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "output-registration-basis",
+      "schema": "RecoveryBasis",
+      "value": {
+        "mode": "register_outputs",
+        "publicationIds": [
+          "00000000-0000-4000-8000-00000000000a"
+        ]
+      }
+    },
+    {
+      "name": "executor-capabilities",
+      "schema": "ExecutorCapabilities",
+      "value": {
+        "cancel": false,
+        "reconcile": true,
+        "resumeModes": [
+          "poll_remote",
+          "register_outputs"
+        ]
+      }
+    },
+    {
+      "name": "available-action",
+      "schema": "ActionAvailability",
+      "value": {
+        "available": true,
+        "reason": null
+      }
+    },
+    {
+      "name": "unavailable-action",
+      "schema": "ActionAvailability",
+      "value": {
+        "available": false,
+        "reason": "JOB_FINISHED"
+      }
+    },
+    {
+      "name": "list-filters",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "job.list",
+        "payload": {
+          "statuses": [
+            "queued",
+            "interrupted"
+          ],
+          "limit": 50,
+          "after": null
+        }
+      }
+    },
+    {
+      "name": "get",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "job.get",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a"
+        }
+      }
+    },
+    {
+      "name": "bounded-wait",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "job.wait",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a",
+          "afterRevision": 3,
+          "timeoutMs": 30000
+        }
+      }
+    },
+    {
+      "name": "cancel",
+      "schema": "ControlCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "command": "job.cancel",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "reconcile",
+      "schema": "ControlCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "command": "job.reconcile",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "resume",
+      "schema": "ControlCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "command": "job.resume",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "ListResponse",
+      "schema": "ListResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 0,
+        "items": [
+          {
+            "job": {
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "schemaVersion": 1,
+              "createdAt": "2026-11-07T00:00:00Z",
+              "revision": 3,
+              "updatedAt": "2026-11-07T00:00:00Z",
+              "operationId": "00000000-0000-4000-8000-000000000014",
+              "targetNodeId": "00000000-0000-4000-8000-000000000003",
+              "kind": "generation",
+              "executorKey": "example-only.video",
+              "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+              "status": "queued",
+              "phase": "queued",
+              "progress": null,
+              "acceptedAt": "2026-11-07T00:00:00Z",
+              "startedAt": null,
+              "finishedAt": null,
+              "submission": {
+                "state": "not_submitted",
+                "remoteTaskId": null
+              },
+              "checkpoint": null,
+              "error": null,
+              "cancelRequested": false,
+              "remoteCancellation": "not_requested",
+              "outputs": []
+            },
+            "actions": {
+              "cancel": {
+                "available": true,
+                "reason": null
+              },
+              "reconcile": {
+                "available": false,
+                "reason": "JOB_RECONCILIATION_NOT_NEEDED"
+              },
+              "resume": {
+                "available": false,
+                "reason": "JOB_NOT_INTERRUPTED"
+              }
+            },
+            "holdsResources": true
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "name": "GetResponse",
+      "schema": "GetResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 0,
+        "task": {
+          "job": {
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "createdAt": "2026-11-07T00:00:00Z",
+            "revision": 3,
+            "updatedAt": "2026-11-07T00:00:00Z",
+            "operationId": "00000000-0000-4000-8000-000000000014",
+            "targetNodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "generation",
+            "executorKey": "example-only.video",
+            "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+            "status": "queued",
+            "phase": "queued",
+            "progress": null,
+            "acceptedAt": "2026-11-07T00:00:00Z",
+            "startedAt": null,
+            "finishedAt": null,
+            "submission": {
+              "state": "not_submitted",
+              "remoteTaskId": null
+            },
+            "checkpoint": null,
+            "error": null,
+            "cancelRequested": false,
+            "remoteCancellation": "not_requested",
+            "outputs": []
+          },
+          "actions": {
+            "cancel": {
+              "available": true,
+              "reason": null
+            },
+            "reconcile": {
+              "available": false,
+              "reason": "JOB_RECONCILIATION_NOT_NEEDED"
+            },
+            "resume": {
+              "available": false,
+              "reason": "JOB_NOT_INTERRUPTED"
+            }
+          },
+          "holdsResources": true
+        },
+        "inputSnapshot": {
+          "id": "00000000-0000-4000-8000-00000000000b",
+          "projectId": "00000000-0000-4000-8000-000000000001",
+          "schemaVersion": 1,
+          "createdAt": "2026-11-07T00:00:00Z",
+          "operationId": "00000000-0000-4000-8000-000000000014",
+          "jobKind": "generation",
+          "targetNode": {
+            "nodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "video",
+            "title": "B"
+          },
+          "configuration": {
+            "type": "generation",
+            "spec": {
+              "id": "00000000-0000-4000-8000-000000000012",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "schemaVersion": 1,
+              "createdAt": "2026-11-07T00:00:00Z",
+              "revision": 1,
+              "updatedAt": "2026-11-07T00:00:00Z",
+              "ownerNodeId": "00000000-0000-4000-8000-000000000003",
+              "kind": "video",
+              "promptParts": [
+                {
+                  "type": "text",
+                  "text": "生成测试视频，参考以下图像："
+                },
+                {
+                  "type": "reference",
+                  "referenceId": "00000000-0000-4000-8000-000000000010"
+                }
+              ],
+              "modelBinding": {
+                "modelConfigId": "00000000-0000-4000-8000-000000000011",
+                "modelId": "synthetic-video",
+                "capabilityKey": "example.video.v1"
+              },
+              "parameterSchemaKey": "example.video.parameters.v1",
+              "parameters": {
+                "durationSeconds": 2
+              }
+            },
+            "model": {
+              "adapterKey": "example-only",
+              "modelId": "synthetic-video",
+              "capabilityKey": "example.video.v1"
+            }
+          },
+          "resolvedInputs": [
+            {
+              "referenceId": "00000000-0000-4000-8000-000000000010",
+              "role": "reference",
+              "order": 0,
+              "subjectSlot": null,
+              "asset": {
+                "assetId": "00000000-0000-4000-8000-000000000004",
+                "kind": "image",
+                "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548"
+              },
+              "metadata": {
+                "mimeType": "image/png",
+                "sizeBytes": 20,
+                "width": 1280,
+                "height": 720
+              },
+              "sourceTrace": {
+                "nodeId": "00000000-0000-4000-8000-000000000002",
+                "kind": "image",
+                "title": "A",
+                "revision": 10,
+                "resultVersionId": "00000000-0000-4000-8000-000000000013"
+              }
+            }
+          ],
+          "inputFingerprint": "sha256:af3d4980ab2f0c6d7ce54367ce9741ff82b545333e5f34e50d22f41046df9f49",
+          "fingerprintVersion": "input-v1",
+          "adoptionGuard": {
+            "selectionRevision": 0,
+            "runEpoch": 1,
+            "configurationVersions": [
+              {
+                "objectType": "generation_spec",
+                "id": "00000000-0000-4000-8000-000000000012",
+                "revision": 1
+              },
+              {
+                "objectType": "reference",
+                "id": "00000000-0000-4000-8000-000000000010",
+                "revision": 1
+              }
+            ]
+          }
+        },
+        "adoptions": []
+      }
+    },
+    {
+      "name": "WaitResponse",
+      "schema": "WaitResponse",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "changeCursor": 0,
+        "task": {
+          "job": {
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "createdAt": "2026-11-07T00:00:00Z",
+            "revision": 3,
+            "updatedAt": "2026-11-07T00:00:00Z",
+            "operationId": "00000000-0000-4000-8000-000000000014",
+            "targetNodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "generation",
+            "executorKey": "example-only.video",
+            "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+            "status": "queued",
+            "phase": "queued",
+            "progress": null,
+            "acceptedAt": "2026-11-07T00:00:00Z",
+            "startedAt": null,
+            "finishedAt": null,
+            "submission": {
+              "state": "not_submitted",
+              "remoteTaskId": null
+            },
+            "checkpoint": null,
+            "error": null,
+            "cancelRequested": false,
+            "remoteCancellation": "not_requested",
+            "outputs": []
+          },
+          "actions": {
+            "cancel": {
+              "available": true,
+              "reason": null
+            },
+            "reconcile": {
+              "available": false,
+              "reason": "JOB_RECONCILIATION_NOT_NEEDED"
+            },
+            "resume": {
+              "available": false,
+              "reason": "JOB_NOT_INTERRUPTED"
+            }
+          },
+          "holdsResources": true
+        },
+        "timedOut": true
+      }
+    },
+    {
+      "name": "restart-held-queue",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "queued",
+        "phase": "queued",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": null,
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [],
+        "dispatch": {
+          "state": "held",
+          "reason": "host_restart"
+        }
+      }
+    },
+    {
+      "name": "ready-dispatch",
+      "schema": "Dispatch",
+      "value": {
+        "state": "ready",
+        "reason": null
+      }
+    },
+    {
+      "name": "held-dispatch",
+      "schema": "Dispatch",
+      "value": {
+        "state": "held",
+        "reason": "host_restart"
+      }
+    },
+    {
+      "name": "fenced-execution",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "running",
+        "phase": "executing",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": {
+          "stage": "executing",
+          "attempt": 1,
+          "recovery": {
+            "mode": "restart_local"
+          }
+        },
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [],
+        "executionId": "00000000-0000-4000-8000-00000000000a",
+        "dispatch": {
+          "state": "ready",
+          "reason": null
+        }
+      }
+    },
+    {
+      "name": "output-handoff-structure",
+      "schema": "OutputManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "executionId": "00000000-0000-4000-8000-00000000000a",
+        "outputIndex": 0,
+        "kind": "text",
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 0,
+        "stagingToken": "00000000-0000-4000-8000-00000000000a",
+        "createdAt": "2026-11-07T00:00:00Z"
+      }
+    },
+    {
+      "name": "internal-job-fact",
+      "schema": "EventCommand",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "job.record_event",
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a",
+          "executionId": "00000000-0000-4000-8000-00000000000a",
+          "event": "claim"
+        }
+      }
+    },
+    {
+      "name": "verified-output-check",
+      "schema": "OutputCheck",
+      "value": {
+        "manifestId": "00000000-0000-4000-8000-00000000000a",
+        "outputIndex": 0,
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "status": "passed",
+        "error": null
+      }
+    },
+    {
+      "name": "invalid-output-check",
+      "schema": "OutputCheck",
+      "value": {
+        "manifestId": "00000000-0000-4000-8000-00000000000a",
+        "outputIndex": 0,
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "status": "failed",
+        "error": {
+          "code": "INVALID_MEDIA",
+          "message": "Invalid content"
+        }
+      }
+    },
+    {
+      "name": "task-publication-structure-only",
+      "schema": "PublicationManifest",
+      "value": {
+        "schemaVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "executionOutcome": "completed",
+        "entries": [
+          {
+            "output": {
+              "schemaVersion": 1,
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "jobId": "00000000-0000-4000-8000-00000000000a",
+              "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+              "executionId": "00000000-0000-4000-8000-00000000000a",
+              "outputIndex": 0,
+              "kind": "image",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+              "sizeBytes": 20,
+              "stagingToken": "00000000-0000-4000-8000-00000000000a",
+              "createdAt": "2026-11-07T00:00:00Z"
+            },
+            "asset": {
+              "id": "00000000-0000-4000-8000-000000000004",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "schemaVersion": 1,
+              "createdAt": "2026-11-07T00:00:00Z",
+              "revision": 1,
+              "updatedAt": "2026-11-07T00:00:00Z",
+              "kind": "image",
+              "name": "A1",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+              "storageKey": "assets/00000000-0000-4000-8000-000000000004",
+              "metadata": {
+                "mimeType": "image/png",
+                "sizeBytes": 20,
+                "width": 1280,
+                "height": 720
+              },
+              "provenance": {
+                "sourceKind": "upload",
+                "originNode": {
+                  "nodeId": "00000000-0000-4000-8000-000000000002",
+                  "kind": "image",
+                  "titleAtCreation": "A"
+                },
+                "operationId": "00000000-0000-4000-8000-000000000005",
+                "jobId": null,
+                "inputSnapshotId": null,
+                "sourceAssets": []
+              }
+            },
+            "resultVersionId": "00000000-0000-4000-8000-000000000013"
+          }
+        ],
+        "checks": [
+          {
+            "manifestId": "00000000-0000-4000-8000-00000000000a",
+            "outputIndex": 0,
+            "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+            "status": "passed",
+            "error": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "task-with-durable-output-check",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": {
+          "stage": "completed",
+          "attempt": 1,
+          "outputChecks": [
+            {
+              "manifestId": "00000000-0000-4000-8000-00000000000a",
+              "outputIndex": 0,
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+              "status": "passed",
+              "error": null
+            }
+          ]
+        },
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "received-image-download-recovery",
+      "schema": "RecoveryBasis",
+      "value": {
+        "mode": "download_outputs"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "success-without-output",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "success-without-finish",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": null,
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-progress",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "succeeded",
+        "phase": "complete",
+        "progress": 1.1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "failed-without-error",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "failed",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown-status",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "retrying",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "queued-with-output",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "queued",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": null,
+        "finishedAt": null,
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "remote-cancel-unconfirmed",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "cancelled",
+        "phase": "complete",
+        "progress": 1,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": "2026-11-07T00:00:00Z",
+        "submission": {
+          "state": "accepted",
+          "remoteTaskId": "synthetic-J1"
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": true,
+        "remoteCancellation": "unknown",
+        "outputs": [
+          {
+            "outputIndex": 0,
+            "asset": {
+              "assetId": "00000000-0000-4000-8000-000000000008",
+              "kind": "video",
+              "fingerprint": "sha256:44e08dc8274c3eda5ed5bf65c189d69365760b9a978baa38bbaa0ea393053704"
+            },
+            "resultVersionId": "00000000-0000-4000-8000-00000000001c",
+            "technicalCheck": {
+              "status": "passed",
+              "synthetic": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "running-without-start",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "running",
+        "phase": "executing",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": null,
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": null,
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "output-basis-without-manifest",
+      "schema": "RecoveryBasis",
+      "value": {
+        "mode": "register_outputs",
+        "publicationIds": []
+      }
+    },
+    {
+      "name": "arbitrary-checkpoint-data",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "running",
+        "phase": "executing",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": {
+          "stage": "execute",
+          "attempt": 1,
+          "script": "run anything"
+        },
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": []
+      }
+    },
+    {
+      "name": "available-with-error",
+      "schema": "ActionAvailability",
+      "value": {
+        "available": true,
+        "reason": "JOB_FINISHED"
+      }
+    },
+    {
+      "name": "unavailable-without-reason",
+      "schema": "ActionAvailability",
+      "value": {
+        "available": false,
+        "reason": null
+      }
+    },
+    {
+      "name": "unbounded-wait",
+      "schema": "Query",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "query": "job.wait",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a",
+          "afterRevision": 3,
+          "timeoutMs": 30001
+        }
+      }
+    },
+    {
+      "name": "unversioned-control",
+      "schema": "ControlCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "command": "job.resume",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "expectedVersions": []
+      }
+    },
+    {
+      "name": "executor-override-control",
+      "schema": "ControlCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "command": "job.resume",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a",
+          "executorKey": "untrusted"
+        },
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "arbitrary-job-write",
+      "schema": "ControlCommand",
+      "value": {
+        "contractVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "command": "job.create",
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "held-without-reason",
+      "schema": "Dispatch",
+      "value": {
+        "state": "held",
+        "reason": null
+      }
+    },
+    {
+      "name": "ready-with-held-reason",
+      "schema": "Dispatch",
+      "value": {
+        "state": "ready",
+        "reason": "host_restart"
+      }
+    },
+    {
+      "name": "invalid-execution-identity",
+      "schema": "Record",
+      "value": {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "schemaVersion": 1,
+        "createdAt": "2026-11-07T00:00:00Z",
+        "revision": 3,
+        "updatedAt": "2026-11-07T00:00:00Z",
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "targetNodeId": "00000000-0000-4000-8000-000000000003",
+        "kind": "generation",
+        "executorKey": "example-only.video",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "status": "running",
+        "phase": "executing",
+        "progress": null,
+        "acceptedAt": "2026-11-07T00:00:00Z",
+        "startedAt": "2026-11-07T00:00:00Z",
+        "finishedAt": null,
+        "submission": {
+          "state": "not_submitted",
+          "remoteTaskId": null
+        },
+        "checkpoint": {
+          "stage": "executing",
+          "attempt": 1,
+          "recovery": {
+            "mode": "restart_local"
+          }
+        },
+        "error": null,
+        "cancelRequested": false,
+        "remoteCancellation": "not_requested",
+        "outputs": [],
+        "executionId": "not-a-uuid",
+        "dispatch": {
+          "state": "ready",
+          "reason": null
+        }
+      }
+    },
+    {
+      "name": "arbitrary-output-path",
+      "schema": "OutputManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "executionId": "00000000-0000-4000-8000-00000000000a",
+        "outputIndex": 0,
+        "kind": "text",
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 0,
+        "stagingToken": "00000000-0000-4000-8000-00000000000a",
+        "createdAt": "2026-11-07T00:00:00Z",
+        "path": "/outside"
+      }
+    },
+    {
+      "name": "negative-output-slot",
+      "schema": "OutputManifest",
+      "value": {
+        "schemaVersion": 1,
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "executionId": "00000000-0000-4000-8000-00000000000a",
+        "outputIndex": -1,
+        "kind": "text",
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 0,
+        "stagingToken": "00000000-0000-4000-8000-00000000000a",
+        "createdAt": "2026-11-07T00:00:00Z"
+      }
+    },
+    {
+      "name": "arbitrary-job-state-write",
+      "schema": "EventCommand",
+      "value": {
+        "contractVersion": 1,
+        "operationId": "00000000-0000-4000-8000-000000000014",
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "command": "job.record_event",
+        "expectedVersions": [
+          {
+            "objectType": "job",
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "revision": 1
+          }
+        ],
+        "payload": {
+          "jobId": "00000000-0000-4000-8000-00000000000a",
+          "executionId": "00000000-0000-4000-8000-00000000000a",
+          "event": "claim",
+          "record": {
+            "id": "00000000-0000-4000-8000-00000000000a",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "schemaVersion": 1,
+            "createdAt": "2026-11-07T00:00:00Z",
+            "revision": 3,
+            "updatedAt": "2026-11-07T00:00:00Z",
+            "operationId": "00000000-0000-4000-8000-000000000014",
+            "targetNodeId": "00000000-0000-4000-8000-000000000003",
+            "kind": "generation",
+            "executorKey": "example-only.video",
+            "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+            "status": "queued",
+            "phase": "queued",
+            "progress": null,
+            "acceptedAt": "2026-11-07T00:00:00Z",
+            "startedAt": null,
+            "finishedAt": null,
+            "submission": {
+              "state": "not_submitted",
+              "remoteTaskId": null
+            },
+            "checkpoint": null,
+            "error": null,
+            "cancelRequested": false,
+            "remoteCancellation": "not_requested",
+            "outputs": []
+          }
+        }
+      }
+    },
+    {
+      "name": "passed-check-with-error",
+      "schema": "OutputCheck",
+      "value": {
+        "manifestId": "00000000-0000-4000-8000-00000000000a",
+        "outputIndex": 0,
+        "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+        "status": "passed",
+        "error": {
+          "code": "INVALID_MEDIA",
+          "message": "Invalid"
+        }
+      }
+    },
+    {
+      "name": "failed-check-without-error",
+      "schema": "OutputCheck",
+      "value": {
+        "manifestId": "00000000-0000-4000-8000-00000000000a",
+        "outputIndex": 0,
+        "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "status": "failed",
+        "error": null
+      }
+    },
+    {
+      "name": "publication-without-output-checks",
+      "schema": "PublicationManifest",
+      "value": {
+        "schemaVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "executionOutcome": "completed",
+        "entries": [
+          {
+            "output": {
+              "schemaVersion": 1,
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "jobId": "00000000-0000-4000-8000-00000000000a",
+              "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+              "executionId": "00000000-0000-4000-8000-00000000000a",
+              "outputIndex": 0,
+              "kind": "image",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+              "sizeBytes": 20,
+              "stagingToken": "00000000-0000-4000-8000-00000000000a",
+              "createdAt": "2026-11-07T00:00:00Z"
+            },
+            "asset": {
+              "id": "00000000-0000-4000-8000-000000000004",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "schemaVersion": 1,
+              "createdAt": "2026-11-07T00:00:00Z",
+              "revision": 1,
+              "updatedAt": "2026-11-07T00:00:00Z",
+              "kind": "image",
+              "name": "A1",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+              "storageKey": "assets/00000000-0000-4000-8000-000000000004",
+              "metadata": {
+                "mimeType": "image/png",
+                "sizeBytes": 20,
+                "width": 1280,
+                "height": 720
+              },
+              "provenance": {
+                "sourceKind": "upload",
+                "originNode": {
+                  "nodeId": "00000000-0000-4000-8000-000000000002",
+                  "kind": "image",
+                  "titleAtCreation": "A"
+                },
+                "operationId": "00000000-0000-4000-8000-000000000005",
+                "jobId": null,
+                "inputSnapshotId": null,
+                "sourceAssets": []
+              }
+            },
+            "resultVersionId": "00000000-0000-4000-8000-000000000013"
+          }
+        ],
+        "checks": []
+      }
+    },
+    {
+      "name": "publication-cannot-carry-arbitrary-path",
+      "schema": "PublicationManifest",
+      "value": {
+        "schemaVersion": 1,
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "jobId": "00000000-0000-4000-8000-00000000000a",
+        "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+        "executionOutcome": "completed",
+        "entries": [
+          {
+            "output": {
+              "schemaVersion": 1,
+              "id": "00000000-0000-4000-8000-00000000000a",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "jobId": "00000000-0000-4000-8000-00000000000a",
+              "inputSnapshotId": "00000000-0000-4000-8000-00000000000b",
+              "executionId": "00000000-0000-4000-8000-00000000000a",
+              "outputIndex": 0,
+              "kind": "image",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+              "sizeBytes": 20,
+              "stagingToken": "00000000-0000-4000-8000-00000000000a",
+              "createdAt": "2026-11-07T00:00:00Z"
+            },
+            "asset": {
+              "id": "00000000-0000-4000-8000-000000000004",
+              "projectId": "00000000-0000-4000-8000-000000000001",
+              "schemaVersion": 1,
+              "createdAt": "2026-11-07T00:00:00Z",
+              "revision": 1,
+              "updatedAt": "2026-11-07T00:00:00Z",
+              "kind": "image",
+              "name": "A1",
+              "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+              "storageKey": "assets/00000000-0000-4000-8000-000000000004",
+              "metadata": {
+                "mimeType": "image/png",
+                "sizeBytes": 20,
+                "width": 1280,
+                "height": 720
+              },
+              "provenance": {
+                "sourceKind": "upload",
+                "originNode": {
+                  "nodeId": "00000000-0000-4000-8000-000000000002",
+                  "kind": "image",
+                  "titleAtCreation": "A"
+                },
+                "operationId": "00000000-0000-4000-8000-000000000005",
+                "jobId": null,
+                "inputSnapshotId": null,
+                "sourceAssets": []
+              }
+            },
+            "resultVersionId": "00000000-0000-4000-8000-000000000013"
+          }
+        ],
+        "checks": [
+          {
+            "manifestId": "00000000-0000-4000-8000-00000000000a",
+            "outputIndex": 0,
+            "fingerprint": "sha256:0b4674c75083cceb09f1dcd426d7452f1ead0cf7c728fcda346f0c11a01d7548",
+            "status": "passed",
+            "error": null
+          }
+        ],
+        "sourcePath": "/arbitrary/path"
+      }
+    }
+  ]
+}

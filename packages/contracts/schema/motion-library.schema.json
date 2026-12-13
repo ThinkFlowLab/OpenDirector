@@ -1,0 +1,591 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opendirector:contracts:v1:motion-library",
+  "title": "Application motion library",
+  "$defs": {
+    "Selection": {
+      "type": "object",
+      "properties": {
+        "libraryId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "libraryId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Item": {
+      "type": "object",
+      "properties": {
+        "libraryId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "source": {
+          "enum": [
+            "builtin",
+            "user"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "bundleFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "duration": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ticksPerSecond": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resourceCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "libraryId",
+        "version",
+        "source",
+        "name",
+        "description",
+        "fingerprint",
+        "bundleFingerprint",
+        "readOnly",
+        "updatedAt",
+        "width",
+        "height",
+        "duration",
+        "ticksPerSecond",
+        "resourceCount"
+      ],
+      "additionalProperties": false
+    },
+    "Cursor": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "offset",
+        "fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "ListRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "search": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "source": {
+          "enum": [
+            "all",
+            "builtin",
+            "user"
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "contractVersion",
+        "search",
+        "source",
+        "after",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    "ListResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/Item"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "items",
+        "total",
+        "nextCursor"
+      ],
+      "additionalProperties": false
+    },
+    "GetRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "libraryId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "libraryId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "GetResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "item": {
+          "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/Item"
+        },
+        "bundle": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle"
+        },
+        "program": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/CompiledProgram"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "item",
+        "bundle",
+        "program"
+      ],
+      "additionalProperties": false
+    },
+    "SaveRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "resultVersionId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "selectionRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "libraryId": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedVersion": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "projectId",
+        "nodeId",
+        "resultVersionId",
+        "selectionRevision",
+        "name",
+        "description",
+        "libraryId",
+        "expectedVersion"
+      ],
+      "additionalProperties": false
+    },
+    "DeleteRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "libraryId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "expectedVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "libraryId",
+        "expectedVersion"
+      ],
+      "additionalProperties": false
+    },
+    "ActionResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "action": {
+          "enum": [
+            "save",
+            "delete"
+          ]
+        },
+        "item": {
+          "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/Item"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "operationId",
+        "action",
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    "AddCommand": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "command": {
+          "const": "motion.library_add"
+        },
+        "expectedVersions": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:core#/$defs/ObjectVersion"
+          }
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "libraryId": {
+              "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "position": {
+              "anyOf": [
+                {
+                  "$ref": "urn:opendirector:contracts:v1:core#/$defs/Position"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "libraryId",
+            "version",
+            "position"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "contractVersion",
+        "projectId",
+        "operationId",
+        "command",
+        "expectedVersions",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "AddManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "request": {
+          "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/AddCommand"
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "nodeId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "item": {
+          "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/Item"
+        },
+        "bundle": {
+          "$ref": "urn:opendirector:contracts:v1:motion#/$defs/Bundle"
+        },
+        "assets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 65,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "request",
+        "requestFingerprint",
+        "nodeId",
+        "item",
+        "bundle",
+        "assets"
+      ],
+      "additionalProperties": false
+    },
+    "SavePreviewRequest": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "contractVersion",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "SavePreviewResponse": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 1
+        },
+        "match": {
+          "anyOf": [
+            {
+              "$ref": "urn:opendirector:contracts:v1:motion-library#/$defs/Item"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "contractVersion",
+        "match"
+      ],
+      "additionalProperties": false
+    },
+    "PromptPart": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "motion_library"
+        },
+        "libraryId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "type",
+        "libraryId",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "SourceIdentity": {
+      "type": "object",
+      "properties": {
+        "libraryId": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "fingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "libraryId",
+        "version",
+        "fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "ReferenceManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "request": {
+          "$ref": "urn:opendirector:contracts:v1:commands#/$defs/GenerationSaveCommand"
+        },
+        "requestFingerprint": {
+          "$ref": "urn:opendirector:contracts:v1:core#/$defs/Fingerprint"
+        },
+        "assets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "$ref": "urn:opendirector:contracts:v1:project#/$defs/Asset"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "request",
+        "requestFingerprint",
+        "assets"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
