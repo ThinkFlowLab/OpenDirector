@@ -817,8 +817,16 @@ export function NodeVersionHistory({
               }
               setSelected(version.asset.id);
             };
-            const applyNow = () => {
+            const applyNow = (event?: React.MouseEvent<HTMLElement>) => {
               if (busy || readOnly) return;
+              if (
+                event &&
+                event.target instanceof Element &&
+                event.target.closest(
+                  "button, a, input, select, textarea, summary, video, audio",
+                )
+              )
+                return;
               setSelected(version.asset.id);
               void apply(version.asset.id);
             };

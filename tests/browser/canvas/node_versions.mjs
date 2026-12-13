@@ -846,6 +846,9 @@ try {
       await downloadButton.click();
       assert.equal((await download).suggestedFilename(), "history.mp4");
       await cards.last().click();
+      await cards.last().dblclick();
+      await page.waitForTimeout(200);
+      assert.equal(await dialog.isVisible(), true);
       await dialog.locator("header").hover();
       assert.equal(await downloadButton.count(), 0);
       assert.equal(await dialog.locator("time").count(), 0);
@@ -869,6 +872,9 @@ try {
       await page.waitForFunction(
         () => document.querySelector(".cw-version-dialog audio")?.readyState >= 1,
       );
+      await dialog.locator("audio").first().dblclick();
+      await page.waitForTimeout(200);
+      assert.equal(await dialog.isVisible(), true);
     }
     await dialog
       .getByRole("button", { name: "应用到当前节点", exact: true })
