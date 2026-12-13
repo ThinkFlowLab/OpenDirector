@@ -105,6 +105,19 @@ def transmitted_assets(references):
     return assets
 
 
+def reject_source_subtitle(snapshot, spec):
+    subtitle_id = spec.parameters.subtitleAssetId
+    if subtitle_id is None:
+        return
+    if any(result.asset.assetId == subtitle_id and result.role == 'subtitle' and result.variant == 'source_srt'
+           for result in snapshot.results):
+        raise ContractError(
+            'audio_subtitle_source',
+            '生成的原文字幕不能作为配音字幕，请选择目标字幕或导入的字幕。',
+            spec.id,
+        )
+
+
 class CreationGeneration(GenerationRuntime):
     def __init__(self, projects, configs, provider=None, *, availability=None):
         super().__init__()
@@ -240,6 +253,10 @@ class CreationGeneration(GenerationRuntime):
                 params['source_language'] = intent['sourceLanguage']
             if intent.get('subtitleAssetId'):
                 params['subtitleAssetId'] = str(intent['subtitleAssetId'])
+            if intent.get('generateSubtitles') is False:
+                params['generate_subtitles'] = False
+            if intent.get('videoUrl'):
+                params['video_url'] = intent['videoUrl']
             if intent.get('voice'):
                 params['voice'] = intent['voice']
             if intent.get('outputVideo'):
@@ -314,7 +331,7 @@ class CreationGeneration(GenerationRuntime):
         return params
 
     @staticmethod
-    def _execution(kind, parameters, config):
+    def _execution(kind, parameters, config, resolved=()):
         if kind == 'text':
             return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'])
         if kind == 'image':
@@ -328,6 +345,9 @@ class CreationGeneration(GenerationRuntime):
             return dict(kind=kind, creationType='music', format='mp3', maxDurationSeconds=parameters['duration'],
                         scoreMode=parameters.get('score_mode'), seed=parameters.get('seed'))
         if kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
+            connected_video = any(
+                reference.asset.kind == 'video' and reference.transmission != 'context_only'
+                for reference in resolved)
             return dict(kind=kind, taskType=parameters['taskType'],
                         outputKind='video' if parameters['taskType'] == 'dubbing' or parameters.get('output_video') else None,
                         outputVideo=bool(parameters.get('output_video')), voice=parameters.get('voice'),
@@ -336,7 +356,9 @@ class CreationGeneration(GenerationRuntime):
                         pitchRate=parameters.get('pitch_rate'),
                         targetLanguage=parameters.get('target_language'),
                         sourceLanguage=parameters.get('source_language'),
-                        subtitleAssetId=parameters.get('subtitleAssetId'))
+                        videoUrl=None if connected_video else parameters.get('video_url'),
+                        subtitleAssetId=parameters.get('subtitleAssetId'),
+                        generateSubtitles=parameters.get('generate_subtitles', True))
         if kind == 'audio':
             if input_rules(config)['profile'] in {'moss-speech', 'minimax-speech'}:
                 return dict(kind=kind, voice=parameters['voice'], format='mp3')
@@ -433,6 +455,8 @@ class CreationGeneration(GenerationRuntime):
             config, public, effective_spec, resolved = resolved_inputs
         try:
             validate_generation(effective_spec, public, resolved, submitting=True)
+            if effective_spec.kind == 'audio':
+                reject_source_subtitle(snapshot, effective_spec)
             if effective_spec.kind == 'audio' and effective_spec.parameters.creationType == 'audio':
                 if prechecked_voice is not None:
                     old_spec, voice_spec, voice_config, voice_failure = prechecked_voice
@@ -742,7 +766,7 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             records = {str(a.id): media_record(a) for a in before.assets}
-            config, _, effective_spec, _, stub, parameters, _ = self._validate_spec_submission(
+            config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
                 intermediate,
                 spec,
                 records=records,
@@ -761,7 +785,7 @@ class CreationGeneration(GenerationRuntime):
                 check_availability=capability_identity is not None,
                 wrap_provider_validate=False,
             )
-            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config)})
+            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
             data['jobs'].append(job.model_dump(mode='json'))
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)

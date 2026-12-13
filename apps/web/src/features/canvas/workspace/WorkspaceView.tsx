@@ -644,7 +644,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     if (mode !== "canvas" || await requestCanvasEntry()) changeWorkspaceMode(mode);
   }} />;
 
-  const canvasItems = creationClient(doc.id).snapshot?.canvasItems;
+  const projectSnapshot = creationClient(doc.id).snapshot;
+  const canvasItems = projectSnapshot?.canvasItems;
   const selectedGroup = single?.type === "group" ? canvasItems?.find((item) => item.id === single.id) : undefined;
   const planNode = selectedGroup?.kind === "group" && selectedGroup.runPlanItemId
     ? doc.nodes.find((node) => node.type === "text" && node.id === selectedGroup.runPlanItemId)
@@ -1333,9 +1334,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           projectId={doc.id}
           itemId={versionHistory.itemId}
           kind={doc.nodes.find((node) => node.id === versionHistory.itemId)?.data.kind}
+          title={doc.nodes.find((node) => node.id === versionHistory.itemId)?.data.title}
           readOnly={readOnly}
           anchor={versionHistory.anchor}
           preparation={versionHistory.preparation}
+          onRetrySave={versionHistory.retry}
           onClose={() => setVersionHistory(null)}
           exportPosition={() => {
             const nodes = historyRef.current.present.nodes;
@@ -2139,14 +2142,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 incomingNodes={composerIncoming}
                 imagePresets={imagePresetsFromFields(
                   toolCatalog.capabilities["image-presets"]?.fields,
-                )}
-                projectAssets={creationClient(doc.id).snapshot.assets.map(
-                  (asset) => ({
-                    id: asset.id,
-                    name: asset.name,
-                    kind: asset.kind,
-                    mimeType: asset.metadata.mimeType,
-                  }),
                 )}
                 pinnedPrecheck={pinnedPrecheckNodes({
                   node: composerNode,

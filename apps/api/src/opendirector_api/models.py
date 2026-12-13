@@ -106,6 +106,7 @@ class ModelConfigPublic(ModelConnection):
     localCapabilities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     localRuntimeRunning: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     inputModalities: list[AgentInputModality] | None = None
+    storageReady: bool = True
     inputRules: dict = Field(default_factory=dict)
     id: UUID
     kind: Literal["agent", "image", "video", "audio", "vision"]
