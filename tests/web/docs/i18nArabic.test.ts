@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 
 const runCheckI18n = promisify(execFile);
@@ -29,8 +30,9 @@ async function checkI18nFixture(arCatalog: string) {
       join(root, "scripts", "i18n-baseline.json"),
       JSON.stringify({ total: 0, counts: {} }),
     );
-    const script = new URL("../../../scripts/check-i18n.mjs", import.meta.url)
-      .pathname;
+    const script = fileURLToPath(
+      new URL("../../../scripts/check-i18n.mjs", import.meta.url),
+    );
     return await runCheckI18n(process.execPath, [script], { cwd: root });
   } finally {
     await rm(root, { recursive: true, force: true });
