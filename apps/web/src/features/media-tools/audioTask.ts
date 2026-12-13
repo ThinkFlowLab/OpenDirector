@@ -1,4 +1,5 @@
 import type { GenerationSettings } from "../providers/model";
+import type { VoiceSelection } from "../../contracts/generated.ts";
 
 export const AUDIO_TASKS = [
   "text2audio",
@@ -38,6 +39,27 @@ export const SEED_AUDIO_VOICE_PRESETS = [
   "zh_female_shuangkuaisisi_uranus_bigtts",
   "zh_female_tianmeitaozi_uranus_bigtts",
 ] as const;
+
+export function presetVoiceSelection(
+  voiceId: string,
+  connectionId: string | undefined,
+  name: string,
+): VoiceSelection | undefined {
+  if (
+    !connectionId ||
+    !(SEED_AUDIO_VOICE_PRESETS as readonly string[]).includes(voiceId)
+  )
+    return undefined;
+  return {
+    connectionId,
+    voiceId,
+    name,
+    source: "builtin",
+    hasReferenceAudio: false,
+    embeddingDim: null,
+    refText: null,
+  };
+}
 
 const known = new Set<string>(AUDIO_TASKS);
 const languages = new Set<string>(DUBBING_LANGUAGES);

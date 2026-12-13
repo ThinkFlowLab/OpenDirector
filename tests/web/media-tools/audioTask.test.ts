@@ -4,6 +4,7 @@ import {
   audioTaskParameters,
   chosenAudioTask,
   declaredAudioTasks,
+  presetVoiceSelection,
   quotedSpeech,
   retitleDubbingLanguage,
 } from "../../../apps/web/src/features/media-tools/audioTask.ts";
@@ -213,6 +214,33 @@ test("a dubbing title follows the language it now produces", () => {
     "⑩ 同源多语种",
   );
   assert.equal(retitleDubbingLanguage("", "日语", "阿拉伯语"), "");
+});
+
+test("a preset picked from the menu carries the same voice selection as the library", () => {
+  const selection = presetVoiceSelection(
+    "zh_female_vv_uranus_bigtts",
+    "connection-a",
+    "Vivi（中文女声）",
+  );
+  assert.deepEqual(selection, {
+    connectionId: "connection-a",
+    voiceId: "zh_female_vv_uranus_bigtts",
+    name: "Vivi（中文女声）",
+    source: "builtin",
+    hasReferenceAudio: false,
+    embeddingDim: null,
+    refText: null,
+  });
+  assert.equal(
+    presetVoiceSelection("zh_female_vv_uranus_bigtts", undefined, "Vivi"),
+    undefined,
+    "a stale model connection cannot carry a selection",
+  );
+  assert.equal(
+    presetVoiceSelection("file://file-1", "connection-a", "Uploaded"),
+    undefined,
+    "uploaded voices come from the library record, not the preset menu",
+  );
 });
 
 test("quoted speech is separated from the delivery instruction", () => {

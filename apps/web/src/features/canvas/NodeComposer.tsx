@@ -72,6 +72,7 @@ import {
   chosenAudioTask,
   declaredAudioTasks,
   defaultDubbingTargetLanguage,
+  presetVoiceSelection,
   quotedSpeech,
   retitleDubbingLanguage,
   validDubbingLanguage,
@@ -508,7 +509,13 @@ export function NodeComposer({
     if (value === seedVoice) return;
     updateSettings({
       voiceName: value || undefined,
-      voiceSelection: undefined,
+      voiceSelection: (SEED_AUDIO_VOICE_PRESETS as readonly string[]).includes(value)
+        ? presetVoiceSelection(
+            value,
+            voiceLibrary?.connectionId,
+            t(`generation.voice.seed.${value}` as MessageKey),
+          )
+        : undefined,
     });
   };
   const dubbingTarget =

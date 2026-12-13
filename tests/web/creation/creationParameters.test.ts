@@ -54,6 +54,7 @@ const cases = [
       voice: "voice-1",
       creationType: "audio",
       mode: "tts",
+      subtitleAssetId: "7d2f43e9-6a1c-4f0e-9b2a-1c3d5e7f9a0b",
       voiceSelection: {
         connectionId: "connection-a",
         voiceId: "voice-1",
@@ -65,7 +66,11 @@ const cases = [
       },
     },
     patch: { voiceName: "voice_2", voiceSelection: undefined },
-    expected: { voice: "voice_2", voiceSelection: undefined },
+    expected: {
+      voice: "voice_2",
+      voiceSelection: undefined,
+      subtitleAssetId: "7d2f43e9-6a1c-4f0e-9b2a-1c3d5e7f9a0b",
+    },
   },
   {
     kind: "audio",

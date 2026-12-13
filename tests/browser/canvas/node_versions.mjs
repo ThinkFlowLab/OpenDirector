@@ -846,8 +846,11 @@ try {
       await downloadButton.click();
       assert.equal((await download).suggestedFilename(), "history.mp4");
       await cards.last().click();
-      await cards.last().dblclick();
-      await page.waitForTimeout(200);
+      await dialog
+        .locator(".cw-video-version-preview video")
+        .first()
+        .dispatchEvent("dblclick");
+      await page.waitForTimeout(600);
       assert.equal(await dialog.isVisible(), true);
       await dialog.locator("header").hover();
       assert.equal(await downloadButton.count(), 0);
@@ -873,7 +876,7 @@ try {
         () => document.querySelector(".cw-version-dialog audio")?.readyState >= 1,
       );
       await dialog.locator("audio").first().dblclick();
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(600);
       assert.equal(await dialog.isVisible(), true);
     }
     await dialog
