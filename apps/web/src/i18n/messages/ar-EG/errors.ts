@@ -355,6 +355,7 @@ export const errors = {
   "errors.tools.error.generic": "لم تكتمل مهمة الأداة. حاول مرة أخرى.",
   "errors.tools.error.conceptTranslation":
     "تعذّرت ترجمة «{label}» إلى اسم عنصر بالإنجليزية. أدخل وصفًا إنجليزيًا قصيرًا أو تحقق من نموذج المحادثة المستخدم للترجمة.",
+  "errors.tools.error.depthUnreachable": "تعذّر الاتصال بنموذج العمق. لم يُرسَل أي طلب عمق. تحقق من الخدمة وإعادة توجيه المنفذ، ثم حاول مرة أخرى.",
   "errors.tools.error.noVideoMatch":
     "تعذّر العثور على «{label}» في الفيديو. جرّب وصفًا مختلفًا.",
   "errors.tools.error.localStopped": "توقفت المعالجة المحلية.",

@@ -1,5 +1,11 @@
 /** Arabic (Egypt) model connection and service forms. Keys must match `en-US/models.ts`. */
 export const models = {
+  "models.connection.service": "الخدمة",
+  "models.connection.serviceChanged": "تغيّرت الخدمة. اختر من جديد.",
+  "models.connection.newService": "خدمة جديدة",
+  "models.connection.serviceUrl": "رابط الخدمة",
+  "models.connection.key": "مفتاح API",
+  "models.connection.apiKey": "مفتاح API (اختياري)",
   "models.service.nextLabsToken": "رمز رفع NextLabs",
   "models.service.nextLabsNote":
     "أضف رمز NextLabs شخصيًا بصلاحية works:write لاستخدام الصور المحلية المتصلة. يرفع التوليد الصور إلى NextLabs بروابط مؤقتة متاحة للعامة. هذا منفصل عن مفتاح API للنموذج؛ اتركه فارغًا للاحتفاظ بالرمز المحفوظ.",
