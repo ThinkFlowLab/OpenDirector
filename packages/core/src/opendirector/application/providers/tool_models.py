@@ -25,6 +25,7 @@ TOOL_MODELS: dict[Capability, ToolModel] = {
     'video.camera': ToolModel('video', _DEPTH, 'depth-anything/DA3-LARGE-1.1', 'Depth Anything 3'),
     'video.body_capture': ToolModel('video', 'vllm_omni_bodies', 'jetjodh/sam-3d-body-dinov3', 'SAM 3D Body'),
     'video.edit': _H3,
+    'video.upscale': ToolModel('video', 'vllm_omni', 'Efficient-Large-Model/Open-H3-Regenerate-2K-IC', 'Regenerate IC'),
     'video.first_frame': _H3,
     'video.generate': _H3,
     'image.edit': _QWEN,

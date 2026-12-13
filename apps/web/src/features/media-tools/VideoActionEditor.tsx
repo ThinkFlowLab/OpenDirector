@@ -58,6 +58,7 @@ export interface VideoActionEditorProps {
   /** Why the connected services cannot run this tool, from the tool catalog. */
   unavailableReason?: string;
   modelSetup?: ToolSetup;
+  modelSetupFor?: (capability: string) => ToolSetup | undefined;
   initialParameters?: ToolParameters;
   composite?: {
     masks: readonly CanvasNode[];
@@ -114,6 +115,7 @@ function VideoActionSession({
   onGenerate,
   unavailableReason,
   modelSetup,
+  modelSetupFor,
   composite,
   initialParameters: overrides,
   fields = [],
@@ -331,6 +333,10 @@ function VideoActionSession({
   };
   const changeParameter = (key: string, value: ToolValue) => {
     parametersRef.current = { ...parametersRef.current, [key]: value };
+    if (tool === "video-upscale" && key === "mode") {
+      parametersRef.current.resolution = value === "ic" ? "2K" : "4K";
+      setSetupOpen(false);
+    }
     setParameters(parametersRef.current);
     setNotice("");
     // Text parameters debounce like ImageActionEditor so typing does not
@@ -753,19 +759,21 @@ function VideoActionSession({
   const inputError =
     videoActionInputError(tool, parameters, duration, range) ??
     (needsMask && !compositeReady ? t("errors.videoAction.maskSource") : undefined);
-  const canSubmit = !!onGenerate && !!node.data.src && !inputError;
-  const setup = !local && !onGenerate && modelSetup?.missing.length
-    ? modelSetup
+  const icUpscale = tool === "video-upscale" && parameters.mode === "ic";
+  const activeSetup = icUpscale ? modelSetupFor?.("video.upscale") : modelSetup;
+  const setup = !local && (!onGenerate || icUpscale) && activeSetup?.missing.length
+    ? activeSetup
     : undefined;
+  const canSubmit = !!onGenerate && !setup && !!node.data.src && !inputError;
   const [setupOpen, setSetupOpen] = useState(!!setup);
-  const configuring = setupOpen && !onGenerate && !!modelSetup;
+  const configuring = setupOpen && (!onGenerate || icUpscale) && !!activeSetup;
   useEffect(() => {
-    if (onGenerate) setSetupOpen(false);
-  }, [onGenerate]);
+    if (onGenerate && (!icUpscale || !setup)) setSetupOpen(false);
+  }, [onGenerate, icUpscale, setup]);
   const choices = (
     label: string,
     field: string,
-    values: readonly [ToolValue, string][],
+    values: readonly (readonly [ToolValue, string])[],
   ) => (
     <label className="cw-va-setting">
       <span>{label}</span>
@@ -793,7 +801,13 @@ function VideoActionSession({
     label: MessageKey;
     placeholder: MessageKey;
   } | null =
-    tool === "video-edit"
+    icUpscale
+      ? {
+          key: "prompt",
+          label: "tools.videoEditor.upscale.promptLabel",
+          placeholder: "tools.videoEditor.upscale.promptPlaceholder",
+        }
+      : tool === "video-edit"
       ? {
           key: "prompt",
           label: "tools.videoEditor.prompt.editLabel",
@@ -954,7 +968,7 @@ function VideoActionSession({
       <header>
         <div>
           <strong>{definition.title}</strong>
-          {modelSetup && (setup || onGenerate || !modelSetup.refreshError) && !busy && (
+          {activeSetup && (setup || onGenerate || !activeSetup.refreshError) && !busy && (
             <span className="cw-va-submit-status" role="status" data-ready={canSubmit}>
               {canSubmit
                 ? t("tools.videoEditor.readyToSubmit")
@@ -975,8 +989,8 @@ function VideoActionSession({
           <CanvasIcon name="close" size={16} />
         </TooltipButton>
       </header>
-      {configuring && (
-        <ToolModelSetup {...modelSetup} onBack={() => setSetupOpen(false)} />
+      {configuring && activeSetup && (
+        <ToolModelSetup {...activeSetup} onBack={() => setSetupOpen(false)} />
       )}
       <div className="cw-va-body" hidden={configuring}>
         {promptField && (
@@ -1277,11 +1291,20 @@ function VideoActionSession({
               : t("tools.videoEditor.subtitle.hint")}
           </p>
         )}
-        {tool === "video-upscale" &&
-          choices(t("tools.videoEditor.upscale.resolution"), "resolution", [
-            ["2K", "2K"],
-            ["4K", "4K"],
-          ])}
+        {tool === "video-upscale" && (
+          <>
+            {choices(t("tools.videoEditor.upscale.mode"), "mode", [
+              ["local", t("tools.videoEditor.upscale.local")],
+              ["ic", t("tools.videoEditor.upscale.ic")],
+            ])}
+            {choices(t("tools.videoEditor.upscale.resolution"), "resolution", [
+              ...(icUpscale ? [["1080P", "1080p"]] as const : []),
+              ["2K", "2K"],
+              ["4K", "4K"],
+            ])}
+            {icUpscale && <p className="cw-va-hint">{t("tools.videoEditor.upscale.icHint")}</p>}
+          </>
+        )}
         {tool === "video-depth-capture" &&
           choices(t("tools.videoEditor.depth.resolution"), "resolution", [
             ["480P", "480P"],
@@ -1525,7 +1548,7 @@ function VideoActionSession({
               className="cw-va-primary"
               disabled={!canSubmit}
               title={
-                !onGenerate
+                !onGenerate || setup
                   ? t("tools.videoEditor.notConnectedTitle")
                   : inputError
               }

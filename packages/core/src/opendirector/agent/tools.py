@@ -26,6 +26,7 @@ from opendirector.domain.creation.assets import AssetDownloadFile, AssetProvenan
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import Query, COMMAND_MODELS, parse_command
 from opendirector.domain.creation.models import ModelSnapshot
+from opendirector.domain.providers.capabilities import VIDEO_UPSCALE_SIZES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS
 from opendirector.infrastructure.creation_projects import directory
@@ -198,6 +199,17 @@ def tools() -> list[dict]:
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
          'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
+    result.append(tool_schema('video_upscale',
+        'Refine an existing video with Regenerate IC. Inspect the returned task with upscale_task and publish its output after success.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'sourceAssetId': {'type': 'string', 'format': 'uuid'}, 'prompt': {'type': 'string'},
+         'resolution': {'type': 'string', 'enum': list(VIDEO_UPSCALE_SIZES), 'default': '2K'}},
+         'required': ['taskId', 'sourceAssetId', 'prompt'], 'additionalProperties': False}))
+    result.append(tool_schema('upscale_task',
+        'Inspect, cancel, or publish a video upscale task using its original ID.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('video_matting',
         'Start video matting or produce a black and white tracked mask. Uses the same video-matting submission validation as the UI; the source remains unchanged. '
         'Returns a durable task; inspect with matting_task and publish explicitly after success.',
@@ -342,7 +354,8 @@ async def cli_prompt_rewrite(runtime, model, thinking, messages):
     return await prompt_rewrite.rewrite(runtime, model, thinking, messages)
 
 
-TASK_TOOLS = {'compression_task': ('video-compress', 'Select a video compression task.'),
+TASK_TOOLS = {'upscale_task': ('video-upscale', 'Select a video upscale task.'),
+              'compression_task': ('video-compress', 'Select a video compression task.'),
               'matting_task': ('video-matting', 'Select a video matting task.'),
               'depth_capture_task': ('video-depth-capture', 'Select a depth capture task.'),
               'mask_composite_task': ('video-mask-composite', 'Select a mask composite task.'),
@@ -366,7 +379,7 @@ class AgentTools:
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto',
                       motion_inspect_session=None) -> JsonValue:
         if name in {'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
-                    'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
+                    'video_structure_reference', 'video_blockout', 'video_upscale', *TASK_TOOLS}:
             service = self.generation.tool_tasks
             task_id = str(UUID(arguments['taskId']))
             pid = str(project_id)
@@ -374,6 +387,11 @@ class AgentTools:
                 return await service.submit(pid, dict(id=task_id, tool='video-compress',
                     sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
                     parameters={'preset': arguments['preset']}), session)
+            if name == 'video_upscale':
+                return await service.submit(pid, dict(id=task_id, tool='video-upscale',
+                    sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],
+                    parameters={'mode': 'ic', 'resolution': arguments.get('resolution', '2K'),
+                                'prompt': arguments['prompt']}), session)
             if name == 'video_matting':
                 return await service.submit(pid, dict(id=task_id, tool='video-matting',
                     sourceAssetIds=[str(UUID(arguments['sourceAssetId']))],

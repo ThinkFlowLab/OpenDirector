@@ -230,14 +230,19 @@ export function hasMusicReference(
   );
 }
 
+function isRegenerateICModel(model: Partial<Pick<ModelConfig, "inputRules">>) {
+  return model.inputRules?.profile === "vllm-omni-regenerate-ic";
+}
+
 export function isGenerationModel(
-  model: Pick<ModelConfig, "kind" | "protocol">,
+  model: Pick<ModelConfig, "kind" | "protocol"> & Partial<Pick<ModelConfig, "inputRules">>,
 ) {
   return (
     !isSegmentationModel(model) &&
     !isDepthModel(model) &&
     !isScoreModel(model) &&
-    !isBodyModel(model)
+    !isBodyModel(model) &&
+    !isRegenerateICModel(model)
   );
 }
 
@@ -699,6 +704,8 @@ export function backendBlocker(
     return tNow("errors.rules.transcriptionModel");
   if (isBodyModel(config))
     return tNow("errors.rules.bodyModel");
+  if (isRegenerateICModel(config))
+    return tNow("errors.rules.regenerateICModel");
   if (!isGenerationModel(config))
     return tNow("errors.rules.segmentationModel");
   const audioTask =
