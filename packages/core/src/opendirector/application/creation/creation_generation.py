@@ -331,7 +331,7 @@ class CreationGeneration(GenerationRuntime):
         return params
 
     @staticmethod
-    def _execution(kind, parameters, config):
+    def _execution(kind, parameters, config, resolved=()):
         if kind == 'text':
             return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'])
         if kind == 'image':
@@ -345,6 +345,9 @@ class CreationGeneration(GenerationRuntime):
             return dict(kind=kind, creationType='music', format='mp3', maxDurationSeconds=parameters['duration'],
                         scoreMode=parameters.get('score_mode'), seed=parameters.get('seed'))
         if kind == 'audio' and input_rules(config)['profile'] == 'seed-audio':
+            connected_video = any(
+                reference.asset.kind == 'video' and reference.transmission != 'context_only'
+                for reference in resolved)
             return dict(kind=kind, taskType=parameters['taskType'],
                         outputKind='video' if parameters['taskType'] == 'dubbing' or parameters.get('output_video') else None,
                         outputVideo=bool(parameters.get('output_video')), voice=parameters.get('voice'),
@@ -353,7 +356,7 @@ class CreationGeneration(GenerationRuntime):
                         pitchRate=parameters.get('pitch_rate'),
                         targetLanguage=parameters.get('target_language'),
                         sourceLanguage=parameters.get('source_language'),
-                        videoUrl=parameters.get('video_url'),
+                        videoUrl=None if connected_video else parameters.get('video_url'),
                         subtitleAssetId=parameters.get('subtitleAssetId'),
                         generateSubtitles=parameters.get('generate_subtitles', True))
         if kind == 'audio':
@@ -763,7 +766,7 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             records = {str(a.id): media_record(a) for a in before.assets}
-            config, _, effective_spec, _, stub, parameters, _ = self._validate_spec_submission(
+            config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
                 intermediate,
                 spec,
                 records=records,
@@ -782,7 +785,7 @@ class CreationGeneration(GenerationRuntime):
                 check_availability=capability_identity is not None,
                 wrap_provider_validate=False,
             )
-            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config)})
+            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
             data['jobs'].append(job.model_dump(mode='json'))
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)

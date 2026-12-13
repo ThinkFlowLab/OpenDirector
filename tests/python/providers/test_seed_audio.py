@@ -6,11 +6,13 @@ The live-service facts behind these expectations are recorded in
 import asyncio
 import json
 import subprocess
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 
+from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.domain.creation.generation import AudioGenerationSpec, validate_generation
 from opendirector.domain.creation.models import InputRules, ModelConfigPublic
 from opendirector.domain.generation import GenerationError
@@ -67,6 +69,20 @@ def test_result_subtitles_are_optional_and_dubbing_only():
     assert off.parameters.model_dump()['generateSubtitles'] is False
     with pytest.raises(ValueError, match='dubbing only'):
         audio_spec(generateSubtitles=False)
+
+
+def test_execution_records_only_the_video_source_actually_used():
+    parameters = {'taskType': 'dubbing', 'video_url': 'https://cdn.example/clip.mp4'}
+    connected = SimpleNamespace(asset=SimpleNamespace(kind='video'), transmission='file')
+    context = SimpleNamespace(asset=SimpleNamespace(kind='video'), transmission='context_only')
+    other = SimpleNamespace(asset=SimpleNamespace(kind='audio'), transmission='file')
+    assert CreationGeneration._execution('audio', parameters, config(), [other])['videoUrl'] == \
+        'https://cdn.example/clip.mp4'
+    assert CreationGeneration._execution('audio', parameters, config(), [connected])['videoUrl'] is None
+    assert CreationGeneration._execution('audio', parameters, config(), [context])['videoUrl'] == \
+        'https://cdn.example/clip.mp4'
+    assert CreationGeneration._execution(
+        'audio', {key: value for key, value in parameters.items() if key != 'video_url'}, config())['videoUrl'] is None
 
 
 def test_adapter_publishes_only_the_verified_operation():
