@@ -561,15 +561,6 @@
       ]
     },
     {
-      "file": "docs/arabic_rtl.mjs",
-      "previewSafe": true,
-      "lanes": [
-        "gate",
-        "production"
-      ],
-      "note": "Arabic RTL cold start with a stored ar-EG preference, long-timeline scroll and pointer-zoom anchor under RTL, and locale switching persistence across Arabic, English and Chinese. No model calls."
-    },
-    {
       "file": "providers/minimax_h3.mjs",
       "lanes": [
         "gate"
@@ -824,6 +815,15 @@
       "file": "kimi_real.mjs",
       "helper": true,
       "note": "Manual acceptance against a real Kimi chat endpoint; KIMI_ROUTE=open needs MOONSHOT_API_KEY, KIMI_ROUTE=coding needs KIMI_CODING_API_KEY. Both incur charges, so no lane runs it."
+    },
+    {
+      "file": "docs/arabic_rtl.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate",
+        "production"
+      ],
+      "note": "Arabic RTL cold start with a stored ar-EG preference, long-timeline scroll and pointer-zoom anchor under RTL, and locale switching persistence across Arabic, English and Chinese. No model calls."
     },
     {
       "file": "zhipu_real.mjs",
