@@ -30,6 +30,7 @@ from opendirector.media.filenames import with_extension
 from opendirector.media.async_work import blocking
 from .tool_task_lifecycle import ToolTaskLifecycle
 from .tool_video_inputs import video_execution
+from .tool_video_recipes import upscale_settings
 
 ACTIVE = {'queued', 'running'}
 MAX_SOURCES = 20
@@ -291,6 +292,9 @@ class ToolTasks(ToolTaskLifecycle):
         if spec.recipe is None:
             raise ProjectError(f"该工具需要接入具备「{'、'.join(LABELS[item] for item in spec.requires({}))}」能力的模型。", 409)
         parameters = value.get('parameters') or {}
+        ai_upscale = spec.id == 'video-upscale' and upscale_settings(parameters) is not None
+        if ai_upscale and len(value.get('sourceAssetIds') or []) != 1:
+            raise ProjectError('请选择一个来源视频。', 422, code='tool_source_count')
         if spec.id == 'video-compress':
             from .tool_video_compression import compression_preset
             compression_preset(parameters)
@@ -334,6 +338,8 @@ class ToolTasks(ToolTaskLifecycle):
             raise ProjectError('来源素材类型与工具不匹配。', 422)
         if spec.source_count is not None and any(records[asset_id]['kind'] not in spec.sources for asset_id in source_ids):
             raise ProjectError('来源素材类型与工具不匹配。', 422, code='tool_source_kind')
+        if ai_upscale and records[source_ids[0]]['type'] != 'video/mp4':
+            raise ProjectError('AI 视频放大需要 MP4 来源视频。', 422, code='tool_video_upscale_format')
         if mask_id and records[mask_id]['kind'] != 'image':
             raise ProjectError('选区必须是图片。', 422)
         if annotation_id and records[annotation_id]['kind'] != 'image':
@@ -519,6 +525,11 @@ class ToolTasks(ToolTaskLifecycle):
                     return await adapter.edit_video(config, request,
                         remote_job=lambda run: self._model_call(task, 'video.edit', run))
 
+                async def upscale_model(request):
+                    config, adapter = frozen_model('video.upscale')
+                    return await adapter.upscale_video(config, request,
+                        remote_job=lambda run: self._model_call(task, 'video.upscale', run))
+
                 async def segment_model(request):
                     config, adapter = frozen_model('image.segment')
                     return await self._model_call(task, 'image.segment', lambda _: adapter.segment(config, request))
@@ -562,7 +573,7 @@ class ToolTasks(ToolTaskLifecycle):
                                       annotation=annotation, edit_max_images=edit_max_images,
                                       native_mask=task.get('imageExecutionPolicy') is not None and task.get('imageExecution', {}).get('mode') == 'native_mask',
                                       segment_available='image.segment' in task['requires'], depth_model=depth_model,
-                                      camera_model=camera_model, body_model=body_model)
+                                      camera_model=camera_model, body_model=body_model, upscale_model=upscale_model)
                 outputs = await spec.recipe(context)
                 # Preserve already-produced bytes even if cancellation arrives
                 # during registration. Each asset is checkpointed independently.

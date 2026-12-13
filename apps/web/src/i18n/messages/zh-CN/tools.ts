@@ -263,6 +263,12 @@ export const tools = {
     "拖动选框或四角，框住要重绘的区域；框外画面和声音保持不变。",
   "tools.videoEditor.subtitle.hint":
     "选框默认覆盖底部字幕带，可拖动到字幕实际位置；声音保持不变。",
+  "tools.videoEditor.upscale.mode": "放大方式",
+  "tools.videoEditor.upscale.local": "本地放大",
+  "tools.videoEditor.upscale.ic": "Regenerate IC",
+  "tools.videoEditor.upscale.promptLabel": "场景描述",
+  "tools.videoEditor.upscale.promptPlaceholder": "描述源视频中的场景…",
+  "tools.videoEditor.upscale.icHint": "IC 服务使用 1344×768 输入画布，以 24 fps 处理 124 帧。",
   "tools.videoEditor.upscale.resolution": "输出清晰度",
   "tools.videoEditor.depth.resolution": "输出清晰度",
   "tools.videoEditor.structureReference.resolution": "输出清晰度",

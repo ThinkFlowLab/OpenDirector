@@ -1962,6 +1962,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 }
                 unavailableReason={actionCapability?.reason}
                 modelSetup={actionSetup}
+                modelSetupFor={modelSetupFor}
                 onClose={closeAction}
               />
             ) : (
