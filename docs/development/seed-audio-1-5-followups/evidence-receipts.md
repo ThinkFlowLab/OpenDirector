@@ -1,7 +1,10 @@
 # Evidence receipts
 
-Candidate code head `0de42987` on branch `feat/seed-audio-1-5-followups`;
-this evidence adds no code. Target base `origin/main` `3a9bedec`.
+Candidate code head `d7edad4c` on branch `feat/seed-audio-1-5-followups`;
+this evidence adds no code. Target base `origin/main` `3a9bedec`. The
+playback and connected-link captures were taken on `c299b554`; `d7edad4c`
+changes preset voice selection, legacy subtitle retention and one browser
+assertion, none of which change the captured surfaces.
 
 Live project `03052168-c90e-4bd7-a714-a95e2ab961ea` (`projects/配音版本测试`),
 zh-CN, 1440×900. Read-only captures ran against the candidate API. Mutation
