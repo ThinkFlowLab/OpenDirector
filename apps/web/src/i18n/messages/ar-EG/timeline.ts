@@ -1,4 +1,3 @@
-/** Arabic (Egypt) timeline editor, rendering, export and track labels. Keys must match `en-US/timeline.ts`. */
 export const timeline = {
   "timeline.output.retry": "إعادة محاولة الإخراج",
   "timeline.output.title": "إخراج الفيديو",

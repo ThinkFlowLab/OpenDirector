@@ -1,4 +1,3 @@
-/** Arabic (Egypt) model connection and service forms. Keys must match `en-US/models.ts`. */
 export const models = {
   "models.connection.service": "الخدمة",
   "models.connection.serviceChanged": "تغيّرت الخدمة. اختر من جديد.",

@@ -61,11 +61,12 @@ def url_import_message(code: str | None, language: str | None, message: str = ''
     if messages is None:
         return None
     primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
+    subtag = primary.split('-', 1)[0]
     detail = message.partition(DETAIL_SEPARATOR)[2].strip()
-    if primary.startswith('ar'):
+    if subtag == 'ar':
         text = URL_IMPORT_MESSAGES_AR[code or '']
         return f'{text} {detail}' if detail else text
-    if primary.startswith('en'):
+    if subtag and subtag != 'zh':
         text = messages[1]
         return f'{text} {detail}' if detail else text
     return message if detail else messages[0]

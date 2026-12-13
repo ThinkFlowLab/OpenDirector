@@ -1,4 +1,3 @@
-/** Arabic (Egypt) shell copy. Keys must match `zh-CN/common.ts`. */
 export const common = {
   "app.title": "OpenDirector · لوحة الإنشاء",
   "app.description":

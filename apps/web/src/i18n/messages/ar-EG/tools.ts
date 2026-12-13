@@ -1,4 +1,3 @@
-/** Arabic (Egypt) tool panels and editors. Keys must match `en-US/tools.ts`. */
 export const tools = {
   "tools.compression.title": "ضغط الفيديو",
   "tools.compression.preset": "إعداد الضغط الجاهز",

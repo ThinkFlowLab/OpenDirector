@@ -1,4 +1,3 @@
-/** Arabic (Egypt) image, layer and stage editor copy. Keys must match `en-US/editors.ts`. */
 export const editors = {
   "editors.image.title": "تحرير الصورة",
   "editors.image.openLayers": "استوديو الطبقات",

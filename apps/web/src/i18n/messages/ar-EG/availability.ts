@@ -1,4 +1,3 @@
-/** Arabic (Egypt) service availability and capability checks. Keys must match `en-US/availability.ts`. */
 export const availability = {
   "availability.reason.query_timeout": "انتهت مهلة الفحص",
   "availability.reason.query_busy": "الخدمة مشغولة. حاول مرة أخرى بعد قليل",

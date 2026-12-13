@@ -1,4 +1,3 @@
-/** Arabic (Egypt) node frames, cards, versions, stacks and media controls. Keys must match `en-US/canvasNodes.ts`. */
 export const canvasNodes = {
   "canvasNodes.text.resize": "تغيير حجم عقدة النص",
 

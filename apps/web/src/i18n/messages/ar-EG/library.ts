@@ -1,4 +1,3 @@
-/** Arabic (Egypt) asset library, subject library, canvas sources and trash. Keys must match `zh-CN/library.ts`. */
 export const library = {
   "library.title": "مكتبة الأصول",
   "library.sections": "أقسام مكتبة الأصول",

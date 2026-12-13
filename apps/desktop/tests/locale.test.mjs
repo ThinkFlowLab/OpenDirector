@@ -13,6 +13,8 @@ test('Desktop locale mapping and IPC allowlist cover Arabic', () => {
   assert.deepEqual(supportedLocales, ['en-US', 'zh-CN', 'ar-EG']);
   assert.equal(localeFor('ar'), 'ar-EG');
   assert.equal(localeFor('ar-EG'), 'ar-EG');
+  assert.equal(localeFor('arn'), 'en-US');
+  assert.equal(localeFor('arn-CL'), 'en-US');
   assert.equal(localeFor('zh-Hant'), 'zh-CN');
   assert.equal(localeFor('fr-FR'), 'en-US');
   assert.equal(localeFor(undefined), 'en-US');

@@ -71,9 +71,10 @@ def timeline_error_message(code: str, language: str | None) -> str | None:
     if messages is None:
         return None
     primary = (language or "").strip().split(",", 1)[0].split(";", 1)[0].strip().lower()
-    if primary.startswith("ar"):
+    subtag = primary.split("-", 1)[0]
+    if subtag == "ar":
         return TIMELINE_MESSAGES_AR[code]
-    return messages[1 if primary.startswith("en") else 0]
+    return messages[0 if subtag in {"", "zh"} else 1]
 
 
 def timeline_error(code: TimelineIssueCode, status: int = 400) -> ProjectError:

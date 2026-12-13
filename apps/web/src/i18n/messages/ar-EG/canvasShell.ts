@@ -1,4 +1,3 @@
-/** Arabic (Egypt) canvas shell copy. Keys must match `en-US/canvasShell.ts`. */
 export const canvasShell = {
   "desktop.sidebar.saveFailed":
     "تعذّر حفظ حالة الشريط الجانبي. قد لا يُستعاد اختيارك بعد إعادة التشغيل.",

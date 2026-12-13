@@ -1,4 +1,3 @@
-/** Arabic (Egypt) motion editor copy. Keys must match `en-US/motion.ts`. */
 export const motion = {
   "canvas.kind.motion": "حركة",
   "canvas.workspace.kind.motion": "حركة",

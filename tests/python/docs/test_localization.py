@@ -4,6 +4,9 @@ from types import SimpleNamespace
 
 from opendirector.agent.decision_models import AnswerItemInput, QuestionItemModel, normalize_answers
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.creation.contract_messages import contract_message
+from opendirector.domain.library.url_import import url_import_message
+from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector_api.localization import (
     localized_error,
     localized_error_for_language,
@@ -285,6 +288,51 @@ def test_accept_language_recognizes_arabic_primary_tag() -> None:
     assert wants_english(request("ar-EG")) is False
 
 
+def test_accept_language_matches_primary_subtag_exactly() -> None:
+    assert wants_arabic(request("arn")) is False
+    assert wants_arabic(request("arn-CL")) is False
+    assert wants_english(request("arn")) is True
+    assert localized_error(
+        request("arn"), chinese="项目存储正忙", status=409, code="storage_busy"
+    ) == "Project storage is busy. Try again shortly."
+    assert localized_error(
+        request("arn"), chinese="所选字体未覆盖全部文字字符。", status=422,
+        code="timeline_font_coverage",
+    ) == "The selected font does not cover all text characters."
+    assert timeline_error_message("timeline_font_coverage", "arn") == (
+        "The selected font does not cover all text characters."
+    )
+    assert timeline_error_message("timeline_font_coverage", "fr-FR") == (
+        "The selected font does not cover all text characters."
+    )
+    assert timeline_error_message("timeline_font_coverage", "ar-EG") == (
+        "لا يغطي الخط المحدد جميع أحرف النص."
+    )
+    assert timeline_error_message("timeline_font_coverage", "zh-CN") == (
+        "所选字体未覆盖全部文字字符。"
+    )
+    assert url_import_message("url_import_playlist", "arn") == (
+        "This link is a playlist or collection. Use the link of a single video."
+    )
+    assert url_import_message("url_import_playlist", "fr-FR") == (
+        "This link is a playlist or collection. Use the link of a single video."
+    )
+    assert url_import_message("url_import_playlist", "ar-EG") == (
+        "هذا الرابط قائمة تشغيل أو مجموعة. استخدم رابط فيديو واحد."
+    )
+    contract_fields = {"fields": "color", "allowed": "background"}
+    assert contract_message(
+        "motion_theme_fields", "arn",
+        "Unsupported theme fields: color. Allowed fields: background.",
+        contract_fields,
+    ) == "Unsupported theme fields: color. Allowed fields: background."
+    assert contract_message(
+        "motion_theme_fields", "ar-EG",
+        "Unsupported theme fields: color. Allowed fields: background.",
+        contract_fields,
+    ) == "حقول سمة غير مدعومة: color. الحقول المسموح بها: background."
+
+
 def test_arabic_errors_are_localized_by_code_and_status() -> None:
     assert localized_error(
         request("ar-EG"), chinese="项目存储正忙", status=409, code="storage_busy"
@@ -352,4 +400,3 @@ def test_arabic_domain_helpers_and_missing_tool_model() -> None:
         code='tool_model_missing',
         required_capability='image.edit',
     ) == 'لا يتوفر نموذج تحرير الصور. أضف واحدًا في اتصالات النماذج.'
-

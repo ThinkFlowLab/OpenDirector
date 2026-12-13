@@ -62,6 +62,27 @@ test("Chinese browsers default to Chinese and other languages to English", () =>
   }
 });
 
+test("Arabic browsers default to Arabic; look-alike tags do not", () => {
+  let restore = withBrowser(["ar"]);
+  try {
+    assert.equal(detectLocale(), "ar-EG");
+  } finally {
+    restore();
+  }
+  restore = withBrowser(["ar-EG"]);
+  try {
+    assert.equal(detectLocale(), "ar-EG");
+  } finally {
+    restore();
+  }
+  restore = withBrowser(["arn-CL"]);
+  try {
+    assert.equal(detectLocale(), "en-US");
+  } finally {
+    restore();
+  }
+});
+
 test("an invalid saved value falls back to browser detection", () => {
   const restore = withBrowser(["zh-Hant"], "fr-FR");
   try {

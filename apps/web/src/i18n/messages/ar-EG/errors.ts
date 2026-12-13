@@ -1,4 +1,3 @@
-/** Arabic (Egypt) errors copy. Keys must match `en-US/errors.ts`. */
 export const errors = {
   "errors.generationFailure.higgsfieldAccount":
     "تغيّر معرّف مفتاح Higgsfield API. استعد الاتصال الأصلي قبل استرداد هذه المهمة.",

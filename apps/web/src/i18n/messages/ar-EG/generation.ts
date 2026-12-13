@@ -1,4 +1,3 @@
-/** Arabic (Egypt) composer, generation state, model choice and generation rules. Keys must match `en-US/generation.ts`. */
 export const generation = {
   "generation.magiLinks.imageLimit":
     "استخدم 10 صور مرجعية كحد أقصى، بحساب الصور المحلية والروابط معًا.",

@@ -1,4 +1,3 @@
-/** Arabic (Egypt) canvas workspace copy. Keys must match `en-US/canvasWorkspace.ts`. */
 export const canvasWorkspace = {
   "canvas.workspace.preview.mode": "وضع المعاينة",
   "canvas.workspace.preview.request": "التحرير في هذه النافذة",

@@ -621,14 +621,18 @@ def _primary_language_tag(value: str | None) -> str:
     return value.split(",", 1)[0].split(";", 1)[0].strip().lower()
 
 
+def _primary_language_subtag(value: str | None) -> str:
+    return _primary_language_tag(value).split("-", 1)[0]
+
+
 def wants_arabic_language(value: str | None) -> bool:
-    return _primary_language_tag(value).startswith("ar")
+    return _primary_language_subtag(value) == "ar"
 
 
 def wants_english_language(value: str | None) -> bool:
     """Use the primary Accept-Language tag, matching the browser decision."""
-    primary = _primary_language_tag(value)
-    return bool(primary) and not primary.startswith("zh") and not primary.startswith("ar")
+    subtag = _primary_language_subtag(value)
+    return bool(subtag) and subtag not in {"zh", "ar"}
 
 
 def wants_english(request: Request) -> bool:

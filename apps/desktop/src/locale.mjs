@@ -42,9 +42,9 @@ export const messages = {
 export const supportedLocales = ['en-US', 'zh-CN', 'ar-EG'];
 export const isSupportedLocale = value => supportedLocales.includes(value);
 export const localeFor = value => {
-  const normalized = String(value ?? '').trim().toLowerCase();
-  if (normalized.startsWith('zh')) return 'zh-CN';
-  if (normalized.startsWith('ar')) return 'ar-EG';
+  const subtag = String(value ?? '').trim().toLowerCase().split('-', 1)[0];
+  if (subtag === 'zh') return 'zh-CN';
+  if (subtag === 'ar') return 'ar-EG';
   return 'en-US';
 };
 

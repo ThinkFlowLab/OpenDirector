@@ -1,4 +1,3 @@
-/** Arabic (Egypt) assistant copy. Keys must match `en-US/assistant.ts`. */
 export const assistant = {
   "assistant.reply.sourceUnavailable": "المصدر غير متاح",
   "assistant.reply.copyLink": "نسخ الرابط",
