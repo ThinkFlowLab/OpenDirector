@@ -3,14 +3,7 @@ import { CanvasIcon } from "./CanvasIcon";
 import { ComposerPopover } from "./ComposerPopover";
 import { useI18n } from "../../i18n/I18nProvider";
 import { validPublicVideoUrl } from "../media-tools/audioTask";
-
-function linkHost(value: string | undefined) {
-  try {
-    return value ? new URL(value).host : undefined;
-  } catch {
-    return undefined;
-  }
-}
+import { linkHost, linkTitle } from "./videoLinkLabel";
 
 export function SeedVideoLink({
   composer,
@@ -94,7 +87,7 @@ export function SeedVideoLink({
         aria-label={t("generation.videoLink.options")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={value ?? t("generation.videoLink.options")}
+        title={linkTitle(value, t("generation.videoLink.options"))}
         disabled={disabled}
         onPointerEnter={(event) => {
           if (disabled || event.pointerType === "touch") return;
