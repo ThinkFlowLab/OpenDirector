@@ -1,7 +1,7 @@
 # Seed Audio 1.5 canvas follow-ups: visual evidence
 
 - Base: `13f68426` (this branch's original base); target base `origin/main` `3a9bedec`
-- Candidate code: `b8a0e3d1` (`feat/seed-audio-1-5-followups`); the evidence commits add no code. The comparisons were captured on candidate commits between `d711b3c2` and `0de42987`; later code commits add the tooltip host fix, the dead-pipeline removal, preset voice selection, dubbing-only legacy subtitle retention and the version double-click guard. The playback and connected-link captures were taken on `c299b554`; none of the later commits change those surfaces. The legacy-subtitle task-switch captures below were taken on `b8a0e3d1` and on its pre-fix parent `b984c3bc`.
+- Candidate code: `f4746ffa` (`feat/seed-audio-1-5-followups`); the evidence commits add no code. The comparisons were captured on candidate commits between `d711b3c2` and `0de42987`; later code commits add the tooltip host fix, the dead-pipeline removal, preset voice selection, dubbing-only legacy subtitle retention, the version double-click guard and the result-subtitle projection fix. The playback and connected-link captures were taken on `c299b554`; none of the later commits change those surfaces. The legacy-subtitle task-switch captures below were taken on `b8a0e3d1` and on its pre-fix parent `b984c3bc`; the legacy line-script caption capture was taken on `c4709e6c` and on `f4746ffa`.
 - Project: `03052168-c90e-4bd7-a714-a95e2ab961ea` ("Untitled canvas")
 - Capture: Chromium, zh-CN, same project and backend for both sides; comparison composites from 1440 x 900 screenshots, workflow recording 1280 x 800, video-link recording 1280 x 720. Machine-readable per-job receipts: [evidence-receipts.md](seed-audio-1-5-followups/evidence-receipts.md).
 
@@ -9,7 +9,7 @@ The "before" column runs the base tree; the "after" column runs the candidate. T
 
 ## Dubbing settings
 
-Before, the composer shows native selects for operation, target and source language, and a line-script picker, all inline. After, the operation is a compact chip and a hover flyout keeps the source and target languages with bare language names, and replaces the line-script picker with an on-by-default result-subtitle choice (captured on the candidate head `b8a0e3d1`; the before pane is the base tree). The request asks only for target-language SRT and JSONL tracks; turning the choice off sends no subtitle request and the result carries no subtitle file. A line script stored by an earlier job is still projected for compatibility, and the backend still rejects a spec that names a generated source transcript with `audio_subtitle_source`.
+Before, the composer shows native selects for operation, target and source language, and a line-script picker, all inline. After, the operation is a compact chip and a hover flyout keeps the source and target languages with bare language names, and replaces the line-script picker with an on-by-default result-subtitle choice (captured on the candidate head `b8a0e3d1`; the before pane is the base tree). The request asks only for target-language SRT and JSONL tracks; turning the choice off sends no subtitle request and the result carries no subtitle file. A line script stored by an earlier job stays in the generation spec for compatibility but is not rendered as a result subtitle: the node shows only the target SRT the job returned. The backend still rejects a spec that names a generated source transcript with `audio_subtitle_source`.
 
 ![Dubbing settings before and after](seed-audio-1-5-followups/before-after-dubbing.png)
 
@@ -21,9 +21,31 @@ Before, the composer only accepts a connected video node. After, a video-link ch
 
 ## Dubbing captions
 
-Before, a dubbing result plays the video without its target SRT. After, the target subtitle is overlaid on the playable video, and the controls expose a captions toggle; the recording opens the caption and hides it again.
+Before, a dubbing result plays the video without its target SRT. After, the returned target subtitle is overlaid on the playable video, and the controls expose a captions toggle; the recording opens the caption and hides it again.
 
 ![Dubbing captions before and after](seed-audio-1-5-followups/before-after-captions.png)
+
+## Legacy line script is not a result subtitle
+
+A dubbing job can carry a line script that fixed its spoken lines while
+returning no target SRT. The result node must not show that script as the
+translation: only the returned `target_srt` is projected as captions.
+
+The isolated copy seeds a succeeded dubbing job (`targetLanguage` `ko`,
+`sourceLanguage` `zh`) with the project's Chinese source SRT as the line script
+and no returned target SRT. Before, the node overlays the Chinese line
+("哈喽，我是鲸鱼娘！") and the caption track carries `lang="ko"`, so the
+original text is presented as the Korean result; after, the node has no caption
+track and no captions toggle. No provider call is made and the source project
+is untouched.
+
+| Before | After |
+|---|---|
+| ![Source line script shown as the result caption](seed-audio-1-5-followups/legacy-line-script-caption-node-before.png) | ![No result caption](seed-audio-1-5-followups/legacy-line-script-caption-node-after.png) |
+
+[Before recording](seed-audio-1-5-followups/legacy-line-script-caption-before.webm) · [After recording](seed-audio-1-5-followups/legacy-line-script-caption-after.webm)
+
+Full canvases: [before](seed-audio-1-5-followups/legacy-line-script-caption-before.png) · [after](seed-audio-1-5-followups/legacy-line-script-caption-after.png).
 
 ## Seed Audio voice
 

@@ -1,12 +1,14 @@
 # Evidence receipts
 
-Candidate code head `b8a0e3d1` on branch `feat/seed-audio-1-5-followups`;
+Candidate code head `f4746ffa` on branch `feat/seed-audio-1-5-followups`;
 this evidence adds no code. Target base `origin/main` `3a9bedec`. The
 playback and connected-link captures were taken on `c299b554`; the later
 commits change preset voice selection, dubbing-only legacy subtitle
-retention and one browser assertion, none of which change the captured
-surfaces. The legacy-subtitle task-switch captures below were taken on
-`b8a0e3d1` and on `b984c3bc` with only that fix absent.
+retention, one browser assertion and the result-subtitle projection, none of
+which change the captured surfaces. The legacy-subtitle task-switch captures
+below were taken on `b8a0e3d1` and on `b984c3bc` with only that fix absent;
+the legacy line-script caption capture was taken on `c4709e6c` and on
+`f4746ffa`.
 
 Live project `03052168-c90e-4bd7-a714-a95e2ab961ea` (`projects/配音版本测试`),
 zh-CN, 1440×900. Read-only captures ran against the candidate API. Mutation
@@ -83,6 +85,27 @@ Isolated fixture, candidate head `b8a0e3d1`, no provider call.
   the same image node with no incoming edge and with one text edge. The
   footer shows the add control alone in the first and the `@` mention
   control beside it in the second (asserted in the capture).
+
+## Legacy line script caption
+
+Isolated fixture rooted at a copy of project `b9a883dc-8d3d-4e6d-af1c-c3768c5c8a7f`;
+the live project was not modified. On the copy's head commit, the succeeded
+dubbing job `a02fc2d2-ba61-527e-b6ec-e0e68652e5f5` (`targetLanguage` `ko`,
+`sourceLanguage` `zh`) was given `execution.subtitleAssetId`
+`e074be0e-71b1-5d55-9c96-2214bd223e88` (the project's Chinese source SRT),
+and its `target_srt` result and the then-orphaned generated asset were
+removed. No provider call was made.
+
+- Both captures pause the player at the same `currentTime` 1 s; the transport
+  reads `00:01` on both sides.
+- Before (`c4709e6c`): the node shows `.cw-video-captions` with the text
+  `哈喽，我是鲸鱼娘！` and `lang="ko"`, and the controls show one captions
+  toggle with a subtitle label.
+- After (`f4746ffa`): there is no caption element and no captions toggle.
+- `legacy-line-script-caption-node-before.png` / `-node-after.png`, full
+  canvases `legacy-line-script-caption-before.png` / `-after.png`, and the
+  matching `.webm` recordings. The capture script asserts the seeded job has
+  no `target_srt` result before recording either side.
 
 ## Connected public video link
 
