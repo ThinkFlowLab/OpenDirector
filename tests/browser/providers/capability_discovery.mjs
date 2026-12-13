@@ -284,6 +284,23 @@ try {
   );
   const draft = page.locator(".cw-model-editor .cw-model-availability");
   await draft.waitFor();
+  async function resultClip() {
+    return draft.evaluate((card) => {
+      const message = card.querySelector(
+        ".cw-model-availability-heading > p",
+      );
+      if (!message) return null;
+      const rect = message.getBoundingClientRect();
+      const row = card.closest(".cw-model-option").getBoundingClientRect();
+      return {
+        right: rect.right,
+        rowRight: row.right,
+        cardRight: card.getBoundingClientRect().right,
+        scrollWidth: message.scrollWidth,
+        clientWidth: message.clientWidth,
+      };
+    });
+  }
   const checkRow = () => page.locator(".cw-model-row-test").first().click();
   async function captureFoldedRow(state) {
     if (!process.env.CREATION_SCREENSHOT) return;
@@ -344,6 +361,17 @@ try {
           .inputValue(),
         serviceUrl,
       );
+      const clip = await resultClip();
+      if (clip) {
+        assert.ok(
+          clip.right <= clip.rowRight + 1 && clip.right <= clip.cardRight + 1,
+          `${state}: the result message stays inside the row in ${locale}: ${JSON.stringify(clip)}`,
+        );
+        assert.ok(
+          clip.scrollWidth <= clip.clientWidth + 1,
+          `${state}: the result message is not clipped in ${locale}: ${JSON.stringify(clip)}`,
+        );
+      }
       if (process.env.CREATION_SCREENSHOT) {
         const target = process.env.CREATION_SCREENSHOT;
         const path = join(
@@ -696,31 +724,84 @@ try {
     );
   }
   await checkDraft("legacy");
-  const locale = await page.locator("html").getAttribute("lang");
   await page.clock.fastForward(2600);
-  assert.equal(
-    await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
-    "unknown",
-    "a service without a declaration keeps reporting the query result past the retry window",
-  );
-  assert.match(
-    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
-    locale === "zh-CN"
-      ? /^未提供声明 · /
-      : /^No capability · /,
-    "the folded row states the query result instead of a generic pending label",
-  );
-  assert.equal(
-    await draft
-      .getByText(
-        locale === "zh-CN"
-          ? "服务未提供能力声明"
-          : "No capability declaration from this service",
-        { exact: true },
-      )
-      .count(),
-    1,
-    "the card keeps the failure reason when the query window expires",
+  for (const locale of ["en-US", "zh-CN"]) {
+    await page.evaluate((next) => {
+      localStorage.setItem("opendirector.locale.v1", next);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "opendirector.locale.v1",
+          newValue: next,
+        }),
+      );
+    }, locale);
+    await until(
+      async () => (await page.locator("html").getAttribute("lang")) === locale,
+    );
+    assert.equal(
+      await page
+        .locator(".cw-model-row-test")
+        .first()
+        .getAttribute("data-outcome"),
+      "unknown",
+      "a service without a declaration keeps reporting the query result past the retry window",
+    );
+    assert.match(
+      (await page.locator(".cw-model-row-test").first().textContent())?.trim() ??
+        "",
+      locale === "zh-CN"
+        ? /^未提供声明 · /
+        : /^No capability · /,
+      "the folded row states the query result instead of a generic pending label",
+    );
+    assert.equal(
+      await draft
+        .getByText(
+          locale === "zh-CN"
+            ? "服务未提供能力声明"
+            : "No capability declaration from this service",
+          { exact: true },
+        )
+        .count(),
+      1,
+      "the card keeps the failure reason when the query window expires",
+    );
+    const clip = await resultClip();
+    if (clip) {
+      assert.ok(
+        clip.right <= clip.rowRight + 1 && clip.right <= clip.cardRight + 1,
+        `past-window: the result message stays inside the row in ${locale}: ${JSON.stringify(clip)}`,
+      );
+      assert.ok(
+        clip.scrollWidth <= clip.clientWidth + 1,
+        `past-window: the result message is not clipped in ${locale}: ${JSON.stringify(clip)}`,
+      );
+    }
+    if (process.env.CREATION_SCREENSHOT) {
+      const target = process.env.CREATION_SCREENSHOT;
+      const option = page
+        .locator(".cw-model-option")
+        .filter({ has: page.locator(".cw-model-availability") });
+      await option.scrollIntoViewIfNeeded();
+      await option.screenshot({
+        path: join(
+          dirname(target),
+          `${basename(target, extname(target))}-past-window-${locale}${extname(target)}`,
+        ),
+      });
+    }
+  }
+  await page.evaluate(() => {
+    localStorage.setItem("opendirector.locale.v1", "en-US");
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "opendirector.locale.v1",
+        newValue: "en-US",
+      }),
+    );
+  });
+  await until(
+    async () => (await page.locator("html").getAttribute("lang")) === "en-US",
   );
   await page.route(
     draftCheckUrl,

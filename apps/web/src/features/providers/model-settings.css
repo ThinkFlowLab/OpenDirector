@@ -1026,7 +1026,8 @@
   font-size: var(--settings-caption-size);
 }
 .cw-model-availability.is-compact strong { font-weight: 500; color: var(--settings-muted); }
-.cw-model-availability.is-compact .cw-model-availability-heading { order: 1; justify-content: flex-start; gap: 6px; flex: none; }
-.cw-model-availability.is-compact p { margin: 0; }
+.cw-model-availability.is-compact .cw-model-availability-heading { order: 1; justify-content: flex-start; align-items: flex-start; gap: 2px 6px; flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+.cw-model-availability.is-compact .cw-model-availability-heading > p { flex: 1 1 100%; min-width: 0; margin: 0; }
+.cw-model-availability.is-compact .cw-model-availability-title { flex: 1 1 100%; }
 .cw-model-availability.is-compact small { flex: none; order: 3; }
 .cw-model-availability.is-compact .cw-model-input-details { order: 4; flex-basis: 100%; margin: 0; }
