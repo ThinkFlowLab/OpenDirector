@@ -43,6 +43,7 @@ function paint() {
   if (!copy) return;
   document.title = copy.title;
   document.documentElement.lang = locale;
+  document.documentElement.dir = locale.startsWith('ar') ? 'rtl' : 'ltr';
   show('paths', false);
   show('progress', false);
   show('counts', false);

@@ -35,7 +35,7 @@ export function buildWebMotionSrcdoc(options: {
   const mediaBindings = options.mediaBindings ?? [];
   const interactive = options.interactive !== false;
   const exportMode = Boolean(options.exportMode);
-  const lang = options.locale === "en-US" ? "en-US" : "zh-CN";
+  const lang = options.locale ?? "zh-CN";
 
   const origin =
     typeof window !== "undefined" &&

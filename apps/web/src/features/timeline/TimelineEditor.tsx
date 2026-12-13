@@ -43,6 +43,7 @@ import {
   removeTimelineAsset,
   snapTimelineTime,
   timelineRulerStep,
+  timelineZoomScrollLeft,
   timelineLibraryResources,
   type TimelineLibraryKind,
   type TimelineLibrarySource,
@@ -345,11 +346,15 @@ export function TimelineEditor({
     if (!element) return;
     const value = Math.max(0.01, Math.min(800, next));
     const x = anchor ?? Math.max(0, (element.clientWidth - 191) / 2);
-    const time = Math.max(0, (element.scrollLeft + x) / pixelsPerSecond);
+    const nextScrollLeft = timelineZoomScrollLeft(
+      element.scrollLeft,
+      x,
+      pixelsPerSecond,
+      value,
+    );
     setPixelsPerSecond(value);
     requestAnimationFrame(() => {
-      if (scrollRef.current === element)
-        element.scrollLeft = Math.max(0, time * value - x);
+      if (scrollRef.current === element) element.scrollLeft = nextScrollLeft;
     });
   };
   useEffect(() => {
@@ -2082,6 +2087,7 @@ export function TimelineEditor({
           }}
         />
         <div
+          dir="ltr"
           className="cw-timeline-scroll"
           ref={scrollRef}
           style={{ height: trackHeight }}

@@ -7,6 +7,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector_api.localization import (
     localized_error,
     localized_error_for_language,
+    wants_arabic,
     wants_english,
 )
 
@@ -276,3 +277,79 @@ def test_another_window_is_not_reported_as_busy_storage() -> None:
     assert localized_error(request("zh-CN"), chinese=chinese, status=409, code="project_open_elsewhere") == chinese
     english = localized_error(request("en-US"), chinese=chinese, status=409, code="project_open_elsewhere")
     assert "another window" in english and "busy" not in english
+
+def test_accept_language_recognizes_arabic_primary_tag() -> None:
+    assert wants_arabic(request("ar-EG,ar;q=0.9")) is True
+    assert wants_arabic(request("ar")) is True
+    assert wants_arabic(request("en-US")) is False
+    assert wants_english(request("ar-EG")) is False
+
+
+def test_arabic_errors_are_localized_by_code_and_status() -> None:
+    assert localized_error(
+        request("ar-EG"), chinese="项目存储正忙", status=409, code="storage_busy"
+    ) == 'تخزين المشروع مشغول. حاول مجددًا بعد قليل.'
+    assert localized_error(
+        request("ar-EG"), chinese="中文", status=404, code="unknown"
+    ) == 'العنصر المطلوب لم يعد موجودًا.'
+    assert localized_error(
+        request("ar-EG"), chinese="中文", status=502, code="operation_rejected"
+    ) == 'فشلت الخدمة الأولية. تحقق من إعداداتها وحاول مجددًا.'
+    assert localized_error(
+        request("ar-EG"), chinese="该工程标识已经使用。", status=409, code="command_conflict"
+    ) == 'معرّف المشروع هذا مستخدم بالفعل.'
+    assert localized_error(
+        request("ar-EG"),
+        chinese="聊天引用 abc-123 的来源或素材版本已失效，请重新选择此引用。",
+        status=422,
+        code="reference_invalid",
+    ) == 'مرجع المحادثة abc-123 له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
+
+
+def test_arabic_capability_messages_preserve_the_specific_input_failure() -> None:
+    cases = [
+        ('capability_unavailable', '该模型不支持文字回复。', 'لا يدعم هذا النموذج الردود النصية.'),
+        ('capability_unavailable', '请添加图片。', 'أضف صورًا.'),
+        ('capability_unavailable', '服务未开放图片编辑。', 'لم تُفعّل الخدمة تحرير الصور.'),
+        ('image_input_count', '最多支持 4 张图片，当前为 5 张。', 'حتى 4 من الصور؛ أُضيفت 5.'),
+        ('tool_source_count', '该工具需要 2 张来源图片。', 'تتطلب هذه الأداة 2 من الصور المصدرية.'),
+        ('image_input_mask', '选区与图片的尺寸不一致。', 'يجب أن تتطابق أبعاد التحديد والصورة.'),
+    ]
+    for code, chinese, arabic in cases:
+        assert localized_error(request('ar-EG'), chinese=chinese, status=422, code=code) == arabic
+
+
+def test_arabic_model_list_failure_keeps_status_url_and_cause() -> None:
+    chinese = '读取模型列表失败（HTTP 401，GET https://api.minimax.cn/v1/models）：密钥无效、已过期或无权访问该地址；未修改配置。'
+    assert localized_error_for_language(
+        'ar-EG', chinese=chinese, status=400, code='model_list_http_error'
+    ) == (
+        'تعذّر تحميل قائمة النماذج (HTTP 401، GET https://api.minimax.cn/v1/models): '
+        'المفتاح غير صالح أو منتهٍ أو غير مسموح له بهذا العنوان. لم يتغيّر شيء.'
+    )
+
+
+def test_arabic_domain_helpers_and_missing_tool_model() -> None:
+    assert localized_error_for_language(
+        'ar-EG', chinese='所选字体未覆盖全部文字字符。', status=422, code='timeline_font_coverage'
+    ) == 'لا يغطي الخط المحدد جميع أحرف النص.'
+    assert localized_error_for_language(
+        'ar-EG', chinese='该链接是播放列表或合集，请改用单个视频的链接。', status=422, code='url_import_playlist'
+    ) == 'هذا الرابط قائمة تشغيل أو مجموعة. استخدم رابط فيديو واحد.'
+    assert localized_error_for_language(
+        'ar-EG',
+        chinese='Unsupported theme fields: color. Allowed fields: background.',
+        status=422,
+        code='motion_theme_fields',
+    ) == 'حقول سمة غير مدعومة: color. الحقول المسموح بها: background.'
+    assert localized_error_for_language(
+        'ar-EG', chinese='中文', status=422, code='asset_download_integrity'
+    ) == 'يختلف التنزيل عن البصمة أو الحجم المسجل. تحقق من المصدر وأعد المحاولة باسم ملف جديد.'
+    assert localized_error_for_language(
+        'ar-EG',
+        chinese='没有可用的「图生图/图片编辑」模型，请在“模型接入”中添加。',
+        status=409,
+        code='tool_model_missing',
+        required_capability='image.edit',
+    ) == 'لا يتوفر نموذج تحرير الصور. أضف واحدًا في اتصالات النماذج.'
+

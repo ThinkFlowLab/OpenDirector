@@ -7,6 +7,8 @@ English, so a missing translation never leaks Chinese into an English UI.
 import re
 
 from fastapi import Request
+from opendirector.domain.providers.capability_messages import arabic_capability_message
+from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ARABIC
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
@@ -310,6 +312,276 @@ ENGLISH_BY_CODE = {
     "invalid_local_request": "This is not a valid local app request.",
 }
 
+ARABIC_BY_CODE = {
+    'local_h3_not_installed': 'بيئة تشغيل H3 المحلية غير مثبّتة. افتح الإعدادات، النموذج المحلي، وثبّتها أولاً.',
+    'local_h3_not_running': 'بيئة تشغيل H3 المحلية غير قيد التشغيل. شغّلها قبل التوليد.',
+    'local_h3_installing': 'جارٍ تثبيت بيئة تشغيل H3 المحلية بالفعل.',
+    'local_h3_license': 'يؤدي التثبيت إلى تحميل ComfyUI (GPL-3.0) وتشغيله وأوزان MiniMax H3. أكّد الترخيص أولاً.',
+    'local_h3_platform': 'تدعم بيئة تشغيل H3 المحلية Windows x64 فقط.',
+    'local_h3_space': 'لا توجد مساحة حرة كافية على القرص لبيئة تشغيل H3 المحلية.',
+    'local_h3_start': 'تعذّر بدء بيئة تشغيل H3 المحلية. تحقق من سجل بيئة التشغيل.',
+    'local_h3_timeout': 'لم تصبح بيئة تشغيل H3 المحلية جاهزة في الوقت المناسب.',
+    'local_h3_kind': 'تولّد بيئة تشغيل H3 المحلية مقاطع فيديو فقط.',
+    'local_h3_resume': 'تبقى النتائج المحلية على هذا الجهاز ولا يمكن استئنافها من URL بعيد.',
+    'local_h3_download': 'تعذّر تحميل ملف نموذج. تحقق من الاتصال وحاول مرة أخرى.',
+    'local_h3_integrity': 'فشل ملف نموذج تم تحميله في التحقق وتمت إزالته.',
+    'local_h3_source': 'تعذّر الحصول على مصدر ComfyUI. تحقق من الاتصال وحاول مرة أخرى.',
+    'local_h3_python': 'تعذّر تجهيز بيئة Python المحلية.',
+    'local_h3_prompt': 'رفض ComfyUI طلب التوليد.',
+    'local_h3_generation': 'فشل توليد H3 المحلي.',
+    'local_h3_capabilities': 'قدرات H3 المحلية المحددة غير صالحة.',
+    'local_h3_uninstall_empty': 'حدد عنصر نموذج محلي واحداً على الأقل لإزالته.',
+    'local_h3_path': 'لا يمكن استخدام مسار التثبيت هذا. اختر مجلداً مطلقاً فارغاً.',
+    'local_h3_folder_picker': 'تعذّر فتح منتقي المجلدات.',
+    'model_storage_invalid': 'إعدادات تخزين الكائنات غير صالحة. تحقق من مفتاح الوصول والمفتاح السري والحاوية والمنطقة.',
+    'model_storage_incomplete': 'يتطلب تخزين الكائنات مفتاح وصول ومفتاحاً سرياً وحاوية ومنطقة. املأ الأربعة كلها أو اتركها فارغة.',
+    'video_compression_preset': 'اختر إعداداً مسبقاً صالحاً للضغط.',
+    'video_compression_source': 'حدد فيديو واحداً للضغط.',
+    **ASSET_DOWNLOAD_ARABIC,
+    'keyframe_unsupported': 'لا يدعم هذا النموذج أو الوضع الإطارات المفتاحية. امسح أوقات الإطارات المفتاحية أو اختر نموذجاً آخر.',
+    'keyframe_mode': 'تعمل الإطارات المفتاحية في وضع المرجع الشامل فقط، وليس مع الإطارين الأول والأخير أو الاستمرارية أو التحكم في البنية.',
+    'keyframe_kind': 'يجب أن يكون الإطار المفتاحي صورة.',
+    'keyframe_count': 'عدد الإطارات المفتاحية أكبر مما يقبله هذا النموذج.',
+    'keyframe_needs_reference': 'تحتاج الإطارات المفتاحية أيضاً إلى صورة أو فيديو مرجعي عادي واحد على الأقل.',
+    'keyframe_time': 'يحتاج كل إطار مفتاحي إلى وقت خاص به، قبل نهاية الفيديو وبفارق 1/24 ثانية على الأقل عن غيره.',
+    'keyframe_image': 'يجب أن يكون الإطار المفتاحي صورة PNG أو JPEG أو WebP ضمن حد الحجم.',
+    'agent_cli_login': 'Agent CLI غير مسجّل الدخول، أو رُفضت بيانات اعتماده. سجّل الدخول باستخدام CLI هذا، أو اختر بيئة تشغيل أخرى في لوحة Agent.',
+    'agent_cli_exit': 'خرج Agent CLI قبل انتهاء هذه الدورة. تحقق من تسجيل دخوله وإعداداته؛ يحتفظ تتبّع هذه الدورة بمخرجاته.',
+    'agent_cli_output_invalid': 'لم يُنتج Agent CLI مخرجات قابلة للاستخدام. تحقق من تسجيل دخوله وإعداداته؛ يحتفظ تتبّع هذه الدورة بمخرجاته.',
+    'higgsfield_model': 'اختر MAGI-2 مع عنوان Higgsfield Open API الرسمي.',
+    'higgsfield_key': 'أدخل Higgsfield Open KEY_ID:KEY_SECRET الخاص بك.',
+    'higgsfield_output': 'يدعم MAGI-2 دقة 1080p ومدداً بالثواني الكاملة من 4 إلى 30 ثانية.',
+    'higgsfield_parameters': 'اختر نسبة أبعاد وخيار صوت يدعمهما MAGI-2.',
+    'higgsfield_mode': 'يدعم MAGI-2 الإطارين الأول والأخير والوسائط المرجعية.',
+    'higgsfield_image': 'استخدم صور JPEG أو PNG أو WebP أو GIF صالحة، كل منها أصغر من 30 MB.',
+    'higgsfield_format': 'استخدم مراجع فيديو MP4 وصوت WAV. حوّل MOV إلى MP4 وMP3 إلى WAV قبل الرفع.',
+    'higgsfield_media_size': 'يجب ألا يتجاوز كل فيديو مرجعي 200 MB؛ وكل ملف صوتي 15 MB.',
+    'higgsfield_duration': 'يجب أن يكون كل مقطع فيديو أو صوت مرجعي من 2–30 ثانية. ولا يمكن أن يتجاوز المجموع لكل نوع وسائط 30 ثانية.',
+    'higgsfield_reference_count': 'يقبل MAGI-2 حتى 10 صور و5 مقاطع فيديو و5 مراجع صوتية.',
+    'higgsfield_reference_changed': 'تغيّر أصل مرجعي. راجع المدخلات قبل الإرسال مرة أخرى.',
+    'higgsfield_frames': 'تقبل كل خانة إطار صورة واحدة. ويتطلب الإطار الأخير إطاراً أول.',
+    'higgsfield_references': 'يتطلب وضع المرجع صورة أو فيديو أو مقطعاً صوتياً واحداً على الأقل. تحقق من أدوار المراجع.',
+    'higgsfield_prompt': 'تسمح مطالبات MAGI-2 حتى 15,000 حرف. ويتطلب تحويل النص إلى فيديو مطالبة.',
+    'nextlabs_token': 'رمز رفع NextLabs غير صالح.',
+    'opendev_magi_model': 'اختر OpenDev MAGI-2 مع عنوان API الرسمي.',
+    'opendev_magi_key': 'أدخل مفتاح API الخاص بـ OpenDev.',
+    'opendev_magi_prompt': 'أدخل مطالبة MAGI-2 حتى 15,000 حرف.',
+    'opendev_magi_url': 'أدخل URL وسائط HTTPS عاماً يمكن قراءته دون تسجيل الدخول.',
+    'opendev_magi_reference_count': 'يقبل MAGI-2 حتى 10 صور (الصور المحلية والروابط مجتمعة) و5 روابط فيديو و5 روابط صوت.',
+    'opendev_magi_local_reference': 'هيّئ رمز رفع NextLabs في خدمة النموذج للصور المحلية. واستخدم روابط عامة لمراجع الفيديو والصوت.',
+    'opendev_magi_reference_model': 'لا يدعم نموذج الفيديو هذا روابط الوسائط.',
+    'prompt_optimization_empty': 'أدخل مطالبة لتحسينها.',
+    'prompt_optimization_refs': 'تغيّرت مراجع المطالبة. حاول مرة أخرى.',
+    'prompt_optimization_node': 'حدد عقدة صورة أو فيديو.',
+    'prompt_optimization_model': 'اختر نموذج دردشة متاحاً في لوحة Agent.',
+    'prompt_optimization_vision': 'لا يمكن لنموذج الدردشة المحدد استخدام هذه المراجع البصرية. اختر نموذج Agent بمدخل صورة أو فيديو.',
+    'prompt_optimization_cli': 'تعذّر على Agent CLI المحدد تحسين المطالبة. تحقق من تثبيته وتسجيل دخوله ونموذجه.',
+    'prompt_optimization_cli_unsupported': 'لا يدعم Agent CLI المحدد تحسين المطالبة المستقل. بدّل Agent أو النموذج في لوحة Agent.',
+    'prompt_optimization_media': 'مدة مرجع الفيديو غير صالحة.',
+    'prompt_optimization_too_large': 'المراجع كبيرة جداً لتحسين المطالبة. قلّل حجمها أو عددها وحاول مرة أخرى.',
+    'prompt_optimization_result': 'لم يُعد النموذج مطالبة قابلة للاستخدام. وتم الاحتفاظ بنصك الأصلي.',
+    'prompt_optimization_provider': 'تعذّر على نموذج النص تحسين المطالبة. تحقق من إعداداته وحاول مرة أخرى. وتم الاحتفاظ بنصك الأصلي.',
+    'image_quality_unsupported': 'لا يدعم هذا النموذج جودة الصورة المحددة. اختر Auto أو حدد نموذجاً آخر.',
+    'audio_music_unsupported': 'ينشئ Seed Audio السرد والحوار فقط. واستخدم نموذج موسيقى للموسيقى الآلية.',
+    'reference_image_too_small': 'صورة مرجعية أصغر من الحد الأدنى للخدمة. استخدم صورة أكبر.',
+    'reference_image_ratio': 'صورة مرجعية ممتدة أكثر من اللازم: سيؤدي تحجيمها إلى الحد الأقصى للخدمة إلى ترك حافتها القصيرة دون الحد الأدنى. اقصصها أولاً.',
+    'reference_image_unreadable': 'تعذّرت قراءة صورة مرجعية، لذا لم يتم تحجيمها. تحقق من سلامة الملف.',
+    'reference_image_bytes': 'صورة مرجعية لا تزال تتجاوز حد الحجم بعد التحجيم. استخدم صورة أصغر.',
+    'reference_image_format': 'تحتاج صورة مرجعية إلى التحجيم قبل إرسالها، لكن تنسيقها لا يمكن تحجيمه. حوّلها إلى PNG أو JPEG أو WEBP.',
+    'audio_mode_required': 'يحتاج Seed Audio إلى وضع الدبلجة متعدد الأغراض.',
+    'audio_task_unsupported': 'مهايئ Seed Audio هذا لا ينفّذ مهمة الصوت تلك بعد.',
+    'seed_audio_base_url': 'يحتاج Seed Audio 1.5 إلى URL أساسي لتوليد محتوى Ark ينتهي بـ /api/v3. أضف الإعداد المسبق لـ Seed Audio بدلاً من ذلك.',
+    'audio_reference_image': 'لا يمكن إرسال ذلك المرجع: يقبل Seed Audio صور PNG أو JPEG أو WEBP ضمن حد الحجم.',
+    'audio_reference_audio': 'يجب أن تكون المراجع الصوتية WAV أو MP3 ومن 2 إلى 30 ثانية.',
+    'audio_reference_count': 'يقبل Seed Audio بحد أقصى صورة واحدة أو فيديو واحداً أو ستة مراجع صوتية حتى 180 ثانية إجمالاً.',
+    'audio_reference_mix': 'لا يمكن لـ Seed Audio دمج هذه المدخلات: أرسل صورة واحدة، أو فيديو واحداً مع مقاطع صوتية اختيارية، أو مقاطع صوتية وحدها.',
+    'audio_reference_video': 'يجب أن يكون مرجع الفيديو MP4 أو MOV، من 4 ثوانٍ إلى 6 دقائق.',
+    'audio_dubbing_video': 'يجب أن يكون مصدر الدبلجة مقطع MP4 من 4 ثوانٍ إلى 6 دقائق.',
+    'audio_dubbing_source': 'تحتاج الدبلجة إلى فيديو مصدر لإعادة إصدار صوته.',
+    'audio_separation_video': 'يقبل فصل المسارات مدخلاً صوتياً واحداً ولا يقبل فيديو.',
+    'audio_subtitle_scope': 'يُستخدم ملف الترجمة فقط عند دبلجة فيديو مرجعي.',
+    'audio_subtitle_asset': 'يجب أن تكون الترجمة ملف SRT ضمن حد الحجم.',
+    'audio_subtitle_encoding': 'يجب أن يستخدم ملف الترجمة ترميز UTF-8.',
+    'audio_subtitle_format': 'يجب أن تكون الترجمة بصيغة SRT صالحة: يحتاج كل مقطع إلى سطر توقيت start --> end.',
+    'audio_subtitle_order': 'يجب أن تتزايد أوقات بداية مقاطع الترجمة وفق ترتيب الملف.',
+    'audio_subtitle_range': 'يجب أن يقع الخط الزمني للترجمة ضمن مدة الفيديو المرجعي.',
+    'audio_subtitle_transport': 'يحتاج ملف الترجمة إلى عنوان يمكن جلبه: قم بإعداد تخزين الكائنات قبل الدبلجة مع الترجمة.',
+    'seed_audio_storage': 'تحتاج هذه المهمة إلى وسائط يمكن للمزود جلبها. قم أولاً بإعداد تخزين الكائنات لحساب النموذج.',
+    'seed_audio_storage_rejected': 'رفض تخزين الكائنات عملية الرفع. تحقق من الحاوية والمنطقة ومفاتيح الوصول.',
+    'seed_audio_storage_timeout': 'انتهت مهلة رفع تخزين الكائنات. تحقق من الشبكة وحاول مجدداً.',
+    'seed_audio_storage_unreachable': 'تعذر الوصول إلى تخزين الكائنات. تحقق من نقطة النهاية والشبكة وإعدادات الوكيل.',
+    'audio_voice_scope': 'ينطبق اختيار الصوت على توليد الكلام أو التوليد بمرجع صوتي فقط. تحتفظ الدبلجة بصوت المصدر ولا يحتوي الفصل على صوت.',
+    'audio_output_video_scope': 'يحتاج فيديو مُعاد بصوت قابل للتشغيل إلى فيديو مرجعي مع توليد كلام أو توليد بمرجع صوتي.',
+    'bigmodel_video_model': 'يدعم بروتوكول فيديو BigModel نموذج CogVideoX-3 فقط.',
+    'bigmodel_video_output': 'اختر حجم بكسل مدعوماً من CogVideoX-3 ومدة 5 أو 10 ثوانٍ. يحدد الحجم نسبة العرض إلى الارتفاع.',
+    'bigmodel_video_image': 'يجب أن تكون صور إطارات CogVideoX-3 ملفات PNG أو JPEG صالحة، حتى 5 MB لكل منها.',
+    'bigmodel_video_frames': 'استخدم نصاً أو صورة إطار أول واحدة أو زوجاً صريحاً من الإطار الأول والأخير. تقبل كل خانة إطار صورة واحدة؛ ويتطلب الإطار الأخير إطاراً أول. وضعا المرجع والاستمرار غير مدعومين.',
+    'bigmodel_video_prompt': 'تسمح موجهات CogVideoX-3 بما يصل إلى 512 حرفاً. قدم موجهاً أو صورة إطار.',
+    'bigmodel_video_cancel': 'إلغاء فيديو BigModel عن بُعد غير متصل. قد تستمر المهمة في التشغيل وتترتب عليها رسوم.',
+    'execution_file_link': 'يجب ألا تحتوي ملفات التنفيذ على روابط صلبة.',
+    'kling_model': 'لا يدعم بروتوكول Kling هذا النموذج المحدد.',
+    'kling_mode': 'يدعم Kling حالياً الإطارين الأول والأخير والتوليد بمرجع صورة.',
+    'kling_image': 'يتطلب Kling صور PNG أو JPEG صالحة حتى 30 MB، بحد أدنى 300 بكسل لكل حافة، وبنسبة عرض إلى ارتفاع من 0.4–2.5. مراجع الفيديو والصوت غير مدعومة هنا.',
+    'kling_frames': 'اختر مدخلات إطارات يدعمها نموذج Kling المحدد. تقبل كل خانة صورة واحدة، ويتطلب الإطار الأخير إطاراً أول. يقبل Flash الإطار الأول فقط.',
+    'kling_prompt': 'أدخل موجه Kling. تسمح الإنجليزية بـ 26,000 حرف والنصوص الأخرى بـ 11,000 حرف؛ ويتقاسم النص المختلط هذه الحدود تناسبياً.',
+    'kling_aspect': 'يتبع توليد Kling بالإطارات الرئيسية تأطير الصورة. اختر Auto للإطارات، أو نسبة مدعومة للنص ومراجع الصور.',
+    'kling_output': 'اختر دقة إخراج ومدة صحيحة يدعمهما نموذج Kling المحدد.',
+    'happywan_connection': 'أدخل معرف مساحة عمل Model Studio صالحاً واستخدم مفتاح API من المنطقة نفسها.',
+    'happywan_model': 'اختر HappyWan Standard أو HappyWan Prime.',
+    'happywan_options': 'المدة أو نسبة العرض إلى الارتفاع أو خيارات الإخراج المحددة غير متاحة لهذا النموذج والوضع.',
+    'happywan_source': 'يتطلب تحرير الفيديو وتمديده فيديو مصدر واحداً.',
+    'happywan_duration': 'يجب أن يكون كل مقطع فيديو أو صوت مرجعي في HappyWan من 2–45 ثانية. يقتصر كل نوع وسائط على 45 ثانية إجمالاً.',
+    'happywan_media': 'تحقق من تنسيق ملف المرجع وأبعاده وطوله وحدود مرجع النموذج.',
+    'happywan_prompt': 'أدخل موجه HappyWan أو مرجعاً. يتطلب التحرير والتمديد تعليمة تصل إلى 25,000 حرف.',
+    'kling_cancel': 'إلغاء Kling عن بُعد غير متصل. قد تستمر المهمة في التشغيل وتترتب عليها رسوم.',
+    'capability_unavailable': 'هذا الطلب غير مدعوم.',
+    'capability_paused': 'الخدمة متوقفة مؤقتاً. استأنفها وحاول مجدداً.',
+    'image_input_count': 'صور الإدخال كثيرة جداً.',
+    'image_input_bytes': 'تتجاوز صور الإدخال حد الحجم.',
+    'image_input_mask': 'تحقق من اختيار الصورة.',
+    'tool_source_count': 'تحقق من عدد صور المصدر.',
+    'tool_source_type': 'يجب أن تكون أصول المصدر صوراً.',
+    'capability_connection_changed': 'تغير اتصال النموذج أثناء فحص القدرة. أرسل مجدداً.',
+    'tool_concept_translation': 'استخدم وصفاً قصيراً للموضوع بالإنجليزية، أو أضف نموذج محادثة في Models لترجمته تلقائياً.',
+    'tool_no_video_match': 'لم يتم العثور على الموضوع المطلوب في الفيديو. جرب وصفاً مختلفاً.',
+    'tool_structure_reference_duration': 'يحتاج مرجع البنية إلى مقطع لا يزيد عن 30 ثانية. قص الفيديو أولاً.',
+    'tool_structure_reference_frames': 'يعالج مرجع البنية 2048 إطاراً كحد أقصى في المرة الواحدة. قص الفيديو أو اخفض معدل إطاراته أولاً.',
+    'tool_structure_reference_misaligned': 'أعاد التتبع أو العمق عدد إطارات مختلفاً عن الفيديو، لذا لا يمكن محاذاة الإطارات. حاول مجدداً.',
+    'tool_blockout_duration': 'يحتاج حجب الفيديو إلى مقطع لا يزيد عن 30 ثانية. قص الفيديو أولاً.',
+    'tool_blockout_frames': 'يعالج حجب الفيديو 2048 إطاراً كحد أقصى في المرة الواحدة. قص الفيديو أو اخفض معدل إطاراته أولاً.',
+    'tool_blockout_people': 'يتعامل حجب الفيديو مع 8,192 إطار شخص كحد أقصى (يُحتسب كل شخص في كل إطار مرة واحدة) في المرة الواحدة. قص الفيديو أو استخدم لقطة بعدد أشخاص أقل.',
+    'tool_blockout_misaligned': 'يختلف التتبع والفيديو في عدد الإطارات أو حجم الصورة، لذا لا يمكن محاذاتهما إطاراً بإطار. أعد تصدير الفيديو بصيغة H.264 MP4 بمعدل إطارات ثابت وعالج ذلك الملف.',
+    'voice_upload_type': 'ارفع التسجيل الصوتي باستخدام multipart/form-data.',
+    'voice_upload_form': 'تحقق من التسجيل وحقول الاستمارة وأطوال النص، ثم حاول الرفع مجدداً.',
+    'voice_model_unsupported': 'لا تقبل نقطة الحفظ هذه الأصوات المرفوعة. اختر نموذج Base لاستنساخ الصوت أو صوتاً مدمجاً متوافقاً.',
+    'voice_library_unsupported': 'لا يملك هذا النموذج مكتبة أصوات مؤكدة. حدد نموذج كلام مدعوماً.',
+    'voice_connection_changed': 'تغيرت خدمة الصوت أو الحساب. أعد فتح المكتبة واختر صوتاً مجدداً.',
+    'voice_reference_required': 'يحتاج هذا النموذج إلى تسجيل مرجعي مسجل. ارفع صوتاً واختره؛ لا يمكن أن يحل الافتراضي محل تسجيل.',
+    'voice_transcript_required': 'يحتاج هذا النموذج إلى نص دقيق للتسجيل. أدخل النص وأنشئ الصوت مجدداً.',
+    'voice_transcript_too_long': 'يجب ألا يتجاوز نص التسجيل 100,000 حرف.',
+    'voice_description_too_long': 'يجب ألا يتجاوز وصف المتحدث 4,000 حرف.',
+    'voice_not_found': 'لم يعد الصوت المحدد موجوداً. حدّث المكتبة واختر صوتاً آخر.',
+    'voice_delete_unsupported': 'لا يمكن حذف هذا الصوت. يمكن حذف الأصوات المرفوعة المدعومة فقط.',
+    'voice_consent_required': 'أدخل معرف تسجيل الموافقة لهذا الصوت.',
+    'voice_name_invalid': 'أدخل اسم صوت صالحاً دون فواصل مسارات أو أحرف تحكم.',
+    'voice_audio_invalid': 'تعذر فك ترميز التسجيل. تحقق من تنسيق الصوت الفعلي وسلامة الملف.',
+    'voice_format': 'تنسيق التسجيل هذا غير مدعوم. اختر تنسيقاً مدرجاً.',
+    'voice_size': 'يتجاوز التسجيل حد حجم ملف الخدمة.',
+    'voice_duration': 'مدة التسجيل خارج حدود الخدمة. قصه وحاول مجدداً.',
+    'voice_provider_protocol': 'أعادت خدمة الصوت استجابة غير صالحة أو لم يكتمل ترقيم الصفحات. تحقق من إصدار API الخاص بها.',
+    'voice_provider_error': 'فشل طلب خدمة الصوت. تحقق من الاتصال وأذونات الحساب.',
+    'voice_provider_timeout': 'انتهت مهلة خدمة الصوت. تحقق من حالتها وحاول مجدداً.',
+    'voice_name_taken': 'يملك هذا الحساب صوتاً بهذا الاسم بالفعل. اختر اسماً آخر.',
+    'voice_provider_quota': 'رصيد حساب خدمة الصوت أو حزم موارده غير كافية. اشحن وحاول مجدداً.',
+    'moss_speech_text': 'أدخل النص المراد قراءته بصوت عالٍ.',
+    'moss_speech_voice': 'أدخل Voice ID متاحاً لحساب MOSS الخاص بك.',
+    'moss_speech_reference': 'لا يقبل توليد كلام MOSS المراجع. أدخل نص الكلام وVoice ID.',
+    'zhipu_speech_text': 'أدخل النص المراد قراءته بصوت عالٍ، بحد أقصى 1,024 حرف لكل طلب GLM-TTS.',
+    'zhipu_speech_voice': 'اختر صوتاً متاحاً لحساب Zhipu الخاص بك.',
+    'zhipu_speech_reference': 'لا يقبل GLM-TTS المراجع. أدخل نص الكلام واختر صوتاً.',
+    'moss_prompt_limit': 'يتطلب MOSS موجهاً غير فارغ لا يتجاوز 4,000 حرف، بما في ذلك مراجع النص.',
+    'image_decode': 'تعذر فك ترميز الصورة. تحقق من تنسيقها الفعلي وسلامة الملف.',
+    'asset_preview_unsupported': 'لا يدعم نوع الأصل هذا تنسيق المعاينة هذا.',
+    'video_compat_ffmpeg_missing': 'يتطلب تحويل الفيديو المتوافق FFmpeg. ثبّت FFmpeg، وتأكد من وجود ffmpeg وffprobe في PATH، وأعد تشغيل الخادم.',
+    'video_compat_missing_item': 'لم تعد عقدة الفيديو هذه موجودة.',
+    'video_compat_missing_asset': 'لا تحتوي عقدة الفيديو هذه على أصل فيديو لتحويله.',
+    'video_compat_task_missing': 'مهمة تحويل الفيديو هذه غير موجودة.',
+    'video_compat_unsupported_video_codec': 'لا يمكن إعادة تغليف برنامج ترميز الفيديو هذا في MP4 دون إعادة ترميز. حوّله إلى H.264 أو HEVC أولاً.',
+    'video_compat_timeout': 'انتهت مهلة تحويل الفيديو. حاول لاحقاً أو حوّل الملف محلياً قبل الاستيراد.',
+    'video_compat_failed': 'تعذر تحويل الفيديو إلى إصدار متوافق مع المتصفح. تحقق من تنسيق ملف المصدر وسلامته.',
+    'asset_text_api_unavailable': 'يتطلب canvas text show واجهة API قيد التشغيل لقراءة مصدر Markdown الكامل. شغّل واجهة API وتحقق من OPENDIRECTOR_API_URL.',
+    'image_pixel_limit': 'يجب ألا تحتوي الصور على أكثر من 25 مليون بكسل.',
+    'minimax_image_reference': 'يجب أن تكون مراجع MiniMax H3 بتنسيق PNG أو JPEG أو WebP أو HEIC أو HEIF، بحواف من 128 إلى 8192 بكسل ونسبة حافة طويلة إلى قصيرة لا تتجاوز 4:1.',
+    'minimax_image_count': 'يقبل تحرير صور MiniMax H3 حتى 16 صورة مرجعية.',
+    'minimax_image_bytes': 'لا يمكن أن تتجاوز طلبات مراجع صور MiniMax H3 مقدار 64 MiB.',
+    'minimax_speech_text': 'أدخل النص المراد قراءته بصوت عالٍ، حتى 3,000 حرف.',
+    'minimax_speech_model': 'نموذج كلام MiniMax غير مدعوم. اختر نموذجًا من الإعداد المسبق.',
+    'minimax_speech_voice': 'اختر صوتًا متاحًا لحساب MiniMax الخاص بك من مكتبة الأصوات.',
+    'minimax_speech_reference': 'لا يقبل تركيب كلام MiniMax المراجع. أدخل النص المراد قراءته بصوت عالٍ واختر صوتًا.',
+    'moss_image_size': 'يجب أن تكون أبعاد صورة MOSS من 256 إلى 2048، من مضاعفات 16، ولا تزيد عن 2,097,152 بكسل في المجموع.',
+    'moss_image_reference': 'لا يقبل توليد صور MOSS مراجع صور أو مدخلات تحرير.',
+    'bigmodel_image_reference': 'يقبل GLM-Image طلبات تحويل النص إلى صورة فقط. أزل مراجع الصور أو مدخلات التحرير.',
+    'bigmodel_image_prompt': 'أدخل موجّه GLM-Image.',
+    'bigmodel_image_size': 'يتطلب GLM-Image حجمًا مسبق الإعداد، أو أبعادًا من 1024 إلى 2048 من مضاعفات 32.',
+    'moss_layout_reference': 'لا يقبل تخطيط MOSS بتنسيق JSON مراجع نصية إضافية. ضع المتطلبات في JSON أو أزل المراجع النصية.',
+    'antigravity_login': 'لم يتم تسجيل دخول Antigravity CLI أو انتهت صلاحية تسجيل دخوله. شغّل agy في طرفية لتسجيل الدخول، ثم حاول مجددًا.',
+    'antigravity_models': 'تعذّرت قراءة قائمة نماذج Antigravity. تحقق من تثبيت agy المحلي.',
+    'antigravity_failed': 'لم يُنهِ Antigravity هذه الجولة. تحقق من تسجيل دخوله أو النموذج المحدد أو التتبّع الأصلي.',
+    'antigravity_denied': 'طلب Antigravity أداة خارج النطاق المسموح به في OpenDirector. تم رفضها وليس لهذه الجولة رد.',
+    'antigravity_empty': 'لم يُرجع Antigravity ردًا لهذه الجولة. تحقق من التتبّع الأصلي.',
+    'pi_context_limit': 'بلغ Pi حد السياق أو حد رموز الإخراج دون توليد رد. ابدأ محادثة جديدة أو بدّل إلى نموذج ذي نافذة سياق أكبر.',
+    'agent_dependency_unavailable': 'الوكيل المدمج غير متاح. أعد التثبيت باستخدام pip install --force-reinstall opendirector؛ وبالنسبة لنسخة المصدر، استخدم pip install -e .',
+    'motion_model_missing': 'لم يتم إعداد نموذج محادثة/وكيل. أضف نموذج Agent في إعدادات النموذج أولًا.',
+    'motion_media_missing': 'أصل واحد أو أكثر من أصول الوسائط المتصلة المشار إليها في هذا التكوين مفقود أو غير قابل للقراءة. أعد توصيل عقدة الوسائط وحاول مجددًا.',
+    'motion_chrome_not_found': 'يلزم Chrome أو Chromium لتصدير Web Motion بتنسيق MP4. ثبّت Google Chrome أو عيّن OPENDIRECTOR_CHROME_BIN.',
+    'motion_ffmpeg_not_found': 'يلزم FFmpeg لتصدير Web Motion بتنسيق MP4. ثبّت ffmpeg وتأكد من وجوده في PATH.',
+    'motion_render_not_found': 'لم يتم العثور على مهمة التصيير.',
+    'motion_render_not_ready': 'مهمة التصيير لم تنتهِ بعد.',
+    'motion_render_missing': 'ملف الفيديو المُصيَّر مفقود.',
+    'motion_render_failed': 'فشل تصيير Web Motion بتنسيق MP4.',
+    'motion_render_cancelled': 'تم إلغاء تصيير Web Motion بتنسيق MP4.',
+    'motion_render_project_mismatch': 'مهمة التصيير لا تنتمي إلى المشروع المستهدف.',
+    'motion_inspect_failed': 'فشل فحص الإطار. حاول مجددًا.',
+    'motion_inspect_cancelled': 'تم إلغاء فحص الإطار.',
+    'motion_inspect_timeout': 'انتهت مهلة فحص الإطار. حاول مجددًا.',
+    'motion_skill_not_found': 'لم يتم العثور على مهارة Motion Director المطلوبة أو ملفها المرجعي.',
+    'motion_skill_invalid': 'طلب ملف مهارة Motion Director غير صالح.',
+    'motion_edit_failed': 'لم يجتز تحرير Motion التحقق. تحقق من مدخل المقطع أو ورقة الأنماط أو النص البرمجي.',
+    'motion_chat_failed': 'فشلت محادثة Motion Director. حاول مجددًا.',
+    'motion_api_unavailable': 'تتطلب أوامر Motion واجهة API قيد التشغيل. شغّل واجهة API وتحقق من OPENDIRECTOR_API_URL.',
+    'motion_provider_input': 'رفضت خدمة النموذج المدخل أو المعلمات. تحقق من طلبك وقدرات النموذج.',
+    'motion_provider_reference': 'رفضت خدمة النموذج وسائط المرجع. استبدل الأصل المرجعي وحاول مجددًا.',
+    'motion_provider_authentication': 'فشلت مصادقة خدمة النموذج. تحقق من مفتاح API في إعدادات النموذج.',
+    'motion_provider_permission': 'رفضت خدمة النموذج الوصول. تحقق من مفتاح API وأذونات النموذج وسياسة السلامة.',
+    'motion_provider_quota': 'رصيد حساب النموذج أو حصته غير كافٍ. تحقق من حصة حسابك وحاول مجددًا.',
+    'motion_provider_rate_limit': 'خدمة النموذج مشغولة أو مقيدة المعدل. انتظر قليلًا وحاول مجددًا.',
+    'motion_provider_temporary': 'خدمة النموذج غير متاحة مؤقتًا. حاول مجددًا لاحقًا.',
+    'motion_provider_protocol': 'أرجعت خدمة النموذج ردًا غير صالح. تحقق من إعدادات النموذج وحاول مجددًا.',
+    'motion_provider_error': 'تعذّر على خدمة النموذج إكمال الطلب. حاول مجددًا.',
+    'motion_empty_message': 'أدخل تعليمات حركة قبل الإرسال.',
+    'motion_output_length_limit': 'تجاوز كود الحركة المولّد حد إخراج النموذج لجولة واحدة وتم اقتطاعه. جرّب خفض جهد التفكير Thinking (أو إيقافه)، أو قسّم الطلب إلى خطوات أصغر.',
+    'motion_thinking_length_limit': 'استنفد استدلال النموذج حد إخراج الجولة الواحدة قبل إنتاج كود الحركة. اخفض جهد التفكير Thinking إلى Off أو Low وحاول مجددًا.',
+    'chat_thinking_length_limit': 'استنفد استدلال النموذج الحد الأقصى لرموز الإخراج قبل إنتاج رد. زد الحد الأقصى لرموز الإخراج أو اخفض جهد التفكير وحاول مجددًا.',
+    'chat_output_length_limit': 'بلغ رد النموذج الحد الأقصى لرموز الإخراج وتم اقتطاعه. زد الحد الأقصى لرموز الإخراج وحاول مجددًا.',
+    'chat_content_filtered': 'حجبت قواعد سلامة محتوى المزود رد النموذج. عدّل الموجّه وحاول مجددًا.',
+    'chat_incomplete_response': 'لم ينتهِ رد النموذج بشكل طبيعي (ربما بلغ حد الطول أو مرشح المحتوى). تم الحفاظ على أي محتوى مولّد.',
+    'invalid_input': 'الطلب غير صالح. تحقق من الحقول المطلوبة وتنسيقاتها.',
+    'invalid_project': 'معرّف المشروع أو الأصل غير صالح.',
+    'command_conflict': 'تم استخدام معرّف العملية هذا من قبل بمدخل مختلف. استخدم معرّف عملية جديدًا للمدخل المعدّل، أو افحص الإيصال الأصلي.',
+    'missing_receipt': 'لم يتم العثور على إيصال مُلتزم لهذا الأمر أو معرّف العملية.',
+    'missing_object': 'العنصر المطلوب لم يعد موجودًا.',
+    'not_found': 'العنصر المطلوب لم يعد موجودًا.',
+    'revision_conflict': 'تغيّر هذا العنصر منذ تحميله. أعد تحميله وحاول مجددًا.',
+    'ask_mode_runtime_unsupported': 'وقت تشغيل Agent هذا لا يدعم وضع Ask. اختر وقت تشغيل يدعم وضع Ask.',
+    'task_conversation_changed': 'عد إلى المحادثة التي تملك هذه المهمة قبل المتابعة.',
+    'task_waiting_input': 'لدى هذه المهمة بالفعل سؤال دون إجابة. انتظر الإجابة قبل المتابعة.',
+    'decision_answer_invalid': 'أجب عن كل سؤال مطلوب وقدّم إجابة واحدة على الأكثر لكل سؤال حالي. اختر من الخيارات المتاحة أو أدخل نصًا مخصصًا غير فارغ.',
+    'decision_answer_conflict': 'تم تقديم إجابة مختلفة بالفعل لهذا السؤال. راجع الإجابة المحفوظة قبل المتابعة.',
+    'decision_version_invalidated': 'لم يعد هذا السؤال صالحًا. تحقق من حالة المهمة الحالية قبل المتابعة.',
+    'plan_revision_stale': 'لم تعد هذه الجولة أو مراجعة الخطة حالية. تحقق من حالة المهمة الحالية قبل المتابعة.',
+    'plan_confirmation_required': 'تحقق من حالة الخطة الحالية وأكمل أي تأكيد مطلوب قبل المتابعة.',
+    'plan_step_reexecution_required': 'قد تكرر هذه المراجعة عملية كتابة. أكّد الخطوات المنفذة التي تريد الاحتفاظ بها أو إعادة تشغيلها قبل مراجعة الخطة.',
+    'continuation_status_unknown': 'تحقق من حالة العملية السابقة قبل تشغيل خطة معدّلة.',
+    'preview_expired': 'انتهت صلاحية المعاينة. ولّدها مجددًا.',
+    'reference_invalid': 'لم يعد مرجع ما صالحًا. حدّده مجددًا وأعد المحاولة.',
+    'role_restricted': 'لا يسمح هذا العنصر بتلك العملية.',
+    'result_not_adoptable': 'لا يمكن لمنتج جانبي مثل مسار صوتي أو ترجمة أن يحل محل النتيجة المعتمدة. ولّد مجددًا أو اعتمد الإخراج الرئيسي.',
+    'canvas_run_layout_extent': 'مواضع اللوحة أو أبعادها كبيرة جدًا للترتيب. غيّر حجم العناصر المتأثرة.',
+    'canvas_run_layout_group': 'تخطيط التشغيل Run متاح فقط للمجموعات في المستوى الأعلى.',
+    'canvas_run_layout_conflict': 'تتداخل مناطق Run المقفلة. افتح قفل إحدى المجموعات وحاول مجددًا.',
+    'canvas_run_layout_shared_object': 'يستخدم تشغيلان Run الكائن القابل للتحرير نفسه. انسخ الإعدادات أو مستند المحرر وحاول مجددًا.',
+    'storage_unavailable': 'ملف مخزّن مفقود أو تغيّر. استعد الملف وحاول مجددًا.',
+    'capability_unsupported': 'هذه القدرة غير مدعومة بعد.',
+    'model_list_http_error': 'تعذّر تحميل قائمة النماذج من الخدمة.',
+    'operation_rejected': 'تم رفض العملية. أعد تحميل العنصر وحاول مجددًا.',
+    'storage_busy': 'تخزين المشروع مشغول. حاول مجددًا بعد قليل.',
+    'project_open_elsewhere': 'هذا المشروع مفتوح في نافذة أخرى. أغلقه هناك وحاول مجددًا.',
+    'session_expired': 'تم إغلاق هذا المشروع أو انتهت صلاحية جلسته. أعد فتحه واحفظ مجددًا.',
+    'local_only': 'يمكن لهذا الحاسوب فقط الوصول إلى خدمة المشروع.',
+    'cross_origin': 'الوصول إلى الملفات من موقع آخر غير مسموح به.',
+    'invalid_local_request': 'هذا ليس طلب تطبيق محلي صالحًا.',
+}
+
 ENGLISH_BY_STATUS = {
     400: "The request is invalid. Check the values and try again.",
     401: "Authentication is required. Sign in again and retry.",
@@ -326,17 +598,45 @@ ENGLISH_BY_STATUS = {
 }
 
 
-def wants_english_language(value: str | None) -> bool:
-    """Use the primary Accept-Language tag, matching the browser decision."""
+ARABIC_BY_STATUS = {
+    400: 'الطلب غير صالح. تحقق من القيم وحاول مجددًا.',
+    401: 'المصادقة مطلوبة. سجّل الدخول مجددًا وأعد المحاولة.',
+    403: 'هذه العملية غير مسموح بها.',
+    404: 'العنصر المطلوب لم يعد موجودًا.',
+    409: 'تغيّر العنصر أو هو مشغول. أعد تحميله وحاول مجددًا.',
+    413: 'الملف أو الطلب كبير جدًا.',
+    422: 'تعذّر تطبيق الطلب على حالة المشروع الحالية.',
+    500: 'واجهت الخدمة المحلية خطأ غير متوقع. تحقق من الطرفية لمعرفة التفاصيل.',
+    501: 'هذه القدرة غير مدعومة بعد.',
+    502: 'فشلت الخدمة الأولية. تحقق من إعداداتها وحاول مجددًا.',
+    503: 'الخدمة المحلية غير متاحة. تحقق من الطرفية وحاول مجددًا.',
+    504: 'انتهت مهلة الخدمة الأولية. تحقق من الخدمة وحاول مجددًا.',
+}
+
+
+def _primary_language_tag(value: str | None) -> str:
     value = (value or "").strip()
     if not value:
-        return False
-    primary = value.split(",", 1)[0].split(";", 1)[0].strip().lower()
-    return not primary.startswith("zh")
+        return ""
+    return value.split(",", 1)[0].split(";", 1)[0].strip().lower()
+
+
+def wants_arabic_language(value: str | None) -> bool:
+    return _primary_language_tag(value).startswith("ar")
+
+
+def wants_english_language(value: str | None) -> bool:
+    """Use the primary Accept-Language tag, matching the browser decision."""
+    primary = _primary_language_tag(value)
+    return bool(primary) and not primary.startswith("zh") and not primary.startswith("ar")
 
 
 def wants_english(request: Request) -> bool:
     return wants_english_language(request.headers.get("accept-language"))
+
+
+def wants_arabic(request: Request) -> bool:
+    return wants_arabic_language(request.headers.get("accept-language"))
 
 
 MODEL_LIST_HINTS = {
@@ -365,6 +665,32 @@ def model_list_message(chinese: str) -> str | None:
     )
 
 
+MODEL_LIST_HINTS_AR = {
+    401: "المفتاح غير صالح أو منتهٍ أو غير مسموح له بهذا العنوان",
+    403: "قد لا يصل هذا المفتاح إلى العنوان، أو نقطة النهاية مغلقة للحساب",
+    404: "لا يحتوي العنوان على نقطة نهاية /models؛ تحقق من Base URL الذي ينتهي عادةً بـ /v1",
+    405: "لا يقبل العنوان GET /models؛ تحقق من Base URL",
+    429: "الخدمة تحدّ من المعدل أو نفدت الحصة",
+}
+
+
+def model_list_message_arabic(chinese: str) -> str | None:
+    upstream_status = re.search(r'HTTP ([0-9]{3})', chinese)
+    if not upstream_status:
+        return None
+    status = int(upstream_status[1])
+    queried = re.search(r'GET (\S+?)[）)]', chinese)
+    where = f"، GET {queried[1]}" if queried else ""
+    if status >= 500:
+        hint = "الخدمة غير متاحة مؤقتًا"
+    else:
+        hint = MODEL_LIST_HINTS_AR.get(status, "أعادت الخدمة حالة غير متوقعة")
+    return (
+        f"تعذّر تحميل قائمة النماذج (HTTP {status}{where}): {hint}. "
+        "لم يتغيّر شيء."
+    )
+
+
 def localized_error_for_language(
     language: str | None,
     *,
@@ -377,6 +703,55 @@ def localized_error_for_language(
                 or contract_message(code, language, chinese))
     if specific is not None:
         return specific
+    if wants_arabic_language(language):
+        if code == 'tool_model_missing':
+            return missing_tool_model_message(required_capability, arabic=True)
+        if code == 'model_list_http_error':
+            translated = model_list_message_arabic(chinese)
+            if translated:
+                return translated
+        if code.startswith(('capability_', 'image_input_', 'tool_source_')):
+            translated = arabic_capability_message(chinese)
+            if translated:
+                return translated
+        if code == 'command_conflict' and chinese == '该工程标识已经使用。':
+            return 'معرّف المشروع هذا مستخدم بالفعل.'
+        if code == 'invalid_input' and chinese == '对象标识已存在。':
+            return 'معرّف العنصر هذا مستخدم بالفعل.'
+        if code == 'invalid_input' and chinese == '聊天引用超过数量上限，请移除部分引用。':
+            return 'تم تجاوز حد مراجع المحادثة. أزل بعض المراجع وحاول مجددًا.'
+        if code == 'invalid_input' and chinese == '视频裁切需要视频来源节点。':
+            return 'اختر عقدة فيديو على اللوحة كمصدر لهذا القص.'
+        if code == 'invalid_input' and chinese == '裁切结束时间超出来源视频时长。':
+            return 'ينتهي القص بعد نهاية الفيديو المصدر. اختر وقت انتهاء داخل مدة المصدر.'
+        if status == 409 and chinese == '此视频裁切正在进行，请等待结果。':
+            return 'هذا القص قيد التشغيل بالفعل. انتظر نتيجته.'
+        if status == 409 and chinese == '此动效发布正在进行，请等待结果。':
+            return 'نشر الحركة هذا قيد التشغيل بالفعل. انتظر نتيجته.'
+        if status == 409 and chinese == '这条对话正在删除，请稍后重试。':
+            return 'جارٍ حذف هذه المحادثة. حاول مجددًا بعد لحظة.'
+        if status == 409 and chinese == '对话正在生成，请稍后重试。':
+            return 'هذه المحادثة ما تزال تولّد. حاول مجددًا بعد توقفها.'
+        if code == 'reference_invalid':
+            chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
+            if chat:
+                return f'مرجع المحادثة {chat[1]} له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
+            unknown = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 不属于当前对话。', chinese)
+            if unknown:
+                return f'مرجع المحادثة {unknown[1]} لا ينتمي إلى المحادثة الحالية.'
+        generic = code in {"operation_rejected", "invalid_input"}
+        if generic and status in {413, 502, 504}:
+            return ARABIC_BY_STATUS[status]
+        arabic_specific = None if code == "operation_rejected" else ARABIC_BY_CODE.get(code)
+        base = arabic_specific or ARABIC_BY_STATUS.get(status) or ARABIC_BY_CODE["operation_rejected"]
+        if code.startswith('agent_cli_'):
+            detail = chinese.split('CLI 输出：', 1)[-1].strip() if 'CLI 输出：' in chinese else ''
+            return base + (' مخرجات CLI: ' + detail if detail else '')
+        if code == 'voice_provider_error':
+            from opendirector.domain.voices import VOICE_MESSAGES
+            detail = chinese.removeprefix(VOICE_MESSAGES[code]).strip()
+            return base + (' ' + detail if detail else '')
+        return base
     if not wants_english_language(language):
         return chinese
     if code == 'tool_model_missing':

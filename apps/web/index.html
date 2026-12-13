@@ -29,13 +29,16 @@
         const saved = localStorage.getItem(key);
         const language = navigator.languages?.[0] ?? navigator.language ?? "";
         const locale =
-          saved === "en-US" || saved === "zh-CN"
+          saved === "en-US" || saved === "zh-CN" || saved === "ar-EG"
             ? saved
             : /^zh\b/i.test(language)
               ? "zh-CN"
-              : "en-US";
+              : /^ar\b/i.test(language)
+                ? "ar-EG"
+                : "en-US";
         document.documentElement.lang = locale;
         document.documentElement.dataset.locale = locale;
+        document.documentElement.dir = locale === "ar-EG" ? "rtl" : "ltr";
         if (locale === "en-US") {
           document.title = "OpenDirector · Creation Canvas";
           document
@@ -43,6 +46,14 @@
             ?.setAttribute(
               "content",
               "A local creation canvas for organizing assets, editing images, arranging timelines and previewing scenes.",
+            );
+        } else if (locale === "ar-EG") {
+          document.title = "OpenDirector · لوحة الإنشاء";
+          document
+            .querySelector('meta[name="description"]')
+            ?.setAttribute(
+              "content",
+              "لوحة إنشاء محلية لتنظيم الأصول وتحرير الصور وترتيب الخطوط الزمنية ومعاينة المشاهد.",
             );
         }
       } catch {

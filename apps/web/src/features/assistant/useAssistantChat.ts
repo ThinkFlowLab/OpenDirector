@@ -125,7 +125,7 @@ export function useAssistantChat(
   const switching = useRef(false);
   const [error, setError] = useState("");
   const displayError = (text: string) =>
-    getActiveLocale() === "en-US" && /[\u3400-\u9fff]/.test(text)
+    getActiveLocale() !== "zh-CN" && /[\u3400-\u9fff]/.test(text)
       ? t("assistant.error.replyFailed")
       : text;
   const alive = useRef(false);

@@ -25,6 +25,8 @@ const CAPABILITY: Record<string, string> = {
   三维人体重建: "3D body reconstruction",
 };
 
+import { CAPABILITY_AR } from "./toolReasonTextAr.ts";
+
 const NEED = /^需要接入具备「(.+)」能力的模型。$/;
 
 /** Keep English reasons; replace the two Chinese reasons produced by /tools. */
@@ -33,7 +35,8 @@ export function toolReasonText(
   t: Translate = defaultTranslate,
   reasonCode?: string,
 ): string | undefined {
-  if (!text || getActiveLocale() !== "en-US" || !/[\u3400-\u9fff]/.test(text))
+  const locale = getActiveLocale();
+  if (!text || locale === "zh-CN" || !/[\u3400-\u9fff]/.test(text))
     return text;
   const capability = capabilityErrorText(text, t);
   if (capability) return capability;
@@ -43,9 +46,14 @@ export function toolReasonText(
   }
   const match = NEED.exec(text);
   if (!match) return t("errors.tools.needCapabilities", { capabilities: "—" });
+  const arabic = locale === "ar-EG";
   const capabilities = match[1]!
     .split("、")
-    .map((label) => CAPABILITY[label] ?? "required model capability")
-    .join(", ");
+    .map((label) =>
+      arabic
+        ? (CAPABILITY_AR[label] ?? "قدرة نموذج مطلوبة")
+        : (CAPABILITY[label] ?? "required model capability"),
+    )
+    .join(arabic ? "، " : ", ");
   return t("errors.tools.needCapabilities", { capabilities });
 }

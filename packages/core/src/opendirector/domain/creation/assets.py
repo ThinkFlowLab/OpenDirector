@@ -18,6 +18,14 @@ ASSET_DOWNLOAD_ENGLISH = {
     'asset_download_workdir_required': 'Asset download requires the current turn’s execution directory.',
 }
 
+ASSET_DOWNLOAD_ARABIC = {
+    'asset_revision_unavailable': 'مراجعة الأصل المطلوبة غير متاحة. تحقق من معرّف الأصل المحفوظ ومراجعته.',
+    'asset_download_destination_exists': 'ملف الإخراج موجود بالفعل. اختر مسارًا جديدًا.',
+    'asset_download_integrity': 'يختلف التنزيل عن البصمة أو الحجم المسجل. تحقق من المصدر وأعد المحاولة باسم ملف جديد.',
+    'asset_download_version_unconfirmed': 'لم يؤكد الخادم مراجعة الأصل المطلوبة. حدّث خادم OpenDirector وحاول مرة أخرى.',
+    'asset_download_workdir_required': 'يتطلب تنزيل الأصل مجلد تنفيذ الدور الحالي.',
+}
+
 
 class AssetRef(Contract):
     assetId: UUID = Field(description='ID of a registered project asset from project.assets[].id or a successful asset command result.')

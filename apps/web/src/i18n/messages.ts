@@ -1,4 +1,5 @@
 /** Pure message lookup used by React and non-React modules. */
+import { arEG } from "./messages/ar-EG/index.ts";
 import { enUS } from "./messages/en-US/index.ts";
 import { zhCN } from "./messages/zh-CN/index.ts";
 import { DEFAULT_LOCALE } from "./locale.ts";
@@ -15,6 +16,7 @@ export type { Locale, MessageDescriptor, MessageKey, MessageParams } from "./typ
 export const catalogs: Record<Locale, Record<string, MessageEntry>> = {
   "zh-CN": zhCN,
   "en-US": enUS,
+  "ar-EG": arEG,
 };
 
 let activeLocale: Locale = DEFAULT_LOCALE;
@@ -84,7 +86,7 @@ function renderEntry(
     ? new Intl.PluralRules(locale).select(count)
     : "other";
   const template =
-    category === "one" ? entry.one : entry.other;
+    entry[category as keyof typeof entry] ?? entry.other;
   return interpolate(template, params);
 }
 
