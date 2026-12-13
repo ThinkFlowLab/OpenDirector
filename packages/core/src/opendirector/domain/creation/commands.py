@@ -1,10 +1,11 @@
 """Shared HTTP/Agent command and query schemas. No operation is executed here."""
 import json
 import shlex
+from hashlib import sha256
 from typing import Annotated, Literal, Union
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, TypeAdapter, create_model, model_validator
+from pydantic import ConfigDict, Field, TypeAdapter, create_model, field_serializer, model_validator
 from pydantic_core import PydanticCustomError
 
 from .assets import AssetRef, MediaMetadata
@@ -128,6 +129,24 @@ class CanvasCreateGeneration(CanvasPlacement):
     spec: GenerationSpec = Field(description='New configuration with purpose=generation.')
     item: CanvasItem = Field(description='Visible item bound to spec.id with role=generation.')
     references: tuple[Reference, ...] = Field(default=(), description='Input references. Every canvas-derived reference must retain its source node: source.id for follow_current, sourceVersion for pinned. Never replace a canvas reference with an asset-only binding.')
+
+    def ordered_references(self) -> tuple[Reference, ...]:
+        return tuple(
+            reference if 'order' in reference.model_fields_set else reference.model_copy(update={'order': position})
+            for position, reference in enumerate(self.references)
+        )
+
+    @field_serializer('references', mode='wrap', when_used='json')
+    def serialize_reference_orders(self, references, serialize, info):
+        order_rule = (info.context or {}).get('reference_order')
+        if order_rule == 'position':
+            return serialize(self.ordered_references())
+        values = serialize(references)
+        if order_rule != 'legacy':
+            for reference, value in zip(references, values):
+                if 'order' not in reference.model_fields_set:
+                    value.pop('order', None)
+        return values
 
     @model_validator(mode='after')
     def bindings(self):
@@ -596,20 +615,40 @@ def parse_command(value) -> Command:
     return COMMAND_ADAPTER.validate_python(value)
 
 
-def command_fingerprint(command: Command) -> str:
-    return digest(command)
+def has_ambiguous_reference_orders(command: Command) -> bool:
+    operations = command.payload.operations if command.type == 'creation.batch' else (command,)
+    return any(
+        operation.type == 'canvas.createGeneration'
+        and any(reference.order == 0 for reference in operation.payload.references[1:])
+        for operation in operations
+    )
+
+
+def materialize_reference_orders(command: Command) -> Command:
+    return parse_command(command.model_dump(mode='json', context={'reference_order': 'position'}))
+
+
+def command_fingerprint(command: Command, *, order_rule: Literal['legacy', 'position'] | None = None) -> str:
+    if order_rule is None:
+        order_rule = 'position' if has_ambiguous_reference_orders(command) else 'legacy'
+    fingerprint = digest(command, context={'reference_order': order_rule})
+    if order_rule == 'position':
+        return sha256(f'reference-order-by-position:{fingerprint}'.encode()).hexdigest()
+    return fingerprint
 
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
 IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'result_not_adoptable', 'image_quality_unsupported',
-                    'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
+                    'h3_timeline_guides_source_limit', 'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
                     'kling_model', 'kling_mode', 'kling_image', 'kling_frames', 'kling_prompt', 'kling_aspect', 'kling_output', 'kling_cancel',
                     'higgsfield_model', 'higgsfield_key', 'higgsfield_output', 'higgsfield_parameters', 'higgsfield_mode',
                     'higgsfield_image', 'higgsfield_format', 'higgsfield_media_size', 'higgsfield_duration',
                     'higgsfield_reference_count', 'higgsfield_reference_changed', 'higgsfield_frames', 'higgsfield_references', 'higgsfield_prompt',
+                    'opendev_magi_model', 'opendev_magi_key', 'opendev_magi_prompt', 'opendev_magi_url',
+                    'opendev_magi_reference_count', 'opendev_magi_local_reference', 'opendev_magi_reference_model',
                     'capability_unavailable', 'capability_paused', 'capability_connection_changed',
                     'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown', 'provider_error',
                     'audio_music_unsupported', 'audio_mode_required', 'audio_task_unsupported', 'seed_audio_base_url',
@@ -617,6 +656,7 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'revision_conflict', 've
                     'audio_reference_video', 'audio_dubbing_video', 'audio_dubbing_source', 'audio_separation_video',
                     'audio_subtitle_scope', 'audio_subtitle_asset', 'audio_subtitle_transport',
                     'audio_subtitle_encoding', 'audio_subtitle_format', 'audio_subtitle_order', 'audio_subtitle_range',
+                    'audio_subtitle_source', 'audio_video_source',
                     'audio_voice_scope', 'audio_output_video_scope',
                     'seed_audio_storage', 'seed_audio_storage_rejected', 'seed_audio_storage_timeout',
                     'seed_audio_storage_unreachable',
@@ -683,6 +723,13 @@ class QueryBase(Contract):
 
 class ProjectQuery(QueryBase):
     type: Literal['project.get'] = Field(description='Read the current project.')
+    view: Literal['full', 'summary'] = Field(default='full', description='Full snapshot or compact object summary.')
+    itemIds: tuple[UUID, ...] = Field(default=(), max_length=100, description='Canvas item IDs to scope the returned objects.')
+
+    @model_validator(mode='after')
+    def distinct_items(self):
+        unique(self.itemIds, 'queried canvas item IDs')
+        return self
 
 
 class ObjectQuery(QueryBase):
@@ -752,9 +799,19 @@ class PipelineExecutionsQuery(QueryBase):
         description='Optional canvas group ID filter.')
 
 
+class GenerationPrecheckQuery(QueryBase):
+    type: Literal['generation.precheck'] = Field(description='Validate and estimate generation configurations without creating jobs.')
+    specIds: tuple[UUID, ...] = Field(min_length=1, max_length=50, description='Target generation configuration IDs.')
+
+    @model_validator(mode='after')
+    def distinct_specs(self):
+        unique(self.specIds, 'precheck configuration IDs')
+        return self
+
+
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
                   CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
-                  PipelineExecutionQuery | PipelineExecutionsQuery, Field(discriminator='type')]
+                  PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery, Field(discriminator='type')]
 
 
 class ChangedObject(Contract):

@@ -19,11 +19,11 @@ from filelock import Timeout
 from starlette.background import BackgroundTask, BackgroundTasks
 from starlette.concurrency import run_in_threadpool
 
-from opendirector.application.creation_assets import CreationAssets
-from opendirector.application.creation_canvas import CreationCanvas
-from opendirector.application.creation_history import CreationHistory
-from opendirector.application.creation_timeline_packages import CreationTimelinePackages
-from opendirector.application.creation_video_compatibility import CreationVideoCompatibility, VideoConversionTask
+from opendirector.application.library.creation_assets import CreationAssets
+from opendirector.application.creation.creation_canvas import CreationCanvas
+from opendirector.application.creation.creation_history import CreationHistory
+from opendirector.application.timeline.creation_timeline_packages import CreationTimelinePackages
+from opendirector.application.media_tools.creation_video_compatibility import CreationVideoCompatibility, VideoConversionTask
 from opendirector.domain.creation.timeline_packages import TimelinePackageImportRequest, TimelinePackageImportReceipt
 from opendirector.domain.creation.assets import ASSET_REVISION_HEADER, Asset, UploadInfo
 from opendirector.domain.creation.base import MediaKind
@@ -305,12 +305,19 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             if value.type == 'pipeline.executions.list':
                 return {'executions': await executor.history(project_id, value.groupId)}
             return await executor.status(project_id, value.objectId)
-        result = await canvas.query(value)
+        result = await canvas.query(value, generation=generation)
         if value.type == 'receipt.get':
             return localized_receipt(request, CommandReceipt.model_validate(result))
         if value.type == 'asset.preview' and 'preview' in result:
             result['preview'].pop('path')
             result['preview']['url'] = f'/api/creation/projects/{project_id}/assets/{value.objectId}/preview'
+        if value.type == 'generation.precheck' and isinstance(result, dict):
+            language = request.headers.get('accept-language')
+            for item in result.get('items', ()):
+                for issue in item.get('issues', ()):
+                    issue['message'] = localized_error_for_language(
+                        language, chinese=issue['message'], status=422, code=issue['code'],
+                    )
         return result
 
     @router.get('/projects/{project_id}/assets/{asset_id}/preview')

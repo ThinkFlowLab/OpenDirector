@@ -57,7 +57,7 @@ export async function smokeWindow({ window, host, getLocale }) {
   if (result.projectIds.length === 1) await smokeTraceWindows(window, result.projectIds[0]);
   if (process.env.OPENDIRECTOR_DESKTOP_SMOKE_USER_PATH === '1') {
     const projectId = result.projectIds[0];
-    const headers = { 'X-OpenDirector-Request': '1', 'X-OpenDirector-Desktop': host.token };
+    const headers = { 'X-OpenDirector-Request': '1' };
     const statusResponse = await fetch(`${host.url}/api/creation/projects/${projectId}/assistant/runtimes/pi/status`, { headers });
     const statusPayload = statusResponse.ok ? await statusResponse.json() : { status: `http-${statusResponse.status}` };
     const modelsResponse = await fetch(`${host.url}/api/creation/projects/${projectId}/assistant/runtimes/pi/models`, { headers });
@@ -346,14 +346,21 @@ async function smokeVideoFullscreen(window) {
   webContents.focus();
   await waitFor(() => window.isFocused(), 'Desktop window could not take focus before video fullscreen');
   const video = 'video.cw-video-preview';
-  const point = await waitFor(() => webContents.executeJavaScript(`(() => {
+  const point = await waitFor(() => webContents.executeJavaScript(`(async () => {
     const video = document.querySelector('${video}');
-    if (!video?.videoWidth) return null;
+    if (!video?.poster) return null;
     const { x, y, width, height } = video.getBoundingClientRect();
     const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
-    return document.elementFromPoint(point.x, point.y) === video ? point : null;
-  })()`), 'The dropped video did not render in the canvas viewport');
+    if (document.elementFromPoint(point.x, point.y) !== video) return null;
+    const poster = new Image();
+    poster.src = video.poster;
+    await poster.decode();
+    return poster.naturalWidth > 0 ? point : null;
+  })()`), 'The dropped video poster did not render in the canvas viewport');
   webContents.sendInputEvent({ type: 'mouseMove', ...point });
+  await waitFor(() => webContents.executeJavaScript(
+    `Boolean(document.querySelector('${video}')?.videoWidth)`),
+  'Hovering the dropped video did not decode the original');
   const button = await waitFor(() => webContents.executeJavaScript(`(() => {
     const frame = document.querySelector('${video}').closest('.cw-video-frame');
     const button = frame.querySelector('button[aria-label="Full screen"], button[aria-label="全屏"]');
@@ -411,7 +418,7 @@ async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
   ), 'Large video did not bind to a saved canvas node', 300);
   if (binding.blocked) throw new Error('Large video import attempted FileReader.readAsDataURL');
   const response = await fetch(`${host.url}/api/creation/projects/${projectId}/assets/${binding.assetId}/content`, {
-    headers: { 'X-OpenDirector-Request': '1', 'X-OpenDirector-Desktop': host.token },
+    headers: { 'X-OpenDirector-Request': '1' },
   });
   await verifyLargeVideoBytes(response, fixture);
   return binding;
@@ -421,9 +428,9 @@ async function completeWelcome(window) {
   const { webContents } = window;
   for (const [selector, label, error] of [
     ['.cw-welcome-intro .cw-welcome-primary', null, 'Welcome did not offer Get started'],
-    ['.cw-welcome-connection-options > button:last-child', null, 'Welcome did not offer an existing harness'],
-    ['.cw-welcome-options > button', 'OpenCode', 'Bundled OpenCode was not available in Welcome'],
-    ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting OpenCode'],
+    ['.cw-welcome-connection-options > button:first-child', null, 'Welcome did not offer a language model'],
+    ['.cw-welcome-options > button', 'desktop-smoke-agent', 'Saved language model was not available in Welcome'],
+    ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting the built-in agent'],
   ]) {
     await waitFor(() => webContents.executeJavaScript(`(() => {
       const label = ${JSON.stringify(label)};
