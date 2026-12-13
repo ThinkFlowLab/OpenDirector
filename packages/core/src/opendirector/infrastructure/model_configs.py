@@ -10,6 +10,7 @@ from filelock import FileLock
 
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.domain.providers.happywan import validate_connection as validate_happywan_connection
+from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
 from opendirector.domain.input_rules import input_rules, model_input_rules
 from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
@@ -19,7 +20,10 @@ from opendirector.installation import legacy_state_file
 
 MODEL_KINDS = ("agent", "image", "video", "audio", "vision")
 LOCAL_CAPABILITIES = ("t2v", "i2v", "flf2v", "r2v")
-STORAGE_KEYS = ("accessKey", "secretKey", "bucket", "region")
+
+
+def _header_text(value):
+    return all(32 < ord(char) < 127 for char in value)
 
 
 def _validate_model(item):
@@ -41,6 +45,9 @@ def storage_settings(storage, *, existing=None):
     if set(merged) != set(STORAGE_KEYS):
         raise ProjectError("对象存储需要同时填写 Access Key、Secret Key、Bucket 和 Region。", 409,
                            code="model_storage_incomplete")
+    if not all(_header_text(merged[key]) for key in ('accessKey', 'bucket', 'region')):
+        raise ProjectError("Access Key、Bucket 和 Region 只能包含可打印的 ASCII 字符。", 409,
+                           code="model_storage_invalid")
     return merged
 
 
@@ -115,10 +122,12 @@ class ModelConfigs:
 
     @staticmethod
     def _public(item: dict) -> dict:
+        storage = item.get('storage') or {}
         return {**({'providerId': item['providerId']} if 'providerId' in item else {}),
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
+                'storageReady': storage_ready(storage),
                 'inputRules': input_rules(item)}
 
     def list(self) -> list[dict]:

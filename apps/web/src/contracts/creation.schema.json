@@ -1367,6 +1367,26 @@
             "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
             "title": "Subtitleassetid"
           },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Whether the accepted dubbing requested a target-language subtitle file.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public video link the provider fetched when the job was accepted.",
+            "title": "Videourl"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -1825,6 +1845,26 @@
             "default": null,
             "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
             "title": "Subtitleassetid"
+          },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Dubbing: return a target-language subtitle file with the dubbed video.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public http(s) video the provider fetches; replaces a locally uploaded video and needs no storage.",
+            "title": "Videourl"
           }
         },
         "title": "AudioParameters",
@@ -4834,6 +4874,8 @@
               "audio_subtitle_format",
               "audio_subtitle_order",
               "audio_subtitle_range",
+              "audio_subtitle_source",
+              "audio_video_source",
               "audio_voice_scope",
               "audio_output_video_scope",
               "seed_audio_storage",
@@ -10663,6 +10705,12 @@
             "default": null,
             "description": "Service preference; omitted defaults to automatic for self-hosted connections.",
             "title": "Capabilityautocheck"
+          },
+          "storageReady": {
+            "default": true,
+            "description": "Whether object-storage credentials are complete for this connection.",
+            "title": "Storageready",
+            "type": "boolean"
           },
           "availability": {
             "anyOf": [
@@ -19907,7 +19955,8 @@
               "vllm_omni",
               "moss",
               "minimax",
-              "zhipu"
+              "zhipu",
+              "seed"
             ],
             "title": "Provider",
             "type": "string"
@@ -22128,6 +22177,26 @@
             "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
             "title": "Subtitleassetid"
           },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Whether the accepted dubbing requested a target-language subtitle file.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public video link the provider fetched when the job was accepted.",
+            "title": "Videourl"
+          },
           "creationType": {
             "default": "audio",
             "description": "Speech or music creation mode.",
@@ -22596,6 +22665,26 @@
             "default": null,
             "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
             "title": "Subtitleassetid"
+          },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Dubbing: return a target-language subtitle file with the dubbed video.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
+          "videoUrl": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public http(s) video the provider fetches; replaces a locally uploaded video and needs no storage.",
+            "title": "Videourl"
           }
         },
         "required": [
@@ -25681,6 +25770,8 @@
               "audio_subtitle_format",
               "audio_subtitle_order",
               "audio_subtitle_range",
+              "audio_subtitle_source",
+              "audio_video_source",
               "audio_voice_scope",
               "audio_output_video_scope",
               "seed_audio_storage",
@@ -31713,6 +31804,12 @@
             "description": "Service preference; omitted defaults to automatic for self-hosted connections.",
             "title": "Capabilityautocheck"
           },
+          "storageReady": {
+            "default": true,
+            "description": "Whether object-storage credentials are complete for this connection.",
+            "title": "Storageready",
+            "type": "boolean"
+          },
           "availability": {
             "anyOf": [
               {
@@ -31738,7 +31835,8 @@
           "videoAdapter",
           "videoCapabilities",
           "id",
-          "inputRules"
+          "inputRules",
+          "storageReady"
         ],
         "title": "ModelConfigPublic",
         "type": "object"
@@ -41295,7 +41393,8 @@
               "vllm_omni",
               "moss",
               "minimax",
-              "zhipu"
+              "zhipu",
+              "seed"
             ],
             "title": "Provider",
             "type": "string"
