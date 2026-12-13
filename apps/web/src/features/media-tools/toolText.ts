@@ -12,6 +12,8 @@ import type { CanvasToolDefinition, ToolField } from "./toolCatalog.ts";
 import { AR } from "./toolTextAr.ts";
 
 const EN: Record<string, string> = {
+  [translate("zh-CN", "localModels.transcribeTitle")]: translate("en-US", "localModels.transcribeTitle"),
+  [translate("zh-CN", "localModels.transcribeDescription")]: translate("en-US", "localModels.transcribeDescription"),
   [translate("zh-CN", "tools.blockout.title")]: translate("en-US", "tools.blockout.title"),
   [translate("zh-CN", "tools.blockout.description")]: translate("en-US", "tools.blockout.description"),
   "视频压缩": "Compress Video",
