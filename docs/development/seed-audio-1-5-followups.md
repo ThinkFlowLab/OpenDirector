@@ -9,7 +9,7 @@ The "before" column runs the base tree; the "after" column runs the candidate. T
 
 ## Dubbing settings
 
-Before, the composer shows native selects for operation, target and source language, and a line-script picker, all inline. After, the operation is a compact chip and a hover flyout keeps the source and target languages with bare language names, and replaces the line-script picker with an on-by-default result-subtitle choice. The request asks only for target-language SRT and JSONL tracks; turning the choice off sends no subtitle request and the result carries no subtitle file. A line script stored by an earlier job is still projected for compatibility, and the backend still rejects a spec that names a generated source transcript with `audio_subtitle_source`.
+Before, the composer shows native selects for operation, target and source language, and a line-script picker, all inline. After, the operation is a compact chip and a hover flyout keeps the source and target languages with bare language names, and replaces the line-script picker with an on-by-default result-subtitle choice (captured on the candidate head `b8a0e3d1`; the before pane is the base tree). The request asks only for target-language SRT and JSONL tracks; turning the choice off sends no subtitle request and the result carries no subtitle file. A line script stored by an earlier job is still projected for compatibility, and the backend still rejects a spec that names a generated source transcript with `audio_subtitle_source`.
 
 ![Dubbing settings before and after](seed-audio-1-5-followups/before-after-dubbing.png)
 
@@ -30,6 +30,16 @@ Before, a dubbing result plays the video without its target SRT. After, the targ
 Before, a Seed Audio speech node has no voice control. After, the composer exposes the six Ark presets, the account's registered voices and the entry to the shared voice library; the selected voice is named on the chip.
 
 ![Seed Audio voice before and after](seed-audio-1-5-followups/before-after-voice.png)
+
+## Composer reference mention
+
+The mention entry point appears only when the node has incoming references. With no incoming reference the footer shows the add control alone; after connecting a reference, the `@` mention control appears beside it.
+
+| Without an incoming reference | With an incoming reference |
+|---|---|
+| ![No mention entry](seed-audio-1-5-followups/reference-mention-without-input.png) | ![Mention entry](seed-audio-1-5-followups/reference-mention-with-input.png) |
+
+Both stills are from the isolated fixture, candidate head `b8a0e3d1`, with the same image node; the second project adds a text edge.
 
 ## Imported subtitle node
 

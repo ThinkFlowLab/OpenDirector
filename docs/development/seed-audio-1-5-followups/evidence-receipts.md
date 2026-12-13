@@ -71,6 +71,19 @@ Isolated fixture (`creation_server.py`), two Vite servers: the candidate on
   `legacy-subtitle-after-reload.png`, `legacy-subtitle-before.webm`,
   `legacy-subtitle-after.webm`
 
+## Composer dubbing flyout and reference mention
+
+Isolated fixture, candidate head `b8a0e3d1`, no provider call.
+
+- `before-after-dubbing.png`: the before pane is the base tree (inline
+  native selects and the line-script picker); the after pane was recaptured
+  on `b8a0e3d1` and shows the `翻配设置` flyout with 原始语言, 目标语言 and
+  the 结果字幕 choice (`生成目标语言字幕`).
+- `reference-mention-without-input.png` / `reference-mention-with-input.png`:
+  the same image node with no incoming edge and with one text edge. The
+  footer shows the add control alone in the first and the `@` mention
+  control beside it in the second (asserted in the capture).
+
 ## Connected public video link
 
 Copy of the project, candidate API. The inherited presigned link was cleared
