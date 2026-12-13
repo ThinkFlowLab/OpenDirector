@@ -10,16 +10,36 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
-from opendirector.domain.url_import import url_import_message
+from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
 from opendirector.domain.creation.contract_messages import contract_message
-from opendirector.domain.capabilities import Capability
-from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
+from opendirector.domain.providers.capabilities import Capability
+from opendirector.domain.providers.capability_messages import english_capability_message, missing_tool_model_message
 
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 
 ENGLISH_BY_CODE = {
+    'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
+    'local_h3_not_running': 'The local H3 runtime is not running. Start it before generating.',
+    'local_h3_installing': 'The local H3 runtime is already being installed.',
+    'local_h3_license': 'Installing downloads and runs ComfyUI (GPL-3.0) and the MiniMax H3 weights. Confirm the license first.',
+    'local_h3_platform': 'The local H3 runtime only supports Windows x64.',
+    'local_h3_space': 'Not enough free disk space for the local H3 runtime.',
+    'local_h3_start': 'The local H3 runtime failed to start. Check the runtime log.',
+    'local_h3_timeout': 'The local H3 runtime did not become ready in time.',
+    'local_h3_kind': 'The local H3 runtime only generates videos.',
+    'local_h3_resume': 'Local results stay on this machine and cannot be resumed from a remote URL.',
+    'local_h3_download': 'A model file could not be downloaded. Check the connection and retry.',
+    'local_h3_integrity': 'A downloaded model file failed verification and was removed.',
+    'local_h3_source': 'The ComfyUI source could not be obtained. Check the connection and retry.',
+    'local_h3_python': 'The local Python environment could not be prepared.',
+    'local_h3_prompt': 'ComfyUI rejected the generation request.',
+    'local_h3_generation': 'Local H3 generation failed.',
+    'local_h3_capabilities': 'The selected local H3 capabilities are invalid.',
+    'local_h3_uninstall_empty': 'Select at least one local model item to remove.',
+    'local_h3_path': 'That install path cannot be used. Choose an empty absolute folder.',
+    'local_h3_folder_picker': 'The folder picker could not be opened.',
     'model_storage_invalid': 'The object storage settings are not valid. Check the access key, secret key, bucket and region.',
     'model_storage_incomplete': 'Object storage needs an access key, secret key, bucket and region. Fill in all four or leave them empty.',
     'video_compression_preset': 'Choose a valid compression preset.',
@@ -49,7 +69,14 @@ ENGLISH_BY_CODE = {
     'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
     'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
-    "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
+    'nextlabs_token': 'The NextLabs upload token is invalid.',
+    'opendev_magi_model': 'Choose OpenDev MAGI-2 with the official API address.',
+    'opendev_magi_key': 'Enter your OpenDev API key.',
+    'opendev_magi_prompt': 'Enter a MAGI-2 prompt of up to 15,000 characters.',
+    'opendev_magi_url': 'Enter a public HTTPS media URL readable without signing in.',
+    'opendev_magi_reference_count': 'MAGI-2 accepts up to 10 images (local images and links combined), 5 video links, and 5 audio links.',
+    'opendev_magi_local_reference': 'Configure a NextLabs upload token in the model service for local images. Use public links for video and audio references.',
+    'opendev_magi_reference_model': 'This video model does not support media links.',
     'prompt_optimization_empty': 'Enter a prompt to optimize.',
     'prompt_optimization_refs': 'Prompt references changed. Try again.',
     'prompt_optimization_node': 'Select an image or video node.',
@@ -63,6 +90,11 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
+    'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',
+    'reference_image_ratio': 'A reference image is too elongated: scaling it to the service maximum would leave its short edge below the minimum. Crop it first.',
+    'reference_image_unreadable': 'A reference image could not be read, so it was not scaled. Check that the file is intact.',
+    'reference_image_bytes': 'A reference image is still over the size limit after scaling. Use a smaller image.',
+    'reference_image_format': 'A reference image needs scaling before it can be sent, but its format cannot be scaled. Convert it to PNG, JPEG or WEBP.',
     'audio_mode_required': 'Seed Audio needs the all-purpose dubbing mode.',
     'audio_task_unsupported': 'This Seed Audio adapter does not implement that audio task yet.',
     'seed_audio_base_url': 'Seed Audio 1.5 needs the Ark content-generation base URL ending in /api/v3. Add the Seed Audio preset instead.',
@@ -101,16 +133,25 @@ ENGLISH_BY_CODE = {
     'kling_prompt': 'Enter a Kling prompt. English allows 26,000 characters and other text 11,000 characters; mixed text shares these limits proportionally.',
     'kling_aspect': 'Kling keyframe generation follows the image framing. Choose Auto for frames, or a supported ratio for text and image references.',
     'kling_output': 'Choose an output resolution and integer duration supported by the selected Kling model.',
+    'happywan_connection': 'Enter a valid Model Studio workspace ID and use an API key from the same region.',
+    'happywan_model': 'Choose HappyWan Standard or HappyWan Prime.',
+    'happywan_options': 'The selected duration, aspect ratio or output options are unavailable for this model and mode.',
+    'happywan_source': 'Video editing and extension require a single source video.',
+    'happywan_duration': 'Each HappyWan reference video or audio clip must be 2–45 seconds. Each media type is limited to 45 seconds in total.',
+    'happywan_media': 'Check the reference file format, dimensions, length and the model reference limits.',
+    'happywan_prompt': 'Enter a HappyWan prompt or reference. Editing and extension require an instruction of up to 25,000 characters.',
     'kling_cancel': 'Remote Kling cancellation is not connected. The task may continue running and incur charges.',
     'capability_unavailable': 'This request is not supported.',
     'capability_paused': 'Service paused. Resume it and try again.',
     'image_input_count': 'Too many input images.',
     'image_input_bytes': 'The input images exceed the size limit.',
     'image_input_mask': 'Check the image selection.',
-    'tool_source_count': 'Check the number of source images.',
+    'tool_source_count': 'Check the number and order of source assets required for this tool.',
     'tool_source_type': 'Source assets must be images.',
+    'tool_source_kind': 'Each source asset must be a supported video for this tool.',
     'capability_connection_changed': 'The model connection changed during the capability check. Submit again.',
     'tool_concept_translation': 'Use a short English subject description, or add a chat model in Models to translate it automatically.',
+    'tool_depth_unreachable': 'Could not connect to the depth model. No depth request was sent. Check the service and port forwarding, then try again.',
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
     'tool_structure_reference_duration': 'Structure reference needs a clip no longer than 30 seconds. Trim the video first.',
     'tool_structure_reference_frames': 'Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
@@ -192,6 +233,9 @@ ENGLISH_BY_CODE = {
     "motion_inspect_failed": "Frame inspection failed. Please try again.",
     "motion_inspect_cancelled": "Frame inspection was cancelled.",
     "motion_inspect_timeout": "Frame inspection timed out. Please try again.",
+    "motion_skill_not_found": "The requested Motion Director skill or reference file was not found.",
+    "motion_skill_invalid": "The Motion Director skill file request is invalid.",
+    "motion_edit_failed": "The Motion edit did not pass validation. Check the clip, stylesheet, or script input.",
     "motion_chat_failed": "Motion Director chat failed. Please try again.",
     "motion_api_unavailable": "Motion commands require a running API. Start the API and check OPENDIRECTOR_API_URL.",
     "motion_provider_input": "The model service rejected the input or parameters. Check your request and model capabilities.",
@@ -217,6 +261,19 @@ ENGLISH_BY_CODE = {
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
+    "ask_mode_runtime_unsupported": "This Agent runtime does not support Ask mode. Choose a runtime that supports Ask mode.",
+    "task_conversation_changed": "Switch back to the conversation that owns this task before continuing.",
+    "task_waiting_input": "This task already has an unanswered question. Wait for the answer before continuing.",
+    "decision_answer_invalid": (
+        "Answer every required question and submit at most one answer per current question. "
+        "Choose from the available options or enter nonblank custom text."
+    ),
+    "decision_answer_conflict": "A different answer was already submitted for this question. Review the saved answer before continuing.",
+    "decision_version_invalidated": "This question is no longer valid. Check the current task status before continuing.",
+    "plan_revision_stale": "This turn or plan revision is no longer current. Check the current task status before continuing.",
+    "plan_confirmation_required": "Check the current plan status and complete any required confirmation before continuing.",
+    "plan_step_reexecution_required": "This revision may repeat a write. Confirm which executed steps to keep or run again before revising the plan.",
+    "continuation_status_unknown": "Verify the status of the previous operation before running a revised plan.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
     "role_restricted": "This item does not allow that operation.",
@@ -227,6 +284,14 @@ ENGLISH_BY_CODE = {
     "canvas_run_layout_shared_object": "Two Runs use the same editable object. Copy the configuration or editor document and try again.",
     "storage_unavailable": "A stored file is missing or has changed. Restore the file and try again.",
     "capability_unsupported": "This capability is not supported yet.",
+    "tool_adapter_conflict": "The saved model adapter does not support this capability. Check the adapter in Settings.",
+    "tool_connection_invalid": "Choose a compatible saved service or enter a new service URL.",
+    "model_key_required": "Enter an API key for this service. Saved keys can only be used at the original URL.",
+    "model_append_conflict": "This action can only add models. Change the service connection in Settings.",
+    "tool_model_incompatible": "This model and protocol do not support the requested tool. Check the model ID.",
+    "tool_model_not_listed": "The service did not list this model. Check the model ID and service URL.",
+    "tool_connection_changed": "The saved connection changed during the check. Refresh and try again.",
+    "tool_model_probe_failed": "Could not read the model list. Check the service URL, API key and /models endpoint.",
     "model_list_http_error": "Could not load the model list from the service.",
     "operation_rejected": "The operation was rejected. Reload the item and try again.",
     "storage_busy": "Project storage is busy. Try again shortly.",
@@ -330,6 +395,10 @@ def localized_error_for_language(
         return 'This trim is already running. Wait for its result.'
     if status == 409 and chinese == '此动效发布正在进行，请等待结果。':
         return 'This motion publication is already running. Wait for its result.'
+    if status == 409 and chinese == '这条对话正在删除，请稍后重试。':
+        return 'This conversation is being deleted. Try again in a moment.'
+    if status == 409 and chinese == '对话正在生成，请稍后重试。':
+        return 'This conversation is still generating. Try again after it stops.'
     if code == 'reference_invalid':
         chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
         if chat:
