@@ -164,13 +164,6 @@ export function audioTaskParameters(
   };
 }
 
-export function needsTargetLanguage(
-  settings: Partial<GenerationSettings>,
-  declared?: readonly string[],
-): boolean {
-  return chosenAudioTask(settings, declared) === "dubbing";
-}
-
 export function authoredSubtitle(source: string | undefined) {
   return ["upload", "manual", "agent_written", "imported"].includes(source ?? "");
 }
@@ -184,7 +177,7 @@ interface SubtitleSourceJob {
   } | null;
 }
 
-export function isSourceSubtitle(name: string): boolean {
+function isSourceSubtitle(name: string): boolean {
   return /(?:^|[-_])source_(?:srt\.srt|jsonl\.jsonl)$/i.test(name);
 }
 

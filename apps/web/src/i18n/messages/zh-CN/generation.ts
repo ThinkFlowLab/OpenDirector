@@ -284,7 +284,7 @@ export const generation = {
   "generation.reference.upload": "上传节点参考",
   "generation.reference.uploading": "正在上传参考素材…",
   "generation.reference.dubbingUpload":
-    "视频重配音已使用连接的原视频，不能再添加参考素材。如需更换原视频，请先移除当前视频；如需固定台词，请把 .srt 字幕上传到项目，再在翻配设置的字幕中选择。",
+    "视频重配音已使用连接的原视频，不能再添加参考素材。如需更换原视频，请先移除当前视频。字幕取自原视频音频，默认在成片中附上目标语言字幕。",
   "generation.reference.title": "{role}：{title}",
   "generation.reference.readingContext":
     "文本朗读不把这些参考作为模型输入，仍可查看或移除。",

@@ -309,7 +309,7 @@ export const generation = {
   "generation.reference.upload": "Upload node reference",
   "generation.reference.uploading": "Uploading reference…",
   "generation.reference.dubbingUpload":
-    "Video dubbing already uses the connected source video and cannot take more references. Remove the current video to replace it; to fix the spoken lines, upload an .srt to the project and choose it under Dubbing settings.",
+    "Video dubbing already uses the connected source video and cannot take more references. Remove the current video to replace it. Subtitles come from the video's audio; the result includes target-language subtitles by default.",
   "generation.reference.title": "{role}: {title}",
   "generation.reference.readingContext":
     "Text-to-speech does not send these references to the model. You can still inspect or remove them.",
