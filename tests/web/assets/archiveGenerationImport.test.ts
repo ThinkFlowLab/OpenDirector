@@ -422,7 +422,12 @@ test("a dubbing result exposes only the subtitles it asked for", async () => {
       (entry) => entry.id === item.id,
     )!;
 
-  client.install(wired({}));
+  client.install(
+    wired(
+      { subtitleAssetId: script.id },
+      { execution: { subtitleAssetId: script.id } },
+    ),
+  );
   const node = await nodeOf();
   assert.ok(node.data.subtitleSrc?.endsWith(`/${subtitle.id}`));
   assert.equal(node.data.subtitleLanguage, "en");
@@ -432,9 +437,14 @@ test("a dubbing result exposes only the subtitles it asked for", async () => {
 
   client.install(
     wired(
-      { subtitleAssetId: script.id },
-      { execution: { subtitleAssetId: script.id }, returned: false },
+      { sourceLanguage: "zh", subtitleAssetId: script.id },
+      {
+        execution: { sourceLanguage: "zh", subtitleAssetId: script.id },
+        returned: false,
+      },
     ),
   );
-  assert.ok((await nodeOf()).data.subtitleSrc?.endsWith(`/${script.id}`));
+  const legacy = await nodeOf();
+  assert.equal(legacy.data.subtitleSrc, undefined);
+  assert.equal(legacy.data.subtitleLanguage, undefined);
 });

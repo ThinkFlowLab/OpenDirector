@@ -126,13 +126,6 @@ function targetSubtitle(
     : undefined;
   if (returned?.kind === "text")
     return { asset: returned, ...(language ? { language } : {}) };
-  if (execution?.subtitleAssetId) {
-    const script = snapshot.assets.find(
-      (entry) => entry.id === execution.subtitleAssetId,
-    );
-    if (script?.kind === "text")
-      return { asset: script, ...(language ? { language } : {}) };
-  }
   return undefined;
 }
 
