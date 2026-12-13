@@ -92,6 +92,7 @@ const workflows = [
   { name: "node media upload", script: "tests/browser/node_media_upload.mjs" },
   { name: "model editor hosts", script: "tests/browser/providers/model_editor_hosts.mjs" },
   { name: "motion studio", script: "tests/browser/motion/motion_studio.mjs" },
+  { name: "grouped coordinate space", script: "tests/browser/canvas/canvas_group_position_space.mjs" },
 ];
 
 const { values } = parseArgs({

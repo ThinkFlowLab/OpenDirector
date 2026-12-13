@@ -17,6 +17,11 @@
       "note": "Bilingual Trace error visibility with synthetic Antigravity events, including empty and partial responses. No model calls."
     },
     {
+      "file": "providers/local_models.mjs",
+      "lanes": ["manual"],
+      "note": "Run with local_models_server.py and Vite. Bilingual deployment wizard, cancellation/resume, automatic registration and media picker. Fake inference; no model downloads."
+    },
+    {
       "file": "canvas_creation.mjs",
       "helper": true
     },
@@ -295,6 +300,13 @@
       "lanes": [
         "gate"
       ]
+    },
+    {
+      "file": "canvas/canvas_group_position_space.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Bilingual creation, explicit coordinate rejection, UI duplication and reopening of grouped nodes with an isolated fixture."
     },
     {
       "file": "canvas/canvas_keyboard.mjs",

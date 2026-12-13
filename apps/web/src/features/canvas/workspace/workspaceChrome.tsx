@@ -4,6 +4,7 @@ import { CanvasReferenceEdge } from "../CanvasConnections";
 
 import { CanvasIcon } from "../CanvasIcon";
 import { CanvasNodeView } from "../CanvasNodeView";
+import type { ServiceResult } from "../linkedResults";
 import { type ActiveGeneration } from "../generationActivity";
 
 import { incomingReferenceNodes } from "../generationReferenceContent.ts";
@@ -54,7 +55,8 @@ export type ServiceRun = ActiveGeneration & {
 export const toolOutputKind = (
   tool: CanvasToolId,
   source: CanvasNodeKind,
-): "image" | "video" | "audio" | null => {
+): ServiceResult["kind"] | null => {
+  if (tool === "audio-transcribe") return "text";
   if (tool === "dynamic-poster") return "video";
   // Separation returns a soundtrack and a silent video in one run.
   if (tool === "audio-separation") return null;
