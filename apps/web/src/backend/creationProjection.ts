@@ -1682,7 +1682,24 @@ export class CreationProjection {
       }
       if (old && same(old, node)) {
         const spec = item && itemSpec(basis, item);
-        if (spec) specs.set(node.id, spec.id);
+        if (spec) {
+          specs.set(node.id, spec.id);
+          if (
+            spec.kind === "audio" &&
+            videoLinkedTargets.has(node.id) &&
+            spec.parameters.videoUrl
+          ) {
+            const next = this.specInput(node, spec, true);
+            const previous = this.specInput(old ?? node, spec, false);
+            if (!same(next, previous)) {
+              expect("generation_spec", spec);
+              operations.push({
+                type: "generationSpec.update",
+                payload: { spec: next },
+              });
+            }
+          }
+        }
         continue;
       }
       let binding: CanvasItem["binding"] | undefined = item?.binding;
@@ -1819,7 +1836,11 @@ export class CreationProjection {
                 this.specInput(
                   old ?? node,
                   current,
-                  videoLinkedTargets.has(node.id),
+                  videoLinkedTargets.has(node.id) &&
+                    !(
+                      current.kind === "audio" &&
+                      current.parameters.videoUrl
+                    ),
                 ),
               )
             ) {
