@@ -26,7 +26,6 @@ import {
   type CanvasNode,
   type CanvasResource,
   type GenerationSettings,
-  usableVideoNode,
 } from "../features/providers/model.ts";
 import { tNow } from "../i18n/messages.ts";
 import {
@@ -112,23 +111,29 @@ function targetSubtitle(
   jobId: string | null | undefined,
 ): { asset: Asset; language?: string } | undefined {
   if (!jobId) return undefined;
+  const job = snapshot.jobs.find((entry) => entry.id === jobId);
+  const execution = job?.execution.kind === "audio" ? job.execution : undefined;
+  if (execution?.generateSubtitles === false) return undefined;
+  const language = execution?.targetLanguage ?? undefined;
   const result = snapshot.results.find(
     (entry) =>
       entry.jobId === jobId &&
       entry.role === "subtitle" &&
       entry.variant === "target_srt",
   );
-  if (!result) return undefined;
-  const asset = snapshot.assets.find(
-    (entry) => entry.id === result.asset.assetId,
-  );
-  if (!asset || asset.kind !== "text") return undefined;
-  const job = snapshot.jobs.find((entry) => entry.id === jobId);
-  const language =
-    job?.execution.kind === "audio"
-      ? job.execution.targetLanguage ?? undefined
-      : undefined;
-  return { asset, ...(language ? { language } : {}) };
+  const returned = result
+    ? snapshot.assets.find((entry) => entry.id === result.asset.assetId)
+    : undefined;
+  if (returned?.kind === "text")
+    return { asset: returned, ...(language ? { language } : {}) };
+  if (execution?.subtitleAssetId) {
+    const script = snapshot.assets.find(
+      (entry) => entry.id === execution.subtitleAssetId,
+    );
+    if (script?.kind === "text")
+      return { asset: script, ...(language ? { language } : {}) };
+  }
+  return undefined;
 }
 
 export class CreationProjection {
@@ -945,8 +950,10 @@ export class CreationProjection {
                     outputVideo: spec.parameters.outputVideo ?? undefined,
                     targetLanguage: spec.parameters.targetLanguage ?? undefined,
                     sourceLanguage: spec.parameters.sourceLanguage ?? undefined,
-                    subtitleAssetId:
-                      spec.parameters.subtitleAssetId ?? undefined,
+                    generateSubtitles:
+                      spec.parameters.generateSubtitles === false
+                        ? false
+                        : undefined,
                     videoUrl: spec.parameters.videoUrl ?? undefined,
                     ...(spec.parameters.creationType === "music"
                       ? {
@@ -1122,7 +1129,6 @@ export class CreationProjection {
   private specInput(
     node: CanvasNode,
     current?: GenerationSpec,
-    hasVideoReference = false,
   ): GenerationSpecInput {
     const id = current?.id ?? this.pendingSpecIds.get(node.id) ?? crypto.randomUUID();
     // Preserve the batch payload when an unacknowledged draft save is retried.
@@ -1184,7 +1190,6 @@ export class CreationProjection {
         };
       case "audio": {
         const audioParameters = audioTaskParameters(node.data.settings ?? {});
-        if (hasVideoReference) delete audioParameters.videoUrl;
         return {
           ...common,
           kind: "audio",
@@ -1616,54 +1621,6 @@ export class CreationProjection {
       ...writableNodes.filter((n) => !isAssembly(n)),
       ...writableNodes.filter((n) => isAssembly(n)),
     ];
-    const documentNodes = [
-      ...document.nodes,
-      ...(document.hiddenNodes ?? []),
-    ];
-    const videoNodeIds = new Set(
-      documentNodes.filter(usableVideoNode).map((node) => node.id),
-    );
-    const subjectVideoIds = new Set(
-      documentNodes
-        .filter((node) => {
-          const subject = node.data.subject;
-          return (
-            node.data.kind === "subject" &&
-            !!subject &&
-            [subject.main, ...subject.auxiliaries].some(
-              (resource) => resource?.kind === "video",
-            )
-          );
-        })
-        .map((node) => node.id),
-    );
-    const videoAssetIds = new Set(
-      this.basis.assets
-        .filter((asset) => asset.kind === "video")
-        .map((asset) => asset.id),
-    );
-    const videoLinkedTargets = new Set(
-      document.edges
-        .filter(
-          (edge) =>
-            edge.intent !== "post_edit_result" &&
-            edge.intent !== "assembly_input" &&
-            (videoNodeIds.has(edge.source) ||
-              subjectVideoIds.has(edge.source)),
-        )
-        .map((edge) => edge.target),
-    );
-    for (const node of documentNodes) {
-      if (
-        (node.data.promptContent ?? []).some(
-          (part) =>
-            part.type === "reference" &&
-            part.binding === "asset" &&
-            videoAssetIds.has(part.assetId ?? ""),
-        )
-      )
-        videoLinkedTargets.add(node.id);
-    }
     // A child names its parent group, so the group has to exist first. The
     // document order is visual, not structural, and a batch is applied in
     // order: creating a member before its group fails with missing_object.
@@ -1682,24 +1639,7 @@ export class CreationProjection {
       }
       if (old && same(old, node)) {
         const spec = item && itemSpec(basis, item);
-        if (spec) {
-          specs.set(node.id, spec.id);
-          if (
-            spec.kind === "audio" &&
-            videoLinkedTargets.has(node.id) &&
-            spec.parameters.videoUrl
-          ) {
-            const next = this.specInput(node, spec, true);
-            const previous = this.specInput(old ?? node, spec, false);
-            if (!same(next, previous)) {
-              expect("generation_spec", spec);
-              operations.push({
-                type: "generationSpec.update",
-                payload: { spec: next },
-              });
-            }
-          }
-        }
+        if (spec) specs.set(node.id, spec.id);
         continue;
       }
       let binding: CanvasItem["binding"] | undefined = item?.binding;
@@ -1821,7 +1761,7 @@ export class CreationProjection {
             cloneGeneration
           ) {
             const spec = {
-              ...this.specInput(node, current, videoLinkedTargets.has(node.id)),
+              ...this.specInput(node, current),
               ...(cloneGeneration ? { purpose: "generation" as const } : {}),
             };
             specs.set(node.id, spec.id);
@@ -1833,15 +1773,7 @@ export class CreationProjection {
             else if (
               !same(
                 spec,
-                this.specInput(
-                  old ?? node,
-                  current,
-                  videoLinkedTargets.has(node.id) &&
-                    !(
-                      current.kind === "audio" &&
-                      current.parameters.videoUrl
-                    ),
-                ),
+                this.specInput(old ?? node, current),
               )
             ) {
               expect("generation_spec", current);

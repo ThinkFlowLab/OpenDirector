@@ -24,12 +24,19 @@ def blocking_version_jobs(snapshot, item):
     binding = item.binding
     owner = binding.objectRef if binding.role == 'generation' else binding.draftSpec if binding.role == 'empty' else None
     # Once a local stop completes, cancel intent fences off automatic adoption.
-    # Remote uncertainty remains recorded on the job for later reconciliation.
+    def still_active_or_unknown(job):
+        if job.status in {'queued', 'running'}:
+            return True
+        if job.cancelRequested:
+            return False
+        unknown_submission = (job.errorDetails is not None
+                              and job.errorDetails.category == 'submission_unknown')
+        return (job.recovery in {'review', 'remote'}
+                and (unknown_submission or job.externalTaskId is not None))
     return [
         job.id for job in snapshot.jobs
         if (job.originItemId == item.id or (owner and job.inputSnapshot.spec.id == owner.id))
-        and (job.status in {'queued', 'running'}
-             or (not job.cancelRequested and (job.resumeAllowed or job.recovery == 'review')))
+        and still_active_or_unknown(job)
     ]
 
 

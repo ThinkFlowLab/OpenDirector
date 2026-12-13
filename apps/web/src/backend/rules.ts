@@ -202,7 +202,7 @@ export function serviceAudioSettings(
       : {
           targetLanguage: undefined,
           sourceLanguage: undefined,
-          subtitleAssetId: undefined,
+          generateSubtitles: undefined,
         }),
     ...(seedAudio &&
     (!voiceApplies || !isServiceVoice(settings.voiceName))

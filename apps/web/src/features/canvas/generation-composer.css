@@ -416,7 +416,7 @@
   font-size: 11px;
   line-height: 1.5;
 }
-.cw-video-link-input {
+.cw-popover .cw-video-link-input {
   box-sizing: border-box;
   width: 100%;
   height: 30px;
@@ -449,7 +449,7 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.cw-video-link-actions > button {
+.cw-popover .cw-video-link-actions > button {
   height: 28px;
   padding: 0 12px;
   border: 0;

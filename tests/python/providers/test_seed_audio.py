@@ -60,6 +60,15 @@ def test_a_public_video_url_must_be_public_http():
         audio_spec(taskType='separation', videoUrl='https://cdn.example/clip.mp4')
 
 
+def test_result_subtitles_are_optional_and_dubbing_only():
+    assert 'generateSubtitles' not in audio_spec(
+        taskType='dubbing', targetLanguage='ja').parameters.model_dump()
+    off = audio_spec(taskType='dubbing', targetLanguage='ja', generateSubtitles=False)
+    assert off.parameters.model_dump()['generateSubtitles'] is False
+    with pytest.raises(ValueError, match='dubbing only'):
+        audio_spec(generateSubtitles=False)
+
+
 def test_adapter_publishes_only_the_verified_operation():
     rules = InputRules.model_validate(input_rules(config()))
     assert rules.profile == 'seed-audio'
@@ -383,9 +392,15 @@ def test_dubbing_carries_the_video_and_language_without_text(tmp_path):
     assert body['content'] == [{'type': 'video_url', 'role': 'dubbing_video',
                                 'video_url': {'url': 'https://storage.example/od/clip.mp4'}}]
     assert body['dubbing_config'] == {'target_language': 'zh', 'source_language': 'en'}
-    assert body['include'] == ['video_url', 'subtitles.srt', 'subtitles.jsonl',
-                               'subtitles_source.srt', 'subtitles_source.jsonl']
+    assert body['include'] == ['video_url', 'subtitles.srt', 'subtitles.jsonl']
     assert 'text' not in body
+
+
+def test_dubbing_can_skip_the_result_subtitles():
+    body = dubbing_body(config(), 'https://storage.example/od/clip.mp4',
+                        {'target_language': 'zh', 'generate_subtitles': False})
+    assert body['include'] == ['video_url']
+    assert 'custom_subtitle' not in body['dubbing_config']
 
 
 def test_dubbing_artifacts_keep_the_video_track_and_subtitle_order():
@@ -415,8 +430,8 @@ def test_dubbing_artifacts_store_the_source_subtitle_list():
 def test_dubbing_requests_the_subtitles_it_stores():
     body = dubbing_body({'modelId': MODEL}, 'https://a/in.mp4',
                         {'target_language': 'en', 'source_language': 'zh'})
-    assert body['include'] == ['video_url', 'subtitles.srt', 'subtitles.jsonl',
-                               'subtitles_source.srt', 'subtitles_source.jsonl']
+    assert 'custom_subtitle' not in body['dubbing_config']
+    assert body['include'] == ['video_url', 'subtitles.srt', 'subtitles.jsonl']
     artifacts = dubbing_artifacts({'content': {'video_url': 'https://a/dubbed.mp4', 'subtitles': [
         {'format': 'srt', 'url': 'https://a/line.srt'}, {'format': 'jsonl', 'url': 'https://a/line.jsonl'},
         {'source': 'source', 'format': 'jsonl', 'url': 'https://a/plain.jsonl'}]}})
@@ -1039,11 +1054,13 @@ def test_a_public_video_url_replaces_a_connected_dubbing_video(tmp_path):
                                   'url': 'https://cdn.example/clip.mp4', 'role': 'dubbing_video'}]
 
 
-def test_a_connected_video_and_a_public_link_are_mutually_exclusive(tmp_path):
+def test_a_connected_video_wins_over_a_saved_public_link(tmp_path):
     store, owner, video = dubbing_store(tmp_path, 6000)
-    with pytest.raises(ProjectError) as failure:
-        dubbing_ready(store, owner, [video], video_url='https://cdn.example/clip.mp4')
-    assert failure.value.code == 'audio_video_source'
+    ready = dubbing_ready(store, owner, [video], video_url='https://cdn.example/clip.mp4')
+    assert ready['videos'] == [b'private']
+    assert ready['videoUrls'] == []
+    assert [entry['role'] for entry in ready['manifest']] == ['dubbing_video']
+    assert ready['manifest'][0].get('transmission') != 'url'
 
 
 def test_separation_refuses_a_public_video_url(tmp_path):

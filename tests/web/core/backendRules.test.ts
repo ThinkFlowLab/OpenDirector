@@ -573,6 +573,7 @@ test("Seed Audio keeps a reusable voice and clears fields that do not apply", ()
     voiceName: "zh_female_vv_uranus_bigtts",
     outputVideo: true,
     videoUrl: "https://cdn.example/clip.mp4",
+    generateSubtitles: false,
   };
   const speech = serviceGenerationSettings(
     { ...base, audioTask: "text2audio" as const },
@@ -582,6 +583,7 @@ test("Seed Audio keeps a reusable voice and clears fields that do not apply", ()
   assert.equal(speech.outputVideo, true);
   assert.equal(speech.videoUrl, "https://cdn.example/clip.mp4");
   assert.equal(copyGenerationSettings(speech).videoUrl, "https://cdn.example/clip.mp4");
+  assert.equal(speech.generateSubtitles, undefined);
   assert.equal(isGenerationSettings({ ...speech, videoUrl: "" }), false);
   const dubbed = serviceGenerationSettings(
     { ...base, audioTask: "dubbing" as const, targetLanguage: "en" },
@@ -591,6 +593,8 @@ test("Seed Audio keeps a reusable voice and clears fields that do not apply", ()
   assert.equal(dubbed.outputVideo, undefined);
   assert.equal(dubbed.targetLanguage, "en");
   assert.equal(dubbed.videoUrl, "https://cdn.example/clip.mp4");
+  assert.equal(dubbed.generateSubtitles, false);
+  assert.equal(copyGenerationSettings(dubbed).generateSubtitles, false);
   const separated = serviceGenerationSettings(
     { ...base, audioTask: "separation" as const },
     model,
@@ -598,6 +602,7 @@ test("Seed Audio keeps a reusable voice and clears fields that do not apply", ()
   assert.equal(separated.voiceName, undefined);
   assert.equal(separated.outputVideo, undefined);
   assert.equal(separated.videoUrl, undefined);
+  assert.equal(separated.generateSubtitles, undefined);
   const plain = config("audio", {
     profile: "tts",
     allowedKinds: ["text"],

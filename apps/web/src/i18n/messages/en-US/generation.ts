@@ -123,18 +123,18 @@ export const generation = {
   "generation.dubbing.targetLanguagePlaceholder": "Choose the dubbing language",
   "generation.dubbing.sourceLanguage": "Source language",
   "generation.dubbing.sourceLanguagePlaceholder": "Detected automatically",
-  "generation.dubbing.subtitle": "Subtitles",
-  "generation.dubbing.noSubtitles":
-    "No subtitles available yet. Upload an .srt file to the project and it will appear here; leave it blank to translate the video's speech automatically.",
+  "generation.dubbing.resultSubtitle": "Result subtitles",
+  "generation.dubbing.resultSubtitleOn": "Generate target-language subtitles",
+  "generation.dubbing.resultSubtitleOff": "No subtitles",
+  "generation.dubbing.resultSubtitleHint":
+    "The result includes a {language} subtitle file that the player can show or hide.",
+  "generation.dubbing.resultSubtitleOffHint":
+    "The result has no subtitle file. Subtitles already burned into the video frames are kept.",
   "generation.dubbing.audioReferenceConflict":
     "Video dubbing keeps the original voice and cannot take reference audio. Use Speech instead to re-voice with a sample.",
   "generation.dubbing.useText2Audio": "Use speech generation",
   "generation.dubbing.sourceNote":
-    "The line comes from the video's audio and is translated into {language}.",
-  "generation.dubbing.subtitleNote":
-    "The chosen subtitle is spoken as written on its own timeline; the model does not translate it, so it must already be in {language}.",
-  "generation.dubbing.subtitleLanguageMismatch":
-    "The chosen subtitle is in {subtitleLanguage}. Set the target language to {subtitleLanguage}, or pick a subtitle in {targetLanguage}.",
+    "The line comes from the video's audio and is translated into {language}; subtitles already burned into the frames are kept.",
   "generation.videoLink.options": "Video link",
   "generation.videoLink.placeholder":
     "Paste a direct video link or a Bilibili/YouTube page",
@@ -143,7 +143,7 @@ export const generation = {
   "generation.videoLink.requireSource":
     "Dubbing and playable results need a video: connect a video or paste a public link here.",
   "generation.videoLink.connected":
-    "A video is already connected, so no link is needed; use one or the other.",
+    "A connected video takes precedence. The link is kept and resumes once the video is removed.",
   "generation.videoLink.apply": "Use link",
   "generation.videoLink.clear": "Clear link",
   "generation.videoLink.invalid": "Enter a public http(s) video link.",

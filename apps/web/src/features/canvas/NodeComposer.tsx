@@ -74,7 +74,6 @@ import {
   defaultDubbingTargetLanguage,
   quotedSpeech,
   retitleDubbingLanguage,
-  subtitleChoices,
   validDubbingLanguage,
   validPublicVideoUrl,
   type AudioTask,
@@ -463,9 +462,6 @@ export function NodeComposer({
   const audioTask = chosenAudioTask(settings, audioTasks);
   const dubbing = audioTasks.length > 0 && audioTask === "dubbing";
   const separation = mode === "audio" && audioTask === "separation";
-  const subtitles = dubbing
-    ? subtitleChoices(projectAssets, settings.subtitleAssetId)
-    : [];
   const seedAudio = config?.inputRules.profile === "seed-audio";
   const voiceApplies =
     seedAudio && audioTask !== "dubbing" && audioTask !== "separation";
@@ -556,22 +552,6 @@ export function NodeComposer({
         (asset) => assetKind(asset) === "audio",
       ));
   const dubbingAudioConflict = dubbing && audioReferenceAttached;
-  const selectedSubtitle = subtitles.find(
-    (subtitle) => subtitle.id === settings.subtitleAssetId,
-  );
-  const subtitleMismatch =
-    dubbing &&
-    selectedSubtitle?.language !== undefined &&
-    selectedSubtitle.language !== dubbingTarget;
-  const subtitleMismatchMessage =
-    subtitleMismatch && selectedSubtitle?.language
-      ? t("generation.dubbing.subtitleLanguageMismatch", {
-          subtitleLanguage: t(
-            `generation.language.${selectedSubtitle.language}` as MessageKey,
-          ),
-          targetLanguage: dubbingTargetLabel,
-        })
-      : null;
   const localStopped =
     config?.protocol === "comfyui" && config.localRuntimeRunning === false;
   const blocker = unconfigured
@@ -580,10 +560,8 @@ export function NodeComposer({
       ? t("generation.model.localStopped")
       : dubbingAudioConflict
         ? t("generation.dubbing.audioReferenceConflict")
-        : subtitleMismatchMessage
-          ? subtitleMismatchMessage
-          : outputVideoStorageMissing
-            ? t("generation.outputVideo.storageRequired")
+        : outputVideoStorageMissing
+          ? t("generation.outputVideo.storageRequired")
             : backend
             ? backendBlocker(
                 checkedSettings,
@@ -852,7 +830,6 @@ export function NodeComposer({
         : {
             targetLanguage: undefined,
             sourceLanguage: undefined,
-            subtitleAssetId: undefined,
           }),
     });
   };
@@ -1179,13 +1156,9 @@ export function NodeComposer({
             dubbing ? (
               <div className="cw-dubbing-source-panel" role="note">
                 <p>
-                  {selectedSubtitle
-                    ? t("generation.dubbing.subtitleNote", {
-                        language: dubbingTargetLabel,
-                      })
-                    : t("generation.dubbing.sourceNote", {
-                        language: dubbingTargetLabel,
-                      })}
+                  {t("generation.dubbing.sourceNote", {
+                    language: dubbingTargetLabel,
+                  })}
                 </p>
               </div>
             ) : undefined
@@ -1407,7 +1380,6 @@ export function NodeComposer({
               updateSettings({
                 audioTask: "text2audio",
                 targetLanguage: undefined,
-                subtitleAssetId: undefined,
               })
             }
           >
@@ -1684,7 +1656,6 @@ export function NodeComposer({
               <DubbingControls
                 composer={rootRef.current}
                 settings={settings}
-                subtitles={subtitles}
                 disabled={running || optimizing}
                 open={panel === "dubbing"}
                 onOpenChange={(open) => setFloatingPanel("dubbing", open)}

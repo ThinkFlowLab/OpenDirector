@@ -81,7 +81,7 @@ export interface GenerationSettings {
   outputVideo?: boolean;
   targetLanguage?: string;
   sourceLanguage?: string;
-  subtitleAssetId?: string;
+  generateSubtitles?: boolean;
   videoUrl?: string;
   voiceName?: string;
   voiceSelection?: VoiceSelection;

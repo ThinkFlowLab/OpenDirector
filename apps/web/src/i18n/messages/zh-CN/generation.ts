@@ -117,18 +117,18 @@ export const generation = {
   "generation.dubbing.targetLanguagePlaceholder": "选择配音语言",
   "generation.dubbing.sourceLanguage": "原始语言",
   "generation.dubbing.sourceLanguagePlaceholder": "自动检测",
-  "generation.dubbing.subtitle": "字幕",
-  "generation.dubbing.noSubtitles":
-    "暂无可用字幕。把 .srt 文件上传到项目后会自动出现在这里；留空则由模型自动翻译视频语音。",
+  "generation.dubbing.resultSubtitle": "结果字幕",
+  "generation.dubbing.resultSubtitleOn": "生成目标语言字幕",
+  "generation.dubbing.resultSubtitleOff": "不生成字幕",
+  "generation.dubbing.resultSubtitleHint":
+    "成片会附带「{language}」字幕文件，可在播放器中选择显示或隐藏。",
+  "generation.dubbing.resultSubtitleOffHint":
+    "成片不含字幕文件；视频画面里原有的字幕不会被去除。",
   "generation.dubbing.audioReferenceConflict":
     "视频重配音会沿用原片音色，不能叠加参考音频。如需按样音重新配音，请改为“语音生成”。",
   "generation.dubbing.useText2Audio": "改为语音生成",
   "generation.dubbing.sourceNote":
-    "台词取自原视频音频，自动翻译为「{language}」。",
-  "generation.dubbing.subtitleNote":
-    "已选字幕会按字幕原文和时间轴直接配音，模型不再翻译；字幕需为「{language}」。",
-  "generation.dubbing.subtitleLanguageMismatch":
-    "所选字幕为「{subtitleLanguage}」；请把目标语言改为「{subtitleLanguage}」，或另选「{targetLanguage}」字幕。",
+    "台词取自原视频音频，自动翻译为「{language}」；视频画面中已有的字幕不会被去除。",
   "generation.videoLink.options": "视频链接",
   "generation.videoLink.placeholder": "粘贴视频直链或 B 站等公开视频页面",
   "generation.videoLink.hint":
@@ -136,7 +136,7 @@ export const generation = {
   "generation.videoLink.requireSource":
     "翻配和可播放成片需要一段视频：可连接视频素材，或在这里粘贴公开链接。",
   "generation.videoLink.connected":
-    "已连接视频素材，无需再填写链接；两者只能二选一。",
+    "已连接视频素材，当前以连接的视频为准；链接已保留，移除视频后自动恢复。",
   "generation.videoLink.apply": "使用链接",
   "generation.videoLink.clear": "清除链接",
   "generation.videoLink.invalid": "请输入 http(s) 开头的公开视频链接。",

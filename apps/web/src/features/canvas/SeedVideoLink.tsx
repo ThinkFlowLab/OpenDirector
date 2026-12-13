@@ -66,10 +66,6 @@ export function SeedVideoLink({
     setDraft(value ?? "");
     setInvalid(false);
   }, [open, value]);
-  useEffect(() => {
-    if (!disabled && connectedVideo && value) onChange(undefined);
-  }, [disabled, connectedVideo, value, onChange]);
-
   const host = linkHost(value);
   const apply = () => {
     const link = validPublicVideoUrl(draft);
@@ -87,7 +83,7 @@ export function SeedVideoLink({
     changeOpenRef.current(false);
   };
 
-  if (connectedVideo) return null;
+  if (connectedVideo && !value) return null;
 
   return (
     <>

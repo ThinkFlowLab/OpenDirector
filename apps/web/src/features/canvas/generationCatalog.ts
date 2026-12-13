@@ -218,7 +218,7 @@ export function changeGenerationSettings(
     } else {
       next.targetLanguage = undefined;
       next.sourceLanguage = undefined;
-      next.subtitleAssetId = undefined;
+      next.generateSubtitles = undefined;
       if (task === "separation") next.outputVideo = undefined;
     }
   }

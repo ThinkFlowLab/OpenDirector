@@ -136,6 +136,9 @@ class AudioParameters(Contract):
     subtitleAssetId: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description='Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.')
+    generateSubtitles: bool = Field(
+        default=True, exclude_if=lambda value: value is True,
+        description='Dubbing: return a target-language subtitle file with the dubbed video.')
     videoUrl: str | None = Field(
         default=None, max_length=2048, exclude_if=lambda value: value is None,
         description='Public http(s) video the provider fetches; replaces a locally uploaded video and needs no storage.')
@@ -180,6 +183,8 @@ class AudioParameters(Contract):
             raise ValueError('Language selection applies to dubbing only')
         if self.subtitleAssetId is not None and self.taskType != 'dubbing':
             raise ValueError('A subtitle asset applies to dubbing only')
+        if not self.generateSubtitles and self.taskType != 'dubbing':
+            raise ValueError('Subtitle generation applies to dubbing only')
         if self.outputVideo and self.taskType == 'dubbing':
             raise ValueError('Dubbing already returns a video')
         return self
@@ -376,6 +381,8 @@ class AudioExecution(Contract):
         description='Dubbing: language of the original track fixed when the job was accepted.')
     subtitleAssetId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.')
+    generateSubtitles: bool = Field(default=True, exclude_if=lambda value: value is True,
+        description='Whether the accepted dubbing requested a target-language subtitle file.')
     videoUrl: str | None = Field(default=None, max_length=2048, exclude_if=lambda value: value is None,
         description='Public video link the provider fetched when the job was accepted.')
     creationType: Literal['audio', 'music'] = Field(default='audio', exclude_if=lambda value: value == 'audio', description='Speech or music creation mode.')
@@ -631,9 +638,6 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         if spec.parameters.taskType not in tuple(rules.audioTasks or ()):
             raise ProjectError('当前 Seed Audio 适配器尚未实现该音频任务。', 422, code='audio_task_unsupported')
         source_videos = [ref for ref in transmitted if ref.asset.kind == 'video']
-        if spec.parameters.videoUrl is not None and source_videos:
-            raise ProjectError('连接的视频素材与公开视频链接只能二选一，请移除其中一个。', 422,
-                               code='audio_video_source')
         if spec.parameters.taskType == 'dubbing' and not spec.parameters.videoUrl and not source_videos:
             raise ProjectError('翻配需要引用一段视频，或粘贴方舟可访问的公开视频链接。', 422,
                                code='audio_dubbing_source')

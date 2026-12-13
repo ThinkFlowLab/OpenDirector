@@ -1456,7 +1456,7 @@ test("an older square audio card projects as the compact control strip", async (
   assert.equal(document.nodes[0]?.height, 112);
 });
 
-test("connecting a video removes a public link saved before the connection", async () => {
+test("connecting a video keeps a public link saved before the connection", async () => {
   const snapshot = empty();
   const link = "https://cdn.example/clip.mp4";
   const audio = createNode("audio", { x: 10, y: 20 });
@@ -1526,35 +1526,17 @@ test("connecting a video removes a public link saved before the connection", asy
   const updates = batch.operations.filter(
     (operation) => operation.type === "generationSpec.update",
   ) as Extract<CreationOperation, { type: "generationSpec.update" }>[];
-  assert.equal(updates.length, 1);
-  const updated = updates[0]!.payload.spec;
-  assert.equal(updated.kind, "audio");
-  assert.equal(
-    updated.kind === "audio" ? updated.parameters?.videoUrl : "unexpected",
-    undefined,
-  );
+  for (const update of updates) {
+    const updated = update.payload.spec;
+    assert.equal(
+      updated.kind === "audio" ? updated.parameters?.videoUrl : "unexpected",
+      link,
+    );
+  }
   assert.ok(batch.operations.some((op) => op.type === "reference.add"));
 
-  const reloaded = {
-    ...document,
-    edges: [edge],
-    nodes: [
-      {
-        ...audio,
-        data: {
-          ...audio.data,
-          settings: { ...audio.data.settings!, videoUrl: undefined },
-        },
-      },
-      video,
-    ],
-  };
-  client.install({
-    ...basis,
-    generationSpecs: [
-      { ...spec, parameters: { ...spec.parameters, videoUrl: undefined } },
-    ],
-  });
+  const reloaded = { ...document, edges: [edge], nodes: [audio, video] };
+  client.install(basis);
   projection.basis = client.snapshot;
   projection.baseline = reloaded;
   const { operations } = await projection.prepare(reloaded);

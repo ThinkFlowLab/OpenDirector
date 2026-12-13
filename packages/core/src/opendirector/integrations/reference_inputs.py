@@ -184,12 +184,10 @@ def seed_audio_references(store, task, rules, result, overrides):
     if video_url:
         if separating:
             raise ProjectError('分轨只接收一段音频，不支持视频链接。', 422, code='audio_separation_video')
-        if result['videos']:
-            raise ProjectError('连接的视频素材与公开视频链接只能二选一，请移除其中一个。', 422,
-                               code='audio_video_source')
-        result['videoUrls'].append(video_url)
-        result['manifest'].append({'kind': 'video', 'transmission': 'url', 'url': video_url,
-                                   'role': 'dubbing_video' if dubbing else 'reference_video'})
+        if not result['videos']:
+            result['videoUrls'].append(video_url)
+            result['manifest'].append({'kind': 'video', 'transmission': 'url', 'url': video_url,
+                                       'role': 'dubbing_video' if dubbing else 'reference_video'})
     subtitle_id = (task.get('parameters') or {}).get('subtitleAssetId')
     if subtitle_id:
         if not dubbing or not (result['videos'] or result['videoUrls']):

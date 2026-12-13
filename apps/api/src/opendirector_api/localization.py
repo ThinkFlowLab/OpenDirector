@@ -119,7 +119,7 @@ ENGLISH_BY_CODE = {
     'seed_audio_storage_timeout': 'The object storage upload timed out. Check the network and try again.',
     'seed_audio_storage_unreachable': 'Object storage could not be reached. Check the endpoint, network and proxy settings.',
     'audio_voice_scope': 'Voice selection applies to speech or voice-reference generation only. Dubbing keeps the source voice and separation has no voice.',
-    'audio_video_source': 'A public video link is Seed Audio only and cannot be combined with a connected video.',
+    'audio_video_source': 'A public video link is only supported by Seed Audio.',
     'audio_video_link_url': 'The video link must be a public http(s) address that does not point at a private network.',
     'audio_video_link_download': 'The video could not be downloaded. Check that the page is public and playable, then try again.',
     'audio_video_link_unsupported': 'This page cannot be converted into a video file. Use a direct video link or upload the video.',

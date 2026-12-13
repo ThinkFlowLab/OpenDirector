@@ -13,13 +13,7 @@ import type { MessageKey } from "../../i18n/types";
 import {
   DUBBING_LANGUAGES,
   defaultDubbingTargetLanguage,
-  dubbingSubtitles,
-  repairedSubtitle,
-  subtitleForTargetLanguage,
-  subtitleMenuRows,
   validDubbingLanguage,
-  type DubbingLanguage,
-  type SubtitleChoice,
 } from "../media-tools/audioTask";
 
 interface DubbingOption {
@@ -278,7 +272,6 @@ function DubbingListbox({
 export function DubbingControls({
   composer,
   settings,
-  subtitles,
   disabled,
   open: openProp,
   onOpenChange,
@@ -286,7 +279,6 @@ export function DubbingControls({
 }: {
   composer: HTMLElement | null;
   settings: GenerationSettings;
-  subtitles: readonly SubtitleChoice[];
   disabled: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -327,49 +319,11 @@ export function DubbingControls({
     defaultDubbingTargetLanguage(source);
   const languageLabel = (language: string) =>
     t(`generation.language.${language}` as MessageKey);
-  const selectedSubtitle = subtitles.find(
-    (subtitle) => subtitle.id === settings.subtitleAssetId,
-  );
-  const subtitleLanguage = selectedSubtitle?.language;
-  const visibleSubtitles = dubbingSubtitles(subtitles);
-  const subtitleRows = subtitleMenuRows(subtitles);
-  const subtitleForLanguageRow = (language: DubbingLanguage) =>
-    subtitleRows.find((row) => row.value === language)?.choice;
-  const chooseSubtitle = (value: string) => {
-    if (value.startsWith("asset:")) {
-      updateSettings({ subtitleAssetId: value.slice("asset:".length) });
-      return;
-    }
-    const next = validDubbingLanguage(value);
-    if (!next) return;
-    updateSettings({
-      targetLanguage: next,
-      subtitleAssetId: subtitleForLanguageRow(next)?.id,
-    });
-  };
-  const subtitleForTarget = (next: DubbingLanguage | undefined) => {
-    if (settings.subtitleAssetId && !selectedSubtitle)
-      return settings.subtitleAssetId;
-    return subtitleForTargetLanguage(visibleSubtitles, selectedSubtitle, next)
-      ?.id;
-  };
-  const selectedFileRow = subtitleRows.find(
-    (row) =>
-      row.value.startsWith("asset:") &&
-      row.choice?.id === settings.subtitleAssetId,
-  );
-  const subtitleValue = selectedFileRow?.value ?? subtitleLanguage ?? target;
-  const subtitleOptions: DubbingOption[] = subtitleRows.map((row) => {
-    if (!row.choice || row.value === row.language)
-      return { value: row.value, label: languageLabel(row.value) };
-    return {
-      value: row.value,
-      label: row.language
-        ? `${languageLabel(row.language)} · ${row.choice.label}`
-        : row.choice.label,
-      title: row.choice.name,
-    };
-  });
+  const subtitlesEnabled = settings.generateSubtitles !== false;
+  const resultSubtitleOptions: DubbingOption[] = [
+    { value: "on", label: t("generation.dubbing.resultSubtitleOn") },
+    { value: "off", label: t("generation.dubbing.resultSubtitleOff") },
+  ];
   const sourceOptions: DubbingOption[] = [
     {
       value: "",
@@ -384,33 +338,6 @@ export function DubbingControls({
     value: language,
     label: languageLabel(language),
   }));
-  const repairedFor = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!open) {
-      repairedFor.current = undefined;
-      return;
-    }
-    if (disabled) return;
-    const key = `${target}|${subtitles.length}`;
-    if (repairedFor.current === key) return;
-    repairedFor.current = key;
-    if (!settings.subtitleAssetId) return;
-    const current = subtitles.find(
-      (subtitle) => subtitle.id === settings.subtitleAssetId,
-    );
-    if (!current) return;
-    const repaired = repairedSubtitle(visibleSubtitles, current, target);
-    if (repaired?.id !== current.id)
-      updateSettings({ subtitleAssetId: repaired?.id });
-  }, [
-    open,
-    disabled,
-    target,
-    subtitles,
-    settings.subtitleAssetId,
-    updateSettings,
-  ]);
-
   const changeSource = (value: string) => {
     const nextSource = validDubbingLanguage(value);
     let nextTarget =
@@ -421,7 +348,6 @@ export function DubbingControls({
     updateSettings({
       sourceLanguage: nextSource,
       targetLanguage: nextTarget,
-      subtitleAssetId: subtitleForTarget(nextTarget),
     });
   };
 
@@ -499,37 +425,30 @@ export function DubbingControls({
               value={target}
               options={targetOptions}
               disabled={disabled}
-              onChoose={(value) => {
-                const next = validDubbingLanguage(value);
-                updateSettings({
-                  targetLanguage: next,
-                  subtitleAssetId: subtitleForTarget(next),
-                });
-              }}
+              onChoose={(value) =>
+                updateSettings({ targetLanguage: validDubbingLanguage(value) })
+              }
             />
-            {subtitles.length > 0 && (
-              <DubbingListbox
-                label={t("generation.dubbing.subtitle")}
-                ariaLabel={t("generation.dubbing.subtitle")}
-                value={subtitleValue}
-                options={subtitleOptions}
-                disabled={disabled}
-                onChoose={chooseSubtitle}
-              />
-            )}
-            {subtitleLanguage && subtitleLanguage !== target && (
-              <p className="cw-dubbing-hint cw-dubbing-warning">
-                {t("generation.dubbing.subtitleLanguageMismatch", {
-                  subtitleLanguage: languageLabel(subtitleLanguage),
-                  targetLanguage: languageLabel(target),
-                })}
-              </p>
-            )}
-            {subtitles.length === 0 && (
-              <p className="cw-dubbing-hint">
-                {t("generation.dubbing.noSubtitles")}
-              </p>
-            )}
+            <DubbingListbox
+              label={t("generation.dubbing.resultSubtitle")}
+              ariaLabel={t("generation.dubbing.resultSubtitle")}
+              value={subtitlesEnabled ? "on" : "off"}
+              options={resultSubtitleOptions}
+              disabled={disabled}
+              onChoose={(value) =>
+                updateSettings({
+                  generateSubtitles: value === "off" ? false : undefined,
+                })
+              }
+            />
+            <p className="cw-dubbing-hint">
+              {t(
+                subtitlesEnabled
+                  ? "generation.dubbing.resultSubtitleHint"
+                  : "generation.dubbing.resultSubtitleOffHint",
+                { language: languageLabel(target) },
+              )}
+            </p>
           </div>
         </ComposerPopover>
       )}

@@ -51,12 +51,14 @@ def dubbing_body(config, video_url, parameters, subtitle_url=None):
         config_body['source_language'] = parameters['source_language']
     if subtitle_url:
         config_body['custom_subtitle'] = {'url': subtitle_url, 'format': 'srt'}
+    include = ['video_url']
+    if parameters.get('generate_subtitles', True):
+        include += ['subtitles.srt', 'subtitles.jsonl']
     body = {'model': config['modelId'],
             'content': [{'type': 'video_url', 'role': 'dubbing_video',
                          'video_url': {'url': video_url}}],
             'dubbing_config': config_body,
-            'include': ['video_url', 'subtitles.srt', 'subtitles.jsonl',
-                        'subtitles_source.srt', 'subtitles_source.jsonl']}
+            'include': include}
     return body
 
 

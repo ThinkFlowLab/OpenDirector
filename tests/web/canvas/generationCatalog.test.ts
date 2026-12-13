@@ -307,19 +307,18 @@ test("audio task switches leave no dubbing-only fields behind", () => {
     audioTask: "dubbing",
     targetLanguage: "it",
     sourceLanguage: "en",
-    subtitleAssetId: crypto.randomUUID(),
+    generateSubtitles: false,
   };
   const speech = changeGenerationSettings(dubbing, { audioTask: "text2audio" });
   assert.equal(speech.targetLanguage, undefined);
   assert.equal(speech.sourceLanguage, undefined);
-  assert.equal(speech.subtitleAssetId, undefined);
+  assert.equal(speech.generateSubtitles, undefined);
   assert.equal(
     changeGenerationSettings(speech, { audioTask: "separation" }).outputVideo,
     undefined,
   );
   const back = changeGenerationSettings(speech, { audioTask: "dubbing" });
   assert.equal(back.targetLanguage, "en");
-  assert.equal(back.subtitleAssetId, undefined);
 });
 
 test("output video storage gate blocks only an enabled output with missing storage", () => {

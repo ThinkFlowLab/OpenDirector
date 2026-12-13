@@ -138,6 +138,7 @@ export interface AudioExecutionInput extends ContractInput {
   readonly targetLanguage?: string | null;
   readonly sourceLanguage?: string | null;
   readonly subtitleAssetId?: string | null;
+  readonly generateSubtitles?: boolean;
   readonly videoUrl?: string | null;
   readonly creationType?: "audio" | "music";
   readonly outputKind?: "audio" | "video" | null;
@@ -173,6 +174,7 @@ export interface AudioParametersInput extends ContractInput {
   readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly subtitleAssetId?: string | null;
+  readonly generateSubtitles?: boolean;
   readonly videoUrl?: string | null;
 }
 
@@ -2263,6 +2265,7 @@ export interface AudioExecution extends Contract {
   readonly targetLanguage?: string | null;
   readonly sourceLanguage?: string | null;
   readonly subtitleAssetId?: string | null;
+  readonly generateSubtitles?: boolean;
   readonly videoUrl?: string | null;
   readonly creationType?: "audio" | "music";
   readonly outputKind?: "audio" | "video" | null;
@@ -2298,6 +2301,7 @@ export interface AudioParameters extends Contract {
   readonly targetLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly sourceLanguage?: "zh" | "en" | "ja" | "ko" | "es" | "fr" | "de" | "it" | "pt" | "ru" | "ar" | "th" | "vi" | "id" | "ms" | "tr" | "hi" | null;
   readonly subtitleAssetId?: string | null;
+  readonly generateSubtitles?: boolean;
   readonly videoUrl?: string | null;
 }
 

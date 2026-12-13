@@ -1367,6 +1367,12 @@
             "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
             "title": "Subtitleassetid"
           },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Whether the accepted dubbing requested a target-language subtitle file.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
           "videoUrl": {
             "anyOf": [
               {
@@ -1839,6 +1845,12 @@
             "default": null,
             "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
             "title": "Subtitleassetid"
+          },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Dubbing: return a target-language subtitle file with the dubbed video.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
           },
           "videoUrl": {
             "anyOf": [
@@ -22165,6 +22177,12 @@
             "description": "Dubbing: subtitle asset that fixed the spoken lines when the job was accepted.",
             "title": "Subtitleassetid"
           },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Whether the accepted dubbing requested a target-language subtitle file.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
+          },
           "videoUrl": {
             "anyOf": [
               {
@@ -22647,6 +22665,12 @@
             "default": null,
             "description": "Dubbing: SRT asset that fixes the spoken lines instead of listening to the video.",
             "title": "Subtitleassetid"
+          },
+          "generateSubtitles": {
+            "default": true,
+            "description": "Dubbing: return a target-language subtitle file with the dubbed video.",
+            "title": "Generatesubtitles",
+            "type": "boolean"
           },
           "videoUrl": {
             "anyOf": [

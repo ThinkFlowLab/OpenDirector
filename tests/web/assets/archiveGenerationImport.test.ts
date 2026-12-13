@@ -348,7 +348,7 @@ test("an archive whose clip outlived a regenerated source imports without the st
   assert.equal(clips.length, 1, "the clip itself survives");
 });
 
-test("a dubbing result exposes its target subtitle on the projected node", async () => {
+test("a dubbing result exposes only the subtitles it asked for", async () => {
   const { client, snapshot } = emptyProject();
   const fixture = JSON.parse(
     readFileSync(
@@ -370,33 +370,71 @@ test("a dubbing result exposes its target subtitle on the projected node", async
     name: "dub-subtitle-target_srt.srt",
     metadata: { ...asset.metadata, mimeType: "application/x-subrip" },
   };
+  const script = {
+    ...subtitle,
+    id: "00000000-0000-4000-8000-0000000000ac",
+    name: "dub-line-script.srt",
+  };
   const result = fixture.results[0]!;
-  const wired: ProjectSnapshot = {
+  const targetResult = {
+    ...result,
+    id: "00000000-0000-4000-8000-0000000000ab",
+    role: "subtitle",
+    variant: "target_srt",
+    asset: { ...result.asset, assetId: subtitle.id, kind: "text" },
+  } as never;
+  const audioJob = (
+    parameters: Record<string, unknown>,
+    execution: Record<string, unknown> = {},
+  ) =>
+    ({
+      ...job,
+      execution: { kind: "audio", targetLanguage: "en", ...execution },
+      inputSnapshot: {
+        ...job.inputSnapshot,
+        spec: {
+          ...job.inputSnapshot.spec,
+          kind: "audio",
+          parameters: {
+            creationType: "audio",
+            mode: "unified",
+            voice: null,
+            taskType: "dubbing",
+            targetLanguage: "en",
+            ...parameters,
+          },
+        },
+      },
+    }) as never;
+  const wired = (
+    parameters: Record<string, unknown>,
+    options: { execution?: Record<string, unknown>; returned?: boolean } = {},
+  ): ProjectSnapshot => ({
     ...snapshot,
     canvasItems: [item],
-    assets: [asset, subtitle],
+    assets: [asset, subtitle, script],
     generationSpecs: fixture.generationSpecs,
-    jobs: [
-      {
-        ...job,
-        execution: { kind: "audio", targetLanguage: "en" },
-      } as never,
-    ],
-    results: [
-      result,
-      {
-        ...result,
-        id: "00000000-0000-4000-8000-0000000000ab",
-        role: "subtitle",
-        variant: "target_srt",
-        asset: { ...result.asset, assetId: subtitle.id, kind: "text" },
-      } as never,
-    ],
-  };
-  client.install(wired);
-  const projection = new CreationProjection(client);
-  const document = await projection.read();
-  const node = document.nodes.find((entry) => entry.id === item.id)!;
+    jobs: [audioJob(parameters, options.execution)],
+    results: [result, ...(options.returned === false ? [] : [targetResult])],
+  });
+  const nodeOf = async () =>
+    (await new CreationProjection(client).read()).nodes.find(
+      (entry) => entry.id === item.id,
+    )!;
+
+  client.install(wired({}));
+  const node = await nodeOf();
   assert.ok(node.data.subtitleSrc?.endsWith(`/${subtitle.id}`));
   assert.equal(node.data.subtitleLanguage, "en");
+
+  client.install(wired({}, { execution: { generateSubtitles: false } }));
+  assert.equal((await nodeOf()).data.subtitleSrc, undefined);
+
+  client.install(
+    wired(
+      { subtitleAssetId: script.id },
+      { execution: { subtitleAssetId: script.id }, returned: false },
+    ),
+  );
+  assert.ok((await nodeOf()).data.subtitleSrc?.endsWith(`/${script.id}`));
 });

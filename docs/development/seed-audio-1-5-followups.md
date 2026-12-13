@@ -9,7 +9,7 @@ The "before" column runs the base tree; the "after" column runs the candidate. T
 
 ## Dubbing settings
 
-Before, the composer shows native selects for operation, target and source language, and subtitle, all inline. After, the operation is a compact chip and a hover flyout keeps source, target and subtitle in the same language order with bare language names; the subtitle list is opened beside the panel. The redundant upload option is gone, and a generated source transcript is not offered as a target subtitle. The exclusion is authoritative: it reads `source_srt` results from the snapshot rather than the filename, so a renamed or replayed transcript is still excluded, and the backend rejects such a spec with `audio_subtitle_source`.
+Before, the composer shows native selects for operation, target and source language, and a line-script picker, all inline. After, the operation is a compact chip and a hover flyout keeps the source and target languages with bare language names, and replaces the line-script picker with an on-by-default result-subtitle choice. The request asks only for target-language SRT and JSONL tracks; turning the choice off sends no subtitle request and the result carries no subtitle file. A line script stored by an earlier job is still projected for compatibility, and the backend still rejects a spec that names a generated source transcript with `audio_subtitle_source`.
 
 ![Dubbing settings before and after](seed-audio-1-5-followups/before-after-dubbing.png)
 
@@ -55,7 +55,7 @@ The library entry under a Seed Audio voice is read-only: the six Ark presets, th
 
 ## Version history artifacts
 
-A dubbing node's history keeps non-result outputs beside the versions instead of folding them into the primary list. Expanding the artifact section shows the generated source transcript (SRT and JSONL) and the target subtitle for the language (SRT and JSONL) separately from the five dubbing versions.
+A dubbing node's history keeps non-result outputs beside the versions instead of folding them into the primary list. Expanding the artifact section shows the returned target subtitle tracks (SRT and JSONL) separately from the dubbing versions; a job that declined result subtitles has no subtitle artifacts.
 
 ![Version history side artifacts](seed-audio-1-5-followups/version-artifacts.png)
 
@@ -78,6 +78,38 @@ The recording enters caption-frame fullscreen with captions on, hides the captio
 [Fullscreen exit recording](seed-audio-1-5-followups/fullscreen-exit.webm)
 
 [Captions with frame fullscreen](seed-audio-1-5-followups/fullscreen-captions.png) · [After exit](seed-audio-1-5-followups/fullscreen-exited.png)
+
+## Result subtitles and composer follow-ups
+
+Captured on the follow-up candidate that merges `3a9bedec`, on the project above, Chromium, zh-CN, 1440 x 900.
+
+### Dubbing result subtitles
+
+The dubbing flyout keeps source and target language and adds a result-subtitle choice, on by default. Choosing "不生成字幕" leaves the result without a subtitle file while burned-in subtitles stay in the frames; the choice survives a reload.
+
+![Result subtitles on](seed-audio-1-5-followups/dubbing-result-subtitles-on.png) · [Result subtitles off](seed-audio-1-5-followups/dubbing-result-subtitles-off.png) · [After reload](seed-audio-1-5-followups/dubbing-result-subtitles-persisted.png)
+
+[Result-subtitle recording](seed-audio-1-5-followups/dubbing-result-subtitles.webm): open the dubbing flyout, switch result subtitles off, reload, reopen the node, and switch them back on.
+
+### Composer footer
+
+Each measured footer is 614 px wide. Re-applying the previous CSS in the live page reproduces the wrap: the voice control and the reference control drop to a second row. With the candidate, the provider name truncates to 180 px and the voice control drops its "音色库" prefix inside the 660 px container, so every control stays on one row.
+
+Default voice: [before](seed-audio-1-5-followups/footer-two-rows-default.png) · [after](seed-audio-1-5-followups/footer-one-row-default.png)
+
+Chosen voice: [before](seed-audio-1-5-followups/footer-two-rows-voice.png) · [after](seed-audio-1-5-followups/footer-one-row-voice.png)
+
+### Video-link typography
+
+Before, the generic `.cw-popover input { font: inherit }` gave the link input the 16 px browser UI size. After, the scoped panel rules restore 12 px for the input and actions beside the 11 px hint and 12 px title and trigger.
+
+[Before](seed-audio-1-5-followups/video-link-fonts-before.png) · [After](seed-audio-1-5-followups/video-link-fonts-after.png)
+
+### Version history apply without in-flight work
+
+A failed dubbing job whose remote outcome is known no longer counts as blocking. The dialog lists five versions, shows no blocking alert, and "应用到当前节点" is enabled.
+
+![Version apply enabled](seed-audio-1-5-followups/version-apply-unblocked.png)
 
 ## Workflow recording
 

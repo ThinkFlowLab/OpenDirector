@@ -253,6 +253,8 @@ class CreationGeneration(GenerationRuntime):
                 params['source_language'] = intent['sourceLanguage']
             if intent.get('subtitleAssetId'):
                 params['subtitleAssetId'] = str(intent['subtitleAssetId'])
+            if intent.get('generateSubtitles') is False:
+                params['generate_subtitles'] = False
             if intent.get('videoUrl'):
                 params['video_url'] = intent['videoUrl']
             if intent.get('voice'):
@@ -352,7 +354,8 @@ class CreationGeneration(GenerationRuntime):
                         targetLanguage=parameters.get('target_language'),
                         sourceLanguage=parameters.get('source_language'),
                         videoUrl=parameters.get('video_url'),
-                        subtitleAssetId=parameters.get('subtitleAssetId'))
+                        subtitleAssetId=parameters.get('subtitleAssetId'),
+                        generateSubtitles=parameters.get('generate_subtitles', True))
         if kind == 'audio':
             if input_rules(config)['profile'] in {'moss-speech', 'minimax-speech'}:
                 return dict(kind=kind, voice=parameters['voice'], format='mp3')
