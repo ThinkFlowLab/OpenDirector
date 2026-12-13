@@ -22,8 +22,9 @@ async function call(path, body) {
     },
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
   });
-  assert.ok(response.ok, `${response.status}: ${await response.text()}`);
-  return response.json();
+  const text = await response.text();
+  assert.ok(response.ok, `${response.status}: ${text}`);
+  return JSON.parse(text);
 }
 
 const command = (type, payload) =>
@@ -87,25 +88,34 @@ const timelineInput = {
       fps: 20,
       width: 128,
       height: 96,
-      tracks: [
-        {
-          id: "visual",
-          kind: "visual",
-          title: "Visual",
-          muted: false,
-          clips: Array.from({ length: 30 }, (_, index) => ({
-            id: `clip-${index}`,
-            resource: media,
-            inPoint: 0,
-            outPoint: 2,
-            speed: 1,
-            volume: 1,
-            muted: false,
-          })),
-        },
-      ],
+      tracks: [{ id: "visual", kind: "visual", title: "Visual", clips: [] }],
     },
   },
+};
+// Clips arrive through the editor's timeline JSON import, the same path the
+// timeline workflow case uses; the create command takes registered assets.
+const importedTimeline = {
+  fps: 20,
+  width: 128,
+  height: 96,
+  importedAssets: [],
+  tracks: [
+    {
+      id: "visual",
+      kind: "visual",
+      title: "Visual",
+      muted: false,
+      clips: Array.from({ length: 30 }, (_, index) => ({
+        id: `clip-${index}`,
+        resource: media,
+        inPoint: 0,
+        outPoint: 2,
+        speed: 1,
+        volume: 1,
+        muted: false,
+      })),
+    },
+  ],
 };
 const createdTimeline = JSON.parse(
   execFileSync(
@@ -145,12 +155,64 @@ const released = await fetch(`${api}/api/creation/sessions/${seedSession}`, {
 });
 assert.ok(released.ok, await released.text());
 
+const settingsLabels = {
+  "ar-EG": { settings: "الإعدادات", general: "عام", saved: "محفوظ على هذا الجهاز" },
+  "en-US": { settings: "Settings", general: "General", saved: "Saved on this device" },
+  "zh-CN": { settings: "设置", general: "通用", saved: "已保存到本机" },
+};
+
+async function switchLocaleViaSettings(page, target) {
+  const current = await page.locator("html").getAttribute("lang");
+  await page
+    .getByRole("button", { name: settingsLabels[current].settings, exact: true })
+    .click();
+  const dialog = page.locator("#settings-dialog");
+  await dialog
+    .getByRole("button", { name: settingsLabels[current].general, exact: true })
+    .click();
+  await dialog.locator("#settings-language").selectOption(target);
+  await dialog.locator(".cw-settings-close").click();
+  await dialog.waitFor({ state: "hidden" });
+  await page
+    .getByText(settingsLabels[target].saved, { exact: true })
+    .waitFor({ timeout: 15000 });
+  assert.equal(await page.locator("html").getAttribute("lang"), target);
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("opendirector.locale.v1")),
+    target,
+    "the settings UI persists the chosen locale",
+  );
+}
+
+async function assertLocaleSurvivesReload(page, target) {
+  await page.reload();
+  await page
+    .getByText(settingsLabels[target].saved, { exact: true })
+    .waitFor({ timeout: 15000 });
+  assert.equal(await page.locator("html").getAttribute("lang"), target);
+  assert.equal(
+    await page.locator("html").getAttribute("dir"),
+    target === "ar-EG" ? "rtl" : "ltr",
+  );
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("opendirector.locale.v1")),
+    target,
+    "the chosen locale survives a reload",
+  );
+}
+
 const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ locale: "ar-EG" });
+  // Seed Arabic once. Init scripts run again on every navigation, so an
+  // unguarded write would overwrite a later settings choice before the app
+  // reads it and the persistence checks below would prove nothing.
   await page.addInitScript(() => {
-    localStorage.setItem("opendirector.locale.v1", "ar-EG");
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+    if (!sessionStorage.getItem("opendirector.test.localeSeeded")) {
+      localStorage.setItem("opendirector.locale.v1", "ar-EG");
+      sessionStorage.setItem("opendirector.test.localeSeeded", "1");
+    }
   });
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page
@@ -163,6 +225,18 @@ try {
   await item.getByRole("button", { name: "فتح الخط الزمني", exact: true }).click();
   const dialog = page.locator(".cw-timeline-dialog");
   await dialog.waitFor({ timeout: 15000 });
+  await page.getByLabel("استيراد JSON للخط الزمني", { exact: true }).setInputFiles({
+    name: "arabic-rtl.timeline.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: "opendirector-editable-timeline",
+        version: 1,
+        timeUnit: "seconds",
+        timeline: importedTimeline,
+      }),
+    ),
+  });
   await dialog.locator(".cw-timeline-clip").first().waitFor();
   const viewport = dialog.locator(".cw-timeline-scroll");
   assert.equal(
@@ -188,23 +262,31 @@ try {
   const anchor = await viewport.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
-    const y = rect.top + 40;
-    const clip = document
-      .elementsFromPoint(x, y)
-      .find((node) => node.classList?.contains("cw-timeline-clip"));
-    if (!clip) return null;
-    const clipRect = clip.getBoundingClientRect();
+    const clips = [...element.querySelectorAll(".cw-timeline-clip")];
+    const index = clips.findIndex((clip) => {
+      const clipRect = clip.getBoundingClientRect();
+      return (
+        clipRect.left <= x &&
+        x <= clipRect.right &&
+        clipRect.bottom > rect.top &&
+        clipRect.top < rect.bottom
+      );
+    });
+    if (index < 0) return null;
+    const clipRect = clips[index].getBoundingClientRect();
     return {
       x: clipRect.left + clipRect.width / 2,
-      y,
+      y: clipRect.top + clipRect.height / 2,
       center: clipRect.left + clipRect.width / 2,
-      index: [...element.querySelectorAll(".cw-timeline-clip")].indexOf(clip),
+      index,
     };
   });
   assert.ok(anchor, "a clip sits under the viewport center after scrolling");
   await page.mouse.move(anchor.x, anchor.y);
   await page.keyboard.down("Control");
-  await page.mouse.wheel(0, -800);
+  // A moderate step: at maximum zoom a sub-pixel pointer rounding would
+  // move the clip center by more than the assertion tolerance below.
+  await page.mouse.wheel(0, -60);
   await page.keyboard.up("Control");
   await page.waitForTimeout(300);
   const after = await viewport.evaluate((element, index) => {
@@ -231,32 +313,12 @@ try {
   });
   await dialog.waitFor({ state: "hidden" });
 
-  await page.evaluate(() =>
-    localStorage.setItem("opendirector.locale.v1", "en-US"),
-  );
-  await page.reload();
-  await page
-    .getByText("Saved on this device", { exact: true })
-    .waitFor({ timeout: 15000 });
-  assert.equal(await page.locator("html").getAttribute("lang"), "en-US");
-  assert.equal(await page.locator("html").getAttribute("dir"), "ltr");
-  await page.evaluate(() =>
-    localStorage.setItem("opendirector.locale.v1", "zh-CN"),
-  );
-  await page.reload();
-  await page
-    .getByText("已保存到本机", { exact: true })
-    .waitFor({ timeout: 15000 });
-  assert.equal(await page.locator("html").getAttribute("lang"), "zh-CN");
-  await page.evaluate(() =>
-    localStorage.setItem("opendirector.locale.v1", "ar-EG"),
-  );
-  await page.reload();
-  await page
-    .getByText("محفوظ على هذا الجهاز", { exact: true })
-    .waitFor({ timeout: 15000 });
-  assert.equal(await page.locator("html").getAttribute("lang"), "ar-EG");
-  assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
+  await switchLocaleViaSettings(page, "en-US");
+  await assertLocaleSurvivesReload(page, "en-US");
+  await switchLocaleViaSettings(page, "zh-CN");
+  await assertLocaleSurvivesReload(page, "zh-CN");
+  await switchLocaleViaSettings(page, "ar-EG");
+  await assertLocaleSurvivesReload(page, "ar-EG");
   console.log("Arabic RTL browser checks passed");
 } finally {
   await browser.close();

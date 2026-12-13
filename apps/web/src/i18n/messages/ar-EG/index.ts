@@ -12,6 +12,7 @@ import { errors } from "./errors.ts";
 import { firstRun } from "./firstRun.ts";
 import { generation } from "./generation.ts";
 import { library } from "./library.ts";
+import { localModels } from "./localModels.ts";
 import { models } from "./models.ts";
 import { modelSetup } from "./modelSetup.ts";
 import { motion } from "./motion.ts";
@@ -40,6 +41,7 @@ export const arEG: Record<keyof ZhCatalog, MessageEntry> = {
   ...firstRun,
   ...generation,
   ...library,
+  ...localModels,
   ...models,
   ...modelSetup,
   ...motion,

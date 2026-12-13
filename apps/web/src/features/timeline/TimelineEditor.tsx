@@ -353,8 +353,12 @@ export function TimelineEditor({
       value,
     );
     setPixelsPerSecond(value);
+    // Apply after the wider content lays out; assigning in the first frame
+    // can clamp to the previous scroll range and lose the anchor.
     requestAnimationFrame(() => {
-      if (scrollRef.current === element) element.scrollLeft = nextScrollLeft;
+      requestAnimationFrame(() => {
+        if (scrollRef.current === element) element.scrollLeft = nextScrollLeft;
+      });
     });
   };
   useEffect(() => {
