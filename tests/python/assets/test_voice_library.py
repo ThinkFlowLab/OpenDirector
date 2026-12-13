@@ -763,6 +763,45 @@ def test_seed_audio_lists_presets_and_only_this_model_account_voices():
         hasReferenceAudio=True, refText=None))
 
 
+@pytest.mark.parametrize('voice_id,source', [
+    ('zh_female_xiaohe_uranus_bigtts', 'builtin'),
+    ('file://file-v-live', 'uploaded'),
+])
+def test_seed_stored_selection_validates_without_the_file_listing(voice_id, source):
+    value = seed_config()
+    rules = input_rules(value)['voiceLibrary']
+    calls = []
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(502, json={'error': {'message': 'Files unavailable'}})
+    service = library(value, handle)
+    service.validate_selection(value, voice_id, dict(
+        connectionId=rules['connectionId'], voiceId=voice_id, name='Selected', source=source,
+        hasReferenceAudio=source == 'uploaded', refText=None))
+    assert calls == []
+
+
+def test_seed_unknown_selection_still_uses_the_file_listing():
+    value = seed_config()
+    rules = input_rules(value)['voiceLibrary']
+    calls = []
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(502, json={'error': {'message': 'Files unavailable'}})
+    service = library(value, handle)
+    for voice_id, selection in [
+        ('custom-voice', {'connectionId': rules['connectionId'], 'voiceId': 'custom-voice',
+                          'name': 'Custom', 'source': 'uploaded'}),
+        ('zh_female_xiaohe_uranus_bigtts', {'connectionId': 'stale',
+                                            'voiceId': 'zh_female_xiaohe_uranus_bigtts',
+                                            'name': 'Selected', 'source': 'builtin'}),
+    ]:
+        with pytest.raises(ProjectError) as error:
+            service.validate_selection(value, voice_id, selection)
+        assert error.value.code in {'voice_provider_error', 'voice_connection_changed'}
+    assert calls == ['/api/v3/files']
+
+
 def test_seed_audio_offers_no_upload_delete_or_preview():
     value = seed_config()
     rules = input_rules(value)['voiceLibrary']

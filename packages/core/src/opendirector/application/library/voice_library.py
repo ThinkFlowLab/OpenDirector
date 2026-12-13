@@ -25,6 +25,7 @@ SEED_AUDIO_PRESET_VOICES = (
     ('zh_female_shuangkuaisisi_uranus_bigtts', '爽快思思（中文女声）'),
     ('zh_female_tianmeitaozi_uranus_bigtts', '甜美桃子（中文女声）'),
 )
+SEED_AUDIO_PRESET_IDS = frozenset(identity for identity, _ in SEED_AUDIO_PRESET_VOICES)
 
 
 # Trusted internal callers may omit the scope. Public adapters always pass the
@@ -450,6 +451,14 @@ class VoiceLibrary:
         value = self._request(config, 'DELETE', '/' + quote(voice_id, safe=''))
         if value.get('success') is not True: raise voice_error('voice_provider_protocol', 502)
 
+    @staticmethod
+    def _seed_voice_known_locally(voice_id, selection):
+        if voice_id in SEED_AUDIO_PRESET_IDS:
+            return True
+        file_id = voice_id.removeprefix('file://')
+        return (file_id.startswith('file-') and valid_voice_name(file_id)
+                and isinstance(selection, dict) and selection.get('source') == 'uploaded')
+
     def validate_selection(self, config, voice_id, selection):
         capabilities = voice_library_capabilities(config)
         if selection is not None:
@@ -463,6 +472,8 @@ class VoiceLibrary:
                 return
         if not voice_id: raise voice_error('voice_reference_required')
         if voice_id == 'default' and capabilities['requiresReferenceAudio']: raise voice_error('voice_reference_required')
+        if capabilities['provider'] == 'seed' and self._seed_voice_known_locally(voice_id, selection):
+            return
         record, _ = self._find(config, capabilities, voice_id)
         if record is None: raise voice_error('voice_not_found', 409)
         if not record['compatible']: raise voice_error(record['incompatibility'])
