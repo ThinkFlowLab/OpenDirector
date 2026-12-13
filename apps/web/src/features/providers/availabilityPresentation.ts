@@ -24,6 +24,18 @@ const SHARED_REASONS = new Set([
   "model_not_declared",
 ]);
 
+const QUERY_FAILURES = new Set([
+  "authentication_failed",
+  "connection_failed",
+  "invalid_response",
+  "observation_time_invalid",
+  "protocol_unavailable",
+  "query_busy",
+  "query_failed",
+  "query_timeout",
+  "unsupported_version",
+]);
+
 /** This only groups server decisions for display; it never decides support. */
 export function availabilityNotice(
   value: ModelAvailability | null,
@@ -37,6 +49,16 @@ export function availabilityNotice(
     value.operations.every((item) => item.status !== "available")
     ? reason
     : null;
+}
+
+export function presentedAvailability(
+  value: ModelAvailability | null | undefined,
+) {
+  if (!value) return { value: null, notice: "not_checked" };
+  const notice = availabilityNotice(value);
+  if (notice !== null && QUERY_FAILURES.has(notice)) return { value, notice };
+  const current = currentAvailability(value);
+  return { value: current, notice: availabilityNotice(current) };
 }
 
 export function availabilityRow(

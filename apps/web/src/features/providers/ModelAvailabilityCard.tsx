@@ -3,14 +3,13 @@ import {
   availabilityDelay,
   availabilityProfile,
   availabilityReason,
-  currentAvailability,
   type ModelAvailability,
 } from "../../backend/availability.ts";
 import { useI18n } from "../../i18n/I18nProvider";
 import {
   availabilityCardDetails,
-  availabilityNotice,
   availabilityRow,
+  presentedAvailability,
 } from "./availabilityPresentation.ts";
 
 /** Observations do not edit the model's saved input rules or voice selection. */
@@ -42,8 +41,9 @@ export function ModelAvailabilityCard({
     );
     return () => clearTimeout(timer);
   }, [value, tick]);
-  const current = value ? currentAvailability(value) : null;
-  const notice = availabilityNotice(current);
+  const presented = presentedAvailability(value);
+  const current = presented.value;
+  const notice = presented.notice;
   const message = checking
     ? null
     : error || (notice ? availabilityReason(notice) : null);

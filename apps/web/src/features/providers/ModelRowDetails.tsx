@@ -2,12 +2,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   availabilityDelay,
   availabilityReason,
-  currentAvailability,
   type ModelAvailability,
 } from "../../backend/availability.ts";
 import type { ModelConfigInput } from "../../backend/models.ts";
 import { useT, type Translate } from "../../i18n/I18nProvider";
-import { availabilityNotice } from "./availabilityPresentation";
+import type { MessageKey } from "../../i18n/types";
+import {
+  availabilityNotice,
+  presentedAvailability,
+} from "./availabilityPresentation";
 import { useDraftAvailability } from "./useDraftAvailability";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
@@ -22,6 +25,26 @@ const UNSUPPORTED_REASONS = new Set([
   "operation_disabled",
 ]);
 
+const ROW_NOTICE_KEYS = {
+  query_timeout: "availability.rowOutcome.queryTimeout",
+  query_busy: "availability.rowOutcome.queryBusy",
+  query_failed: "availability.rowOutcome.queryFailed",
+  connection_failed: "availability.rowOutcome.connectionFailed",
+  authentication_failed: "availability.rowOutcome.authenticationFailed",
+  protocol_unavailable: "availability.rowOutcome.protocolUnavailable",
+  invalid_response: "availability.rowOutcome.invalidResponse",
+  observation_time_invalid: "availability.rowOutcome.invalidTime",
+  unsupported_version: "availability.rowOutcome.unsupportedVersion",
+  model_not_declared: "availability.rowOutcome.modelNotDeclared",
+  route_not_declared: "availability.rowOutcome.routeNotDeclared",
+  input_contract_unknown: "availability.rowOutcome.inputNotConfirmed",
+  declaration_incomplete: "availability.rowOutcome.declarationIncomplete",
+  required_inputs_missing: "availability.rowOutcome.inputsMissing",
+  adapter_not_mapped: "availability.rowOutcome.savedConfiguration",
+  execution_paused: "availability.rowOutcome.paused",
+  not_checked: "availability.rowOutcome.notChecked",
+} satisfies Record<string, MessageKey>;
+
 function rowOutcome(
   value: ModelAvailability,
   notice: string | null,
@@ -32,7 +55,10 @@ function rowOutcome(
   if (notice)
     return {
       kind: UNSUPPORTED_REASONS.has(notice) ? "unsupported" : "unknown",
-      text: availabilityReason(notice),
+      text:
+        ROW_NOTICE_KEYS[notice as keyof typeof ROW_NOTICE_KEYS] !== undefined
+          ? t(ROW_NOTICE_KEYS[notice as keyof typeof ROW_NOTICE_KEYS])
+          : availabilityReason(notice),
     };
   const states = new Set(value.operations.map((item) => item.status));
   if (states.size === 1 && states.has("available"))
@@ -48,7 +74,7 @@ function rowOutcome(
 const rowMark: Record<RowOutcome, string> = {
   passed: "✓",
   unsupported: "✕",
-  unknown: "?",
+  unknown: "",
   expired: "",
 };
 
@@ -80,15 +106,18 @@ export function ModelRowDetails({
     );
     return () => clearTimeout(timer);
   }, [draft.value, tick]);
-  const current = draft.value ? currentAvailability(draft.value) : null;
-  const notice = availabilityNotice(current);
+  const presented = presentedAvailability(draft.value);
+  const current = presented.value;
+  const notice = presented.notice;
   const outcome = current ? rowOutcome(current, notice, t) : null;
   const duration =
     draft.durationMs === undefined ? "" : elapsed(draft.durationMs);
   const rowLabel = outcome
     ? outcome.kind === "expired"
       ? outcome.text
-      : `${rowMark[outcome.kind]}${duration}`
+      : outcome.kind === "unknown"
+        ? [outcome.text, duration].filter(Boolean).join(" · ")
+        : `${rowMark[outcome.kind]}${duration}`
     : undefined;
   const rowTitle = outcome
     ? `${outcome.kind === "expired" && notice ? availabilityReason(notice) : outcome.text}${duration && ` · ${duration}`}`

@@ -4,6 +4,7 @@ import {
   availabilityCardDetails,
   availabilityNotice,
   availabilityRow,
+  presentedAvailability,
 } from "../../../apps/web/src/features/providers/availabilityPresentation.ts";
 import { assistantToolText } from "../../../apps/web/src/features/assistant/assistantToolText.ts";
 import { toolTaskError } from "../../../apps/web/src/features/media-tools/toolTaskText.ts";
@@ -128,6 +129,29 @@ test("a shared failed check covers secondary unknown projections", () => {
       expected,
     );
   }
+});
+
+test("a failed query keeps its reason instead of expiring with the retry window", () => {
+  setActiveLocale("en-US");
+  const now = Date.now();
+  const failed = {
+    ...operation("text_to_image", "protocol_unavailable"),
+    checkedAt: now - 10_000,
+    expiresAt: now - 8_000,
+  };
+  const value = availability([failed]);
+  const presented = presentedAvailability(value);
+  assert.equal(presented.value, value);
+  assert.equal(presented.notice, "protocol_unavailable");
+
+  const expired = {
+    ...operation("text_to_image"),
+    checkedAt: now - 60_000,
+    expiresAt: now - 30_000,
+  };
+  const aged = presentedAvailability(availability([expired]));
+  assert.equal(aged.notice, "observation_expired");
+  assert.equal(aged.value?.operations[0].reasonCode, "observation_expired");
 });
 
 test("shared input requirements appear once, differing route limits keep their scope", () => {

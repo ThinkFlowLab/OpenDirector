@@ -695,6 +695,33 @@ try {
       3,
     );
   }
+  await checkDraft("legacy");
+  const locale = await page.locator("html").getAttribute("lang");
+  await page.clock.fastForward(2600);
+  assert.equal(
+    await page.locator(".cw-model-row-test").first().getAttribute("data-outcome"),
+    "unknown",
+    "a service without a declaration keeps reporting the query result past the retry window",
+  );
+  assert.match(
+    (await page.locator(".cw-model-row-test").first().textContent())?.trim() ?? "",
+    locale === "zh-CN"
+      ? /^未提供声明 · /
+      : /^No capability · /,
+    "the folded row states the query result instead of a generic pending label",
+  );
+  assert.equal(
+    await draft
+      .getByText(
+        locale === "zh-CN"
+          ? "服务未提供能力声明"
+          : "No capability declaration from this service",
+        { exact: true },
+      )
+      .count(),
+    1,
+    "the card keeps the failure reason when the query window expires",
+  );
   await page.route(
     draftCheckUrl,
     (route) =>
