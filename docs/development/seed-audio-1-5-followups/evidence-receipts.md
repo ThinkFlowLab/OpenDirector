@@ -48,12 +48,16 @@ Copy of the project, candidate API. The inherited presigned link was cleared
 before recording so no signed URL appears in the artifacts.
 
 - Link attached: `https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4`;
-  trigger shows `interactive-examples.mdn.mozilla.net`.
+  trigger shows `interactive-examples.mdn.mozilla.net` as both its label and
+  tooltip, with no query string.
+- Before reloading, the script polls the project snapshot until the node's
+  generation spec `parameters.videoUrl` holds the link; the same poll waits for
+  the cleared state, so a reload is only taken after the save landed.
 - Reload: the link and host label are still present.
 - Remove: the trigger returns to `视频链接`, and the removal survives a reload.
 - `connected-link-empty.png`, `connected-link-attached.png`,
   `connected-link-persisted.png`, `connected-link-cleared.png`,
-  `connected-link-save-reload-remove.webm`
+  `connected-link-cleared-persisted.png`, `connected-link-save-reload-remove.webm`
 
 ## Live public-link dubbing job
 
@@ -67,7 +71,7 @@ committed).
   (SHA-256 `f4bea5968297b2345b09c71d0dbfa4ad1e55b780902c58fc4c12b1a4328c23df`).
 - Matching target SRT: `dubbed-output.srt`.
 - Playback in the version dialog (`page-link-playback.png` / `.webm`):
-  `currentTime` 1.38 s of `duration` 6.066 s, `paused=false`.
+  `currentTime` 1.44 s of `duration` 6.066 s, `paused=false`.
 
 ## Seed Audio registered voice and audible TTS
 
@@ -82,11 +86,11 @@ Job `fba1a72b` on node `b7873f72-479c-48c3-8fa7-46f6d1cdb205`
   `1c08fefaacb16c3994ff2db020dee198edc05c70c461fd5f8bb36e559dd75de9`.
   Committed as `voice-library-tts.mp3`.
 - UI: the voice picker preselects `课堂演示音色`; the library panel lists the
-  account's registered voice. In-page playback reached 1.64 s of a 2.59 s
-  player duration (`voice-library-tts-playing.png` / `.webm`,
-  `voice-library-tts-node.png` / `voice-library-tts-playing-node.png` /
-  `voice-library-tts-node.webm`, `voice-library-selected.png`,
-  `voice-library-panel.png`).
+  account's registered voice. In-page playback reached 1.59 s of a 2.59 s
+  player duration in `voice-library-tts-playing.png` / `.webm`, and 1.35 s in
+  the node-only `voice-library-tts-node.png` / `voice-library-tts-playing-node.png` /
+  `voice-library-tts-node.webm`. Also `voice-library-selected.png` and
+  `voice-library-panel.png`.
 
 ## Quoted speech
 
@@ -100,10 +104,10 @@ Job `6ac29524` on node `606c8d91-fdb1-4b1c-bbb3-6346c7006c2d`
   3.318 s, SHA-256
   `ceff9417f0c6c6236c2bae50cbfb7975dadab388f41ce852dfa1b53d849934ba`.
   Committed as `quoted-speech.mp3`.
-- In-page playback reached 1.64 s of a 3.28 s player duration
-  (`quoted-speech-prompt.png`, `quoted-speech-playing.png`,
-  `quoted-speech.webm`, `quoted-speech-node.png` /
-  `quoted-speech-playing-node.png` / `quoted-speech-node.webm`).
+- In-page playback reached 1.61 s of a 3.28 s player duration in
+  `quoted-speech-playing.png` / `quoted-speech.webm`, and 1.34 s in the
+  node-only `quoted-speech-node.png` / `quoted-speech-playing-node.png` /
+  `quoted-speech-node.webm`. Also `quoted-speech-prompt.png`.
 
 ## Version history dialog
 

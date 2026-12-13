@@ -43,7 +43,7 @@ The link path was exercised against the provider, not only the mocked transport.
 
 ![Public-link dubbing job succeeded](seed-audio-1-5-followups/link-job-success.png)
 
-The actual output is committed for direct review: [dubbed-output.mp4](seed-audio-1-5-followups/dubbed-output.mp4) (776,873 bytes, 6.066 s, H.264 video + AAC audio) and the matching [dubbed-output.srt](seed-audio-1-5-followups/dubbed-output.srt). The player overlays that returned target SRT on the dubbed video; [the playback recording](seed-audio-1-5-followups/page-link-playback.webm) pauses at 1.38 s of 6.066 s with `paused=false`. The connection for this run had complete object storage configured, so the artifacts show the dubbed audio/video and target subtitles, not the no-storage path.
+The actual output is committed for direct review: [dubbed-output.mp4](seed-audio-1-5-followups/dubbed-output.mp4) (776,873 bytes, 6.066 s, H.264 video + AAC audio) and the matching [dubbed-output.srt](seed-audio-1-5-followups/dubbed-output.srt). The player overlays that returned target SRT on the dubbed video; [the playback recording](seed-audio-1-5-followups/page-link-playback.webm) pauses at 1.44 s of 6.066 s with `paused=false`. The connection for this run had complete object storage configured, so the artifacts show the dubbed audio/video and target subtitles, not the no-storage path.
 
 Earlier direct-link attempts failed with `InvalidParameter`; a direct probe of the provider showed the cause was "No speech was detected in the input audio" in the test clips, not a URL-policy rejection. The successful job above uses a clip with speech.
 
@@ -57,16 +57,18 @@ The voice picker preselects that registered voice on its node, and the matching
 TTS job (`fba1a72b`, prompt `用温和亲切的女声朗读：“这是注册自有音色的复用演示。”`)
 produced a 2.638 s MP3, committed as
 [voice-library-tts.mp3](seed-audio-1-5-followups/voice-library-tts.mp3). The
-in-page player reached 1.35 s of 2.59 s; see
-[the selection recording](seed-audio-1-5-followups/voice-library-tts.webm) and the
+in-page player reached 1.59 s of 2.59 s in
+[the selection recording](seed-audio-1-5-followups/voice-library-tts.webm) and
+1.35 s in the
 [player-only recording](seed-audio-1-5-followups/voice-library-tts-node.webm).
 
 A quoted-speech run (`6ac29524`, node `② 图片参考生音频`) keeps the instruction
 `看着这张手绘图，用温暖、亲切的女声说：“欢迎来到 OpenDirector 的课堂。”背景是安静的室内。`
 and returns the 3.318 s
 [quoted-speech.mp3](seed-audio-1-5-followups/quoted-speech.mp3); the player
-reached 1.33 s of 3.28 s. The prompt and playback are recorded in
-[quoted-speech.webm](seed-audio-1-5-followups/quoted-speech.webm).
+reached 1.61 s of 3.28 s in
+[quoted-speech.webm](seed-audio-1-5-followups/quoted-speech.webm) and 1.34 s in
+[quoted-speech-node.webm](seed-audio-1-5-followups/quoted-speech-node.webm).
 
 ## Version history artifacts
 
@@ -143,13 +145,16 @@ video or audio player inside a card no longer applies and the dialog stays open.
 ### Public video link persistence
 
 On the project copy, a public link was attached, reloaded, cleared, and reloaded
-again. The composer chip names only the host
+again. The composer chip and its tooltip name only the host
 (`interactive-examples.mdn.mozilla.net`), the link survives the first reload,
-and after removal the chip returns to `视频链接` and stays empty.
+and after removal the chip returns to `视频链接` and stays empty. The capture
+waits for the node's generation spec to record the link, or its removal, before
+each reload so the assertion is on persisted state.
 
 ![Link attached](seed-audio-1-5-followups/connected-link-attached.png) ·
 ![Link after reload](seed-audio-1-5-followups/connected-link-persisted.png) ·
-![Link cleared](seed-audio-1-5-followups/connected-link-cleared.png)
+![Link cleared](seed-audio-1-5-followups/connected-link-cleared.png) ·
+![Link cleared after reload](seed-audio-1-5-followups/connected-link-cleared-persisted.png)
 
 [Save / reload / remove recording](seed-audio-1-5-followups/connected-link-save-reload-remove.webm)
 
