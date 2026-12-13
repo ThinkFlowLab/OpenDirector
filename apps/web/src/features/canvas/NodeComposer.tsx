@@ -125,14 +125,6 @@ export interface NodeComposerProps {
 
   /** Models configured in the local API, usable alongside the catalog. */
   backendModels?: readonly ModelConfig[];
-  projectAssets?: readonly {
-    id: string;
-    name?: string;
-    kind?: string;
-    mimeType?: string;
-    language?: string;
-    authored?: boolean;
-  }[];
   onCheckModels?: (ids: readonly string[]) => Promise<void>;
   removeWatermark?: boolean;
   referenceControls?: GenerationReferenceControls;
@@ -209,7 +201,6 @@ export function NodeComposer({
   running = false,
   imagePresets = [],
   backendModels = [],
-  projectAssets = [],
   onCheckModels,
   removeWatermark = false,
   referenceControls,

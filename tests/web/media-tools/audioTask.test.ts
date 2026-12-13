@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   audioTaskParameters,
-  authoredSubtitle,
   chosenAudioTask,
   declaredAudioTasks,
   quotedSpeech,
   retitleDubbingLanguage,
-  subtitleAssetLanguage,
 } from "../../../apps/web/src/features/media-tools/audioTask.ts";
 import { serviceAudioSettings, backendBlocker, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
 import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
@@ -156,70 +154,6 @@ test("a playable re-voice is requested only for speech", () => {
     audioTaskParameters({ audioTask: "text2audio" }),
     {},
   );
-});
-
-
-test("a subtitle knows the language of the dubbing run that wrote it", () => {
-  const prompt = "保持视频中的音色和情绪，将视频里的语音翻译为日语。";
-  const job = {
-    id: "job",
-    execution: {
-      kind: "audio",
-      targetLanguage: "ja",
-      sourceLanguage: "zh",
-    },
-  };
-  assert.equal(
-    subtitleAssetLanguage(
-      {
-        name: `${prompt}-subtitle-target_srt.srt`,
-        provenance: { jobId: "job" },
-      },
-      [job],
-    ),
-    "ja",
-  );
-  assert.equal(
-    subtitleAssetLanguage(
-      {
-        name: `${prompt}-subtitle-source_srt.srt`,
-        provenance: { jobId: "job" },
-      },
-      [job],
-    ),
-    "zh",
-  );
-  assert.equal(
-    subtitleAssetLanguage(
-      {
-        name: `${prompt}-subtitle-target_jsonl.jsonl`,
-        provenance: { jobId: "job" },
-      },
-      [job],
-    ),
-    "ja",
-  );
-  assert.equal(
-    subtitleAssetLanguage(
-      {
-        name: `${prompt}-subtitle-source_jsonl.jsonl`,
-        provenance: { jobId: "job" },
-      },
-      [job],
-    ),
-    "zh",
-  );
-  assert.equal(subtitleAssetLanguage({ name: "approved-en.srt" }), "en");
-  assert.equal(subtitleAssetLanguage({ name: "notes-zh-CN.srt" }), "zh");
-  assert.equal(subtitleAssetLanguage({ name: "lines.srt" }), undefined);
-});
-
-
-test("an imported subtitle counts as the user's own file", () => {
-  assert.equal(authoredSubtitle("imported"), true);
-  assert.equal(authoredSubtitle("upload"), true);
-  assert.equal(authoredSubtitle("generated"), false);
-  assert.equal(authoredSubtitle(undefined), false);
 });
 
 
