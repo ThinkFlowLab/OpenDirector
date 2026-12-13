@@ -149,7 +149,7 @@ try {
     route.fulfill({ contentType: "text/html", body: "<html><body></body></html>" }));
   await seedFailure.goto(`${base}/`);
   const failureProject = await seedFailure.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/canvas/model.ts");
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
     const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
     const { releaseBackendProject } = await import("/src/backend/projects.ts");
     const document = createDocument(`Media failure ${crypto.randomUUID().slice(0, 8)}`);
