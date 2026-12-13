@@ -1200,7 +1200,9 @@ export class CreationProjection {
               : {}),
             creationType: node.data.settings?.audioCreationType ?? "audio",
             mode: node.data.settings?.audioMode ?? "tts",
-            ...(current?.kind === "audio" && current.parameters.subtitleAssetId
+            ...(audioParameters.taskType === "dubbing" &&
+            current?.kind === "audio" &&
+            current.parameters.subtitleAssetId
               ? { subtitleAssetId: current.parameters.subtitleAssetId }
               : {}),
             ...audioParameters,
