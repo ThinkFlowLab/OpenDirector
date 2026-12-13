@@ -211,7 +211,7 @@ def test_agent_cli_transcribes_and_publishes_when_optional_declaration_is_absent
         calls.append(request.url.path)
         return httpx.Response(404 if request.method == 'GET' else 200, json=RESULT)
     transport = httpx.MockTransport(respond)
-    probe = CapabilityProbe(transport=transport)
+    probe = CapabilityProbe(transport=transport, clock=lambda: 0.0)
     availability = ModelAvailability(configs, probe)
     availability.refresh([model['id']], manual=True)
     assert availability.catalog()[0]['availability']['reasonCode'] == 'protocol_unavailable'
