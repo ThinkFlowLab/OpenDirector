@@ -127,16 +127,26 @@ try {
   });
   assert.doesNotMatch(await parameters.innerText(), /秒/);
   const order = await trigger.evaluate((element) => {
-    const mode = document.querySelector('[aria-label="视频创作模式"]');
-    const at = document.querySelector('[aria-label="引用已连接节点"]');
+    const mode = element.parentElement.querySelector(
+      '[aria-label="视频创作模式"]',
+    );
+    const add = element.parentElement.querySelector(
+      '[aria-label="添加参考素材"]',
+    );
     return (
       !!(
-        mode.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING
+        mode.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING
       ) &&
-      !!(element.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_FOLLOWING)
+      !!(
+        add.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING
+      )
     );
   });
-  assert.equal(order, true, "Duration belongs between video mode and @");
+  assert.equal(
+    order,
+    true,
+    "Duration follows video mode and the empty reference control",
+  );
   const popup = page.getByRole("dialog", {
     name: "视频生成时长设置",
     exact: true,
