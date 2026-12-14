@@ -429,7 +429,44 @@ async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
   const response = await fetch(`${host.url}/api/creation/projects/${projectId}/assets/${binding.assetId}/content`, {
     headers: { 'X-OpenDirector-Request': '1' },
   });
+  const revision = Number(response.headers.get('X-OpenDirector-Asset-Revision'));
   await verifyLargeVideoBytes(response, fixture);
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('Missing saved video revision');
+  if (firstLaunch) {
+    await webContents.executeJavaScript(`(async () => {
+      const src = await window.opendirectorDesktop.videoPlayback(
+        ${JSON.stringify(projectId)}, ${JSON.stringify(binding.assetId)}, ${revision});
+      if (!src?.startsWith('opendirector://app/_video/')) throw new Error('The desktop video URL was not issued');
+      const video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'metadata';
+      document.body.append(video);
+      let timeout;
+      try {
+        const error = new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Desktop video decode/seek timed out')), 10000);
+          video.addEventListener('error', () => reject(new Error(video.error?.message ?? 'Desktop video failed')), {once: true});
+        });
+        await Promise.race([error, (async () => {
+          const metadata = new Promise(resolve => video.addEventListener('loadedmetadata', resolve, {once: true}));
+          video.src = src;
+          await metadata;
+          const target = video.duration * 0.8;
+          if (!video.videoWidth || !Number.isFinite(target) || target <= 0) throw new Error('Desktop video has no valid metadata');
+          const seek = new Promise(resolve => video.addEventListener('seeked', resolve, {once: true}));
+          video.currentTime = target;
+          await seek;
+          if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || Math.abs(video.currentTime - target) > 0.1)
+            throw new Error('Desktop video did not decode the requested position');
+        })()]);
+      } finally {
+        clearTimeout(timeout);
+        video.removeAttribute('src');
+        video.load();
+        video.remove();
+      }
+    })()`);
+  }
   return binding;
 }
 
