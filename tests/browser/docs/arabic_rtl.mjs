@@ -293,9 +293,18 @@ try {
     (element, previousWidth) =>
       new Promise((resolve, reject) => {
         const deadline = Date.now() + 10000;
+        let stable = 0;
+        let lastLeft = element.scrollLeft;
         const check = () => {
-          if (element.scrollWidth !== previousWidth) resolve();
-          else if (Date.now() > deadline)
+          if (element.scrollWidth !== previousWidth) {
+            stable = element.scrollLeft === lastLeft ? stable + 1 : 0;
+            lastLeft = element.scrollLeft;
+            if (stable >= 3) {
+              resolve();
+              return;
+            }
+          }
+          if (Date.now() > deadline)
             reject(new Error("zoom did not change the timeline scale"));
           else requestAnimationFrame(check);
         };
