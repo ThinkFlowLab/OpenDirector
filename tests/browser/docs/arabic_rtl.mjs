@@ -322,7 +322,7 @@ try {
     Math.abs(after.center - anchor.center) <= 3,
     `pointer zoom keeps the anchor clip in place (${anchor.center} -> ${after.center})`,
   );
-  await dialog.getByRole("button", { name: "إغلاق", exact: true }).click();
+  await dialog.getByRole("button", { name: "إغلاق المحرر", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
 
   await switchLocaleViaSettings(page, "en-US");
