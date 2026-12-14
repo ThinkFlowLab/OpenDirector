@@ -52,14 +52,14 @@ export function useInViewport<T extends Element>() {
 export function useAssetMedia(
   source: string | null | undefined,
   active?: boolean,
-  rendition: "original" | "thumbnail" = "original",
+  rendition: "original" | "canvas-thumbnail" = "original",
 ): { src?: string; state: AssetMediaState; retry: () => void } {
   const inherited = useContext(AssetMediaActive);
   const enabled = inherited && (active ?? true);
   const asset = parseAssetSource(source);
   const [loaded, setLoaded] = useState<{
     source: string;
-    rendition: "original" | "thumbnail";
+    rendition: "original" | "canvas-thumbnail";
     src?: string;
   }>();
   const [attempt, setAttempt] = useState(0);
@@ -70,8 +70,8 @@ export function useAssetMedia(
     const controller = new AbortController();
     const client = creationClient(projectId);
     const signal = controller.signal;
-    const read = rendition === "thumbnail"
-      ? client.thumbnailUrl(assetId, signal)
+    const read = rendition === "canvas-thumbnail"
+      ? client.thumbnailUrl(assetId, signal, "canvas")
       : client.mediaUrl(assetId, { signal, priority: MEDIA_PRIORITY.visible });
     void read.then((src) => {
         if (!controller.signal.aborted) setLoaded({ source: source!, rendition, src });

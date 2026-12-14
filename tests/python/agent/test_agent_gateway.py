@@ -1239,9 +1239,9 @@ async def test_read_only_tools_skip_write_lease_renewal(tmp_path, monkeypatch):
     assert _requires_edit_lease('read_project', {}) is False
     assert _requires_edit_lease('motion_render', {'editorId': str(uuid4()), 'path': 'out.mp4'}) is False
     assert _requires_edit_lease('motion_render', {'publishItemId': str(uuid4())}) is True
-    for submit_tool in ('video_matting', 'video_depth_capture', 'video_mask_composite'):
+    for submit_tool in ('audio_transcribe', 'video_matting', 'video_depth_capture', 'video_mask_composite'):
         assert _requires_edit_lease(submit_tool, {}) is True
-    for task_tool in ('compression_task', 'structure_reference_task', 'blockout_task',
+    for task_tool in ('transcription_task', 'compression_task', 'structure_reference_task', 'blockout_task',
                       'matting_task', 'depth_capture_task', 'mask_composite_task'):
         assert _requires_edit_lease(task_tool, {'taskId': str(uuid4()), 'action': 'get'}) is False
         assert _requires_edit_lease(task_tool, {'taskId': str(uuid4()), 'action': 'cancel'}) is True
@@ -1656,6 +1656,8 @@ async def test_post_dispatch_failure_keeps_call_id_bound(gateway, monkeypatch, v
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(('name', 'parameters', 'tool'), [
+    ('audio_transcribe', {}, 'audio-transcribe'),
+    ('transcription_task', {'action': 'get'}, 'audio-transcribe'),
     ('video_compress', {'preset': 'preview'}, 'video-compress'),
     ('video_matting', {}, 'video-matting'),
     ('video_depth_capture', {}, 'video-depth-capture'),
@@ -1690,9 +1692,12 @@ async def test_task_tool_input_failure_releases_id_before_service_dispatch(gatew
         arguments['sourceAssetIds'] = sources
         invalid_arguments.extend({'sourceAssetIds': value} for value in (
             None, [], sources[:1], sources + sources[:1], [sources[0], 'invalid-uuid']))
-    elif name.startswith('video_'):
+    elif name == 'audio_transcribe' or name.startswith('video_'):
         arguments['sourceAssetId'] = str(uuid4())
         invalid_arguments.extend({'sourceAssetId': value} for value in ('invalid-uuid', None, []))
+        if name == 'audio_transcribe':
+            arguments['modelConfigId'] = str(uuid4())
+            invalid_arguments.extend({'modelConfigId': value} for value in ('invalid-uuid', None, []))
     else:
         invalid_arguments.extend({'action': value} for value in ('canel', [], {}))
     for invalid_fields in invalid_arguments:
@@ -1705,8 +1710,10 @@ async def test_task_tool_input_failure_releases_id_before_service_dispatch(gatew
     conflict = await gateway.call('task', name, {**arguments, 'taskId': str(uuid4())})
     assert conflict.value['code'] == 'command_conflict'
     assert len(calls) == 1
-    if name.startswith('video_'):
+    if name == 'audio_transcribe' or name.startswith('video_'):
         assert calls[0]['tool'] == tool
+    if name == 'audio_transcribe':
+        assert calls[0]['modelConfigIds'] == {'audio.transcribe': arguments['modelConfigId']}
     if name == 'video_mask_composite':
         assert calls[0]['sourceAssetIds'] == sources
     if name == 'video_structure_reference':
