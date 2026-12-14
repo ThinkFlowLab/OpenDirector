@@ -363,6 +363,10 @@ try {
     await modelSearch.fill("alpha");
     assert.equal(await modelOptions.count(), 1);
     await welcome.getByRole("button", { name: /^arabic-search-alpha/ }).click();
+    await welcome.getByRole("heading", { name: "اختر طريقة الإنشاء" }).waitFor();
+    await welcome.getByRole("button", { name: "رجوع", exact: true }).click();
+    await modelSearch.waitFor();
+    await welcome.getByRole("button", { name: "رجوع", exact: true }).click();
     await welcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
     await welcome.getByRole("button", { name: "متابعة", exact: true }).click();
     await welcome.getByRole("heading", { name: "اختر طريقة الإنشاء" }).waitFor();
