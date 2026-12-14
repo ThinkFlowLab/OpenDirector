@@ -23,9 +23,13 @@ export const firstRun = {
   "firstRun.languageTitle": "أعدّ نموذج لغة",
   "firstRun.languageListHint":
     "اختر نموذج محادثة محفوظًا أو أضف نموذجًا جديدًا.",
+  "firstRun.languageForHarness": "اختر نموذج اللغة لاستخدامه مع {harness}.",
+  "firstRun.searchModels": "ابحث في نماذج اللغة",
+  "firstRun.noMatchingModels": "لا توجد نماذج لغة مطابقة لبحثك.",
   "firstRun.useSavedModel": "استخدم نموذج اللغة المحفوظ هذا",
   "firstRun.addLanguageModel": "إضافة نموذج لغة",
   "firstRun.harnessAction": "استخدم بيئة مساعد موجودة",
+  "firstRun.continueStep": "متابعة",
   "firstRun.harnessTitle": "اختر بيئة مساعد موجودة",
   "firstRun.harnessHint":
     "استخدم مساعدًا تم اكتشافه بإعداداته الحالية. إذا احتاج إعدادًا، أكمله في الطرفية ثم أعد تحميل هذه القائمة.",

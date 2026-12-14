@@ -92,8 +92,6 @@ const timelineInput = {
     },
   },
 };
-// Clips arrive through the editor's timeline JSON import, the same path the
-// timeline workflow case uses; the create command takes registered assets.
 const importedTimeline = {
   fps: 20,
   width: 128,
@@ -204,9 +202,7 @@ async function assertLocaleSurvivesReload(page, target) {
 const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ locale: "ar-EG" });
-  // Seed Arabic once. Init scripts run again on every navigation, so an
-  // unguarded write would overwrite a later settings choice before the app
-  // reads it and the persistence checks below would prove nothing.
+  // Seed once; init scripts rerun per navigation.
   await page.addInitScript(() => {
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
     if (!sessionStorage.getItem("opendirector.test.localeSeeded")) {
@@ -284,8 +280,6 @@ try {
   assert.ok(anchor, "a clip sits under the viewport center after scrolling");
   await page.mouse.move(anchor.x, anchor.y);
   await page.keyboard.down("Control");
-  // A moderate step: at maximum zoom a sub-pixel pointer rounding would
-  // move the clip center by more than the assertion tolerance below.
   await page.mouse.wheel(0, -60);
   await page.keyboard.up("Control");
   await page.waitForTimeout(300);
@@ -319,6 +313,60 @@ try {
   await assertLocaleSurvivesReload(page, "zh-CN");
   await switchLocaleViaSettings(page, "ar-EG");
   await assertLocaleSurvivesReload(page, "ar-EG");
+
+  const savedModels = await call("/api/model-configs/batch", {
+    kind: "agent", url: "http://arabic-search.test/v1", apiKey: "fixture",
+    connectionType: "self_hosted", protocol: "openai", authMode: "bearer",
+    modelIds: ["arabic-search-alpha", "arabic-search-beta"],
+  });
+  try {
+    const welcomeContext = await browser.newContext({ locale: "ar-EG" });
+    const welcomePage = await welcomeContext.newPage();
+    welcomePage.setDefaultTimeout(15000);
+    await welcomePage.addInitScript(() => {
+      localStorage.setItem("opendirector.locale.v1", "ar-EG");
+    });
+    const codex = {
+      id: "codex", label: "Codex", group: "harness", modelSource: "cli",
+      modelOverride: true, available: true, status: "ready",
+    };
+    await welcomePage.route(/\/assistant\/runtimes\?probe=false$/, (route) =>
+      route.fulfill({ json: [codex] }));
+    await welcomePage.route(/\/assistant\/runtimes\/codex\/status$/, (route) =>
+      route.fulfill({ json: codex }));
+    await welcomePage.route("**/assistant/runtimes/default/status", (route) =>
+      route.fulfill({ json: { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false } }));
+    await welcomePage.goto(`${base}/ai-tool/ai-canvas/${projectId}?setup=welcome&from=onboarding`);
+    const welcome = welcomePage.locator("dialog.cw-welcome");
+    await welcome.getByRole("heading", { name: "مرحبًا بك في OpenDirector" }).waitFor();
+    await welcome.getByRole("button", { name: "ابدأ الآن", exact: true }).click();
+    await welcome.getByRole("heading", { name: "وصّل نموذج لغة" }).waitFor();
+    await welcome.getByRole("button", { name: "استخدم بيئة مساعد موجودة", exact: true }).click();
+    await welcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
+    await welcome.getByRole("button", { name: /^Codex/ }).click();
+    await welcome.getByText("اختر نموذج اللغة لاستخدامه مع Codex.").waitFor();
+    const modelSearch = welcome.getByRole("searchbox", { name: "ابحث في نماذج اللغة" });
+    await modelSearch.waitFor();
+    const modelOptions = welcome.locator(".cw-welcome-model-list .cw-welcome-option");
+    assert.equal(await modelOptions.count(), 2);
+    await modelSearch.fill("zzz");
+    await welcome.getByText("لا توجد نماذج لغة مطابقة لبحثك.").waitFor();
+    assert.equal(await modelOptions.count(), 0);
+    await modelSearch.fill("alpha");
+    assert.equal(await modelOptions.count(), 1);
+    await welcome.getByRole("button", { name: /^arabic-search-alpha/ }).click();
+    await welcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
+    await welcome.getByRole("button", { name: "متابعة", exact: true }).click();
+    await welcome.getByRole("heading", { name: "اختر طريقة الإنشاء" }).waitFor();
+    await welcomeContext.close();
+  } finally {
+    for (const model of savedModels) {
+      await fetch(`${api}/api/model-configs/${model.id}`, {
+        method: "DELETE",
+        headers: { "X-OpenDirector-Request": "1", "X-OpenDirector-Session": seedSession },
+      });
+    }
+  }
   console.log("Arabic RTL browser checks passed");
 } finally {
   await browser.close();

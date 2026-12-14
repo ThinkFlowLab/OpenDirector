@@ -21,6 +21,8 @@ flowchart LR
 
 本机浏览器、DSH 插件和 `opendirector` CLI 可以直接连接同一个运行中的 Host，无需在同一工作区另起第二个 `opendirector serve` 进程。API 访问复用与 `opendirector serve` 相同的本机信任边界：仅允许回环地址、拒绝跨站 `Origin`，且 `/api/*` 要求携带 `X-OpenDirector-Request: 1`。该模型用于防御跨站网页访问，但不再使用每次启动的桌面私有凭证隔离本机其他进程，适用于单用户本机桌面环境。
 
+渲染进程权限默认全部拒绝，只对 `opendirector://app` 开放一份显式剪贴板清单（见 [`permissions.mjs`](../../apps/desktop/src/permissions.mjs)）：带用户激活的 `navigator.clipboard.writeText` 申请的 `clipboard-sanitized-write`。读写剪贴板名称不授予：界面里的复制都由点击发起，渲染进程也从不读取系统剪贴板，授予它等于给页面一项没有调用方的能力。全屏不在该清单内：主进程保留现有策略，只对应用来源下的主窗口主 frame 授予 `fullscreen`，`automatic-fullscreen` 及其他渲染进程权限继续拒绝。设置 `OPENDIRECTOR_DESKTOP_SMOKE_CLIPBOARD=1` 时，已安装包的冒烟检查还会断言带用户激活的复制确实写入系统剪贴板、渲染进程读取剪贴板被拒绝；每次冒烟都断言视频全屏按钮能够进入和退出，且无用户激活的全屏请求被拒绝。新增任何渲染进程权限都属于策略变更，不是界面细节。
+
 ## Host 管理工程状态
 
 Host 与独立 API 共用工程存储、命令校验和编辑会话规则。桌面壳管理窗口，并通过原生对话框选择文件和保存下载。
