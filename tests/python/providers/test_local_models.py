@@ -1,19 +1,28 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
+from dataclasses import replace
 import json
+import subprocess
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
 
+from opendirector.domain.providers.local_catalog import model_library
 from opendirector.domain.providers.local_models import load_catalog
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_inference import LocalInferenceBackend
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.local_h3 import catalog, supervisor
+from opendirector.local_h3.errors import LocalH3Error
+from opendirector.local_h3.installer import Installer
+from opendirector.local_h3.manager import LocalH3Manager
 from opendirector_api.main import create_app
 
 
@@ -522,14 +531,15 @@ def test_runtime_lock_is_released_across_threads_and_exclusive(tmp_path):
 
 
 @pytest.mark.parametrize('system,arch,h3_supported', [
-    ('Windows', 'AMD64', True), ('Windows', 'ARM64', False),
-    ('Darwin', 'arm64', False), ('Linux', 'x86_64', False),
+    ('Windows', 'AMD64', True), ('Windows', 'x86_64', True), ('Windows', 'ARM64', False),
+    ('Darwin', 'arm64', False), ('Linux', 'x86_64', False), ('Darwin', 'x86_64', False),
 ])
-def test_library_reports_platform_support_without_starting_deployments(tmp_path, system, arch, h3_supported):
-    from opendirector.local_h3 import catalog
-
+def test_library_reports_platform_support_without_starting_deployments(
+    tmp_path: Path, system: str, arch: str, h3_supported: bool,
+) -> None:
+    omni_supported = system == 'Darwin' and arch == 'arm64'
     with application(tmp_path) as (client, service, backend):
-        service.device.update(platform=system, arch=arch, supported=system == 'Darwin')
+        service.device.update(platform=system, arch=arch, supported=omni_supported)
         response = client.get('/api/local-models/catalog')
         assert response.status_code == 200
         models = response.json()['models']
@@ -541,7 +551,7 @@ def test_library_reports_platform_support_without_starting_deployments(tmp_path,
         assert h3['downloadBytes'] == catalog.artifact_bytes(catalog.artifacts_for(['t2v', 'r2v']))
         assert h3['license'] == catalog.LICENSE
         nano = recipes['moss-tts-nano']
-        assert nano['platformSupported'] is (system == 'Darwin')
+        assert nano['platformSupported'] is omni_supported
         assert nano['dependencies'] == ['OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano']
         assert nano['referenceAudio']
         assert not service.records and not backend.downloads and not backend.launched
@@ -549,13 +559,8 @@ def test_library_reports_platform_support_without_starting_deployments(tmp_path,
         assert 'configKey' not in response.text
 
 
-def test_library_groups_by_model_id_and_rejects_ambiguous_recipes():
-    from dataclasses import replace
-
-    from opendirector.domain.providers.local_catalog import model_library
-    from opendirector.local_h3.catalog import library_recipe
-
-    first = library_recipe(windows=True)
+def test_library_groups_by_model_id_and_rejects_ambiguous_recipes() -> None:
+    first = catalog.library_recipe(system='Windows', arch='AMD64')
     second = replace(first, id='other-recipe', engine='other', capabilities=('t2v',))
     same_name = replace(first, id='third-recipe', model_id='different-model')
     models = model_library([first, second, same_name])
@@ -566,3 +571,214 @@ def test_library_groups_by_model_id_and_rejects_ambiguous_recipes():
         model_library([first, first])
     with pytest.raises(ValueError, match='Conflicting model metadata'):
         model_library([first, replace(second, kind='image')])
+
+
+def test_omni_adapter_reads_the_existing_record_without_launching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with application(tmp_path) as (client, service, backend):
+        url = '/api/local-models/recipes/moss-image-base'
+        assert client.get(url).json() == {'deployment': None}
+        assert client.get('/api/local-models/recipes/missing').status_code == 404
+        ready = deploy(client)
+
+        disk_space = Mock(wraps=backend.disk_space)
+        monkeypatch.setattr(backend, 'disk_space', disk_space)
+        assert client.get(url).json()['deployment'] == ready
+        disk_space.assert_not_called()
+        assert len(backend.launched) == 1
+        assert 'snapshot' not in ready
+
+
+def test_comfy_adapter_reports_only_installed_modes_and_no_private_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def status(self: LocalH3Manager) -> dict[str, object]:
+        return {'installed': True, 'source_version': catalog.COMFYUI_VERSION, 'env_ready': True, 'weights_bytes': 123,
+                'capabilities': {'t2v': False, 'r2v': True}, 'running': True, 'root': 'private'}
+
+    monkeypatch.setattr(LocalH3Manager, 'status', status)
+    with application(tmp_path) as (client, service, backend):
+        url = '/api/local-models/recipes/comfyui-h3-lite'
+        assert client.get(url).json() == {'deployment': None}
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        record = client.get(url).json()['deployment']
+        assert record['capabilities'] == ['r2v']
+        assert record['installed'] is True
+        assert record['state'] == 'running'
+        assert 'root' not in record
+        assert not backend.launched
+
+
+def test_actions_validate_recipe_identity_and_reuse_the_omni_lifecycle(tmp_path: Path) -> None:
+    with application(tmp_path) as (client, service, backend):
+        url = '/api/local-models/recipes/moss-image-base/actions'
+        assert client.post(url, json={'action': 'deploy', 'command': 'no'}).status_code == 422
+        assert client.post(url, json={'action': 'deploy', 'models': True}).status_code == 422
+        value = client.post(url, json={'action': 'deploy'}).json()['deployment']
+        ready = wait_state(client, value['id'], 'ready')
+        other = url.replace('image-base', 'tts-nano')
+        stop = {'action': 'stop', 'deploymentId': ready['id']}
+        assert client.post(other, json=stop).status_code == 404
+        service.busy = lambda config_id: True
+        assert client.post(url, json=stop).status_code == 409
+        service.busy = lambda config_id: False
+        assert client.post(url, json=stop).json()['deployment']['state'] == 'stopped'
+        assert client.post(url, json={**stop, 'action': 'start'}).status_code == 200
+        wait_state(client, value['id'], 'ready')
+        assert client.post(url, json={**stop, 'action': 'remove'}).json() == {'deployment': None}
+        assert len(backend.downloads) == 1
+
+
+def test_comfy_install_is_shared_by_both_routes_and_requires_consent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    hold = threading.Event()
+    entered = threading.Event()
+
+    def install(self: Installer, *, accept_license: bool, capabilities: list[str]) -> None:
+        assert accept_license and capabilities == ['t2v']
+        entered.set()
+        hold.wait(5)
+
+    monkeypatch.setattr(Installer, 'install', install)
+    with application(tmp_path) as (client, service, backend):
+        url = '/api/local-models/recipes/comfyui-h3-lite/actions'
+        request = {'action': 'deploy', 'capabilities': ['t2v']}
+        assert client.post(url, json=request).status_code == 409
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        assert client.post(url, json=request).status_code == 409
+        assert client.post(url, json={**request, 'acceptLicense': 'true'}).status_code == 422
+        assert client.post('/api/local-h3/install', json={'acceptLicense': 'true'}).status_code == 422
+        assert client.post('/api/local-h3/uninstall', json={'models': 'true'}).status_code == 422
+        assert client.post('/api/local-h3/uninstall', json={'framework': 1}).status_code == 422
+        assert not entered.is_set()
+        try:
+            result = client.post(url, json={**request, 'acceptLicense': True})
+            assert result.json()['deployment']['state'] == 'downloading'
+            assert entered.wait(1)
+            assert client.get('/api/local-h3/status').json()['install']['running']
+            assert client.post('/api/local-h3/stop').status_code == 409
+            assert client.post('/api/local-h3/uninstall', json={'models': True}).status_code == 409
+            assert client.post('/api/local-h3/install', json={'acceptLicense': True}).status_code == 409
+        finally:
+            hold.set()
+            engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
+            engine.worker.join(5)
+        assert client.get(url.removesuffix('/actions')).json()['deployment']['state'] == 'failed'
+
+
+@pytest.mark.parametrize('managed', [True, False])
+def test_legacy_and_shared_comfy_actions_protect_active_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool,
+) -> None:
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    monkeypatch.setattr(LocalH3Manager, 'stop', lambda self: pytest.fail('busy runtime stopped'))
+    with application(tmp_path) as (client, service, backend):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('comfyui-h3-lite')
+        config = service.configs.save('video', 'http://127.0.0.1:18188', recipe.model_id, '',
+                                      connection_type='self_hosted', protocol='comfyui',
+                                      auth_mode='none', local_capabilities=['t2v'] if managed else None)
+        assert bool(engine.connections()) is managed
+        engine.busy = lambda key: key == config['id']
+        url = '/api/local-models/recipes/comfyui-h3-lite/actions'
+        assert client.post(url, json={'action': 'stop', 'deploymentId': recipe.id}).status_code == 409
+        assert client.post('/api/local-h3/stop').status_code == 409
+        assert client.post('/api/local-h3/uninstall', json={'models': True}).status_code == 409
+
+
+@pytest.mark.parametrize('output', ['', 'invalid', 'null', '[4242]', '[]'])
+def test_windows_cleanup_requires_a_confirmed_empty_process_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str,
+) -> None:
+    manager = LocalH3Manager(tmp_path / 'h3')
+    marker = manager.root / 'runtime' / 'marker'
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b'in use')
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(supervisor, 'os', SimpleNamespace(name='nt', environ={}, getpid=lambda: 1))
+    monkeypatch.setattr(supervisor, '_command_output', lambda *args, **kwargs: output)
+    if output == '[]':
+        manager.uninstall(framework=True)
+        assert not marker.exists()
+    else:
+        with pytest.raises(LocalH3Error) as blocked:
+            manager.uninstall(framework=True)
+        assert blocked.value.code == 'local_model_busy'
+        assert marker.read_bytes() == b'in use'
+
+
+@pytest.mark.parametrize('operation', ['uninstall', 'relocate'])
+def test_unresponsive_comfy_process_keeps_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str,
+) -> None:
+    manager = LocalH3Manager(tmp_path / 'h3')
+    marker = manager.root / 'runtime' / 'marker'
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b'in use')
+    process = Mock(pid=4242)
+    process.poll.return_value = None
+    process.wait.side_effect = subprocess.TimeoutExpired('comfy', 30)
+    manager.supervisor._process = process
+    monkeypatch.setattr(manager.supervisor, 'healthy', lambda *args, **kwargs: False)
+    monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [])
+    monkeypatch.setattr(supervisor, '_terminate', Mock())
+    monkeypatch.setattr('opendirector.local_h3.manager.save_root', Mock())
+    with pytest.raises(LocalH3Error) as blocked:
+        if operation == 'uninstall':
+            manager.uninstall(framework=True)
+        else:
+            manager.relocate(str(tmp_path / 'new-root'))
+    assert blocked.value.code == 'local_model_busy'
+    assert manager.supervisor._process is process
+    assert marker.read_bytes() == b'in use'
+    assert not (tmp_path / 'new-root').exists()
+
+
+@pytest.mark.parametrize('reachable', [True, False])
+def test_comfy_preserves_files_when_the_runtime_stays_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reachable: bool,
+) -> None:
+    manager = LocalH3Manager(tmp_path / 'h3')
+    monkeypatch.setattr(manager.supervisor, 'stop', lambda: False)
+    monkeypatch.setattr(manager.supervisor, 'stop_all', lambda: 0)
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: Mock() if reachable else None)
+    monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [] if reachable else [4242])
+    monkeypatch.setattr('opendirector.local_h3.manager.save_root', Mock())
+    marker = manager.root / 'runtime' / 'marker'
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b'in use')
+    target = tmp_path / 'new-root'
+
+    with pytest.raises(LocalH3Error) as uninstall:
+        manager.uninstall(framework=True)
+    assert uninstall.value.code == 'local_model_busy'
+    with pytest.raises(LocalH3Error) as relocate:
+        manager.relocate(str(target))
+    assert relocate.value.code == 'local_model_busy'
+    assert not target.exists()
+    assert marker.read_bytes() == b'in use'
+
+
+def test_reference_only_install_registers_without_a_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    monkeypatch.setattr(Installer, 'env_ready', lambda self: True)
+    monkeypatch.setattr(Installer, '_version', lambda self: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(Installer, 'capability_ready', lambda self, mode, files: mode == 'r2v')
+
+    def install(self: Installer, **kwargs: object) -> None:
+        self.layout.ensure()
+        self.layout.source.mkdir(exist_ok=True, parents=True)
+        (self.layout.source / 'main.py').touch()
+        self._write_enabled({'r2v'})
+
+    monkeypatch.setattr(Installer, 'install', install)
+    with application(tmp_path) as (client, service, backend):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('comfyui-h3-lite')
+        value = client.post('/api/local-h3/install', json={'acceptLicense': True, 'capabilities': ['r2v']})
+        assert value.status_code == 202
+        engine.worker.join(5)
+        assert engine.failure is None
+        assert engine.manager.installer.status().installed
+        assert [item['localCapabilities'] for item in engine.connections()] == [['r2v']]

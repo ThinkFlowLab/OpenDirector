@@ -155,6 +155,17 @@ class LocalProjects:
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project_id)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS project_fences (
+                    project_id TEXT PRIMARY KEY,
+                    fence INTEGER NOT NULL DEFAULT 0,
+                    path TEXT NOT NULL DEFAULT '',
+                    state TEXT NOT NULL DEFAULT 'active'
+                )
+            """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(project_fences)").fetchall()}
+            if "state" not in columns:
+                db.execute("ALTER TABLE project_fences ADD COLUMN state TEXT NOT NULL DEFAULT 'active'")
             db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
 
     def _connect_db(self, *, readonly: bool = False, timeout: float = SQLITE_WAIT_TIMEOUT_SECONDS) -> sqlite3.Connection:
@@ -313,3 +324,29 @@ class LocalProjects:
     def release(self, session: str):
         with self.lease_db_write() as db:
             db.execute("DELETE FROM sessions WHERE id=?", (session,))
+
+    def project_fence(self, db: sqlite3.Connection, project_id) -> int:
+        return self.project_fence_state(db, project_id)[0]
+
+    def project_fence_state(self, db: sqlite3.Connection, project_id) -> tuple[int, str]:
+        row = db.execute("SELECT fence, state FROM project_fences WHERE project_id=?", (str(project_id),)).fetchone()
+        if row is None:
+            return 0, "active"
+        return int(row["fence"]), str(row["state"] or "active")
+
+    def bump_project_fence(self, db: sqlite3.Connection, project_id, path: str | Path = "", *, state: str = "active") -> int:
+        key = str(project_id)
+        db.execute(
+            "INSERT INTO project_fences(project_id, fence, path, state) VALUES (?, 1, ?, ?) "
+            "ON CONFLICT(project_id) DO UPDATE SET fence = project_fences.fence + 1, path = excluded.path, state = excluded.state",
+            (key, str(path), state),
+        )
+        row = db.execute("SELECT fence FROM project_fences WHERE project_id=?", (key,)).fetchone()
+        return int(row["fence"]) if row else 1
+
+    def remove_project_fence(self, db: sqlite3.Connection, project_id) -> None:
+        db.execute("DELETE FROM project_fences WHERE project_id=?", (str(project_id),))
+
+    def trashing_project_fences(self, db: sqlite3.Connection) -> tuple[str, ...]:
+        rows = db.execute("SELECT project_id FROM project_fences WHERE state='trashing'").fetchall()
+        return tuple(str(row["project_id"]) for row in rows)
