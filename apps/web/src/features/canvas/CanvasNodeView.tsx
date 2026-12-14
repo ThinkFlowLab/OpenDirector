@@ -371,7 +371,7 @@ export const CanvasNodeView = memo(
 
 function CanvasVideoCover({ source, title }: { source: string; title: string }) {
   const t = useI18n().t;
-  const poster = useAssetMedia(source, undefined, "thumbnail");
+  const poster = useAssetMedia(source, undefined, "canvas-thumbnail");
   return poster.src ? (
     <img src={poster.src} alt={title} draggable={false} />
   ) : (

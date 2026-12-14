@@ -459,6 +459,26 @@ def api_upload(client, base, *, data=None, name='frame.png'):
     return info, body, response.json()['changed'][0]['id']
 
 
+def test_canvas_thumbnail_retains_local_protection_and_project_scope(api):
+    client, base, _, pid = api
+    _, _, aid = api_upload(client, base)
+    url = f'{base}/assets/{aid}/canvas-thumbnail'
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.headers['content-type'] == 'image/webp'
+    assert response.headers['x-content-type-options'] == 'nosniff'
+    assert response.headers['cache-control'] == 'private, no-cache'
+    assert response.content == client.get(f'{base}/assets/{aid}/thumbnail').content
+    assert client.get(url, headers={'X-OpenDirector-Request': ''}).status_code == 403
+    assert client.get(url, headers={'Origin': 'https://unrelated.invalid'}).status_code == 403
+    other = uuid4()
+    created = client.post(f'/api/creation/projects/{other}/commands', json={
+        'projectId': str(other), 'commandId': str(uuid4()), 'type': 'project.create', 'payload': {'name': 'Other'},
+    })
+    assert created.json()['status'] == 'applied'
+    assert client.get(url.replace(str(pid), str(other))).status_code == 404
+
+
 def test_public_upload_metadata_content_ranges_and_replay(api):
     client, base, projects, _ = api
     info, body, asset_id = api_upload(client, base)
@@ -621,6 +641,80 @@ def test_interrupted_http_upload_releases_lock_and_partial_bytes(storage):
         assert writer.finish().status == 'ready'
     finally:
         writer.abort()
+
+
+def test_canvas_thumbnail_uses_the_committed_head_but_checks_asset_bytes(storage, monkeypatch):
+    projects, pid, _ = storage
+    asset, _, _ = import_asset(storage)
+    cold = CreationProjects(LocalProjects(projects.local.repository))
+
+    def reject_history(*args, **kwargs):
+        pytest.fail('canvas thumbnail waited for ancestry replay')
+
+    monkeypatch.setattr(cold, '_history', reject_history)
+    service = CreationAssets(cold)
+    value, returned = service.canvas_thumbnail(pid, asset.id)
+    with Image.open(BytesIO(value)) as image:
+        image.load()
+        assert image.format == 'WEBP' and image.size == (13, 7)
+    assert returned.fingerprint == asset.fingerprint
+
+    with pytest.raises(ProjectError) as missing:
+        service.canvas_thumbnail(pid, uuid4())
+    assert missing.value.status == 404
+
+    (projects.root / 'Assets' / asset.path).write_bytes(b'wrong asset bytes')
+    with pytest.raises(ProjectError, match='内容已变化'):
+        service.canvas_thumbnail(pid, asset.id)
+
+
+def test_canvas_thumbnail_retries_when_the_project_moves_between_lookup_and_pin(storage, monkeypatch):
+    projects, pid, session = storage
+    asset, _, _ = import_asset(storage)
+    revision = projects.snapshot(pid).project.revision
+    old_path, _ = projects._published_manifest(pid)
+    projects.local.release(session)
+    service = CreationAssets(CreationProjects(LocalProjects(projects.local.repository)))
+    pin = service._pin_asset_file
+    checked = []
+
+    def move_then_pin(path, asset):
+        checked.append(path)
+        if len(checked) == 1:
+            rename = parse_command(dict(projectId=pid, commandId=uuid4(), type='project.rename',
+                payload={'name': 'Moved Assets'},
+                expectedVersions=[{'objectType': 'project', 'id': pid, 'revision': revision}]))
+            assert projects.execute(rename).status == 'applied'
+        return pin(path, asset)
+
+    monkeypatch.setattr(service, '_pin_asset_file', move_then_pin)
+    _, returned = service.canvas_thumbnail(pid, asset.id)
+    current_path, _ = service.projects._published_manifest(pid)
+    assert returned.fingerprint == asset.fingerprint
+    assert old_path != current_path
+    assert checked == [old_path, current_path]
+
+
+def test_canvas_thumbnail_does_not_authorize_reading_originals_or_writes_on_a_broken_chain(storage):
+    projects, pid, session = storage
+    folder, original = projects._published_manifest(pid)
+    asset, _, _ = import_asset(storage)
+    (folder / 'commits' / f'{original.head}.json').write_bytes(b'invalid ancestor')
+    cold = CreationProjects(LocalProjects(projects.local.repository))
+    service = CreationAssets(cold)
+
+    assert service.canvas_thumbnail(pid, asset.id)[1].id == asset.id
+    with pytest.raises(ProjectError, match='工程提交记录缺失或损坏'):
+        service.open_media(pid, asset.id)
+    with pytest.raises(ProjectError, match='工程提交记录缺失或损坏'):
+        service.thumbnail(pid, asset.id)
+    revision = cold.canvas_read_basis(pid)[0].project.revision
+    rename = parse_command(dict(projectId=pid, commandId=uuid4(), type='project.rename',
+                                payload={'name': 'Must not save'},
+                                expectedVersions=[{'objectType': 'project', 'id': pid, 'revision': revision}]))
+    with pytest.raises(ProjectError, match='工程提交记录缺失或损坏'):
+        cold.execute(rename, session=session)
+    assert cold.canvas_read_basis(pid)[0].project.name == 'Assets'
 
 
 def test_thumbnail_is_bounded_cached_and_revalidates_source(storage):

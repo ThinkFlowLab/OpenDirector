@@ -90,8 +90,6 @@ class CommitPublication:
                session=None, source='ui', files=(), deletes=(), with_history=False):
         if source not in {'ui', 'agent', 'background', 'external'}:
             raise ProjectError('无效的命令来源。')
-        if command.type in {'project.rename', 'project.trash'}:
-            return self._commit(command, apply, session, source, files, deletes, with_history)
         with self._publication_lock(command.projectId):
             return self._commit(command, apply, session, source, files, deletes, with_history)
 
@@ -154,7 +152,10 @@ class CommitPublication:
                 record=record, files=files if changed and issue is None else (),
                 deletes=deletes if changed and issue is None else ())
             if command.type in {'project.rename', 'project.trash'}:
-                return self._publish(intent, validated_history=True)
+                receipt = self._publish(intent, validated_history=True)
+                if command.type == 'project.rename' and changed:
+                    self.local.bump_project_fence(db, command.projectId, child(self.root, to_name))
+                return receipt
             # The current version and editor were checked while coordination
             # was held. The durable intent fences further work on this project.
             self._write_intent(intent)
@@ -327,15 +328,21 @@ class CommitPublication:
             pass
 
     def _recover(self):
-        self._blocked, self._warnings = {}, []
+        blocked, warnings = {}, []
         directory(self.intents)
         if not self.intents.exists():
+            with self._state_lock:
+                self._blocked, self._warnings = blocked, warnings
+            with self.local.lease_db_read() as db:
+                trashing_ids = self.local.trashing_project_fences(db)
+            for project_id in trashing_ids:
+                self._settle_stale_trashing_fence(project_id)
             return
         for file in sorted(self.intents.glob('*.json')):
             try:
                 project_id = identifier(file.stem)
             except ProjectError:
-                self._warnings.append('发现无法识别的提交日志，文件已保留。')
+                warnings.append('发现无法识别的提交日志，文件已保留。')
                 continue
             try:
                 # An active writer owns only its project. Never wait for it
@@ -350,5 +357,11 @@ class CommitPublication:
             except Timeout:
                 continue
             except (OSError, ValueError, TypeError, KeyError, ProjectError):
-                self._blocked[project_id] = True
-                self._warnings.append(f'工程 {project_id} 的提交需要恢复，相关文件已保留。')
+                blocked[project_id] = True
+                warnings.append(f'工程 {project_id} 的提交需要恢复，相关文件已保留。')
+        with self._state_lock:
+            self._blocked, self._warnings = blocked, warnings
+        with self.local.lease_db_read() as db:
+            trashing_ids = self.local.trashing_project_fences(db)
+        for project_id in trashing_ids:
+            self._settle_stale_trashing_fence(project_id)

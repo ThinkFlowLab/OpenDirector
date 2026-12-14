@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import sqlite3
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from opendirector.application.creation.creation_generation import CreationGenera
 from opendirector.application.creation.creation_pipeline import PipelineExecutor
 from opendirector.application.providers.model_catalog import ModelCatalog
 from opendirector.application.providers.model_availability import ModelAvailability
+from opendirector.application.providers.local_engines import ComfyEngine, LocalEngines, OmniEngine
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.application.preferences import Preferences
 from opendirector.application.prompt_optimization import PromptOptimization
@@ -27,7 +29,7 @@ from opendirector.application.motion.motion_generation import MotionGeneration
 from opendirector.application.motion.motion_web_render import motion_web_render_manager
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
-from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.local_projects import LocalProjects, is_transient_sqlite_error
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.infrastructure.local_inference import LocalInferenceBackend
@@ -96,6 +98,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 or any(config_id in ids for ids in creation_tools.model_jobs.values()))
     local_models = LocalModels(model_configs, local_inference_backend or LocalInferenceBackend(store.repository), busy=local_model_busy)
 
+    comfy = ComfyEngine(local_h3, local_models)
+    engines = LocalEngines(comfy, OmniEngine(local_models))
     active_agents = {}
 
     @asynccontextmanager
@@ -134,12 +138,13 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
     app.include_router(voice_routes(creation_generation.voices))
-    app.include_router(local_h3_routes(local_h3, model_configs))
-    app.include_router(local_model_routes(local_models))
+    app.include_router(local_h3_routes(comfy))
+    app.include_router(local_model_routes(local_models, engines))
     app.include_router(example_routes)
     app.state.desktop_activity = lambda: dict(
         agents=len(active_agents), generations=sum(not job.future.done() for job in creation_generation.jobs.values()),
-        tools=sum(not job.done() for job in creation_tools.jobs.values()) + motion_web_render_manager.active_job_count() + len(local_models.tasks))
+        tools=sum(not job.done() for job in creation_tools.jobs.values()) + motion_web_render_manager.active_job_count() + len(local_models.tasks) + int(comfy.installing))
+    app.state.local_engines = engines
     app.state.local_models = local_models
 
 
@@ -221,6 +226,31 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
             },
             status_code=409,
             headers={"Retry-After": "1"},
+        )
+
+    @app.exception_handler(sqlite3.Error)
+    async def sqlite_error(request, error):
+        if is_transient_sqlite_error(error):
+            chinese = "项目存储正忙，请稍后重试。"
+            return JSONResponse(
+                {
+                    "detail": localized_error(
+                        request, chinese=chinese, status=409, code="storage_busy"
+                    ),
+                    "code": "storage_busy",
+                },
+                status_code=409,
+                headers={"Retry-After": "1"},
+            )
+        chinese = "项目目录数据库操作失败，请检查目录权限、磁盘空间及文件是否被占用；原有项目数据不会自动删除。"
+        return JSONResponse(
+            {
+                "detail": localized_error(
+                    request, chinese=chinese, status=503, code="catalog_storage_error"
+                ),
+                "code": "catalog_storage_error",
+            },
+            status_code=503,
         )
 
     @app.middleware("http")

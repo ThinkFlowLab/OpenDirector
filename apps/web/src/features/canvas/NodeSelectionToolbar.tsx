@@ -202,6 +202,7 @@ export function NodeSelectionToolbar({
   const hasNodeActions = !mediaKind || hasMedia;
   const video = node.type === "video" && hasMedia;
   const maxWidth = style?.maxWidth;
+  const compactVideo = video && typeof maxWidth === "number" && maxWidth < 460;
   const [layout, setLayout] = useState<{
     width: CSSProperties["maxWidth"];
     translate: typeof t;
@@ -264,6 +265,7 @@ export function NodeSelectionToolbar({
         label,
         icon,
         glyph,
+        iconOnly: compactVideo && tool === "audio-transcribe",
         run: () => onTool(tool),
         disabled: locked,
       });
@@ -551,7 +553,7 @@ export function NodeSelectionToolbar({
       label: t("canvas.selection.assistant"),
       icon: "sparkle",
       glyph: "assistant",
-      iconOnly: video && typeof maxWidth === "number" && maxWidth < 340,
+      iconOnly: compactVideo,
       run: onAssistant,
     });
 

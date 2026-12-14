@@ -102,6 +102,10 @@ try {
       mimeType: "image/png",
       buffer,
     });
+  const image = page.locator(".react-flow__node img");
+  await image.waitFor();
+  await image.evaluate((element) => element.decode());
+  await page.getByText("Saved on this device", { exact: true }).waitFor();
   const edit = button("Connect image model");
   const segment = button("Connect selection model");
   const connectModel = button("Connect model");
@@ -110,20 +114,26 @@ try {
   await button("Smart upscale").click();
   await edit.waitFor();
   assert.ok(await generate.isDisabled());
-  const draftSaved = page.waitForResponse(
-    (response) =>
-      response.url() === project + "/commands" &&
-      response.ok() &&
-      response.request().postData()?.includes("image-hd") &&
-      response.request().postData()?.includes("normal"),
-  );
   await button("Upscale").click();
   await edit.waitFor({ state: "hidden" });
   await page.locator(".iae-generate:enabled").waitFor();
-  assert.ok(await generate.isEnabled());
+  assert.ok(await page.locator(".iae-generate").isEnabled());
   await button("Close editor").click();
-  await draftSaved;
+  await page.waitForFunction(async ({ project, headers }) => {
+    const response = await fetch(project, { headers });
+    if (!response.ok) return false;
+    const state = await response.json();
+    const source = state.canvasItems.find((item) => item.kind === "image");
+    const attached = source?.editors?.find((item) => item.kind === "media_edit");
+    const draft = state.editorDocuments.find((item) => item.id === attached?.id);
+    return draft?.data.tool === "image-hd" && draft.data.parameters.kind === "normal";
+  }, { project, headers });
   await page.getByText("Saved on this device", { exact: true }).waitFor();
+  await selectImage();
+  await button("Smart upscale").click();
+  await button("Upscale").waitFor();
+  assert.equal(await button("Upscale").getAttribute("aria-pressed"), "true");
+  await button("Close editor").click();
 
   await selectImage();
   await button("Marketing tools").click();
@@ -174,7 +184,7 @@ try {
     await button("Detect and box the subject automatically").isEnabled(),
   );
   await connect(edit, "Qwen/Qwen-Image-2.1");
-  assert.ok(await generate.isEnabled());
+  assert.ok(await page.locator(".iae-generate").isEnabled());
   assert.deepEqual([...connected.keys()], ["image.segment", "image.edit"]);
   const tasks = await page.request.get(project + "/tool-tasks", { headers });
   assert.deepEqual((await tasks.json()).tasks, []);
