@@ -1,10 +1,11 @@
 import asyncio
+from contextlib import AsyncExitStack
 import logging
 import secrets
 import time
 from uuid import UUID, uuid4, uuid5
 
-from opendirector.domain.providers.local_models import BUSY, load_catalog, local_error
+from opendirector.domain.providers.local_models import BUSY, CachedWeight, load_catalog, local_error
 from opendirector.domain.projects import ProjectError, identifier
 
 
@@ -57,7 +58,7 @@ class LocalModels:
 
     def _save(self):
         self.backend.save([{key: item.get(key) for key in
-            ('id', 'recipeId', 'configId', 'snapshot', 'revision', 'installed', 'totalBytes', 'registered')}
+            ('id', 'recipeId', 'configId', 'snapshot', 'revision', 'installed', 'totalBytes', 'registered', 'accelerated')}
             for item in self.records.values()])
 
     def _update(self, record, *, affects_catalog=False, **changes):
@@ -76,7 +77,7 @@ class LocalModels:
                 'deployments': self.deployments()}
 
     def deployments(self) -> list[dict[str, object]]:
-        fields = ('id', 'recipeId', 'configId', 'state', 'errorCode', 'progress', 'installed', 'revision', 'totalBytes')
+        fields = ('id', 'recipeId', 'configId', 'state', 'errorCode', 'progress', 'installed', 'revision', 'totalBytes', 'accelerated')
         return [{key: item.get(key) for key in fields} for item in self.records.values()]
 
     def record(self, deployment_id):
@@ -88,11 +89,16 @@ class LocalModels:
     def for_config(self, config_id):
         return next((item for item in self.records.values() if item.get('configId') == config_id), None)
 
-    def require_config(self, config_id):
+    def require_config(self, config_id: str) -> dict | None:
         record = self.for_config(config_id)
-        if record and (record['state'] != 'ready' or not self.processes.get(record['id'])
-                       or not self.processes[record['id']].alive):
+        if not record:
+            return None
+        process = self.processes.get(record['id'])
+        if record['state'] != 'ready' or not process or not process.alive:
             raise local_error('local_model_stopped')
+        if process.image_adapter:
+            return {'imageAdapter': process.image_adapter}
+        return {}
 
     def unmanaged(self, config_id):
         if self.for_config(config_id):
@@ -111,19 +117,19 @@ class LocalModels:
     def _lifecycle_lock(self, deployment_id):
         return self.lifecycle_locks[self.record(deployment_id)['recipeId']]
 
-    async def deploy(self, recipe_id):
+    async def deploy(self, recipe_id, *, accelerated: bool | None = None):
         if recipe_id not in self.recipes:
             raise local_error('local_model_recipe')
         async with self.lifecycle_locks[recipe_id]:
             record = next((item for item in self.records.values() if item['recipeId'] == recipe_id), None)
-            return self._schedule(recipe_id, record)
+            return self._schedule(recipe_id, record, accelerated)
 
-    async def start_deployment(self, deployment_id):
+    async def start_deployment(self, deployment_id, *, accelerated: bool | None = None):
         async with self._lifecycle_lock(deployment_id):
             record = self.record(deployment_id)
-            return self._schedule(record['recipeId'], record)
+            return self._schedule(record['recipeId'], record, accelerated)
 
-    def _schedule(self, recipe_id, record):
+    def _schedule(self, recipe_id, record, accelerated: bool | None = None):
         if self.closed:
             raise local_error('local_model_recipe')
         if not self.device['supported']:
@@ -136,6 +142,8 @@ class LocalModels:
                       'configId': str(uuid5(UUID(deployment_id), 'model-config')), 'installed': False, 'registered': False,
                       'revision': None, 'snapshot': None, 'totalBytes': None}
             self.records[record['id']] = record
+        if accelerated is not None:
+            record['accelerated'] = accelerated
         self._update(record, state='preparing', errorCode=None, progress=None)
         self._save()
         self.tasks[record['id']] = asyncio.create_task(self._deploy(record))
@@ -180,6 +188,8 @@ class LocalModels:
             phase_error = 'local_model_start'
             self._update(record, state='starting', progress=None)
             self._progress(record, {'phase': 'launching_process'})
+            if record.get('accelerated') is not None:
+                recipe = {**recipe, 'accelerated': record['accelerated']}
             process = await self.backend.launch(recipe, record['snapshot'])
             self.processes[record['id']] = process
             await self.backend.ready(process, recipe, on_progress=lambda value: self._progress(record, value))
@@ -228,6 +238,49 @@ class LocalModels:
                 self.requests[deployment_id] -= 1
                 released = True
         return process.url, process.token, release
+
+    async def restart(self, deployment_id: str) -> None:
+        async with self._lifecycle_lock(deployment_id):
+            record = self.record(deployment_id)
+            if not record['installed'] or record['state'] != 'ready':
+                raise local_error('local_model_recipe')
+            await self._stop(record)
+            self._schedule(record['recipeId'], record)
+
+    def weight_owners(self) -> dict[tuple[str, str], list[str]]:
+        owners = {}
+        for recipe in self.recipes.values():
+            for item in (recipe, *recipe.get('dependencies', [])):
+                if item.get('revision'):
+                    owners.setdefault((item['modelId'], item['revision']), []).append(recipe['id'])
+        return owners
+
+    async def weights(self) -> list[CachedWeight]:
+        owners = self.weight_owners()
+        try:
+            weights = await asyncio.to_thread(self.backend.cached_weights, owners.keys())
+        except (OSError, RuntimeError) as error:
+            raise local_error('local_weights_changed') from error
+        deployed = {record['recipeId'] for record in self.records.values()}
+        result = []
+        available = self.device['supported'] and self.backend.cleanup_python is not None
+        for (model, revision), (path, size, complete) in weights.items():
+            recipes = owners[model, revision]
+            result.append(CachedWeight(modelId=model, revision=revision, path=path, bytes=size,
+                                       complete=complete, recipeIds=recipes, cleanupAvailable=available,
+                                       inUse=bool(deployed.intersection(recipes))))
+        return result
+
+    async def remove_weights(self, model_id: str, revision: str) -> None:
+        owners = self.weight_owners().get((model_id, revision))
+        if not owners or not self.device['supported']:
+            raise local_error('local_model_recipe', 404)
+        async with AsyncExitStack() as stack:
+            for key in sorted(owners):
+                await stack.enter_async_context(self.lifecycle_locks[key])
+            if any(record['recipeId'] in owners for record in self.records.values()):
+                raise local_error('local_weights_busy')
+            await self.backend.remove_weights(model_id, revision)
 
     async def stop(self, deployment_id):
         async with self._lifecycle_lock(deployment_id):

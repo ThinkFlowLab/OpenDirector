@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import KeysView
 from contextlib import contextmanager, suppress
 import hashlib
 from importlib.metadata import PackageNotFoundError, version
@@ -56,7 +57,8 @@ def _atomic_json(path, value):
 
 
 class InferenceProcess:
-    def __init__(self, process, child_pid, log, url, token):
+    def __init__(self, process, child_pid, log, url, token, *, image_adapter=None):
+        self.image_adapter = image_adapter
         self.process, self.child_pid, self.log = process, child_pid, log
         self.url, self.token = url, token
 
@@ -97,17 +99,19 @@ class LocalInferenceBackend:
         self.python = None
         self.gateway_lock = asyncio.Lock()
 
-    def disk_space(self):
+    def disk_space(self) -> dict[str, int]:
         return {'runtimeFreeBytes': local_hardware.disk_free_bytes(self.runtime),
                 'weightsFreeBytes': local_hardware.disk_free_bytes(self.cache)}
 
-    def device(self):
+    def device(self) -> dict[str, str | int | bool | None]:
         host = local_hardware.host()
         mac_version = platform.mac_ver()[0]
-        supported = (host.system == 'Darwin' and host.arch == 'arm64'
-                     and sys.version_info[:2] == (3, 12) and bool(mac_version)
-                     and int(mac_version.split('.')[0]) >= 15)
-        return {'supported': supported, 'platform': host.system, 'arch': host.arch,
+        is_supported = (
+            host.system == 'Darwin' and host.arch == 'arm64'
+            and sys.version_info[:2] == (3, 12) and bool(mac_version)
+            and int(mac_version.split('.')[0]) >= 15
+        )
+        return {'supported': is_supported, 'platform': host.system, 'arch': host.arch,
                 'memoryBytes': host.memory_bytes, **self.disk_space()}
 
     def open(self):
@@ -218,6 +222,45 @@ class LocalInferenceBackend:
         if not external:
             _atomic_json(marker, spec)
 
+    def cached_weights(self, artifacts: KeysView[tuple[str, str]]) -> dict[tuple[str, str], tuple[str, int, bool]]:
+        cache = self.cache.resolve()
+        result = {}
+        for model_id, revision in artifacts:
+            folder = cache / ('models--' + model_id.replace('/', '--'))
+            snapshot = folder / 'snapshots' / revision
+            if not snapshot.is_dir() or snapshot.resolve() != snapshot:
+                continue
+            files = {}
+            complete = True
+            for entry in snapshot.rglob('*'):
+                if entry.is_dir() and not entry.is_symlink():
+                    continue
+                target = entry.resolve()
+                if not (target.is_relative_to(folder) or target.is_relative_to(cache / 'blobs')) or not target.is_file():
+                    complete = False
+                    continue
+                stat = target.stat()
+                files[stat.st_dev, stat.st_ino] = stat.st_size
+            result[model_id, revision] = str(snapshot), sum(files.values()), complete and bool(files)
+        return result
+
+    @property
+    def cleanup_python(self) -> Path | None:
+        python = Path(os.environ.get('OPENDIRECTOR_OMNI_PYTHON') or self.runtime / 'bin' / 'python')
+        if python.is_file() and os.access(python, os.X_OK):
+            return python
+        return None
+
+    async def remove_weights(self, model_id: str, revision: str) -> None:
+        python = self.cleanup_python
+        if python is None:
+            raise local_error('local_weights_changed')
+        try:
+            await self._run([python, '-I', '-B', WORKER, 'remove-revision', model_id, revision],
+                            log_id='runtime', timeout=60)
+        except (OSError, RuntimeError, TimeoutError) as error:
+            raise local_error('local_weights_changed') from error
+
     async def download(self, recipe, revision, on_progress):
         self.cache.mkdir(parents=True, exist_ok=True)
         result = {}
@@ -231,6 +274,13 @@ class LocalInferenceBackend:
         if not isinstance(result.get('snapshot'), str) or not isinstance(result.get('revision'), str):
             raise local_error('local_model_download')
         return result['snapshot'], result['revision']
+
+    def acceleration(self, recipe_id: str, filename: str, size: int) -> str:
+        path = self.root / 'adapters' / recipe_id / filename
+        try:
+            return 'available' if path.is_file() and path.stat().st_size == size else 'missing'
+        except OSError:
+            return 'missing'
 
     async def launch(self, recipe, snapshot):
         token = secrets.token_hex(32)
@@ -257,7 +307,25 @@ class LocalInferenceBackend:
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1', 0))
             port = reservation.getsockname()[1]
-        arguments = [str(self.python), '-I', '-B', '-m', 'vllm_omni.entrypoints.cli.main', 'serve', str(snapshot),
+        image_adapter = None
+        entrypoint = ['-m', 'vllm_omni.entrypoints.cli.main']
+        if recipe['id'] == 'qwen3-asr-0.6b':
+            env.update(VLLM_METAL_BACKEND='mlx', VLLM_USE_HW_AGNOSTIC='0')
+            entrypoint = ['-m', 'vllm.entrypoints.cli.main']
+        elif recipe['id'] == 'moss-transcribe-diarize':
+            entrypoint = [str(WORKER.parent / 'local_asr' / 'serve.py')]
+        elif 'optionalAdapter' in recipe and recipe.get('accelerated', True):
+            adapter = recipe['optionalAdapter']
+            path = self.root / 'adapters' / recipe['id'] / adapter['file']
+            if recipe.get('accelerated') or path.exists() or path.is_symlink():
+                if not path.is_file() or path.stat().st_size != adapter['bytes']:
+                    with (self.root / 'logs' / (recipe['id'] + '.log')).open('a') as log:
+                        log.write(f"Invalid adapter file: {adapter['file']}\n")
+                    raise local_error('local_model_start')
+                entrypoint = [str(WORKER.parent / 'local_moss_image' / 'serve.py'),
+                              str(path.absolute()), adapter['sha256']]
+                image_adapter = {'id': adapter['id'], 'sampling': adapter['sampling']}
+        arguments = [str(self.python), '-I', '-B', *entrypoint, 'serve', str(snapshot),
                      '--served-model-name', recipe['modelId'], '--host', '127.0.0.1', '--port', str(port), *args]
         log_path = self.root / 'logs' / (recipe['id'] + '.log')
         log = log_path.open('ab')
@@ -266,7 +334,8 @@ class LocalInferenceBackend:
             env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=log, start_new_session=True)
         try:
             value = json.loads(await asyncio.wait_for(process.stdout.readline(), 10))
-            return InferenceProcess(process, int(value['childPid']), log, f'http://127.0.0.1:{port}', token)
+            return InferenceProcess(process, int(value['childPid']), log, f'http://127.0.0.1:{port}', token,
+                                    image_adapter=image_adapter)
         except BaseException:
             if process.stdin:
                 process.stdin.close()

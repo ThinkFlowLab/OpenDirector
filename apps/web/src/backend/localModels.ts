@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
 
+export type LocalAction = "deploy" | "start" | "stop" | "restart" | "remove";
 export type DeploymentState =
   | "preparing"
   | "downloading"
   | "starting"
+  | "running"
   | "ready"
   | "stopping"
   | "stopped"
@@ -13,13 +15,35 @@ export interface LocalRecipe {
   id: string;
   name: string;
   modelId: string;
-  kind: "image" | "audio";
-  operation: "image" | "tts" | "asr";
+  kind: "image" | "audio" | "video";
+  operation: "image" | "tts" | "asr" | "video";
   downloadBytes: number | null;
   experimental: boolean;
   referenceAudio: boolean;
 }
+export interface LibraryModel {
+  modelId: string;
+  name: string;
+  kind: LocalRecipe["kind"];
+  recipes: {
+    id: string;
+    acceleration?: "available" | "missing";
+    capabilities: string[];
+    actions: LocalAction[];
+    engine: string;
+    setup: string;
+    requirement: string;
+    dependencies: string[];
+    backend: string;
+    license: string | null;
+    platformSupported: boolean;
+    experimental: boolean;
+    referenceAudio: boolean;
+    downloadBytes: number | null;
+  }[];
+}
 export interface LocalDeployment {
+  accelerated?: boolean | null;
   id: string;
   recipeId: string;
   configId: string | null;
@@ -29,6 +53,7 @@ export interface LocalDeployment {
   revision: string | null;
   totalBytes: number | null;
   progress: {
+    percent?: number;
     phase?: string;
     phaseStartedAt?: number;
     artifact?: string;
@@ -55,6 +80,11 @@ export interface LocalModelsSnapshot {
   directory: string;
   modelCacheDirectory: string;
   runtime: { id: string; state: string; shared: boolean };
+  library?: LibraryModel[];
+  directories?: Record<
+    string,
+    { weights: string; runtime: string; logs: string }
+  >;
   recipes: LocalRecipe[];
   deployments: LocalDeployment[];
 }
@@ -70,10 +100,13 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
   changed.current = onCatalogChanged;
   const alive = useRef(true);
   const requestId = useRef(0);
+  const libraryOpen = useRef(false);
   const refresh = useCallback(async () => {
     const serial = ++requestId.current;
     try {
-      const next = await request<LocalModelsSnapshot>("/local-models");
+      const next = await request<LocalModelsSnapshot>(
+        libraryOpen.current ? "/local-models?library=true" : "/local-models",
+      );
       if (!alive.current || serial !== requestId.current) return;
       const previous = current.current;
       current.current = next;
@@ -110,6 +143,13 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
       clearTimeout(timer);
     };
   }, [refresh]);
+  const watchLibrary = useCallback(() => {
+    libraryOpen.current = true;
+    void refresh();
+    return () => {
+      libraryOpen.current = false;
+    };
+  }, [refresh]);
   const act = async (path: string, options: RequestInit) => {
     try {
       setError("");
@@ -123,14 +163,43 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
   };
   return {
     snapshot,
+    watchLibrary,
+    execute: (
+      recipe: string,
+      action: LocalAction,
+      deploymentId?: string,
+      accelerated?: boolean,
+    ) =>
+      act(
+        "/local-models/recipes/" + encodeURIComponent(recipe) + "/actions",
+        json("POST", { action, deploymentId, accelerated }),
+      ),
     error,
     refresh,
-    deploy: (recipeId: string) =>
-      act("/local-models", json("POST", { recipeId })),
     start: (id: string) => act(`/local-models/${id}/start`, { method: "POST" }),
-    stop: (id: string) => act(`/local-models/${id}/stop`, { method: "POST" }),
-    remove: (id: string) => act(`/local-models/${id}`, { method: "DELETE" }),
   };
 }
 
 export type LocalModelsClient = ReturnType<typeof useLocalModels>;
+
+export interface CachedWeight {
+  modelId: string;
+  revision: string;
+  bytes: number;
+  complete: boolean;
+  inUse: boolean;
+  cleanupAvailable: boolean;
+  recipeIds: string[];
+  path: string;
+}
+
+export function cachedWeights() {
+  return request<CachedWeight[]>("/local-models/weights");
+}
+
+export function deleteWeights({ modelId, revision }: CachedWeight) {
+  return request<void>(
+    "/local-models/weights/remove",
+    json("POST", { modelId, revision, confirm: true }),
+  );
+}
