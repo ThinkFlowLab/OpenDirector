@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 test("index.html boot script applies saved Arabic lang/dir before React mounts", async () => {
   const { readFile } = await import("node:fs/promises");
   const html = await readFile(new URL("../../../apps/web/index.html", import.meta.url), "utf8");
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)].map((m) => m[1]);
   const boot = scripts.find((s) => s.includes("opendirector.locale.v1"));
   assert.ok(boot, "locale boot script present");
   const documentElement: Record<string, unknown> = { dataset: {} };

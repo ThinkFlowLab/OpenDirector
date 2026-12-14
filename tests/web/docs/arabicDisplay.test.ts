@@ -42,7 +42,6 @@ function failure(patch: Partial<GenerationFailure>): GenerationFailure {
 }
 
 test("Arabic plurals use zero one two few many and other forms", () => {
-  // Interpolated values are bidi-isolated in Arabic output.
   assert.equal(translate("ar-EG", "common.count.items", { count: 0 }), "لا عناصر");
   assert.equal(translate("ar-EG", "common.count.items", { count: 1 }), "عنصر واحد");
   assert.equal(translate("ar-EG", "common.count.items", { count: 2 }), "عنصران");

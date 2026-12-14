@@ -341,9 +341,6 @@ export function TimelineEditor({
     { length: Math.ceil(viewportWidth / pixelsPerSecond / rulerStep) + 4 },
     (_, i) => rulerStart + i * rulerStep,
   ).filter((time) => time <= visibleDuration);
-  // A pending zoom keeps the scale and scroll it will apply, so a second
-  // wheel tick inside the two-frame window compounds from the pending
-  // values instead of the stale pre-zoom ones, and cancels the older frame.
   const zoomPending = useRef<{ scale: number; scrollLeft: number } | null>(
     null,
   );
@@ -363,8 +360,6 @@ export function TimelineEditor({
     );
     zoomPending.current = { scale: value, scrollLeft: nextScrollLeft };
     setPixelsPerSecond(value);
-    // Apply after the wider content lays out; assigning in the first frame
-    // can clamp to the previous scroll range and lose the anchor.
     cancelAnimationFrame(zoomFrame.current);
     zoomFrame.current = requestAnimationFrame(() => {
       zoomFrame.current = requestAnimationFrame(() => {

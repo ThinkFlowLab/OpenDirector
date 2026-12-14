@@ -78,9 +78,6 @@ function entriesOf(text) {
         formValues.set(form[1], form[2]);
       }
     }
-    // Placeholders and script checks read the parsed string values only, so
-    // comments, plural keys, and escape sequences in the raw segment cannot
-    // leak into the comparison.
     const values = formValues
       ? [...formValues.values()]
       : [...segment.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
@@ -120,8 +117,6 @@ const enFiles = new Set(
 const arFiles = new Set(
   (await readdir(arDir)).filter((name) => name.endsWith(".ts")),
 );
-// Values that stay Latin in every locale: key combinations, product and
-// protocol names, field identifiers, and the language's own name.
 const localeInvariantKeys = new Set([
   "canvas.workspace.help.toolsKeys",
   "canvas.workspace.help.clipboardKeys",
@@ -199,7 +194,6 @@ for (const file of zhFiles) {
         `ar-EG/${file}: ${key} must be a plural object like en-US`,
       );
     if (enEntry.forms && arEntry.forms) {
-      // Arabic CLDR categories: zero, one, two, few, many, other.
       for (const form of ["zero", "one", "two", "few", "many", "other"]) {
         if (!arEntry.forms.has(form)) {
           problems.push(

@@ -207,7 +207,6 @@ async function assertLocaleSurvivesReload(page, target) {
 const browser = await launchBrowser();
 try {
   const page = await browser.newPage({ locale: "ar-EG" });
-  // Seed once; init scripts rerun per navigation.
   await page.addInitScript(() => {
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
     if (!sessionStorage.getItem("opendirector.test.localeSeeded")) {

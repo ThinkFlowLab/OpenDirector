@@ -35,9 +35,6 @@ function interpolate(
   locale: Locale = activeLocale,
 ): string {
   if (!params) return template;
-  // Interpolated values (model ids, file names, URLs) are usually Latin
-  // text; isolate them so bidi reordering cannot move trailing digits or
-  // punctuation across the Arabic sentence around them.
   const isolate = locale === "ar-EG";
   return template.replace(/\{(\w+)\}/g, (match, name: string) => {
     const value = params[name];
@@ -52,8 +49,6 @@ function interpolate(
 }
 
 function entryFor(locale: Locale, key: string): MessageEntry | undefined {
-  // Arabic falls back to English before the Chinese canonical catalog, so a
-  // runtime gap never leaks Chinese into the Arabic UI.
   return (
     catalogs[locale][key] ??
     (locale === "ar-EG" ? catalogs["en-US"][key] : undefined) ??

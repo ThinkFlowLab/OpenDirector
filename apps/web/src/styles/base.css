@@ -96,8 +96,6 @@ code {
 @keyframes canvas-loading-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .canvas-loading-spinner { animation: none; } }
 
-/* Directional affordances mirror in RTL: forward/back chevrons and arrows
-   point toward inline-end, which is the physical left. */
 [dir="rtl"] svg[data-directional] {
   transform: scaleX(-1);
 }
