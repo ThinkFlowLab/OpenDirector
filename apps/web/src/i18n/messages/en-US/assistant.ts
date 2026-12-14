@@ -179,6 +179,8 @@ export const assistant = {
     "The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn keeps its output in the trace.",
   "assistant.failure.output":
     "The Agent CLI returned output this app cannot read, so this turn has no reply. Check its version and this turn's trace, or choose another runtime.",
+  "assistant.failure.budget":
+    "This turn's context is over the request budget. Start a new conversation, remove references or attachments, or clear archived conversations, then retry.",
   "assistant.reply.copy": "Copy",
   "assistant.reply.suggestions": "Suggested replies",
   "assistant.reply.useSuggestion": "Use this suggestion as the draft text",

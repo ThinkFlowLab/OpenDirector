@@ -64,9 +64,9 @@ def assistant(tmp_path, monkeypatch):
         yield client, root + '/assistant', contexts
 
 
-def send(client, path, conversation_id, text):
-    response = client.post(path + '/turns', json={'id': str(uuid4()), 'runtime': 'default',
-        'conversationId': conversation_id, 'text': text})
+def send(client, path, conversation_id, text, headers=None, turn_id=None):
+    response = client.post(path + '/turns', headers=headers, json={'id': turn_id or str(uuid4()),
+        'runtime': 'default', 'conversationId': conversation_id, 'text': text})
     assert response.status_code == 200, response.text
     return response
 
@@ -1931,3 +1931,50 @@ def test_split_index_retains_v1_and_recovers_interrupted_write_and_deletion(tmp_
     assert not reopened.cleanup()
     assert not (index.root / f'{root}.json').exists()
     assert old.read_bytes() == original
+
+
+def test_context_budget_returns_a_diagnosable_error(assistant, monkeypatch, tmp_path):
+    client, path, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4096')
+    cid = client.get(path).json()['conversationId']
+    turn_id = str(uuid4())
+    events = frames(send(client, path, cid, 'x' * 6000, turn_id=turn_id))
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'context_budget_exceeded'
+    assert '上下文' in reply['error']
+    assert contexts == []
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert (budget['limit'], budget['bytes'] > 4096, budget['omittedTurns']) == (4096, True, 0)
+    assert timing['calls'] == []
+
+
+def test_context_budget_error_is_localized_in_english(assistant, monkeypatch):
+    client, path, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4096')
+    cid = client.get(path).json()['conversationId']
+    events = frames(send(client, path, cid, 'x' * 6000, headers={'Accept-Language': 'en-US'}))
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'context_budget_exceeded'
+    assert 'request budget' in reply['error']
+    assert contexts == []
+
+
+def test_context_budget_drops_old_turns_before_streaming(assistant, monkeypatch, tmp_path):
+    client, path, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4000')
+    cid = client.get(path).json()['conversationId']
+    send(client, path, cid, 'a' * 2500)
+    turn_id = str(uuid4())
+    send(client, path, cid, 'b' * 2500, turn_id=turn_id)
+    assert len(contexts[-1]) == 1
+    assert contexts[-1][0]['content'].startswith('Earlier 1 turn omitted to fit the context budget.')
+    assert contexts[-1][0]['content'].endswith('b' * 2500)
+    saved = client.get(path).json()['messages']
+    assert [message['text'] for message in saved if message['role'] == 'user'] == ['a' * 2500, 'b' * 2500]
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert (budget['limit'], budget['omittedTurns'], budget['bytes'] <= 4000) == (4000, 1, True)
+    assert timing['summary']['calls'] > 0

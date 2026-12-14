@@ -18,7 +18,9 @@ from fastapi import APIRouter, Header, Query
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from opendirector.agent.budget import ContextBudgetError, fit_context
 from opendirector.agent.conversations import ConversationIndex, conversation_summary, reused_ids
+from opendirector.agent.decisions import DecisionStore
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.context import RunContext, RuntimeId
 from opendirector.agent.references import TurnReference, resolve_turn_references
@@ -984,6 +986,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         reported_model = None
         run_session = plan['run_session']
         timing: dict = {}
+        budget_stats: dict | None = None
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
         stop_renewal = threading.Event()
@@ -1056,6 +1059,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if plan['preferences']:
                 context[-1]['content'] += '\nUser model preferences for this turn: ' + json.dumps(plan['preferences'], ensure_ascii=False)
                 context[-1]['content'] += '\nUse these models for new generation unless the user explicitly requests another. If unavailable or unsuitable, explain and ask before substituting. Keep existing nodes on their configured models unless the user requests a change.'
+            try:
+                context, budget_stats = fit_context(context)
+            except ContextBudgetError as failure:
+                budget_stats = failure.stats
+                raise
             run = RunContext(runtime=message['runtime'], project_id=project_id, turn_id=turn_id,
                 session=run_session, directory=plan['directory'], config=plan['config'], messages=context,
                 selected_skills=message.get('skills') or [], thinking=plan['thinking'],
@@ -1149,7 +1157,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         await pending_renewal
                 try:
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
-                                            round(time.monotonic() - turn_started, 3))
+                                            round(time.monotonic() - turn_started, 3),
+                                            details=({'contextBudget': budget_stats} if budget_stats else None))
                 except Exception:
                     logger.exception(f'agent.turn.timing.failed project_id={project_id} turn_id={turn_id}')
             chain.last = saved

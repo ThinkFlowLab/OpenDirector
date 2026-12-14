@@ -178,6 +178,8 @@ export const assistant = {
     "Agent 命令行在本轮结束前退出：请检查其登录与配置，原始输出见本轮轨迹。",
   "assistant.failure.output":
     "Agent 命令行返回了无法识别的内容，本轮没有回复：请检查其版本与本轮轨迹，或改用其他运行时。",
+  "assistant.failure.budget":
+    "本轮上下文超过请求预算：请新建对话、减少引用或附件，或清理已归档对话后重试。",
   "assistant.reply.copy": "复制",
   "assistant.reply.suggestions": "建议回复",
   "assistant.reply.useSuggestion": "用这条建议填写草稿",
