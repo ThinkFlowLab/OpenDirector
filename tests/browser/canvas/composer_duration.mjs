@@ -126,26 +126,16 @@ try {
     exact: true,
   });
   assert.doesNotMatch(await parameters.innerText(), /秒/);
-  const order = await trigger.evaluate((element) => {
-    const mode = element.parentElement.querySelector(
-      '[aria-label="视频创作模式"]',
-    );
-    const add = element.parentElement.querySelector(
-      '[aria-label="添加参考素材"]',
-    );
-    return (
-      !!(
-        mode.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING
-      ) &&
-      !!(
-        add.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING
-      )
-    );
-  });
-  assert.equal(
-    order,
-    true,
-    "Duration follows video mode and the empty reference control",
+  const row = trigger.locator("..");
+  const mode = row.getByRole("combobox", { name: "视频创作模式", exact: true });
+  const add = row.getByRole("button", { name: "添加参考素材", exact: true });
+  await mode.waitFor();
+  await add.waitFor();
+  assert.deepEqual(
+    await mode.or(add).or(trigger).evaluateAll((controls) =>
+      controls.map((control) => control.getAttribute("aria-label")),
+    ),
+    ["视频创作模式", "添加参考素材", "视频生成时长"],
   );
   const popup = page.getByRole("dialog", {
     name: "视频生成时长设置",
@@ -159,10 +149,6 @@ try {
   await popup.waitFor();
   const followControl = popup.getByRole("checkbox", {
     name: "跟随控制视频",
-    exact: true,
-  });
-  const mode = page.getByRole("combobox", {
-    name: "视频创作模式",
     exact: true,
   });
   await followControl.check();
