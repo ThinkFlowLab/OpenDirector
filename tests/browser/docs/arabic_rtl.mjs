@@ -407,7 +407,7 @@ try {
     await welcome.getByRole("button", { name: "استخدم بيئة مساعد موجودة", exact: true }).click();
     await welcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
     await welcome.getByRole("button", { name: /^Codex/ }).click();
-    await welcome.getByText("اختر نموذج اللغة لاستخدامه مع Codex.").waitFor();
+    await welcome.getByText("اختر نموذج اللغة لاستخدامه مع ⁨Codex⁩.").waitFor();
     const modelSearch = welcome.getByRole("searchbox", { name: "ابحث في نماذج اللغة" });
     await modelSearch.waitFor();
     const modelOptions = welcome.locator(".cw-welcome-model-list .cw-welcome-option");
