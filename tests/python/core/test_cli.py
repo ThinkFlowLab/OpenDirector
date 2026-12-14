@@ -81,6 +81,46 @@ def test_voice_list_cli_rejects_invalid_page_size(size, monkeypatch):
     client.request.assert_not_called()
 
 
+@pytest.mark.parametrize('live', [False, True], ids=['http', 'agent'])
+@pytest.mark.parametrize('select_model', [False, True])
+def test_audio_transcribe_uses_project_tool_tasks(live, select_model, monkeypatch):
+    source, task, model = [str(uuid4()) for _ in range(3)]
+    client = Mock(live=live, opened=False)
+    client.path.side_effect = lambda suffix: '/api/creation/projects/current' + suffix
+    client.call.return_value = client.request.return_value = {'id': task, 'status': 'queued'}
+    monkeypatch.setattr(cli, 'Client', lambda *args: client)
+    options = ['--model', model] if select_model else []
+    result = CliRunner().invoke(cli.app, ['audio', 'transcribe', '--asset-id', source,
+        '--operation-id', task, *options])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)['id'] == task
+    if live:
+        client.call.assert_called_once_with('audio_transcribe', dict(taskId=task, sourceAssetId=source,
+            **({'modelConfigId': model} if select_model else {})), identity=UUID(task))
+    else:
+        client.open.assert_called_once()
+        client.request.assert_called_once_with('POST', '/api/creation/projects/current/tool-tasks', json=dict(
+            id=task, tool='audio-transcribe', sourceAssetIds=[source], parameters={},
+            **({'modelConfigIds': {'audio.transcribe': model}} if select_model else {})))
+
+
+@pytest.mark.parametrize('live', [False, True], ids=['http', 'agent'])
+@pytest.mark.parametrize('action', ['get', 'cancel', 'publish'])
+def test_transcription_task_cli_uses_the_original_task(live, action, monkeypatch):
+    task = str(uuid4())
+    client = Mock(live=live, opened=False)
+    client.path.side_effect = lambda suffix: '/api/creation/projects/current' + suffix
+    client.call.return_value = client.request.return_value = {'id': task, 'tool': 'audio-transcribe'}
+    monkeypatch.setattr(cli, 'Client', lambda *args: client)
+    result = CliRunner().invoke(cli.app, ['audio', 'transcription-task', task, '--action', action])
+    assert result.exit_code == 0, result.output
+    if live:
+        client.call.assert_called_once_with('transcription_task', dict(taskId=task, action=action))
+    else:
+        assert client.request.call_args_list[0].args == ('GET', '/api/creation/projects/current/tool-tasks/' + task)
+        assert client.request.call_count == (1 if action == 'get' else 2)
+
+
 def test_voice_create_sends_private_fields_in_multipart_to_api(tmp_path, monkeypatch):
     model = ModelConfigs(tmp_path).save('audio', 'http://voice.test/v1', 'Drama3', '',
         connection_type='self_hosted', protocol='openai', auth_mode='none')['id']
@@ -792,6 +832,7 @@ def test_capabilities_names_commands_that_have_no_command_model(help_color):
     assert result.exit_code == 0, result.output
     listed = {entry["command"]: entry for entry in json.loads(result.output)["commands"]}
     assert {"job wait", "job show", "project show", "query", "model list", "model show",
+            "audio transcribe", "audio transcription-task",
             "model availability", "asset import", "video create", "video compress",
             "video compression-task", "video structure-reference", "video structure-reference-task",
             "video blockout", "video blockout-task", "canvas add-material",
@@ -1174,3 +1215,93 @@ def test_cli_main_preserves_http_duplicate_project_id_command_conflict_message(t
     assert exited.value.code == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload == {"error": "This project ID is already in use.", "code": "command_conflict"}
+
+
+def test_cli_version_is_local_unless_url_is_explicit(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENDIRECTOR_ROOT", str(tmp_path))
+    monkeypatch.setenv("OPENDIRECTOR_DESKTOP_EXECUTABLE", "/test/OpenDirector")
+    runner = CliRunner()
+    local = runner.invoke(cli.app, ["version", "--json"])
+    assert local.exit_code == 0, local.output
+    assert json.loads(local.output)["installation"] == "desktop"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("args, language, expected, absent", [
+    ([], "zh-CN", ["更新说明", "Timeline", "更新源码"], ["Release notes"]),
+    (["--check"], "en-US", ["Available update", "1.0.0"], ["Timeline", "pip install"]),
+    (["--dry-run"], "en-US", ["pip install -e ."], ["Timeline"]),
+])
+def test_cli_checks_the_local_installation_without_a_server(args, language, expected, absent, monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENDIRECTOR_ROOT", str(tmp_path))
+    monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", language)
+    monkeypatch.delenv("OPENDIRECTOR_DESKTOP_EXECUTABLE", raising=False)
+    monkeypatch.setattr("opendirector.updates._installation", lambda desktop: ("0.1.0", "source"))
+    original = httpx.AsyncClient
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(200, json=[dict(
+            tag_name="v1.0.0", draft=False, prerelease=False, assets=[],
+            html_url="https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.0.0",
+            body="# Timeline\n\x1b]0;attack\x07")])
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs:
+                        original(transport=httpx.MockTransport(handle), **kwargs))
+    result = CliRunner().invoke(cli.app, ["update", *args], color=True)
+    assert result.exit_code == 0, result.output
+    assert all(item in result.output for item in expected)
+    assert not any(item in result.output for item in [*absent, "\x1b", "\x07"])
+    request, = requests
+    assert request.url.host == "api.github.com"
+    assert "authorization" not in request.headers
+
+
+def test_cli_explicit_url_checks_server_without_project_context(monkeypatch, tmp_path):
+    from opendirector.updates import Updates
+    state = Updates(tmp_path).snapshot()
+    state.update(current="0.1.2", platform="Linux x64", installation="pip", upgradeMethod="pip")
+    original = httpx.Client
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={**state, "error": "limited"})
+        return httpx.Response(200, json=state)
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs:
+                        original(transport=httpx.MockTransport(handle), **kwargs))
+    runner = CliRunner()
+    session = str(uuid4())
+    opts = ["--url", "http://server.test", "--session", session]
+    version = runner.invoke(cli.app, [*opts, "version", "--json"])
+    assert version.exit_code == 0, version.output
+    assert json.loads(version.output) == dict(current="0.1.2", platform="Linux x64", installation="pip")
+    update = runner.invoke(cli.app, [*opts, "update", "--json"])
+    assert update.exit_code == 1
+    assert json.loads(update.output)["error"] == "limited"
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("GET", "/api/updates"), ("POST", "/api/updates/check")]
+    assert all("X-OpenDirector-Session" not in request.headers for request in requests)
+
+
+@pytest.mark.parametrize("change", [
+    {"latest": None},
+    {"compatible": None},
+    {"releaseUrl": "https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.0.1"},
+    {"downloadUrl": "https://example.org/fake.dmg"},
+])
+def test_cli_rejects_invalid_remote_updates(monkeypatch, tmp_path, change):
+    from opendirector.updates import Updates
+    state = Updates(tmp_path).snapshot()
+    state.update(current="0.1.2", latest="1.0.0", compatible="1.0.0", status="available",
+                 releaseUrl="https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.0.0")
+    state.update(change)
+    original = httpx.Client
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=state))
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(transport=transport, **kwargs))
+    result = CliRunner().invoke(cli.app, ["--url", "http://server.test", "update", "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"error": "invalid"}

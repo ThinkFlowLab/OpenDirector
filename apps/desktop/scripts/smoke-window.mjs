@@ -98,7 +98,16 @@ export async function smokeWindow({ window, host, getLocale }) {
   window.focus();
   window.webContents.focus();
   await waitFor(() => window.isFocused(), 'Desktop window could not take focus before search');
-  await window.webContents.executeJavaScript("document.querySelector('.od-sidebar-search-toggle').click()");
+  const searchButton = await waitFor(() => window.webContents.executeJavaScript(`(() => {
+    const button = document.querySelector('.od-sidebar-search-toggle');
+    if (!button) return null;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    return button.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+  })()`), 'Project search button is not clickable');
+  window.webContents.sendInputEvent({ type: 'mouseMove', ...searchButton });
+  window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...searchButton });
+  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...searchButton });
   await waitFor(() => window.webContents.executeJavaScript("document.activeElement === document.querySelector('.od-sidebar-search')"), 'Project search did not take focus');
   const firstProject = await window.webContents.executeJavaScript("document.querySelector('.od-project-sidebar nav button span').textContent");
   for (const query of ['__no_matching_project__', `  ${firstProject.toLocaleUpperCase()}  `, '']) {
@@ -372,14 +381,16 @@ async function completeWelcome(window) {
   const { webContents } = window;
   for (const [selector, label, error] of [
     ['.cw-welcome-intro .cw-welcome-primary', null, 'Welcome did not offer Get started'],
-    ['.cw-welcome-connection-options > button:last-child', null, 'Welcome did not offer an existing harness'],
-    ['.cw-welcome-options > button', 'OpenCode', 'Bundled OpenCode was not available in Welcome'],
-    ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting OpenCode'],
+    ['.cw-welcome-connection-options > button:first-child', null, 'Welcome did not offer a language model'],
+    ['.cw-welcome-options > button', 'desktop-smoke-agent', 'Saved language model was not available in Welcome'],
+    ['.cw-welcome-actions > .cw-welcome-primary', 'Continue', 'Welcome did not offer Continue after connecting the built-in agent'],
+    ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting the built-in agent'],
   ]) {
     await waitFor(() => webContents.executeJavaScript(`(() => {
       const label = ${JSON.stringify(label)};
       const buttons = document.querySelectorAll(${JSON.stringify(`dialog.cw-welcome[open] ${selector}`)});
-      const button = [...buttons].find(item => !item.matches(':disabled') && (!label || item.querySelector('strong')?.textContent === label));
+      const button = [...buttons].find(item => !item.matches(':disabled') &&
+        (!label || item.querySelector('strong')?.textContent === label || item.textContent?.trim() === label));
       if (!button) return false;
       button.click();
       return true;
