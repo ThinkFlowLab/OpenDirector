@@ -1722,6 +1722,29 @@ async def test_task_tool_input_failure_releases_id_before_service_dispatch(gatew
 
 
 @pytest.mark.anyio
+async def test_audio_transcribe_retries_invalid_model_by_omitting_it(gateway):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    args = {'taskId': str(uuid4()), 'sourceAssetId': str(uuid4())}
+    submit = AsyncMock(return_value={'id': args['taskId'], 'tool': 'audio-transcribe', 'status': 'queued'})
+    gateway.business.generation = SimpleNamespace(tool_tasks=SimpleNamespace(submit=submit))
+
+    rejected = await gateway.call('task', 'audio_transcribe', {**args, 'modelConfigId': 'invalid-uuid'})
+    assert rejected.error
+    submit.assert_not_called()
+
+    accepted = await gateway.call('task', 'audio_transcribe', args)
+    assert accepted.error is None, accepted.value
+    assert submit.call_args.args[1]['modelConfigIds'] == {}
+    assert (await gateway.call('task', 'audio_transcribe', args)).value == accepted.value
+    conflict = await gateway.call('task', 'audio_transcribe', {**args, 'modelConfigId': str(uuid4())})
+    assert conflict.value['code'] == 'command_conflict'
+    submit.assert_awaited_once()
+    await gateway.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('failure_kind', ['value', 'key', 'validation'])
 async def test_task_service_failure_keeps_id_bound(gateway, failure_kind):
     from types import SimpleNamespace
