@@ -68,8 +68,6 @@ test('Native dialogs have matching keys and placeholders in every locale', () =>
     placeholders(withoutPlurals(migrationMessages['en-US'])));
 });
 
-
-
 test('Command registration preserves existing files and supports repeated installation', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'od-command-'));
   const destination = join(directory, 'opendirector');

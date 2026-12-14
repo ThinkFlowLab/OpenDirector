@@ -41,8 +41,7 @@ function interpolate(
     if (value === undefined) return match;
     const text =
       typeof value === "number" && locale === "ar-EG"
-        ? // Egyptian Arabic uses Latin digits; group thousands only.
-          new Intl.NumberFormat("ar-EG-u-nu-latn").format(value)
+        ? new Intl.NumberFormat("ar-EG-u-nu-latn").format(value)
         : String(value);
     return isolate ? `\u2068${text}\u2069` : text;
   });

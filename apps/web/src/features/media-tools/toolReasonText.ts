@@ -4,6 +4,7 @@ import { getActiveLocale } from "../../i18n/messages.ts";
 import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
 import { availabilityReason } from "../../backend/availability.ts";
+import { CAPABILITY_AR } from "./toolReasonTextAr.ts";
 
 const CAPABILITY: Record<string, string> = {
   对话: "chat",
@@ -24,8 +25,6 @@ const CAPABILITY: Record<string, string> = {
   相机与场景估计: "camera and scene estimation",
   三维人体重建: "3D body reconstruction",
 };
-
-import { CAPABILITY_AR } from "./toolReasonTextAr.ts";
 
 const NEED = /^需要接入具备「(.+)」能力的模型。$/;
 

@@ -58,6 +58,10 @@ test("Arabic plurals use zero one two few many and other forms", () => {
     "\u2068100\u2069 عنصر",
   );
   assert.equal(
+    translate("ar-EG", "common.count.items", { count: 1234567 }),
+    "\u20681,234,567\u2069 عنصرًا",
+  );
+  assert.equal(
     translate("ar-EG", "assistant.reply.showEarlier", { count: 2 }),
     "عرض استدعاءين سابقين",
   );
