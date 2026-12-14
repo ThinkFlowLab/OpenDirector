@@ -147,12 +147,12 @@ export const models = {
   "models.services.manage": "إدارة",
   "models.services.count": {
     one: "{count} نموذج",
-    other: "{count} نموذج", two: "نموذجان", few: "{count} نماذج", many: "{count} نموذجًا"
+    other: "{count} نموذج", two: "نموذجان", few: "{count} نماذج", zero: "لا نماذج", many: "{count} نموذجًا"
   },
   "models.services.remove": "إزالة الخدمة",
   "models.services.removeConfirm": {
     one: "إزالة هذه الخدمة وإعداد {count} نموذج؟ ستُحفظ أصول المشروع.",
-    other: "إزالة هذه الخدمة وإعدادات {count} نموذج؟ ستُحفظ أصول المشروع.", two: "إزالة هذه الخدمة وإعداد نموذجين؟ ستُحفظ أصول المشروع.", few: "إزالة هذه الخدمة وإعدادات {count} نماذج؟ ستُحفظ أصول المشروع.", many: "إزالة هذه الخدمة وإعدادات {count} نموذجًا؟ ستُحفظ أصول المشروع."
+    other: "إزالة هذه الخدمة وإعدادات {count} نموذج؟ ستُحفظ أصول المشروع.", two: "إزالة هذه الخدمة وإعداد نموذجين؟ ستُحفظ أصول المشروع.", few: "إزالة هذه الخدمة وإعدادات {count} نماذج؟ ستُحفظ أصول المشروع.", zero: "إزالة هذه الخدمة؟ ستُحفظ أصول المشروع.", many: "إزالة هذه الخدمة وإعدادات {count} نموذجًا؟ ستُحفظ أصول المشروع."
   },
   "models.services.removing": "جارٍ الإزالة…",
   "models.services.confirmRemove": "تأكيد الإزالة",
@@ -254,7 +254,7 @@ export const models = {
   "models.service.tooManyModels": "يمكن لكل خدمة تفعيل 200 نموذج كحد أقصى",
   "models.service.willEnable": {
     one: "سيتم تفعيل {count} نموذج",
-    other: "سيتم تفعيل {count} نموذج", two: "سيتم تفعيل نموذجين", few: "سيتم تفعيل {count} نماذج", many: "سيتم تفعيل {count} نموذجًا"
+    other: "سيتم تفعيل {count} نموذج", two: "سيتم تفعيل نموذجين", few: "سيتم تفعيل {count} نماذج", zero: "لن يتم تفعيل أي نموذج", many: "سيتم تفعيل {count} نموذجًا"
   },
   "models.service.selectAtLeastOne": "حدّد نموذجًا واحدًا على الأقل",
   "models.service.saving": "جارٍ الحفظ…",

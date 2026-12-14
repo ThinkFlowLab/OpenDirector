@@ -22,7 +22,7 @@ export const assistant = {
   "assistant.sessions.loading": "جارٍ تحميل المحادثات…",
   "assistant.sessions.messageCount": {
     one: "{count} رسالة",
-    other: "{count} رسالة", two: "رسالتان", few: "{count} رسائل", many: "{count} رسالةً"
+    other: "{count} رسالة", two: "رسالتان", few: "{count} رسائل", zero: "لا رسائل", many: "{count} رسالةً"
   },
   "assistant.sessions.noMessages": "لا توجد رسائل",
   "assistant.sessions.hasDraft": "مسودة",
@@ -87,7 +87,7 @@ export const assistant = {
   "assistant.panel.pendingCancel": "إلغاء المراجع المعلّقة",
   "assistant.panel.pendingCount": {
     one: "{count} مرجع بانتظار الإدراج",
-    other: "{count} مرجع بانتظار الإدراج", two: "مرجعان بانتظار الإدراج", few: "{count} مراجع بانتظار الإدراج", many: "{count} مرجعًا بانتظار الإدراج"
+    other: "{count} مرجع بانتظار الإدراج", two: "مرجعان بانتظار الإدراج", few: "{count} مراجع بانتظار الإدراج", zero: "لا مراجع بانتظار الإدراج", many: "{count} مرجعًا بانتظار الإدراج"
   },
   "assistant.panel.pendingDisabled":
     "حقل الإدخال غير متاح الآن. يرجى الانتظار.",
@@ -124,19 +124,19 @@ export const assistant = {
   "assistant.reply.status.jobsRunning": "مهام قيد التشغيل",
   "assistant.reply.tools": {
     one: "النشاط · {count} استدعاء",
-    other: "النشاط · {count} استدعاء", two: "النشاط · استدعاءان", few: "النشاط · {count} استدعاءات", many: "النشاط · {count} استدعاءً"
+    other: "النشاط · {count} استدعاء", two: "النشاط · استدعاءان", few: "النشاط · {count} استدعاءات", zero: "النشاط · لا استدعاءات", many: "النشاط · {count} استدعاءً"
   },
   "assistant.reply.progress": "اكتمل {done}/{total}",
   "assistant.reply.failedCount": "فشل {count}",
   "assistant.reply.interruptedCount": "قُطع {count}",
   "assistant.reply.unsettledCount": {
     one: "{count} انتظار لم يكتمل",
-    other: "{count} انتظار لم يكتمل", two: "انتظاران لم يكتملا", few: "{count} انتظارات لم تكتمل", many: "{count} انتظارًا لم يكتمل"
+    other: "{count} انتظار لم يكتمل", two: "انتظاران لم يكتملا", few: "{count} انتظارات لم تكتمل", zero: "لا انتظارات لم تكتمل", many: "{count} انتظارًا لم يكتمل"
   },
   "assistant.reply.jobsRunningCount": "{count} ما تزال مهامها قيد التشغيل",
   "assistant.reply.showEarlier": {
     one: "عرض {count} استدعاء سابق",
-    other: "عرض {count} استدعاء سابق", two: "عرض استدعاءين سابقين", few: "عرض {count} استدعاءات سابقة", many: "عرض {count} استدعاءً سابقًا"
+    other: "عرض {count} استدعاء سابق", two: "عرض استدعاءين سابقين", few: "عرض {count} استدعاءات سابقة", zero: "لا استدعاءات سابقة", many: "عرض {count} استدعاءً سابقًا"
   },
   "assistant.reply.modelRuntime": "{model} - {runtime}",
   "assistant.reply.segmentStart": "البدء",
@@ -145,7 +145,7 @@ export const assistant = {
   "assistant.reply.elapsed": "المنقضي {time}",
   "assistant.reply.showEarlierSteps": {
     one: "عرض {count} خطوة سابقة",
-    other: "عرض {count} خطوة سابقة", two: "عرض خطوتين سابقتين", few: "عرض {count} خطوات سابقة", many: "عرض {count} خطوةً سابقة"
+    other: "عرض {count} خطوة سابقة", two: "عرض خطوتين سابقتين", few: "عرض {count} خطوات سابقة", zero: "لا خطوات سابقة", many: "عرض {count} خطوةً سابقة"
   },
   "assistant.reply.arguments": "وسائط الاستدعاء",
   "assistant.reply.result": "النتيجة",
@@ -208,7 +208,7 @@ export const assistant = {
   "assistant.media.collapse": "إخفاء المرفقات",
   "assistant.media.expand": {
     one: "عرض {count} مرفق",
-    other: "عرض {count} مرفق", two: "عرض مرفقين", few: "عرض {count} مرفقات", many: "عرض {count} مرفقًا"
+    other: "عرض {count} مرفق", two: "عرض مرفقين", few: "عرض {count} مرفقات", zero: "لا مرفقات", many: "عرض {count} مرفقًا"
   },
   "assistant.media.unavailable": "لا يمكن معاينة هذا المرفق الآن",
   "assistant.media.loading": "جارٍ تحميل المعاينة…",
@@ -340,7 +340,7 @@ export const assistant = {
   "assistant.activity.running": "قيد التشغيل: {label}",
   "assistant.activity.runningCount": {
     one: " ({count} قيد التشغيل)",
-    other: " ({count} قيد التشغيل)", two: " (قيد التشغيل: 2)", few: " ({count} قيد التشغيل)", many: " ({count} قيد التشغيل)"
+    other: " ({count} قيد التشغيل)", two: " (قيد التشغيل: 2)", few: " ({count} قيد التشغيل)", zero: " (لا شيء قيد التشغيل)", many: " ({count} قيد التشغيل)"
   },
   "assistant.activity.thinking": "جارٍ التفكير…",
   "assistant.activity.plan": "تنفيذ الخطة: {step}",

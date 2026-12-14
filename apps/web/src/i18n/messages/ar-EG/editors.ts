@@ -83,7 +83,7 @@ export const editors = {
   "editors.layers.openFailed": "تعذّر فتح مستند الطبقات",
   "editors.layers.sizeAndCount": {
     one: "{width} × {height} · {count} طبقة",
-    other: "{width} × {height} · {count} طبقة", two: "{width} × {height} · طبقتان", few: "{width} × {height} · {count} طبقات", many: "{width} × {height} · {count} طبقةً"
+    other: "{width} × {height} · {count} طبقة", two: "{width} × {height} · طبقتان", few: "{width} × {height} · {count} طبقات", zero: "{width} × {height} · لا طبقات", many: "{width} × {height} · {count} طبقةً"
   },
   "editors.layers.zoomOut": "تصغير عرض الطبقات",
   "editors.layers.fitView": "ملاءمة العرض",
@@ -95,7 +95,7 @@ export const editors = {
   "editors.layers.showLayer": "إظهار الطبقة {name}",
   "editors.layers.maskStrokes": {
     one: "القناع · {count} ضربة فرشاة",
-    other: "القناع · {count} ضربة فرشاة", two: "القناع · ضربتا فرشاة", few: "القناع · {count} ضربات فرشاة", many: "القناع · {count} ضربة فرشاة"
+    other: "القناع · {count} ضربة فرشاة", two: "القناع · ضربتا فرشاة", few: "القناع · {count} ضربات فرشاة", zero: "القناع · لا ضربات فرشاة", many: "القناع · {count} ضربة فرشاة"
   },
   "editors.layers.kind.image": "صورة",
   "editors.layers.kind.text": "نص",
@@ -136,7 +136,7 @@ export const editors = {
   "editors.layers.colorAria": "لون الطبقة",
   "editors.layers.mask.title": {
     one: "قناع مرسوم يدويًا · {count} ضربة فرشاة",
-    other: "قناع مرسوم يدويًا · {count} ضربة فرشاة", two: "قناع مرسوم يدويًا · ضربتا فرشاة", few: "قناع مرسوم يدويًا · {count} ضربات فرشاة", many: "قناع مرسوم يدويًا · {count} ضربة فرشاة"
+    other: "قناع مرسوم يدويًا · {count} ضربة فرشاة", two: "قناع مرسوم يدويًا · ضربتا فرشاة", few: "قناع مرسوم يدويًا · {count} ضربات فرشاة", zero: "قناع مرسوم يدويًا · لا ضربات فرشاة", many: "قناع مرسوم يدويًا · {count} ضربة فرشاة"
   },
   "editors.layers.mask.clear": "مسح القناع",
   "editors.layers.mask.hint":
@@ -175,7 +175,7 @@ export const editors = {
   "editors.layers.error.fileReadFailed": "فشلت قراءة الملف.",
   "editors.layers.error.maxLayers": {
     one: "يدعم المحرر المحلي حتى {count} طبقة.",
-    other: "يدعم المحرر المحلي حتى {count} طبقة.", two: "يدعم المحرر المحلي حتى طبقتين.", few: "يدعم المحرر المحلي حتى {count} طبقات.", many: "يدعم المحرر المحلي حتى {count} طبقةً."
+    other: "يدعم المحرر المحلي حتى {count} طبقة.", two: "يدعم المحرر المحلي حتى طبقتين.", few: "يدعم المحرر المحلي حتى {count} طبقات.", zero: "يدعم المحرر المحلي حتى لا طبقات.", many: "يدعم المحرر المحلي حتى {count} طبقةً."
   },
   "editors.layers.error.notImage": "«{name}» ليست صورة.",
   "editors.layers.notice.selectMaskLayer":
@@ -240,7 +240,7 @@ export const editors = {
     "هذا ليس ملف طبقات مدعومًا من OpenDirector.",
   "editors.layerDocument.error.tooManyLayers": {
     one: "يمكن أن يحتوي ملف الطبقات على {count} طبقة كحد أقصى.",
-    other: "يمكن أن يحتوي ملف الطبقات على {count} طبقة كحد أقصى.", two: "يمكن أن يحتوي ملف الطبقات على طبقتين كحد أقصى.", few: "يمكن أن يحتوي ملف الطبقات على {count} طبقات كحد أقصى.", many: "يمكن أن يحتوي ملف الطبقات على {count} طبقةً كحد أقصى."
+    other: "يمكن أن يحتوي ملف الطبقات على {count} طبقة كحد أقصى.", two: "يمكن أن يحتوي ملف الطبقات على طبقتين كحد أقصى.", few: "يمكن أن يحتوي ملف الطبقات على {count} طبقات كحد أقصى.", zero: "يمكن أن يحتوي ملف الطبقات على لا طبقات كحد أقصى.", many: "يمكن أن يحتوي ملف الطبقات على {count} طبقةً كحد أقصى."
   },
   "editors.layerDocument.error.emptyId": "معرّف طبقة فارغ أو مكرر.",
   "editors.layerDocument.error.remoteImage":

@@ -52,10 +52,10 @@ export const common = {
   "common.error.unknown": "خطأ غير معروف",
   "common.error.saveUnconfirmed":
     "لم يتم تأكيد الحفظ: {reason} تحقق من الحالة الحالية وحاول مرة أخرى.",
-  "common.count.nodes": { one: "عقدة واحدة", other: "{count} عقدة", two: "عقدتان", few: "{count} عقد", many: "{count} عقدةً" },
-  "common.count.items": { one: "عنصر واحد", other: "{count} عنصر", two: "عنصران", few: "{count} عناصر", many: "{count} عنصرًا" },
-  "common.count.results": { one: "نتيجة واحدة", other: "{count} نتيجة", two: "نتيجتان", few: "{count} نتائج", many: "{count} نتيجةً" },
-  "common.count.images": { one: "صورة واحدة", other: "{count} صورة", two: "صورتان", few: "{count} صور", many: "{count} صورةً" },
-  "common.count.videos": { one: "فيديو واحد", other: "{count} فيديو", two: "فيديوان", few: "{count} فيديوهات", many: "{count} فيديو" },
-  "common.count.seconds": { one: "ثانية واحدة", other: "{count} ثانية", two: "ثانيتان", few: "{count} ثوانٍ", many: "{count} ثانيةً" },
+  "common.count.nodes": { one: "عقدة واحدة", other: "{count} عقدة", two: "عقدتان", few: "{count} عقد", zero: "لا عقد", many: "{count} عقدةً" },
+  "common.count.items": { one: "عنصر واحد", other: "{count} عنصر", two: "عنصران", few: "{count} عناصر", zero: "لا عناصر", many: "{count} عنصرًا" },
+  "common.count.results": { one: "نتيجة واحدة", other: "{count} نتيجة", two: "نتيجتان", few: "{count} نتائج", zero: "لا نتائج", many: "{count} نتيجةً" },
+  "common.count.images": { one: "صورة واحدة", other: "{count} صورة", two: "صورتان", few: "{count} صور", zero: "لا صور", many: "{count} صورةً" },
+  "common.count.videos": { one: "فيديو واحد", other: "{count} فيديو", two: "فيديوان", few: "{count} فيديوهات", zero: "لا فيديوهات", many: "{count} فيديو" },
+  "common.count.seconds": { one: "ثانية واحدة", other: "{count} ثانية", two: "ثانيتان", few: "{count} ثوانٍ", zero: "لا ثوانٍ", many: "{count} ثانيةً" },
 } satisfies Record<string, string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string }>;

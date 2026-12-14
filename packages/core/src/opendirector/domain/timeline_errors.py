@@ -71,9 +71,9 @@ def timeline_error_message(code: str, language: str | None) -> str | None:
     if messages is None:
         return None
     primary = (language or "").strip().split(",", 1)[0].split(";", 1)[0].strip().lower()
-    subtag = primary.split("-", 1)[0]
+    subtag = primary.replace("_", "-").split("-", 1)[0]
     if subtag == "ar":
-        return TIMELINE_MESSAGES_AR[code]
+        return TIMELINE_MESSAGES_AR.get(code, messages[1])
     return messages[0 if subtag in {"", "zh"} else 1]
 
 

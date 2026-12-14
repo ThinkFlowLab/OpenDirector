@@ -329,6 +329,49 @@ ENGLISH_BY_CODE = {
 }
 
 ARABIC_BY_CODE = {
+    'audio_subtitle_source': 'لا يمكن استخدام النص المفرّغ المولّد كترجمة للدبلجة. اختر ترجمة هدف أو ملفًا مستوردًا.',
+    'audio_video_link_download': 'تعذّر تحميل الفيديو. تحقق من أن الصفحة عامة وقابلة للتشغيل، ثم حاول مرة أخرى.',
+    'audio_video_link_duration': 'يجب أن يشير رابط الفيديو إلى فيديو مدته من 4 ثوانٍ إلى 6 دقائق.',
+    'audio_video_link_size': 'يتجاوز الفيديو المحمّل 50 ميغابايت. استخدم مقطعًا أقصر أو ارفع الفيديو.',
+    'audio_video_link_storage': 'يتطلب تحويل رابط صفحة ويب تخزين كائنات. هيّئه، أو استخدم رابط فيديو مباشرًا أو فيديو مرفوعًا.',
+    'audio_video_link_unsupported': 'لا يمكن تحويل هذه الصفحة إلى ملف فيديو. استخدم رابط فيديو مباشرًا أو ارفع الفيديو.',
+    'audio_video_link_url': 'يجب أن يكون رابط الفيديو عنوان http(s) عامًا لا يشير إلى شبكة خاصة.',
+    'audio_video_source': 'رابط الفيديو العام مدعوم فقط في Seed Audio.',
+    'canvas_position_space_required': 'حدّد positionSpace للوحة أو العنصر الأب عند إنشاء عنصر داخل مجموعة.',
+    'h3_timeline_guides_deployment': 'تتطلب إعدادات أدلة الخط الزمني الأصلية نقطة نهاية FastH3 مستضافة ذاتيًا ومتوافقة.',
+    'h3_timeline_guides_mixed': 'استخدم أدلة الفيديو المولّد أو إطارات مفتاحية مستقلة لهذا المقطع.',
+    'h3_timeline_guides_single_model': 'هيّئ أدلة الخط الزمني الأصلية لنموذج FastH3 واحد في كل مرة.',
+    'h3_timeline_guides_source_limit': 'استخدم فيديو مصدر واحدًا بالضبط لمقطع H3.',
+    'h3_timeline_guides_unsupported': 'لا يدعم هذا النشر أو وضع الفيديو أدلة الخط الزمني لمقاطع H3.',
+    'model_append_conflict': 'يمكن لهذا الإجراء إضافة النماذج فقط. غيّر اتصال الخدمة في الإعدادات.',
+    'model_key_required': 'أدخل مفتاح API لهذه الخدمة. لا يمكن استخدام المفاتيح المحفوظة إلا عند عنوان URL الأصلي.',
+    'pipeline_assembly_changed': 'تغيّرت وصفة تجميع المجموعة أثناء التنفيذ.',
+    'pipeline_assembly_invalid': 'المجموعة أو الخط الزمني أو مهمة المنبع المطلوبة للتجميع غير متاحة.',
+    'tool_adapter_conflict': 'لا يدعم محوّل النموذج المحفوظ هذه القدرة. تحقق من المحوّل في الإعدادات.',
+    'tool_connection_changed': 'تغيّر الاتصال المحفوظ أثناء الفحص. حدّث وحاول مرة أخرى.',
+    'tool_connection_invalid': 'اختر خدمة محفوظة متوافقة أو أدخل عنوان URL لخدمة جديدة.',
+    'tool_depth_unreachable': 'تعذّر الاتصال بنموذج العمق. لم يُرسل أي طلب عمق. تحقق من الخدمة وإعادة توجيه المنافذ، ثم حاول مرة أخرى.',
+    'tool_model_incompatible': 'لا يدعم هذا النموذج والبروتوكول الأداة المطلوبة. تحقق من معرّف النموذج.',
+    'tool_model_not_listed': 'لم تُدرج الخدمة هذا النموذج. تحقق من معرّف النموذج وعنوان URL للخدمة.',
+    'tool_model_probe_failed': 'تعذّرت قراءة قائمة النماذج. تحقق من عنوان URL للخدمة ومفتاح API ونقطة نهاية /models.',
+    'tool_source_kind': 'يجب أن يكون كل أصل مصدر فيديو مدعومًا لهذه الأداة.',
+    'transcription_generation': 'تخدم نماذج التعرف على الكلام أداة التفريغ. اختر نموذج تركيب كلام للتوليد.',
+    'transcription_source': 'قدّم تسجيلًا صوتيًا أو فيديو واحدًا.',
+    'workflow_assembly_busy': 'تشغيل التجميع هذا قيد المعالجة بالفعل. انتظر نتيجته.',
+    'workflow_media_failed': 'فشلت معالجة الوسائط. تحقق من FFmpeg وفيديوهات المصدر.',
+    'workflow_media_invalid': 'لا تتطابق إطارات المصدر أو هندستها أو مسارها الصوتي مع التجميع.',
+    'local_model_platform': 'يتطلب النشر المحلي حاليًا macOS 15 أو أحدث على Mac بمعالج Apple Silicon وPython 3.12.',
+    'local_model_recipe': 'اختر نموذجًا محليًا من الكتالوج.',
+    'local_model_busy': 'يعمل هذا النموذج المحلي. انتظر انتهاء طلباته قبل إيقافه.',
+    'local_model_disk': 'مساحة القرص غير كافية. حرّر مساحة وحاول مرة أخرى.',
+    'local_model_runtime': 'تعذّر تجهيز بيئة الاستدلال. تحقق من سجل النموذج المحلي وحاول مرة أخرى.',
+    'local_model_download': 'لم يكتمل تحميل النموذج. حاول مرة أخرى لاستئناف التحميل الحالي.',
+    'local_model_start': 'لم تصبح خدمة النموذج جاهزة. تحقق من سجل النموذج المحلي.',
+    'local_model_stopped': 'النموذج المحلي غير قيد التشغيل. شغّله في الإعدادات أولاً.',
+    'local_model_auth': 'بيانات اعتماد النموذج المحلي غير صالحة. أعد تحميل إعدادات النموذج.',
+    'local_model_managed': 'أدر هذه الخدمة من صفحة النماذج المحلية.',
+    'local_model_locked': 'مثيل آخر من OpenDirector يدير النماذج المحلية.',
+    'local_model_state': 'تعذّرت قراءة سجلات تثبيت النموذج المحلي. تم الاحتفاظ بالملف الأصلي.',
     'local_h3_not_installed': 'بيئة تشغيل H3 المحلية غير مثبّتة. افتح الإعدادات، النموذج المحلي، وثبّتها أولاً.',
     'local_h3_not_running': 'بيئة تشغيل H3 المحلية غير قيد التشغيل. شغّلها قبل التوليد.',
     'local_h3_installing': 'جارٍ تثبيت بيئة تشغيل H3 المحلية بالفعل.',
@@ -638,7 +681,7 @@ def _primary_language_tag(value: str | None) -> str:
 
 
 def _primary_language_subtag(value: str | None) -> str:
-    return _primary_language_tag(value).split("-", 1)[0]
+    return _primary_language_tag(value).replace("_", "-").split("-", 1)[0]
 
 
 def wants_arabic_language(value: str | None) -> bool:
@@ -700,7 +743,7 @@ def model_list_message_arabic(chinese: str) -> str | None:
         return None
     status = int(upstream_status[1])
     queried = re.search(r'GET (\S+?)[）)]', chinese)
-    where = f"، GET {queried[1]}" if queried else ""
+    where = f"، \u2066GET {queried[1]}\u2069" if queried else ""
     if status >= 500:
         hint = "الخدمة غير متاحة مؤقتًا"
     else:
@@ -755,10 +798,10 @@ def localized_error_for_language(
         if code == 'reference_invalid':
             chat = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 的来源或素材版本已失效，请重新选择此引用。', chinese)
             if chat:
-                return f'مرجع المحادثة {chat[1]} له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
+                return f'مرجع المحادثة \u2066{chat[1]}\u2069 له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
             unknown = re.fullmatch(r'聊天引用 ([0-9a-f-]+) 不属于当前对话。', chinese)
             if unknown:
-                return f'مرجع المحادثة {unknown[1]} لا ينتمي إلى المحادثة الحالية.'
+                return f'مرجع المحادثة \u2066{unknown[1]}\u2069 لا ينتمي إلى المحادثة الحالية.'
         generic = code in {"operation_rejected", "invalid_input"}
         if generic and status in {413, 502, 504}:
             return ARABIC_BY_STATUS[status]

@@ -492,6 +492,11 @@ export function CanvasIcon({ name, size = 18, ...props }: CanvasIconProps) {
       strokeLinejoin="round"
       aria-hidden="true"
       data-dropdown-chevron={icon === "chevronDown" ? "" : undefined}
+      data-directional={
+        icon === "chevronRight" || icon === "arrowRight" || icon === "arrowLeft"
+          ? ""
+          : undefined
+      }
       {...props}
     >
       {icons[icon] ?? icons.file}

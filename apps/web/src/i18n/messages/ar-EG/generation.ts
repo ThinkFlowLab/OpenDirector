@@ -161,7 +161,7 @@ export const generation = {
     "لا توجد مدد قابلة للاختيار لهذا النموذج بعد",
   "generation.duration.seconds": {
     one: "{count} ثانية",
-    other: "{count} ثانية", two: "ثانيتان", few: "{count} ثوانٍ", many: "{count} ثانيةً"
+    other: "{count} ثانية", two: "ثانيتان", few: "{count} ثوانٍ", zero: "لا ثوانٍ", many: "{count} ثانيةً"
   },
   "generation.duration.settings": "إعدادات مدة الفيديو",
   "generation.composer.title": "إعدادات إنشاء {title}",
@@ -183,7 +183,7 @@ export const generation = {
   "generation.field.maxDurationSeconds": "حتى {count} ثانية",
   "generation.field.imageCount": {
     one: "{count} صورة",
-    other: "{count} صورة", two: "صورتان", few: "{count} صور", many: "{count} صورةً"
+    other: "{count} صورة", two: "صورتان", few: "{count} صور", zero: "لا صور", many: "{count} صورةً"
   },
   "generation.field.resolutionAria": "الدقة {value}",
   "generation.field.duration": "المدة",
@@ -306,7 +306,7 @@ export const generation = {
 
   "generation.overlay.tasks": {
     one: "{count} مهمة",
-    other: "{count} مهمة", two: "مهمتان", few: "{count} مهام", many: "{count} مهمةً"
+    other: "{count} مهمة", two: "مهمتان", few: "{count} مهام", zero: "لا مهام", many: "{count} مهمةً"
   },
   "generation.activity.preparing": "جارٍ تجهيز المراجع",
   "generation.activity.submitting": "جارٍ الإرسال إلى خدمة النموذج",
@@ -368,11 +368,11 @@ export const generation = {
   "generation.picker.onlySelected": "المحددة فقط",
   "generation.picker.count": {
     one: "{count} نموذج",
-    other: "{count} نموذج", two: "نموذجان", few: "{count} نماذج", many: "{count} نموذجًا"
+    other: "{count} نموذج", two: "نموذجان", few: "{count} نماذج", zero: "لا نماذج", many: "{count} نموذجًا"
   },
   "generation.picker.selectAll": {
     one: "تحديد النموذج ({count})",
-    other: "تحديد كل النماذج ({count})", two: "تحديد كل النماذج ({count})", few: "تحديد كل النماذج ({count})", many: "تحديد كل النماذج ({count})"
+    other: "تحديد كل النماذج ({count})", two: "تحديد كل النماذج ({count})", few: "تحديد كل النماذج ({count})", zero: "تحديد كل النماذج ({count})", many: "تحديد كل النماذج ({count})"
   },
   "generation.picker.deselectAll": "إلغاء تحديد الكل",
   "generation.picker.showDetails": "عرض إمكانيات الخدمة لـ {id}",
@@ -380,11 +380,11 @@ export const generation = {
   "generation.picker.fetching": "جارٍ جلب قائمة النماذج",
   "generation.picker.fetched": {
     one: "تم جلب {count} نموذج",
-    other: "تم جلب {count} نموذج", two: "تم جلب نموذجين", few: "تم جلب {count} نماذج", many: "تم جلب {count} نموذجًا"
+    other: "تم جلب {count} نموذج", two: "تم جلب نموذجين", few: "تم جلب {count} نماذج", zero: "لم يتم جلب أي نموذج", many: "تم جلب {count} نموذجًا"
   },
   "generation.picker.loadedPreset": {
     one: "تم تحميل {count} نموذج جاهز",
-    other: "تم تحميل {count} نموذج جاهز", two: "تم تحميل نموذجين جاهزين", few: "تم تحميل {count} نماذج جاهزة", many: "تم تحميل {count} نموذجًا جاهزًا"
+    other: "تم تحميل {count} نموذج جاهز", two: "تم تحميل نموذجين جاهزين", few: "تم تحميل {count} نماذج جاهزة", zero: "لم يتم تحميل أي نموذج جاهز", many: "تم تحميل {count} نموذجًا جاهزًا"
   },
   "generation.picker.connecting": "جارٍ الاتصال بالخدمة…",
   "generation.picker.noReturned": "لم تُرجع الخدمة أي نماذج",

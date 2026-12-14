@@ -90,7 +90,7 @@ export const canvasShell = {
     "اختر حجم الشبكة بمفاتيح الأسهم، حتى 7 صفوف في 7 أعمدة",
   "canvas.selection.gridSplitConfirm": {
     one: "تقسيم إلى {count} صورة",
-    other: "تقسيم إلى {count} صورة", two: "تقسيم إلى صورتين", few: "تقسيم إلى {count} صور", many: "تقسيم إلى {count} صورةً"
+    other: "تقسيم إلى {count} صورة", two: "تقسيم إلى صورتين", few: "تقسيم إلى {count} صور", zero: "تقسيم إلى لا صور", many: "تقسيم إلى {count} صورةً"
   },
 
   "canvas.selection.tool.smartEdit": "تحرير ذكي",
@@ -208,7 +208,7 @@ export const canvasShell = {
   "canvas.textWindow.locked": "هذه العقدة مقفلة؛ للعرض فقط",
   "canvas.textWindow.count": {
     one: "{count} حرف",
-    other: "{count} حرف", two: "حرفان", few: "{count} أحرف", many: "{count} حرفًا"
+    other: "{count} حرف", two: "حرفان", few: "{count} أحرف", zero: "لا أحرف", many: "{count} حرفًا"
   },
   "canvas.project.examples": "لوحات أمثلة",
 } satisfies Record<string, string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string }>;

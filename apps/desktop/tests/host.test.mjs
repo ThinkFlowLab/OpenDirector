@@ -53,9 +53,19 @@ test('Native dialogs have matching keys and placeholders in every locale', () =>
   }
   for (const key of ['found', 'remaining']) {
     assert.deepEqual(Object.keys(migrationMessages['ar-EG'][key]).sort(),
-      Object.keys(migrationMessages['en-US'][key]).sort(), `ar-EG ${key}`);
+      ['few', 'many', 'one', 'other', 'two', 'zero'], `ar-EG ${key}`);
+    const english = placeholders(migrationMessages['en-US'][key].other);
+    for (const [form, entry] of Object.entries(migrationMessages['ar-EG'][key])) {
+      const expected = ['zero', 'one', 'two'].includes(form)
+        ? english.filter(name => name !== 'count')
+        : english;
+      assert.deepEqual(placeholders(entry), expected, `ar-EG ${key}.${form}`);
+    }
   }
-  assert.deepEqual(placeholders(migrationMessages['ar-EG']), placeholders(migrationMessages['en-US']));
+  const withoutPlurals = value => Object.fromEntries(
+    Object.entries(value).filter(([key]) => !['found', 'remaining'].includes(key)));
+  assert.deepEqual(placeholders(withoutPlurals(migrationMessages['ar-EG'])),
+    placeholders(withoutPlurals(migrationMessages['en-US'])));
 });
 
 

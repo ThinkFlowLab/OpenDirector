@@ -358,7 +358,7 @@ export const tools = {
   "tools.videoEditor.cancelProcessing": "إلغاء المعالجة",
   "tools.videoEditor.addFrames": {
     one: "إضافة {count} إطار إلى اللوحة",
-    other: "إضافة {count} إطار إلى اللوحة", two: "إضافة إطارين إلى اللوحة", few: "إضافة {count} إطارات إلى اللوحة", many: "إضافة {count} إطارًا إلى اللوحة"
+    other: "إضافة {count} إطار إلى اللوحة", two: "إضافة إطارين إلى اللوحة", few: "إضافة {count} إطارات إلى اللوحة", zero: "لا إطارات للإضافة إلى اللوحة", many: "إضافة {count} إطارًا إلى اللوحة"
   },
   "tools.videoEditor.extractToCanvas": "الاستخراج والإضافة إلى اللوحة",
   "tools.videoEditor.confirmToCanvas": "التأكيد والإضافة إلى اللوحة",
@@ -392,7 +392,7 @@ export const tools = {
   "tools.localImage.apply.mask": "استخدام التحديد",
   "tools.localImage.apply.grid": {
     one: "تقسيم إلى {count} صورة",
-    other: "تقسيم إلى {count} صورة", two: "تقسيم إلى صورتين", few: "تقسيم إلى {count} صور", many: "تقسيم إلى {count} صورةً"
+    other: "تقسيم إلى {count} صورة", two: "تقسيم إلى صورتين", few: "تقسيم إلى {count} صور", zero: "تقسيم إلى لا صور", many: "تقسيم إلى {count} صورةً"
   },
   "tools.localImage.apply.annotation": "حفظ الصورة المعلّق عليها",
   "tools.localImage.grid.rows": "الصفوف",

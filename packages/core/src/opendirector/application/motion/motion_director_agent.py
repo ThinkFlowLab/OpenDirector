@@ -676,7 +676,9 @@ async def stream_motion_director_chat(
     require_session: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     config = motion_generation._resolve_agent_model(model_id)
-    user_lang = _infer_user_language(messages, fallback=language if language in {"zh-CN", "en-US", "ar-EG"} else "en-US")
+    _subtag = (language or "").strip().split(",", 1)[0].split(";", 1)[0].strip().lower().replace("_", "-").split("-", 1)[0]
+    _fallback = {"zh": "zh-CN", "ar": "ar-EG"}.get(_subtag, "en-US")
+    user_lang = _infer_user_language(messages, fallback=_fallback)
     registered_turn_assets: dict[str, str] = {}
 
     modalities = set(config.get("inputModalities") or ("text",))

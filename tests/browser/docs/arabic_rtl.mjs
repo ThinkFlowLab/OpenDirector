@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchBrowser } from "../engine.mjs";
@@ -176,6 +176,11 @@ async function switchLocaleViaSettings(page, target) {
     .waitFor({ timeout: 15000 });
   assert.equal(await page.locator("html").getAttribute("lang"), target);
   assert.equal(
+    await page.locator("html").getAttribute("dir"),
+    target === "ar-EG" ? "rtl" : "ltr",
+    "switching locale flips document direction without a reload",
+  );
+  assert.equal(
     await page.evaluate(() => localStorage.getItem("opendirector.locale.v1")),
     target,
     "the settings UI persists the chosen locale",
@@ -280,9 +285,25 @@ try {
   assert.ok(anchor, "a clip sits under the viewport center after scrolling");
   await page.mouse.move(anchor.x, anchor.y);
   await page.keyboard.down("Control");
-  await page.mouse.wheel(0, -60);
-  await page.keyboard.up("Control");
-  await page.waitForTimeout(300);
+  try {
+    await page.mouse.wheel(0, -60);
+  } finally {
+    await page.keyboard.up("Control");
+  }
+  await viewport.evaluate(
+    (element, previousWidth) =>
+      new Promise((resolve, reject) => {
+        const deadline = Date.now() + 10000;
+        const check = () => {
+          if (element.scrollWidth !== previousWidth) resolve();
+          else if (Date.now() > deadline)
+            reject(new Error("zoom did not change the timeline scale"));
+          else requestAnimationFrame(check);
+        };
+        check();
+      }),
+    scrolled.scrollWidth,
+  );
   const after = await viewport.evaluate((element, index) => {
     const clip = element.querySelectorAll(".cw-timeline-clip")[index];
     const clipRect = clip.getBoundingClientRect();
@@ -302,9 +323,7 @@ try {
     Math.abs(after.center - anchor.center) <= 3,
     `pointer zoom keeps the anchor clip in place (${anchor.center} -> ${after.center})`,
   );
-  await dialog.getByRole("button", { name: "إغلاق", exact: true }).click().catch(async () => {
-    await page.keyboard.press("Escape");
-  });
+  await dialog.getByRole("button", { name: "إغلاق", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
 
   await switchLocaleViaSettings(page, "en-US");
@@ -314,18 +333,36 @@ try {
   await switchLocaleViaSettings(page, "ar-EG");
   await assertLocaleSurvivesReload(page, "ar-EG");
 
-  const savedModels = await call("/api/model-configs/batch", {
+  const welcomeSession = crypto.randomUUID();
+  const welcomeCall = async (path, body) => {
+    const response = await fetch(`${api}${path}`, {
+      headers: {
+        "X-OpenDirector-Request": "1",
+        "Content-Type": "application/json",
+        "X-OpenDirector-Session": welcomeSession,
+      },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    const text = await response.text();
+    assert.ok(response.ok, `${response.status}: ${text}`);
+    return JSON.parse(text);
+  };
+  const savedModels = await welcomeCall("/api/model-configs/batch", {
     kind: "agent", url: "http://arabic-search.test/v1", apiKey: "fixture",
     connectionType: "self_hosted", protocol: "openai", authMode: "bearer",
     modelIds: ["arabic-search-alpha", "arabic-search-beta"],
   });
   const welcomeProjectId = crypto.randomUUID();
-  await call(`/api/creation/projects/${welcomeProjectId}/commands`, {
-    commandId: crypto.randomUUID(),
-    projectId: welcomeProjectId,
-    type: "project.create",
-    payload: { name: `Arabic first-run ${welcomeProjectId}` },
-  });
+  const welcomeProject = await welcomeCall(
+    `/api/creation/projects/${welcomeProjectId}/commands`,
+    {
+      commandId: crypto.randomUUID(),
+      projectId: welcomeProjectId,
+      type: "project.create",
+      payload: { name: `Arabic first-run ${welcomeProjectId}` },
+    },
+  );
+  assert.equal(welcomeProject.status, "applied", "welcome project created");
   try {
     const welcomeContext = await browser.newContext({ locale: "ar-EG" });
     const welcomePage = await welcomeContext.newPage();
@@ -343,17 +380,29 @@ try {
       route.fulfill({ json: codex }));
     await welcomePage.route("**/assistant/runtimes/default/status", (route) =>
       route.fulfill({ json: { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false } }));
-    await welcomePage.route(/\/api\/model-configs$/, async (route) => {
+    await welcomePage.route(/\/api\/model-configs(\?.*)?$/, async (route) => {
       const response = await route.fetch();
+      if (!response.ok()) {
+        await route.fulfill({ response });
+        return;
+      }
       const configs = await response.json();
       await route.fulfill({
-        response,
-        json: configs.filter((item) => item.modelId.startsWith("arabic-search-")),
+        status: response.status(),
+        json: Array.isArray(configs)
+          ? configs.filter(
+              (item) =>
+                typeof item?.modelId === "string" &&
+                item.modelId.startsWith("arabic-search-"),
+            )
+          : configs,
       });
     });
     await welcomePage.goto(`${base}/ai-tool/ai-canvas/${welcomeProjectId}?setup=welcome&from=onboarding`);
     const welcome = welcomePage.locator("dialog.cw-welcome");
     await welcome.getByRole("heading", { name: "مرحبًا بك في OpenDirector" }).waitFor();
+    assert.equal(await welcomePage.locator("html").getAttribute("lang"), "ar-EG");
+    assert.equal(await welcomePage.locator("html").getAttribute("dir"), "rtl");
     await welcome.getByRole("button", { name: "ابدأ الآن", exact: true }).click();
     await welcome.getByRole("heading", { name: "وصّل نموذج لغة" }).waitFor();
     await welcome.getByRole("button", { name: "استخدم بيئة مساعد موجودة", exact: true }).click();
@@ -363,12 +412,19 @@ try {
     const modelSearch = welcome.getByRole("searchbox", { name: "ابحث في نماذج اللغة" });
     await modelSearch.waitFor();
     const modelOptions = welcome.locator(".cw-welcome-model-list .cw-welcome-option");
-    assert.equal(await modelOptions.count(), 2);
+    const expectOptionCount = async (expected) => {
+      const deadline = Date.now() + 10000;
+      while ((await modelOptions.count()) !== expected) {
+        assert.ok(Date.now() < deadline, `model list settles at ${expected} options`);
+        await welcomePage.waitForTimeout(50);
+      }
+    };
+    await expectOptionCount(2);
     await modelSearch.fill("zzz");
     await welcome.getByText("لا توجد نماذج لغة مطابقة لبحثك.").waitFor();
-    assert.equal(await modelOptions.count(), 0);
+    await expectOptionCount(0);
     await modelSearch.fill("alpha");
-    assert.equal(await modelOptions.count(), 1);
+    await expectOptionCount(1);
     await welcome.getByRole("button", { name: /^arabic-search-alpha/ }).click();
     await welcome.getByRole("heading", { name: "اختر طريقة الإنشاء" }).waitFor();
     await welcome.getByRole("button", { name: "رجوع", exact: true }).click();
@@ -380,13 +436,20 @@ try {
     await welcomeContext.close();
   } finally {
     for (const model of savedModels) {
-      await fetch(`${api}/api/model-configs/${model.id}`, {
+      const removed = await fetch(`${api}/api/model-configs/${model.id}`, {
         method: "DELETE",
-        headers: { "X-OpenDirector-Request": "1", "X-OpenDirector-Session": seedSession },
+        headers: { "X-OpenDirector-Request": "1", "X-OpenDirector-Session": welcomeSession },
       });
+      assert.ok(removed.ok, `model cleanup: ${removed.status}`);
     }
+    const welcomeReleased = await fetch(
+      `${api}/api/creation/sessions/${welcomeSession}`,
+      { method: "DELETE", headers: { "X-OpenDirector-Request": "1" } },
+    );
+    assert.ok(welcomeReleased.ok, await welcomeReleased.text());
   }
   console.log("Arabic RTL browser checks passed");
 } finally {
   await browser.close();
+  await rm(evidence, { recursive: true, force: true });
 }

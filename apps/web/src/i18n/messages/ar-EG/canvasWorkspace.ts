@@ -90,11 +90,11 @@ export const canvasWorkspace = {
 
   "canvas.workspace.selection.edgesSelected": {
     one: "تم تحديد {count} اتصال",
-    other: "تم تحديد {count} اتصال", two: "تم تحديد اتصالين", few: "تم تحديد {count} اتصالات", many: "تم تحديد {count} اتصالًا"
+    other: "تم تحديد {count} اتصال", two: "تم تحديد اتصالين", few: "تم تحديد {count} اتصالات", zero: "لم يتم تحديد أي اتصال", many: "تم تحديد {count} اتصالًا"
   },
   "canvas.workspace.selection.nodesSelected": {
     one: "تم تحديد {count} عقدة",
-    other: "تم تحديد {count} عقدة", two: "تم تحديد عقدتين", few: "تم تحديد {count} عقد", many: "تم تحديد {count} عقدةً"
+    other: "تم تحديد {count} عقدة", two: "تم تحديد عقدتين", few: "تم تحديد {count} عقد", zero: "لم يتم تحديد أي عقدة", many: "تم تحديد {count} عقدةً"
   },
   "canvas.workspace.selection.edgeToolbar": "إجراءات الاتصال المرجعي",
   "canvas.workspace.selection.disconnectReference": "فصل المرجع",
@@ -119,11 +119,11 @@ export const canvasWorkspace = {
     "لا توجد عقد توليد قابلة للتشغيل في هذه المجموعة. اختر نموذجًا وأدخل موجّهًا أولًا.",
   "canvas.workspace.group.workflowStarted": {
     one: "جارٍ تشغيل سير العمل: {count} عقدة.",
-    other: "جارٍ تشغيل سير العمل: {count} عقدة.", two: "جارٍ تشغيل سير العمل: عقدتان.", few: "جارٍ تشغيل سير العمل: {count} عقد.", many: "جارٍ تشغيل سير العمل: {count} عقدةً."
+    other: "جارٍ تشغيل سير العمل: {count} عقدة.", two: "جارٍ تشغيل سير العمل: عقدتان.", few: "جارٍ تشغيل سير العمل: {count} عقد.", zero: "جارٍ تشغيل سير العمل: لا عقد.", many: "جارٍ تشغيل سير العمل: {count} عقدةً."
   },
   "canvas.workspace.group.workflowDone": {
     one: "انتهى سير العمل: تم توليد {count} عقدة.",
-    other: "انتهى سير العمل: تم توليد كل العقد وعددها {count}.", two: "انتهى سير العمل: تم توليد كل العقد وعددها {count}.", few: "انتهى سير العمل: تم توليد كل العقد وعددها {count}.", many: "انتهى سير العمل: تم توليد كل العقد وعددها {count}."
+    other: "انتهى سير العمل: تم توليد كل العقد وعددها {count}.", two: "انتهى سير العمل: تم توليد كل العقد وعددها {count}.", few: "انتهى سير العمل: تم توليد كل العقد وعددها {count}.", zero: "انتهى سير العمل: لم يتم توليد أي عقدة.", many: "انتهى سير العمل: تم توليد كل العقد وعددها {count}."
   },
   "canvas.workspace.group.workflowIncomplete":
     "انتهى سير العمل: نجح {succeeded}، وفشل {failed}، وتم تخطي {skipped} (بسبب فشل عقدة سابقة أو دورة في المراجع).",
@@ -223,13 +223,13 @@ export const canvasWorkspace = {
   "canvas.workspace.toast.partialAssets": "تعذّرت إضافة بعض الأصول: {items}",
   "canvas.workspace.toast.subjectsImported": {
     one: "تم استيراد {count} شخصية إلى اللوحة.",
-    other: "تم استيراد {count} شخصية إلى اللوحة.", two: "تم استيراد شخصيتين إلى اللوحة.", few: "تم استيراد {count} شخصيات إلى اللوحة.", many: "تم استيراد {count} شخصيةً إلى اللوحة."
+    other: "تم استيراد {count} شخصية إلى اللوحة.", two: "تم استيراد شخصيتين إلى اللوحة.", few: "تم استيراد {count} شخصيات إلى اللوحة.", zero: "لم يتم استيراد أي شخصية إلى اللوحة.", many: "تم استيراد {count} شخصيةً إلى اللوحة."
   },
   "canvas.workspace.toast.subjectImported":
     "تم استيراد محتوى الشخصية. يمكنك التراجع عن ذلك.",
   "canvas.workspace.toast.copied": {
     one: "تم نسخ {count} عقدة",
-    other: "تم نسخ {count} عقدة", two: "تم نسخ عقدتين", few: "تم نسخ {count} عقد", many: "تم نسخ {count} عقدةً"
+    other: "تم نسخ {count} عقدة", two: "تم نسخ عقدتين", few: "تم نسخ {count} عقد", zero: "لم يتم نسخ أي عقدة", many: "تم نسخ {count} عقدةً"
   },
   "canvas.workspace.toast.selectEditable": "حدّد عقدة قابلة للتحرير أولًا.",
   "canvas.workspace.toast.clipboardWriteFailed":
@@ -249,14 +249,14 @@ export const canvasWorkspace = {
     "العقدة أو أعضاؤها محمية بمرجع مقفل؛ لم يُقصّ أي شيء.",
   "canvas.workspace.toast.cut": {
     one: "تم قصّ {count} عقدة. الصقها أو تراجع.",
-    other: "تم قصّ {count} عقدة. الصقها أو تراجع.", two: "تم قصّ عقدتين. الصقهما أو تراجع.", few: "تم قصّ {count} عقد. الصقها أو تراجع.", many: "تم قصّ {count} عقدةً. الصقها أو تراجع."
+    other: "تم قصّ {count} عقدة. الصقها أو تراجع.", two: "تم قصّ عقدتين. الصقهما أو تراجع.", few: "تم قصّ {count} عقد. الصقها أو تراجع.", zero: "لم يتم قصّ أي عقدة.", many: "تم قصّ {count} عقدةً. الصقها أو تراجع."
   },
   "canvas.workspace.toast.noDownloadableAsset":
     "لا تحتوي هذه العقدة على أصل قابل للتنزيل بعد.",
   "canvas.workspace.toast.downloadFailed": "تعذّر تنزيل الأصل. حاول مرة أخرى.",
   "canvas.workspace.toast.archiveImported": {
     one: "تم استيراد «{title}» واستعادة {count} أصل.",
-    other: "تم استيراد «{title}» واستعادة {count} أصل.", two: "تم استيراد «{title}» واستعادة أصلين.", few: "تم استيراد «{title}» واستعادة {count} أصول.", many: "تم استيراد «{title}» واستعادة {count} أصلًا."
+    other: "تم استيراد «{title}» واستعادة {count} أصل.", two: "تم استيراد «{title}» واستعادة أصلين.", few: "تم استيراد «{title}» واستعادة {count} أصول.", zero: "تم استيراد «{title}» دون استعادة أي أصل.", many: "تم استيراد «{title}» واستعادة {count} أصلًا."
   },
   "canvas.workspace.toast.unlockFirst": "افتح قفل العقدة أو مجموعتها أولًا.",
   "canvas.workspace.toast.generationNoReplace":
@@ -269,15 +269,15 @@ export const canvasWorkspace = {
     "حُذفت العقدة المستهدفة؛ أُلغي استيراد هذا الأصل.",
   "canvas.workspace.toast.importedAssets": {
     one: "تم استيراد {count} أصل",
-    other: "تم استيراد {count} أصل", two: "تم استيراد أصلين", few: "تم استيراد {count} أصول", many: "تم استيراد {count} أصلًا"
+    other: "تم استيراد {count} أصل", two: "تم استيراد أصلين", few: "تم استيراد {count} أصول", zero: "لم يتم استيراد أي أصل", many: "تم استيراد {count} أصلًا"
   },
   "canvas.workspace.toast.importedAssetsSaved": {
     one: "تم استيراد {count} أصل، وحُفظ على هذا الجهاز.",
-    other: "تم استيراد {count} أصل، وحُفظت على هذا الجهاز.", two: "تم استيراد أصلين، وحُفظا على هذا الجهاز.", few: "تم استيراد {count} أصول، وحُفظت على هذا الجهاز.", many: "تم استيراد {count} أصلًا، وحُفظت على هذا الجهاز."
+    other: "تم استيراد {count} أصل، وحُفظت على هذا الجهاز.", two: "تم استيراد أصلين، وحُفظا على هذا الجهاز.", few: "تم استيراد {count} أصول، وحُفظت على هذا الجهاز.", zero: "لم يتم استيراد أي أصل.", many: "تم استيراد {count} أصلًا، وحُفظت على هذا الجهاز."
   },
   "canvas.workspace.toast.importFailures": {
     one: "؛ فشل {count}: {items}",
-    other: "؛ فشل {count}: {items}", two: "؛ فشل {count}: {items}", few: "؛ فشل {count}: {items}", many: "؛ فشل {count}: {items}"
+    other: "؛ فشل {count}: {items}", two: "؛ فشل {count}: {items}", few: "؛ فشل {count}: {items}", zero: "؛ لم يفشل أي عنصر ({items})", many: "؛ فشل {count}: {items}"
   },
   "canvas.workspace.toast.assetImportFailed": "فشل استيراد الأصل",
   "canvas.workspace.toast.assetIssue": "{name}: {reason}",
@@ -286,7 +286,7 @@ export const canvasWorkspace = {
   "canvas.workspace.toast.editorSaved": "حُفظت التعديلات في المشروع.",
   "canvas.workspace.toast.resultsSaved": {
     one: "تم حفظ {count} نتيجة تحرير في المشروع.",
-    other: "تم حفظ {count} نتيجة تحرير في المشروع.", two: "تم حفظ نتيجتي تحرير في المشروع.", few: "تم حفظ {count} نتائج تحرير في المشروع.", many: "تم حفظ {count} نتيجة تحرير في المشروع."
+    other: "تم حفظ {count} نتيجة تحرير في المشروع.", two: "تم حفظ نتيجتي تحرير في المشروع.", few: "تم حفظ {count} نتائج تحرير في المشروع.", zero: "لم يتم حفظ أي نتيجة تحرير في المشروع.", many: "تم حفظ {count} نتيجة تحرير في المشروع."
   },
   "canvas.workspace.toast.processingMedia": "جارٍ معالجة الأصل…",
   "canvas.workspace.toast.mediaProcessFailed": "فشلت معالجة الأصل.",

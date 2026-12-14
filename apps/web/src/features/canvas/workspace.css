@@ -542,7 +542,7 @@
 .cw-project-actions {
   position: absolute;
   z-index: 2;
-  left: calc(100% + 4px);
+  inset-inline-start: calc(100% + 4px);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2079,3 +2079,4 @@ html[data-desktop-chrome] .cw-rail {
 .cw-project-search input::-webkit-search-cancel-button { display: none; }
 .cw-project-search button { display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: var(--settings-muted); cursor: pointer; }
 .cw-project-search input::placeholder { color: var(--settings-muted); }
+

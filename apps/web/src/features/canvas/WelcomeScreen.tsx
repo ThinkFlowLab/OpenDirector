@@ -520,7 +520,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
                     : t(screen === "language" ? "firstRun.languageListHint" : "firstRun.harnessHint")}
                 </p>
                 {screen === "language" && (
-                  <input type="search" className="cw-welcome-model-search"
+                  <input type="search" dir="auto" className="cw-welcome-model-search"
                     aria-label={t("firstRun.searchModels")} placeholder={t("firstRun.searchModels")}
                     value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} />
                 )}
@@ -528,7 +528,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
                   {screen === "language" ? filteredAgents.map((agent) => (
                     <button key={agent.id} className="cw-welcome-option" disabled={saving || !canUseCatalog} onClick={() => void connect(agent.modelId, "default", agent)}>
                       <CanvasIcon name="model" size={20} />
-                      <span><strong>{agent.modelId}</strong><small>{t("firstRun.useSavedModel")}</small></span>
+                      <span><strong dir="auto">{agent.modelId}</strong><small>{t("firstRun.useSavedModel")}</small></span>
                     </button>
                   )) : runtimes.map((item) => {
                     if (item.id === "default") return null;

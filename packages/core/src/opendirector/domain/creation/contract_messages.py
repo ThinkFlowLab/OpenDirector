@@ -210,9 +210,10 @@ def contract_message(code: str | None, language: str | None, message: str,
             return None
         fields = match.groupdict()
     primary = (language or '').strip().split(',', 1)[0].split(';', 1)[0].strip().lower()
-    subtag = primary.split('-', 1)[0]
+    subtag = primary.replace('_', '-').split('-', 1)[0]
     if subtag == 'ar':
-        return CONTRACT_MESSAGES_AR[code].format(**fields)
+        template = CONTRACT_MESSAGES_AR.get(code)
+        return template.format(**fields) if template is not None else message
     if subtag and subtag != 'zh':
         return message
     return CONTRACT_MESSAGES[code][0].format(**fields)

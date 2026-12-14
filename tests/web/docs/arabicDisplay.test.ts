@@ -42,19 +42,29 @@ function failure(patch: Partial<GenerationFailure>): GenerationFailure {
 }
 
 test("Arabic plurals use zero one two few many and other forms", () => {
-  assert.equal(translate("ar-EG", "common.count.items", { count: 0 }), "0 عنصر");
+  // Interpolated values are bidi-isolated in Arabic output.
+  assert.equal(translate("ar-EG", "common.count.items", { count: 0 }), "لا عناصر");
   assert.equal(translate("ar-EG", "common.count.items", { count: 1 }), "عنصر واحد");
   assert.equal(translate("ar-EG", "common.count.items", { count: 2 }), "عنصران");
-  assert.equal(translate("ar-EG", "common.count.items", { count: 3 }), "3 عناصر");
-  assert.equal(translate("ar-EG", "common.count.items", { count: 11 }), "11 عنصرًا");
-  assert.equal(translate("ar-EG", "common.count.items", { count: 100 }), "100 عنصر");
+  assert.equal(
+    translate("ar-EG", "common.count.items", { count: 3 }),
+    "\u20683\u2069 عناصر",
+  );
+  assert.equal(
+    translate("ar-EG", "common.count.items", { count: 11 }),
+    "\u206811\u2069 عنصرًا",
+  );
+  assert.equal(
+    translate("ar-EG", "common.count.items", { count: 100 }),
+    "\u2068100\u2069 عنصر",
+  );
   assert.equal(
     translate("ar-EG", "assistant.reply.showEarlier", { count: 2 }),
     "عرض استدعاءين سابقين",
   );
   assert.equal(
     translate("ar-EG", "library.selected", { count: 3 }),
-    "تم تحديد 3 عناصر",
+    "تم تحديد \u20683\u2069 عناصر",
   );
 });
 

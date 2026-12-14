@@ -36,7 +36,15 @@ function keyPaths(value, prefix = '') {
 test('Desktop catalogs expose the same keys in every locale', () => {
   for (const catalog of [messages, migrationMessages]) {
     const expected = keyPaths(catalog['en-US']).sort();
-    assert.deepEqual(keyPaths(catalog['ar-EG']).sort(), expected, 'ar-EG');
+    // Arabic plural entries carry the six CLDR forms where English has
+    // one/other, so compare key paths with plural forms collapsed.
+    const collapsePlurals = paths => [...new Set(paths.map(path =>
+      path.replace(/\.(zero|one|two|few|many|other)$/, '')))].sort();
+    assert.deepEqual(
+      collapsePlurals(keyPaths(catalog['ar-EG'])),
+      collapsePlurals(expected),
+      'ar-EG',
+    );
     const zh = keyPaths(catalog['zh-CN']).sort();
     assert.deepEqual(
       zh,

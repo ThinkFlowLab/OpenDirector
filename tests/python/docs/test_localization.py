@@ -351,7 +351,7 @@ def test_arabic_errors_are_localized_by_code_and_status() -> None:
         chinese="聊天引用 abc-123 的来源或素材版本已失效，请重新选择此引用。",
         status=422,
         code="reference_invalid",
-    ) == 'مرجع المحادثة abc-123 له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
+    ) == 'مرجع المحادثة \u2066abc-123\u2069 له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
 
 
 def test_arabic_capability_messages_preserve_the_specific_input_failure() -> None:
@@ -359,8 +359,8 @@ def test_arabic_capability_messages_preserve_the_specific_input_failure() -> Non
         ('capability_unavailable', '该模型不支持文字回复。', 'لا يدعم هذا النموذج الردود النصية.'),
         ('capability_unavailable', '请添加图片。', 'أضف صورًا.'),
         ('capability_unavailable', '服务未开放图片编辑。', 'لم تُفعّل الخدمة تحرير الصور.'),
-        ('image_input_count', '最多支持 4 张图片，当前为 5 张。', 'حتى 4 من الصور؛ أُضيفت 5.'),
-        ('tool_source_count', '该工具需要 2 张来源图片。', 'تتطلب هذه الأداة 2 من الصور المصدرية.'),
+        ('image_input_count', '最多支持 4 张图片，当前为 5 张。', 'حتى 4 صور؛ أُضيفت 5 صور.'),
+        ('tool_source_count', '该工具需要 2 张来源图片。', 'تتطلب هذه الأداة صورتين مصدريتين.'),
         ('image_input_mask', '选区与图片的尺寸不一致。', 'يجب أن تتطابق أبعاد التحديد والصورة.'),
     ]
     for code, chinese, arabic in cases:
@@ -372,7 +372,7 @@ def test_arabic_model_list_failure_keeps_status_url_and_cause() -> None:
     assert localized_error_for_language(
         'ar-EG', chinese=chinese, status=400, code='model_list_http_error'
     ) == (
-        'تعذّر تحميل قائمة النماذج (HTTP 401، GET https://api.minimax.cn/v1/models): '
+        'تعذّر تحميل قائمة النماذج (HTTP 401، \u2066GET https://api.minimax.cn/v1/models\u2069): '
         'المفتاح غير صالح أو منتهٍ أو غير مسموح له بهذا العنوان. لم يتغيّر شيء.'
     )
 
@@ -400,3 +400,27 @@ def test_arabic_domain_helpers_and_missing_tool_model() -> None:
         code='tool_model_missing',
         required_capability='image.edit',
     ) == 'لا يتوفر نموذج تحرير الصور. أضف واحدًا في اتصالات النماذج.'
+
+
+def test_arabic_error_catalog_covers_every_english_code():
+    from opendirector_api.localization import ARABIC_BY_CODE, ENGLISH_BY_CODE
+    missing = sorted(set(ENGLISH_BY_CODE) - set(ARABIC_BY_CODE))
+    assert missing == [], f"codes without Arabic text: {missing}"
+
+
+def test_domain_arabic_tables_match_their_base_tables():
+    from opendirector.domain.creation.contract_messages import (
+        CONTRACT_MESSAGES, CONTRACT_MESSAGES_AR)
+    from opendirector.domain.library.url_import import (
+        URL_IMPORT_MESSAGES, URL_IMPORT_MESSAGES_AR)
+    from opendirector.domain.timeline_errors import (
+        TIMELINE_MESSAGES, TIMELINE_MESSAGES_AR)
+    assert set(CONTRACT_MESSAGES_AR) == set(CONTRACT_MESSAGES)
+    assert set(URL_IMPORT_MESSAGES_AR) == set(URL_IMPORT_MESSAGES)
+    assert set(TIMELINE_MESSAGES_AR) == set(TIMELINE_MESSAGES)
+
+
+def test_underscore_locale_tags_route_like_hyphenated_ones():
+    assert timeline_error_message('timeline_package_invalid', 'ar_EG') == \
+        timeline_error_message('timeline_package_invalid', 'ar-EG')
+    assert wants_arabic(SimpleNamespace(headers={'accept-language': 'ar_EG'}))

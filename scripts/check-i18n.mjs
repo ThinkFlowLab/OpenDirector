@@ -67,14 +67,37 @@ function entriesOf(text) {
       index + 1 < matches.length ? matches[index + 1].index : text.length;
     const segment = text.slice(start, end);
     let forms = null;
+    let formValues = null;
     if (segment.trimStart().startsWith("{")) {
       forms = new Map();
+      formValues = new Map();
       for (const form of segment.matchAll(
         /\b(zero|one|two|few|many|other)\s*:\s*"((?:[^"\\]|\\.)*)"/g,
-      ))
+      )) {
         forms.set(form[1], placeholdersOf(form[2]));
+        formValues.set(form[1], form[2]);
+      }
     }
-    entries.set(match[1], { placeholders: placeholdersOf(segment), forms });
+    // Placeholders and script checks read the parsed string values only, so
+    // comments, plural keys, and escape sequences in the raw segment cannot
+    // leak into the comparison.
+    const values = formValues
+      ? [...formValues.values()]
+      : [...segment.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+    const valueText = values
+      .join(" ")
+      .replace(/\\[nrtbfv'"\\]/g, " ")
+      .replace(/\{(\w+)\}/g, "");
+    const placeholders = forms
+      ? new Set([...forms.values()].flatMap((set) => [...set]))
+      : placeholdersOf(segment);
+    entries.set(match[1], {
+      placeholders,
+      forms,
+      formValues,
+      hasArabic: /[\u0600-\u06FF]/.test(valueText),
+      hasLatin: /[A-Za-z]/.test(valueText),
+    });
   });
   return entries;
 }
@@ -97,6 +120,40 @@ const enFiles = new Set(
 const arFiles = new Set(
   (await readdir(arDir)).filter((name) => name.endsWith(".ts")),
 );
+// Values that stay Latin in every locale: key combinations, product and
+// protocol names, field identifiers, and the language's own name.
+const localeInvariantKeys = new Set([
+  "canvas.workspace.help.toolsKeys",
+  "canvas.workspace.help.clipboardKeys",
+  "canvas.workspace.help.clipboardKeysPc",
+  "canvas.workspace.help.groupKeys",
+  "canvas.workspace.help.groupKeysPc",
+  "common.english",
+  "common.englishShort",
+  "errors.backend.selectionFile",
+  "errors.backend.toolSelectionFile",
+  "generation.voice.demo",
+  "models.localH3.liteName",
+  "models.localH3.liteModelName",
+  "models.localH3.checkVram",
+  "models.localH3.checkRam",
+  "models.protocolName.volcengine",
+  "models.service.storageAccessKey",
+  "models.service.storageSecretKey",
+  "models.service.storageBucket",
+  "models.service.storageRegion",
+  "models.protocolOption.volcengine",
+  "models.protocolOption.higgsfieldOpen",
+  "models.protocolOption.opendevMagi",
+  "models.protocolOption.volcengineAudio",
+  "timeline.text.defaultFont",
+  "tools.localMedia.crop.edge.x",
+  "tools.localMedia.crop.edge.y",
+  "tools.localMedia.crop.edge.width",
+  "tools.localMedia.crop.edge.height",
+  "updates.installed",
+]);
+
 const problems = [];
 let keyCount = 0;
 
@@ -131,12 +188,19 @@ for (const file of zhFiles) {
       problems.push(
         `ar-EG/${file}: placeholders for ${key} are ${showSet(arEntry.placeholders)}, en-US has ${showSet(enEntry.placeholders)}`,
       );
+    if (
+      enEntry.hasLatin &&
+      !arEntry.hasArabic &&
+      !localeInvariantKeys.has(key)
+    )
+      problems.push(`ar-EG/${file}: ${key} contains no Arabic text`);
     if (enEntry.forms && !arEntry.forms)
       problems.push(
-        `ar-EG/${file}: ${key} must be a plural { one, other } like en-US`,
+        `ar-EG/${file}: ${key} must be a plural object like en-US`,
       );
     if (enEntry.forms && arEntry.forms) {
-      for (const form of ["one", "two", "few", "many", "other"]) {
+      // Arabic CLDR categories: zero, one, two, few, many, other.
+      for (const form of ["zero", "one", "two", "few", "many", "other"]) {
         if (!arEntry.forms.has(form)) {
           problems.push(
             `ar-EG/${file}: ${key} is missing plural form "${form}"`,
@@ -151,10 +215,31 @@ for (const file of zhFiles) {
         );
         if (
           !sameSet(expected, actual) &&
-          !((form === "one" || form === "two") && sameSet(withoutCount, actual))
+          !(
+            (form === "zero" || form === "one" || form === "two") &&
+            sameSet(withoutCount, actual)
+          )
         )
           problems.push(
             `ar-EG/${file}: placeholders for ${key}.${form} are ${showSet(actual)}, en-US has ${showSet(expected)}`,
+          );
+        const arFormText = (arEntry.formValues?.get(form) ?? "")
+          .replace(/\\[nrtbfv'"\\]/g, " ")
+          .replace(/\{(\w+)\}/g, "");
+        const enFormText = (
+          enEntry.formValues?.get(form) ??
+          enEntry.formValues?.get("other") ??
+          ""
+        )
+          .replace(/\\[nrtbfv'"\\]/g, " ")
+          .replace(/\{(\w+)\}/g, "");
+        if (
+          /[A-Za-z]/.test(enFormText) &&
+          !/[\u0600-\u06FF]/.test(arFormText) &&
+          !localeInvariantKeys.has(key)
+        )
+          problems.push(
+            `ar-EG/${file}: ${key}.${form} contains no Arabic text`,
           );
       }
     }

@@ -341,26 +341,46 @@ export function TimelineEditor({
     { length: Math.ceil(viewportWidth / pixelsPerSecond / rulerStep) + 4 },
     (_, i) => rulerStart + i * rulerStep,
   ).filter((time) => time <= visibleDuration);
+  // A pending zoom keeps the scale and scroll it will apply, so a second
+  // wheel tick inside the two-frame window compounds from the pending
+  // values instead of the stale pre-zoom ones, and cancels the older frame.
+  const zoomPending = useRef<{ scale: number; scrollLeft: number } | null>(
+    null,
+  );
+  const zoomFrame = useRef(0);
   const zoomTo = (next: number, anchor?: number) => {
     const element = scrollRef.current;
     if (!element) return;
     const value = Math.max(0.01, Math.min(800, next));
     const x = anchor ?? Math.max(0, (element.clientWidth - 191) / 2);
+    const pending = zoomPending.current;
+    if (value === (pending?.scale ?? pixelsPerSecond)) return;
     const nextScrollLeft = timelineZoomScrollLeft(
-      element.scrollLeft,
+      pending?.scrollLeft ?? element.scrollLeft,
       x,
-      pixelsPerSecond,
+      pending?.scale ?? pixelsPerSecond,
       value,
     );
+    zoomPending.current = { scale: value, scrollLeft: nextScrollLeft };
     setPixelsPerSecond(value);
     // Apply after the wider content lays out; assigning in the first frame
     // can clamp to the previous scroll range and lose the anchor.
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (scrollRef.current === element) element.scrollLeft = nextScrollLeft;
+    cancelAnimationFrame(zoomFrame.current);
+    zoomFrame.current = requestAnimationFrame(() => {
+      zoomFrame.current = requestAnimationFrame(() => {
+        if (scrollRef.current === element && zoomPending.current)
+          element.scrollLeft = zoomPending.current.scrollLeft;
+        zoomPending.current = null;
       });
     });
   };
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(zoomFrame.current);
+      zoomPending.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -379,7 +399,8 @@ export function TimelineEditor({
       event.preventDefault();
       if (busy || clipDrag.current) return;
       zoomTo(
-        pixelsPerSecond * Math.exp(-event.deltaY * 0.01),
+        (zoomPending.current?.scale ?? pixelsPerSecond) *
+          Math.exp(-event.deltaY * 0.01),
         event.clientX - element.getBoundingClientRect().left - 169,
       );
     };
