@@ -2117,7 +2117,7 @@ async def test_motion_input_retry_preserves_committed_document_and_tracking(gate
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('failure_owner', ['renew_agent_turn_lease', '_load'])
+@pytest.mark.parametrize('failure_owner', ['renew_agent_turn_lease', '_execution_work_dir'])
 async def test_motion_host_validation_failure_keeps_call_id_bound(gateway, tmp_path, monkeypatch, failure_owner):
     from pydantic import TypeAdapter
 
@@ -2135,7 +2135,8 @@ async def test_motion_host_validation_failure_keeps_call_id_bound(gateway, tmp_p
         TypeAdapter(int).validate_python('invalid stored data', strict=True)
 
     with monkeypatch.context() as failing:
-        failing.setattr(projects, failure_owner, fail_validation)
+        owner = projects if failure_owner == 'renew_agent_turn_lease' else gateway.business
+        failing.setattr(owner, failure_owner, fail_validation)
         failed = await gateway.call('edit', 'motion_edit', args)
     assert failed.error and not failed.release_id
     assert not projects.snapshot(run.project_id).editorDocuments
