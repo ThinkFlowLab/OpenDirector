@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { launchBrowser } from "../engine.mjs";
 const root = await mkdtemp(
   join(tmpdir(), "opendirector-creation-text-render-"),
@@ -639,7 +640,7 @@ try {
     [...tail].filter((v) => v > 200).length > 300,
     "Pure text MP4 must contain actual glyphs",
   );
-  const regression = run(process.execPath, ["tests/browser/mp4_export.mjs"], {
+  const regression = run(process.execPath, [fileURLToPath(new URL("./mp4_export.mjs", import.meta.url))], {
     CREATION_WEB_URL: base,
   });
   const [regressionExit] = await once(regression, "exit");

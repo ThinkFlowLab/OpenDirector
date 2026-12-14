@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { launchBrowser } from "../engine.mjs";
 const root = await mkdtemp(join(tmpdir(), "opendirector-creation-text-edit-"));
 const apiPort = process.env.TEXT_EDIT_API_PORT ?? "8047",
@@ -618,7 +619,7 @@ try {
   assert.equal(await content.inputValue(), "Edited source copy");
   await page
     .getByLabel("Import OTF or TTF font", { exact: true })
-    .setInputFiles("public/fonts/NotoSansCJKsc-Regular.otf");
+    .setInputFiles(fileURLToPath(new URL("../../../apps/web/public/fonts/NotoSansCJKsc-Regular.otf", import.meta.url)));
   await page.waitForFunction(
     () =>
       document.querySelector(".cw-timeline-text-inspector select")
