@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import sqlite3
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -27,12 +28,15 @@ from opendirector.application.motion.motion_generation import MotionGeneration
 from opendirector.application.motion.motion_web_render import motion_web_render_manager
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
-from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.execution_scheduler import ExecutionScheduler
+from opendirector.infrastructure.local_projects import LocalProjects, is_transient_sqlite_error
+from opendirector.ports.execution import configure_execution
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.infrastructure.local_inference import LocalInferenceBackend
 from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector_api.creation import creation_routes, preview_until_disconnect
+from opendirector_api.event_hub import ProjectEventHub
 from opendirector_api.agent import agent_routes
 from opendirector_api.motion import motion_routes
 from opendirector_api.library import library_routes
@@ -126,11 +130,15 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                         await asyncio.to_thread(local_h3.shutdown)
 
     app = FastAPI(title="OpenDirector Local API", version="0.1.8", lifespan=lifespan)
+    event_hub = ProjectEventHub()
+    app.state.event_hub = event_hub
+    configure_execution(ExecutionScheduler(store.state_dir))
+    creation_generation.add_phase_listener(event_hub.publish_job_phase)
     app.include_router(update_routes(store.state_dir, desktop_updates))
     app.include_router(creation_routes(creation_projects, creation_generation,
         PromptOptimization(creation_projects, model_configs, chat_provider or ChatCompletions(),
-            cli_rewrite=_cli_prompt_rewrite)))
-    app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents))
+            cli_rewrite=_cli_prompt_rewrite), event_hub=event_hub))
+    app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents, event_hub=event_hub))
     app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
     app.include_router(voice_routes(creation_generation.voices))
@@ -221,6 +229,30 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
             },
             status_code=409,
             headers={"Retry-After": "1"},
+        )
+
+    @app.exception_handler(sqlite3.Error)
+    async def sqlite_error(request, error):
+        if is_transient_sqlite_error(error):
+            chinese = "项目存储正忙，请稍后重试。"
+            return JSONResponse(
+                {
+                    "detail": localized_error(
+                        request, chinese=chinese, status=409, code="storage_busy"
+                    ),
+                    "code": "storage_busy",
+                },
+                status_code=409,
+                headers={"Retry-After": "1"},
+            )
+        chinese = "文件操作失败，请检查目录权限、磁盘空间及文件是否被占用；原有项目数据不会自动删除。"
+        return JSONResponse(
+            {
+                "detail": localized_error(
+                    request, chinese=chinese, status=503, code="storage_unavailable"
+                )
+            },
+            status_code=503,
         )
 
     @app.middleware("http")

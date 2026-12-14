@@ -19,6 +19,8 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
+from filelock import FileLock, Timeout
+
 from opendirector.domain.creation.base import digest
 from opendirector.domain.creation.commands import Command
 from opendirector.domain.creation.index import object_index
@@ -32,6 +34,7 @@ from opendirector.infrastructure.creation_publication import CommitPublication
 from opendirector.infrastructure.creation_records import CommitIntent, CommitRecord, durable_json, object_changes
 from opendirector.infrastructure.directories import directory, sync_directory
 from opendirector.infrastructure.local_projects import LocalProjects, child, read_json
+from opendirector.infrastructure.rename import rename_path
 from opendirector.ports.dispatch import command_dispatcher
 
 
@@ -59,12 +62,18 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         self.root = local.root
         self.state_dir = directory(local.state_dir)
         self.intents = directory(child(self.state_dir, 'creation-commits'))
+        self._state_lock = threading.RLock()
         self._blocked = {}
         self._warnings = []
         self._manifest_cache = {}
         self._navigation_index = None
         self._publication_locks = {}
         self._publication_locks_guard = threading.Lock()
+        self._tool_locks = {}
+        self._tool_locks_guard = threading.Lock()
+        self._conv_locks = {}
+        self._conv_locks_guard = threading.Lock()
+        self._activity_checkers: list[Callable[[UUID], bool]] = []
         self._records_cache = OrderedDict()
         self._history_facts_cache = OrderedDict()
         self._records_cache_bytes = 0
@@ -96,15 +105,21 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
             raise ProjectError('修改工程需要已打开的会话。', 409)
         identifier(session)
         agent_key = session if browser_only else self.local.agent_session_key(session)
-        lease = db.execute('SELECT path FROM sessions WHERE id IN (?,?) AND project_id=? AND expires>?',
+        lease = db.execute('SELECT path, kind FROM sessions WHERE id IN (?,?) AND project_id=? AND expires>?',
                            (session, agent_key, str(project_id), time.time())).fetchone()
         if lease is None:
             # A stable code lets the page renew its lease and resend instead of failing every save.
             raise ProjectError('工程已关闭或会话已过期，请重新打开后保存。', 409, code='session_expired')
+        if browser_only and lease['kind'] != 'browser':
+            raise ProjectError('该操作需要浏览器编辑会话。', 409, code='session_expired')
         if lease['path'] != str(path):
             raise ProjectError('工程目录已在应用外改名或移动，请复制未保存内容并重新打开。', 409)
 
+    def register_activity_checker(self, checker: Callable[[UUID], bool]) -> None:
+        self._activity_checkers.append(checker)
+
     def _closed(self, db, project_id, snapshot, verb='重命名'):
+        pid = UUID(str(project_id))
         if db.execute('SELECT 1 FROM sessions WHERE project_id=? AND expires>?', (str(project_id), time.time())).fetchone():
             raise ProjectError(f'请先保存并关闭工程后再{verb}。', 409)
         if any(job.status in {'queued', 'running'} for job in snapshot.jobs):
@@ -113,6 +128,18 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         tools = child(path, 'tool-tasks')
         if tools.exists() and any(read_json(child(tools, item.name)).get('status') in {'queued', 'running'} for item in tools.glob('*.json')):
             raise ProjectError(f'工程仍有工具任务，请等待或取消任务后再{verb}。', 409)
+        for checker in self._activity_checkers:
+            if checker(pid):
+                raise ProjectError(f'工程仍有后台任务进行中，请等待或取消后再{verb}。', 409)
+        upload_prefix = f'creation-upload-{pid}-'
+        for entry in self.state_dir.glob(f'{upload_prefix}*.lock'):
+            lock = FileLock(entry, timeout=0, thread_local=False)
+            try:
+                lock.acquire()
+            except Timeout:
+                raise ProjectError(f'工程仍有上传任务进行中，请等待完成后再{verb}。', 409) from None
+            else:
+                lock.release()
 
     def view(self, project_id, client_id, value=None, *, session=None, missing_ok=False, resolved_path=None):
         filename = f'{UUID(str(client_id))}.json'
@@ -132,28 +159,30 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         value = ViewState.model_validate(value)
         if str(value.projectId) != str(project_id) or str(value.clientId) != str(client_id):
             raise ProjectError('视图不属于当前工程或客户端。')
-        if self._journal(project_id).exists() or str(project_id) in self._blocked:
+        if self._journal(project_id).exists() or self._is_blocked(project_id):
             with self.local.transaction():
                 self._recover()
         while True:
             (path, manifest), version = self._navigation_basis(project_id)
-            with self.local.transaction() as db:
-                self._recover()
+            if self._is_blocked(project_id) or self._journal(project_id).exists():
+                with self._publication_lock(project_id).acquire(timeout=0):
+                    if self._is_blocked(project_id):
+                        raise ProjectError('工程提交需要恢复；请检查磁盘及工程文件后重试。', 409, code='storage_unavailable')
+            with self.local.lease_db_read() as db:
                 if version != self._directory_version() or self._manifest(path) != manifest:
-                    self._navigation_index = None
+                    with self._state_lock:
+                        self._navigation_index = None
                     continue
-                if str(project_id) in self._blocked or self._journal(project_id).exists():
-                    path, _ = self._find(db, project_id)
                 self._lease(db, project_id, path, session)
-                folder = directory(child(path, 'views'))
-                folder.mkdir(exist_ok=True)
-                durable_json(child(folder, filename), value.model_dump(mode='json'))
-                return value
+            folder = directory(child(path, 'views'))
+            folder.mkdir(exist_ok=True)
+            durable_json(child(folder, filename), value.model_dump(mode='json'))
+            return value
 
     def canvas_read_basis(self, project_id):
         # A background canvas read uses the same published project identity
         # as navigation. Pending recovery still follows the normal read path.
-        if self._journal(project_id).exists() or str(project_id) in self._blocked:
+        if self._journal(project_id).exists() or self._is_blocked(project_id):
             path, manifest = self._published_manifest(project_id)
         else:
             (path, manifest), _ = self._navigation_basis(project_id)
@@ -165,27 +194,28 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         after_response: Callable[[Callable[[], None]], None] | None = None,
         on_resolved: Callable[[Path], None] | None = None,
         copy_snapshot: bool = True,
+        client_partition: str = '',
     ) -> tuple[ProjectSnapshot, dict[str, str | None]]:
         if self._journal(project_id).exists():
             with self.local.transaction():
                 self._recover()
         while True:
             (path, manifest), version = self._navigation_basis(project_id)
-            with self.local.transaction() as db:
-                self._recover()
+            if self._is_blocked(project_id) or self._journal(project_id).exists():
+                with self._publication_lock(project_id).acquire(timeout=0):
+                    if self._is_blocked(project_id):
+                        raise ProjectError('工程提交需要恢复；请检查磁盘及工程文件后重试。', 409, code='storage_unavailable')
+            with self.local.lease_db_write() as db:
                 if version != self._directory_version():
                     continue
-                if str(project_id) in self._blocked or self._journal(project_id).exists():
-                    with self._publication_lock(project_id).acquire(timeout=0):
-                        if str(project_id) in self._blocked:
-                            raise ProjectError('工程提交需要恢复；请检查磁盘及工程文件后重试。', 409, code='storage_unavailable')
                 if self._manifest(path) != manifest:
-                    self._navigation_index = None
+                    with self._state_lock:
+                        self._navigation_index = None
                     continue
                 project = dict(id=str(project_id), path=str(path))
                 editing = self.local.acquire_edit_lease(
                     db, project, session, persistent=allow_preview or persistent,
-                    allow_preview=allow_preview,
+                    allow_preview=allow_preview, client_partition=client_partition,
                 )
                 state = {"mode": "edit" if editing else "preview"}
                 record, validated = self._current_record(db, project_id, path, manifest)
@@ -201,18 +231,21 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         snapshot = record.snapshot.model_copy(deep=True) if copy_snapshot else record.snapshot
         return snapshot, state
 
-    def open(self, project_id: UUID | str, session: str, *, persistent=False) -> ProjectSnapshot:
-        snapshot, _ = self.open_canvas(project_id, session, allow_preview=False, persistent=persistent)
+    def open(self, project_id: UUID | str, session: str, *, persistent=False, client_partition: str = '') -> ProjectSnapshot:
+        snapshot, _ = self.open_canvas(project_id, session, allow_preview=False, persistent=persistent, client_partition=client_partition)
         return snapshot
 
     def editing_state(self, project_id, session):
-        with self.local.transaction() as db:
+        with self.local.lease_db_read() as db:
             return self.local.editing_state(db, str(project_id), session)
 
-    def take_edit_ownership(self, project_id, session, *, persistent=True):
-        with self.local.transaction() as db:
-            path, _ = self._find(db, project_id)
-            return self.local.take_edit_ownership(db, dict(id=str(project_id), path=str(path)), session, persistent=persistent)
+    def take_edit_ownership(self, project_id, session, *, persistent=True, client_partition: str = ''):
+        path, _ = self._published_manifest(project_id)
+        with self.local.lease_db_write() as db:
+            return self.local.take_edit_ownership(
+                db, dict(id=str(project_id), path=str(path)), session,
+                persistent=persistent, client_partition=client_partition,
+            )
 
     def heartbeat(self, session, project_id):
         self.open(project_id, session)
@@ -226,7 +259,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         still_active: Callable[[], bool] | None = None,
     ) -> bool:
         key = self.local.agent_session_key(session)
-        with self.local.transaction() as db:
+        with self.local.lease_db_write() as db:
             if still_active is not None and not still_active():
                 return False
             now = time.time()
@@ -235,15 +268,16 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                 (now + self.local.LEASE_SECONDS, key, str(project_id), str(expected_path), now),
             ).rowcount:
                 return True
-            self._recover()
-            try:
-                current_path, _ = self._find(db, project_id)
-            except ProjectError:
-                return False
-            if current_path != expected_path:
-                return False
+        try:
+            current_path, _ = self._published_manifest(project_id)
+        except ProjectError:
+            return False
+        if current_path != expected_path:
+            return False
+        with self.local.lease_db_write() as db:
             if still_active is not None and not still_active():
                 return False
+            now = time.time()
             db.execute(
                 "INSERT INTO sessions(id,project_id,expires,path) VALUES (?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,expires=excluded.expires,path=excluded.path",
@@ -255,12 +289,26 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         return command_dispatcher().execute(
             self, command, session=session, source=source, imported_from=imported_from)
 
+    def _check_name_conflict(self, name: str, *, exclude_project_id=None):
+        exclude = str(exclude_project_id) if exclude_project_id is not None else None
+        grouped, manifests, _, _, _, _, _ = self._scan()
+        target = name.casefold()
+        for pid, paths in grouped.items():
+            if exclude is not None and pid == exclude:
+                continue
+            raw = manifests.get(pid)
+            existing_name = raw.get('name') if isinstance(raw, dict) else None
+            if not isinstance(existing_name, str):
+                existing_name = paths[0].name
+            if existing_name.casefold() == target:
+                raise ProjectError('该位置已有同名文件或文件夹，请使用其他名称。', 409)
+
     def _create(self, command, source):
         name = project_name(command.payload.name)
-        with self.local.transaction() as db:
+        with self._publication_lock(command.projectId), self.local.transaction() as db:
             self._recover()
             grouped, _, _, _, _, _, read_errors = self._scan()
-            if str(command.projectId) in self._blocked:
+            if self._is_blocked(command.projectId):
                 self._find(db, command.projectId)
             if str(command.projectId) in grouped:
                 records = self._load(db, command.projectId)[2]
@@ -274,11 +322,13 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                 raise ProjectError('新工程不能声明已有对象版本。')
             self.root.mkdir(exist_ok=True)
             sync_directory(self.root.parent)
-            self.local._conflict(self.root, name)
+            self._check_name_conflict(name)
+            folder_name = str(command.projectId)
+            self.local._conflict(self.root, folder_name)
             snapshot = ProjectSnapshot(project=Project(id=command.projectId, name=name, defaultNameIndex=command.payload.defaultNameIndex), eventCursor=1)
             changed = object_changes(None, snapshot, command)
             record = self._make_record(command, None, snapshot, changed, source)
-            return self._publish(CommitIntent(fromName=None, toName=name, beforeFingerprint=None, record=record))
+            return self._publish(CommitIntent(fromName=None, toName=folder_name, beforeFingerprint=None, record=record))
 
     @property
     def delete_mode(self) -> str:
@@ -311,7 +361,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         """
         if source not in {'ui', 'agent', 'background', 'external'}:
             raise ProjectError('无效的命令来源。')
-        with self.local.transaction() as db:
+        with self._tool_lock(command.projectId), self._publication_lock(command.projectId), self._conv_lock(command.projectId), self.local.transaction() as db:
             self._recover()
             path, manifest = self._find(db, command.projectId)
             commits = directory(child(path, 'commits'))
@@ -344,10 +394,27 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
                     fromName=path.name, toName=path.name, beforeFingerprint=digest(before), record=rejected),
                     validated_history=True)
             receipt = self._make_record(command, manifest.head, before, [], source).receipt
+            tombstone = child(self.root, f'.opendirector-trash-{command.projectId.hex}-{command.commandId.hex}')
+            try:
+                rename_path(path, tombstone)
+            except OSError as error:
+                raise ProjectError(str(error), 409, code='storage_unavailable') from error
+            sync_directory(self.root)
             db.execute('DELETE FROM sessions WHERE project_id=?', (str(command.projectId),))
+            self.local.remove_project_fence(db, command.projectId)
+            with self._state_lock:
+                self._navigation_index = None
         try:
-            recycle.remove(path, recoverable=self.delete_mode == 'recycle_bin')
+            recycle.remove(tombstone, recoverable=self.delete_mode == 'recycle_bin')
         except OSError as error:
+            if tombstone.exists() and not path.exists():
+                try:
+                    rename_path(tombstone, path)
+                    sync_directory(self.root)
+                    with self._state_lock:
+                        self._navigation_index = None
+                except OSError:
+                    pass
             raise ProjectError(str(error), 409, code='storage_unavailable') from error
         sync_directory(self.root)
         return receipt

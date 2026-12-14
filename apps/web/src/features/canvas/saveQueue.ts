@@ -1,8 +1,14 @@
 /** Serialize saves, replacing only an unstarted automatic save at the tail.
- * Explicit saves are barriers: work before them cannot absorb later edits. */
+ * Explicit saves are barriers: work before them cannot absorb later edits.
+ * Idle-time SSE merges run only when no HTTP save is in flight and are bounded
+ * so rapid external updates cannot starve autosave. */
 export class SaveQueue<T> {
   private tail = Promise.resolve(true);
   private queued = 0;
+  private saving = false;
+  private idleMerging = false;
+  private consecutiveIdleMerges = 0;
+  private readonly maxConsecutiveIdleMerges = 3;
   private pending?: {
     value: T;
     key?: string;
@@ -15,7 +21,33 @@ export class SaveQueue<T> {
   }
 
   get busy() {
-    return this.queued > 0;
+    return this.queued > 0 || this.idleMerging;
+  }
+
+  get inFlight() {
+    return this.saving || this.idleMerging;
+  }
+
+  /** Run a serialized SSE 3-way merge only while no HTTP save or prior merge is in flight.
+   * Async merges are chained onto the queue tail so subsequent saves wait for rebase completion.
+   * Returns false if deferred (an HTTP save/merge is active or autosave starvation guard tripped). */
+  runWhenIdle(merge: () => void | Promise<void>): boolean {
+    if (this.saving || this.idleMerging) return false;
+    if (this.queued > 0 && this.consecutiveIdleMerges >= this.maxConsecutiveIdleMerges) {
+      return false;
+    }
+    this.consecutiveIdleMerges += 1;
+    this.idleMerging = true;
+    const run = Promise.resolve()
+      .then(() => merge())
+      .finally(() => {
+        this.idleMerging = false;
+      });
+    this.tail = this.tail.then(
+      () => run.then(() => true, () => true),
+      () => run.then(() => true, () => true),
+    );
+    return true;
   }
 
   enqueue(value: T, key?: string): Promise<boolean> {
@@ -28,9 +60,15 @@ export class SaveQueue<T> {
       value,
       key,
       promise: this.tail
-        .then(() => {
+        .then(async () => {
           if (this.pending === task) this.pending = undefined;
-          return this.save(task.value);
+          this.saving = true;
+          this.consecutiveIdleMerges = 0;
+          try {
+            return await this.save(task.value);
+          } finally {
+            this.saving = false;
+          }
         })
         .finally(() => {
           this.queued -= 1;

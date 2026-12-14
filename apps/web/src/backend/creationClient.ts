@@ -123,7 +123,31 @@ export class CreationClient {
   private viewState: ViewState | undefined;
   private viewPersisted = false;
   private viewRead: Promise<ViewState> | undefined;
+  private readonly submitLanes = new PriorityLimiter(2);
+  private readonly controlLanes = new PriorityLimiter(2);
+  private editSessionListeners = new Set<(state: { mode: "edit" | "preview" }) => void>();
+  private assistantRunsListeners = new Set<(runs: unknown) => void>();
+  private jobPhaseListeners = new Set<(jobId: string, phase: string | null) => void>();
+  private externalActivityListeners = new Set<(source: "external" | "agent") => void>();
   readonly id: string;
+  listenEditSession(listener: (state: { mode: "edit" | "preview" }) => void) {
+    this.editSessionListeners.add(listener);
+    return () => {
+      this.editSessionListeners.delete(listener);
+    };
+  }
+  listenAssistantRuns(listener: (runs: unknown) => void) {
+    this.assistantRunsListeners.add(listener);
+    return () => {
+      this.assistantRunsListeners.delete(listener);
+    };
+  }
+  listenJobPhase(listener: (jobId: string, phase: string | null) => void) {
+    this.jobPhaseListeners.add(listener);
+    return () => {
+      this.jobPhaseListeners.delete(listener);
+    };
+  }
   constructor(id: string) {
     this.id = id;
     // This is a transport outbox, not a second job store. A page reload must
@@ -398,7 +422,16 @@ export class CreationClient {
   ) {
     const intent =
       type === "generation.submit"
-        ? `${type}:${(payload as { specId: string }).specId}`
+        ? (() => {
+            const p = payload as {
+              specId: string;
+              adoptionPolicy?: string;
+              batchId?: string;
+            };
+            return p.batchId || p.adoptionPolicy
+              ? `${type}:${p.specId}:${p.batchId ?? ""}:${p.adoptionPolicy ?? ""}`
+              : `${type}:${p.specId}`;
+          })()
         : JSON.stringify({ type, payload });
     // Archive provenance is delivered as a header, not a payload field: the
     // backend only accepts it on asset.import from a trusted entrypoint.
@@ -435,7 +468,8 @@ export class CreationClient {
         } catch {
           if (
             error instanceof ApiError &&
-            [400, 401, 403, 413, 422].includes(error.status ?? 0)
+            ([400, 401, 403, 413, 422].includes(error.status ?? 0) ||
+              (error.status === 409 && error.code !== "storage_busy"))
           ) {
             clearDelivery();
           }
@@ -467,8 +501,9 @@ export class CreationClient {
     void (async () => {
       while (!controller.signal.aborted) {
         try {
+          const after = Math.max(0, Math.trunc(Number(this.snapshot.eventCursor) || 0));
           const response = await fetch(
-            `/api${creationPath(this.id)}/subscribe?after=${this.snapshot.eventCursor}`,
+            `/api${creationPath(this.id)}/subscribe?after=${after}&protocol=2`,
             { headers, signal: controller.signal },
           );
           if (!response.ok || !response.body)
@@ -486,18 +521,17 @@ export class CreationClient {
               const line = buffer.slice(0, newline);
               buffer = buffer.slice(newline + 1);
               if (!line.trim()) continue;
-              const event = JSON.parse(line) as ProjectEvent;
+              const raw = JSON.parse(line) as Record<string, unknown>;
+              if (typeof raw.type === "string" && "data" in raw) {
+                if (raw.projectId !== this.id)
+                  throw new Error(tNow("errors.backend.eventMismatch"));
+                await this.handleProtocolFrame(raw.type, raw.data);
+                continue;
+              }
+              const event = raw as unknown as ProjectEvent;
               if (event.projectId !== this.id)
                 throw new Error(tNow("errors.backend.eventMismatch"));
-              // A snapshot may already contain this or later events. Cursor
-              // comparison makes repeated delivery and response races harmless.
-              if (event.cursor > this.snapshot.eventCursor) {
-                const applyingVersion = [...this.deliveries.values()].some(
-                  (command) => command.commandId === event.commandId &&
-                    (command.type === "canvas.applyVersion" || command.type === "canvas.exportVersion"),
-                );
-                await this.refresh(event.cursor, applyingVersion);
-              }
+              await this.handleProjectEvent(event);
             }
           }
         } catch {
@@ -519,6 +553,103 @@ export class CreationClient {
         });
       }
     })();
+  }
+  private async handleProjectEvent(event: ProjectEvent) {
+    if (event.source === "external" || event.source === "agent") {
+      for (const listener of this.externalActivityListeners) listener(event.source);
+    }
+    // A snapshot may already contain this or later events. Cursor
+    // comparison makes repeated delivery and response races harmless.
+    if (event.cursor > this.snapshot.eventCursor) {
+      const applyingVersion = [...this.deliveries.values()].some(
+        (command) => command.commandId === event.commandId &&
+          (command.type === "canvas.applyVersion" || command.type === "canvas.exportVersion"),
+      );
+      await this.refresh(event.cursor, applyingVersion);
+    }
+  }
+  private async handleProtocolFrame(type: string, data: unknown) {
+    type ProtocolV2Frame =
+      | { type: "project_event"; data: ProjectEvent }
+      | {
+          type: "bootstrap";
+          data: {
+            eventCursor?: number;
+            editSession?: { mode: "edit" | "preview" } | null;
+            assistantRuns?: unknown;
+            jobPhases?: Record<string, string | null>;
+          };
+        }
+      | { type: "edit_session"; data: { mode: "edit" | "preview" } }
+      | { type: "assistant_runs"; data: unknown }
+      | { type: "job_phase"; data: { jobId: string; phase: string | null } }
+      | { type: "project_deleted"; data: unknown };
+
+    const parseFrame = (kind: string, payload: unknown): ProtocolV2Frame | null => {
+      switch (kind) {
+        case "project_event":
+          return { type: "project_event", data: payload as ProjectEvent };
+        case "bootstrap":
+          return {
+            type: "bootstrap",
+            data: payload as Extract<ProtocolV2Frame, { type: "bootstrap" }>["data"],
+          };
+        case "edit_session":
+          return { type: "edit_session", data: payload as { mode: "edit" | "preview" } };
+        case "assistant_runs":
+          return { type: "assistant_runs", data: payload };
+        case "job_phase":
+          return { type: "job_phase", data: payload as { jobId: string; phase: string | null } };
+        case "project_deleted":
+          return { type: "project_deleted", data: payload };
+        default:
+          return null;
+      }
+    };
+
+    const frame = parseFrame(type, data);
+    if (!frame) return;
+    switch (frame.type) {
+      case "project_event":
+        await this.handleProjectEvent(frame.data);
+        break;
+      case "bootstrap": {
+        const payload = frame.data;
+        if (payload.editSession) {
+          for (const listener of this.editSessionListeners) listener(payload.editSession);
+        }
+        if (payload.assistantRuns !== undefined) {
+          for (const listener of this.assistantRunsListeners) listener(payload.assistantRuns);
+        }
+        if (payload.jobPhases) {
+          for (const [jobId, phase] of Object.entries(payload.jobPhases)) {
+            for (const listener of this.jobPhaseListeners) listener(jobId, phase);
+          }
+        }
+        if (typeof payload.eventCursor === "number" && payload.eventCursor > this.snapshot.eventCursor) {
+          await this.refresh(payload.eventCursor);
+        }
+        break;
+      }
+      case "edit_session":
+        for (const listener of this.editSessionListeners) listener(frame.data);
+        break;
+      case "assistant_runs":
+        for (const listener of this.assistantRunsListeners) listener(frame.data);
+        break;
+      case "job_phase":
+        for (const listener of this.jobPhaseListeners) {
+          listener(frame.data.jobId, frame.data.phase);
+        }
+        break;
+      case "project_deleted":
+        this.subscription?.abort();
+        break;
+      default: {
+        const exhaustive: never = frame;
+        return exhaustive;
+      }
+    }
   }
   async blob(
     assetId: string,
@@ -637,6 +768,12 @@ export class CreationClient {
     this.mediaListeners.add(listener);
     return () => {
       this.mediaListeners.delete(listener);
+    };
+  }
+  listenExternalActivity(listener: (source: "external" | "agent") => void) {
+    this.externalActivityListeners.add(listener);
+    return () => {
+      this.externalActivityListeners.delete(listener);
     };
   }
   thumbnailUrl(assetId: string, signal?: AbortSignal, kind: "image" | "video" = "image") {
@@ -877,37 +1014,35 @@ export class CreationClient {
     );
   }
   async control(jobId: string, action: "cancel" | "recover") {
-    await this.refresh();
-    const original = this.snapshot.jobs.find((j) => j.id === jobId);
-    if (!original) throw new Error(tNow("errors.backend.taskMissing"));
-    for (let attempt = 0; ; attempt++) {
-      const job = this.snapshot.jobs.find((j) => j.id === jobId);
-      if (!job || job.inputFingerprint !== original.inputFingerprint)
-        throw new Error(tNow("errors.backend.taskBasisChanged"));
-      try {
-        return await this.command(
-          action === "cancel" ? "job.cancel" : "job.recover",
-          { jobId },
-          [objectVersion("job", job)],
-        );
-      } catch (error) {
-        // Only a confirmed stale-version rejection may be reconsidered.
-        // Cancellation is monotonic intent for this SAME immutable execution;
-        // checkpoint progress must not make an immediate cancel unreliable.
-        // Unknown deliveries, recovery and changes to inputs never auto-retry.
-        if (
-          action !== "cancel" ||
-          attempt >= 2 ||
-          !(error instanceof CreationCommandError) ||
-          !error.receipt.issues.length ||
-          error.receipt.issues.some(
-            (issue) => issue.code !== "revision_conflict",
+    return this.controlLanes.run(async () => {
+      if (!this.snapshot?.jobs.some((j) => j.id === jobId)) await this.refresh();
+      const original = this.snapshot.jobs.find((j) => j.id === jobId);
+      if (!original) throw new Error(tNow("errors.backend.taskMissing"));
+      for (let attempt = 0; ; attempt++) {
+        const job = this.snapshot.jobs.find((j) => j.id === jobId);
+        if (!job || job.inputFingerprint !== original.inputFingerprint)
+          throw new Error(tNow("errors.backend.taskBasisChanged"));
+        try {
+          return await this.command(
+            action === "cancel" ? "job.cancel" : "job.recover",
+            { jobId },
+            [objectVersion("job", job)],
+          );
+        } catch (error) {
+          if (
+            action !== "cancel" ||
+            attempt >= 2 ||
+            !(error instanceof CreationCommandError) ||
+            !error.receipt.issues.length ||
+            error.receipt.issues.some(
+              (issue) => issue.code !== "revision_conflict",
+            )
           )
-        )
-          throw error;
-        await this.refresh();
+            throw error;
+          await this.refresh();
+        }
       }
-    }
+    });
   }
   async selectResult(specId: string, resultId: string) {
     const spec = this.snapshot.generationSpecs.find((s) => s.id === specId)!;
@@ -924,13 +1059,13 @@ export class CreationClient {
     batchId?: string,
     signal?: AbortSignal,
   ) {
-    const run = () => {
-      signal?.throwIfAborted();
-      return this.submitCurrent(itemId, policy, batchId, signal);
-    };
-    const pending = this.submissions.then(run, run);
-    this.submissions = pending;
-    return pending;
+    return this.submitLanes.run(
+      () => {
+        signal?.throwIfAborted();
+        return this.submitCurrent(itemId, policy, batchId, signal);
+      },
+      { signal },
+    );
   }
   private async submitCurrent(
     itemId: string,
@@ -938,21 +1073,33 @@ export class CreationClient {
     batchId?: string,
     signal?: AbortSignal,
   ) {
-    await this.refresh();
-    signal?.throwIfAborted();
-    const item = this.snapshot.canvasItems.find((i) => i.id === itemId);
-    if (
-      !item ||
-      !("draftSpec" in item.binding || item.binding.role === "generation")
-    )
-      throw new Error(tNow("errors.backend.noGenerationConfig"));
-    const specId =
-      item.binding.role === "generation"
-        ? item.binding.objectRef.id
-        : item.binding.draftSpec?.id;
-    const spec = this.snapshot.generationSpecs.find((s) => s.id === specId);
-    if (!spec) throw new Error(tNow("errors.backend.noGenerationConfig"));
-    return this.command(
+    let item = this.snapshot?.canvasItems.find((i) => i.id === itemId);
+    let specId =
+      item && ("draftSpec" in item.binding || item.binding.role === "generation")
+        ? item.binding.role === "generation"
+          ? item.binding.objectRef.id
+          : item.binding.draftSpec?.id
+        : undefined;
+    let spec = specId
+      ? this.snapshot?.generationSpecs.find((s) => s.id === specId)
+      : undefined;
+    if (!item || !spec) {
+      await this.refresh();
+      signal?.throwIfAborted();
+      item = this.snapshot.canvasItems.find((i) => i.id === itemId);
+      if (
+        !item ||
+        !("draftSpec" in item.binding || item.binding.role === "generation")
+      )
+        throw new Error(tNow("errors.backend.noGenerationConfig"));
+      specId =
+        item.binding.role === "generation"
+          ? item.binding.objectRef.id
+          : item.binding.draftSpec?.id;
+      spec = this.snapshot.generationSpecs.find((s) => s.id === specId);
+      if (!spec) throw new Error(tNow("errors.backend.noGenerationConfig"));
+    }
+    return this.prepareCommand(
       "generation.submit",
       {
         specId: spec.id,
@@ -966,7 +1113,7 @@ export class CreationClient {
         objectVersion("generation_spec", spec),
         objectVersion("canvas_item", item),
       ],
-    );
+    )();
   }
   history(signal?: AbortSignal) {
     const cursor = this.snapshot.eventCursor;

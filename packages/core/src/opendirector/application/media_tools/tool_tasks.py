@@ -62,6 +62,8 @@ class ToolTasks(ToolTaskLifecycle):
         self.jobs: dict[tuple[str, str], asyncio.Task] = {}
         self.model_jobs = {}
         self.limit = asyncio.Semaphore(concurrency)
+        self.preview_limit = asyncio.Semaphore(2)
+        self.local_limit = asyncio.Semaphore(concurrency)
         self.projects = projects
         self.availability = availability or ModelAvailability(configs)
         self.accepting = set()
@@ -180,13 +182,12 @@ class ToolTasks(ToolTaskLifecycle):
         return folder
 
     def _directory(self, project_id, session=None):
-        with self.store.transaction() as db:
-            self.projects._recover()
-            path, manifest = self.projects._find(db, project_id)
-            self.projects._current(db, project_id, path, manifest)
-            if session is not None:
+        path, manifest = self.projects._published_manifest(project_id)
+        self.projects._current(None, project_id, path, manifest)
+        if session is not None:
+            with self.store.lease_db_read() as db:
                 self.projects._lease(db, project_id, path, session)
-            return path
+        return path
 
     def _read_directory(self, project_id):
         path, manifest = self.projects._published_manifest(project_id)
@@ -201,7 +202,7 @@ class ToolTasks(ToolTaskLifecycle):
     def placement(self, project_id, task_id, state, session, *, policy="if_current"):
         # Serialize acknowledgement with task writes/project moves. This never
         # adopts a GenerationSpec result or changes a terminal execution state.
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             self._directory(project_id, session)
             task = self.get(project_id, task_id)
             if task['status'] in {'failed', 'cancelled', 'interrupted'} and state == 'unplaced':
@@ -220,7 +221,7 @@ class ToolTasks(ToolTaskLifecycle):
     def _settle_terminal(self, project_id, task_id, session=None):
         # An accepted tool's canvas target remains visible as the place where
         # the attempt failed. Only settle result placement in the ledger.
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             directory = self._directory(project_id, session)
             task = gateway().read_json(gateway().child(self._folder(directory), task_id + '.json'))
             if task['status'] in {'failed', 'cancelled', 'interrupted'} and task.get('placement') == 'pending':
@@ -264,7 +265,7 @@ class ToolTasks(ToolTaskLifecycle):
     def _prepare(self, project_id, value, session):
         # Snapshot validation and accepted ledger publication share the project
         # lock. A source cannot be replaced between checking and acceptance.
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             initial = self._prepare_locked(project_id, value, session, inspect=True)
         if isinstance(initial, tuple):
             return initial  # A replay does not query or reaccept its frozen job.
@@ -279,7 +280,7 @@ class ToolTasks(ToolTaskLifecycle):
         selected = {capability: config for capability, config in initial.items()
                     if tool_request(config, capability) is not None}
         prepared = dict(zip(selected, self.availability.prepare_many(selected.values()), strict=True))
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             return self._prepare_locked(project_id, value, session, prepared=prepared)
 
     def _prepare_locked(self, project_id, value, session, *, inspect=False, prepared=None):
@@ -449,7 +450,7 @@ class ToolTasks(ToolTaskLifecycle):
 
     async def _update(self, directory, task, **changes):
         def save():
-            with self.store.transaction():
+            with self.projects._tool_lock(task['projectId']):
                 current = self.get(task['projectId'], task['id'])
                 if current['status'] in {'succeeded', 'failed', 'cancelled', 'interrupted'} and changes.get('status') in ACTIVE:
                     return current
