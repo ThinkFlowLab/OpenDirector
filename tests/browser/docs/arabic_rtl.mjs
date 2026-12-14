@@ -319,6 +319,13 @@ try {
     connectionType: "self_hosted", protocol: "openai", authMode: "bearer",
     modelIds: ["arabic-search-alpha", "arabic-search-beta"],
   });
+  const welcomeProjectId = crypto.randomUUID();
+  await call(`/api/creation/projects/${welcomeProjectId}/commands`, {
+    commandId: crypto.randomUUID(),
+    projectId: welcomeProjectId,
+    type: "project.create",
+    payload: { name: `Arabic first-run ${welcomeProjectId}` },
+  });
   try {
     const welcomeContext = await browser.newContext({ locale: "ar-EG" });
     const welcomePage = await welcomeContext.newPage();
@@ -344,7 +351,7 @@ try {
         json: configs.filter((item) => item.modelId.startsWith("arabic-search-")),
       });
     });
-    await welcomePage.goto(`${base}/ai-tool/ai-canvas/${projectId}?setup=welcome&from=onboarding`);
+    await welcomePage.goto(`${base}/ai-tool/ai-canvas/${welcomeProjectId}?setup=welcome&from=onboarding`);
     const welcome = welcomePage.locator("dialog.cw-welcome");
     await welcome.getByRole("heading", { name: "مرحبًا بك في OpenDirector" }).waitFor();
     await welcome.getByRole("button", { name: "ابدأ الآن", exact: true }).click();
