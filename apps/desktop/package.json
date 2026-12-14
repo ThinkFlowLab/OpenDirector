@@ -44,7 +44,7 @@
       "target": "dir"
     },
     "win": {
-      "electronLanguages": ["en-US", "zh-CN", "ar"],
+      "electronLanguages": ["en-US", "zh-CN"],
       "target": "dir"
     },
     "nsis": {
