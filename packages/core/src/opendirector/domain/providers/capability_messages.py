@@ -150,7 +150,6 @@ def english_capability_message(message):
 
 
 def _arabic_count_phrase(count: int, forms: dict[str, str]) -> str:
-    """CLDR Arabic plural selection for a counted noun phrase."""
     if count == 0:
         form = "zero"
     elif count == 1:

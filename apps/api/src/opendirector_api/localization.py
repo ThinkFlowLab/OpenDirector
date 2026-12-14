@@ -693,7 +693,6 @@ def wants_arabic_language(value: str | None) -> bool:
 
 
 def wants_english_language(value: str | None) -> bool:
-    """Use the primary Accept-Language tag, matching the browser decision."""
     subtag = _primary_language_subtag(value)
     return bool(subtag) and subtag not in {"zh", "ar"}
 

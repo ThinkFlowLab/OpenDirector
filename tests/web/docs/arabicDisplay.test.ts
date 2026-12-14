@@ -69,6 +69,18 @@ test("Arabic plurals use zero one two few many and other forms", () => {
     translate("ar-EG", "library.selected", { count: 3 }),
     "تم تحديد \u20683\u2069 عناصر",
   );
+  assert.equal(
+    translate("ar-EG", "errors.mask.recognized", { count: 1 }),
+    "تم التعرف على عنصر واحد. عدّله بالتحديد السريع أو الفرشاة أو الممحاة.",
+  );
+  assert.equal(
+    translate("ar-EG", "errors.mask.recognized", { count: 5 }),
+    "تم التعرف على \u20685\u2069 عناصر. عدّلها بالتحديد السريع أو الفرشاة أو الممحاة.",
+  );
+  assert.equal(
+    translate("en-US", "errors.mask.recognized", { count: 2 }),
+    "Recognized 2 objects. Adjust them with quick select, the brush, or the eraser.",
+  );
 });
 
 test("Arabic display tables do not leak Chinese", () => {
