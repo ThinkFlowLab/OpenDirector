@@ -18,6 +18,17 @@
 
 如果 macOS 提示 **App** 已损坏、识别到恶意软件，或提示 App 会损坏电脑，请停止并反馈原始提示。
 
+## Windows 首次打开
+
+请从 [OpenDirector 官方 GitHub Releases](https://github.com/ThinkFlowLab/OpenDirector/releases) 下载 Windows x64 安装包（`OpenDirector-<tag>-win-x64-unsigned.exe`）。Windows 安装包未签名。运行安装包，然后从开始菜单打开 OpenDirector。安装器会为当前用户安装。
+
+如需不显示安装窗口，请先用 GitHub Releases 上对应安装包旁的 `.sha256` 文件核对校验值，再运行：
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenDirector-<tag>-win-x64-unsigned.exe
+Start-Process -FilePath .\OpenDirector-<tag>-win-x64-unsigned.exe -ArgumentList "/S" -Wait
+```
+
 ## 从旧版桌面应用升级
 
 桌面版、从桌面版安装的终端命令和 pip 安装版默认共用 `~/.opendirector/`。工程保存在 `~/.opendirector/projects/`。

@@ -18,6 +18,17 @@ If Finder can't open the DMG, download it again and compare its SHA-256 with the
 
 If macOS says the **app** is damaged, reports malware, or says the app will damage your computer, stop and report the alert.
 
+## First launch on Windows
+
+Download the Windows x64 installer, named `OpenDirector-<tag>-win-x64-unsigned.exe`, from [OpenDirector's official GitHub Releases](https://github.com/ThinkFlowLab/OpenDirector/releases). The installer is unsigned. Run the installer, then open OpenDirector from Start. It installs for the current user.
+
+To install without the installer window, compare the installer's SHA-256 with the `.sha256` file next to it on GitHub Releases, then run:
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenDirector-<tag>-win-x64-unsigned.exe
+Start-Process -FilePath .\OpenDirector-<tag>-win-x64-unsigned.exe -ArgumentList "/S" -Wait
+```
+
 ## Upgrade from an earlier Desktop release
 
 Desktop, the terminal command installed from Desktop, and pip installations share `~/.opendirector/` by default. Projects are in `~/.opendirector/projects/`.
