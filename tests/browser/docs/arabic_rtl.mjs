@@ -336,6 +336,14 @@ try {
       route.fulfill({ json: codex }));
     await welcomePage.route("**/assistant/runtimes/default/status", (route) =>
       route.fulfill({ json: { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false } }));
+    await welcomePage.route(/\/api\/model-configs$/, async (route) => {
+      const response = await route.fetch();
+      const configs = await response.json();
+      await route.fulfill({
+        response,
+        json: configs.filter((item) => item.modelId.startsWith("arabic-search-")),
+      });
+    });
     await welcomePage.goto(`${base}/ai-tool/ai-canvas/${projectId}?setup=welcome&from=onboarding`);
     const welcome = welcomePage.locator("dialog.cw-welcome");
     await welcome.getByRole("heading", { name: "مرحبًا بك في OpenDirector" }).waitFor();
