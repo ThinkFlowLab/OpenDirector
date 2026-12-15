@@ -10,6 +10,7 @@ from uuid import UUID, uuid4, uuid5
 from fastapi.testclient import TestClient
 import pytest
 
+from opendirector.agent.budget import estimate_context
 from opendirector.agent.decisions import AskUserInput, UpdatePlanInput
 from opendirector.agent.native import NativeRuntime
 from opendirector.infrastructure import local_projects
@@ -1943,6 +1944,7 @@ def test_context_budget_returns_a_diagnosable_error(assistant, monkeypatch, tmp_
     assert reply['status'] == 'interrupted'
     assert reply['errorCode'] == 'context_budget_exceeded'
     assert '上下文' in reply['error']
+    assert '精简当前消息' in reply['error']
     assert contexts == []
     timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
     budget = timing['summary']['contextBudget']
@@ -1959,6 +1961,7 @@ def test_context_budget_error_is_localized_in_english(assistant, monkeypatch):
     assert reply['status'] == 'interrupted'
     assert reply['errorCode'] == 'context_budget_exceeded'
     assert 'request budget' in reply['error']
+    assert 'Shorten the current message' in reply['error']
     assert contexts == []
 
 
@@ -1978,3 +1981,19 @@ def test_context_budget_drops_old_turns_before_streaming(assistant, monkeypatch,
     budget = timing['summary']['contextBudget']
     assert (budget['limit'], budget['omittedTurns'], budget['bytes'] <= 4000) == (4000, 1, True)
     assert timing['summary']['calls'] > 0
+
+
+def test_context_budget_omits_the_note_when_only_the_last_message_fits(assistant, monkeypatch, tmp_path):
+    client, path, contexts = assistant
+    last = 'b' * 2500
+    bare = estimate_context([{'role': 'user', 'content': last}]).bytes
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', str(bare))
+    cid = client.get(path).json()['conversationId']
+    send(client, path, cid, 'a' * 2500)
+    turn_id = str(uuid4())
+    events = frames(send(client, path, cid, last, turn_id=turn_id))
+    assert events[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert contexts[-1] == [{'role': 'user', 'content': last}]
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert (budget['limit'], budget['omittedTurns'], budget['bytes']) == (bare, 1, bare)

@@ -180,7 +180,7 @@ export const assistant = {
   "assistant.failure.output":
     "The Agent CLI returned output this app cannot read, so this turn has no reply. Check its version and this turn's trace, or choose another runtime.",
   "assistant.failure.budget":
-    "This turn's context is over the request budget. Start a new conversation, remove references or attachments, or clear archived conversations, then retry.",
+    "This turn's context is over the request budget. Shorten the current message or remove some attachments or references, then retry.",
   "assistant.reply.copy": "Copy",
   "assistant.reply.suggestions": "Suggested replies",
   "assistant.reply.useSuggestion": "Use this suggestion as the draft text",

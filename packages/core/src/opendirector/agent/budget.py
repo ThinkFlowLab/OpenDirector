@@ -77,6 +77,16 @@ def _format_bytes(size: int) -> str:
     return f'{size / 1048576:.1f} MB'
 
 
+def _selected_messages(messages: list[dict], boundary: int, omitted: int) -> list[dict]:
+    selected = [dict(message) for message in messages[boundary:]]
+    if omitted and selected:
+        note = _omitted_note(omitted)
+        last = selected[-1]
+        content = last.get('content')
+        last['content'] = note if content is None else f'{note}\n{content}'
+    return selected
+
+
 def fit_context(messages: list[dict], *, budget: int | None = None,
                 reserve: int = 0) -> tuple[list[dict], dict]:
     """Drop the oldest complete turns until the input fits, keeping the last message."""
@@ -98,20 +108,23 @@ def fit_context(messages: list[dict], *, budget: int | None = None,
             low = middle + 1
     omitted = low
     while True:
-        selected = [dict(message) for message in messages[boundaries[omitted]:]]
-        if omitted and selected:
-            note = _omitted_note(omitted)
-            last = selected[-1]
-            content = last.get('content')
-            last['content'] = note if content is None else f'{note}\n{content}'
+        selected = _selected_messages(messages, boundaries[omitted], omitted)
         estimate = estimate_context(selected)
-        if estimate.bytes + reserved <= limit or omitted == len(boundaries) - 1:
+        if estimate.bytes + reserved <= limit:
             break
+        if omitted:
+            bare = _selected_messages(messages, boundaries[omitted], 0)
+            bare_estimate = estimate_context(bare)
+            if bare_estimate.bytes + reserved <= limit:
+                selected, estimate = bare, bare_estimate
+                break
+        if omitted == len(boundaries) - 1:
+            stats = {'bytes': estimate.bytes, 'tokensEstimate': estimate.tokens,
+                     'omittedTurns': omitted, 'reserve': reserved, 'limit': limit}
+            raise ContextBudgetError(
+                f'本轮上下文约 {_format_bytes(estimate.bytes)}，超过请求预算 {_format_bytes(limit)}。'
+                '请先精简当前消息，或移除部分附件或引用后重试。', stats)
         omitted += 1
     stats = {'bytes': estimate.bytes, 'tokensEstimate': estimate.tokens,
              'omittedTurns': omitted, 'reserve': reserved, 'limit': limit}
-    if estimate.bytes + reserved > limit:
-        raise ContextBudgetError(
-            f'本轮上下文约 {_format_bytes(estimate.bytes)}，超过请求预算 {_format_bytes(limit)}。'
-            '请新建对话、减少引用或附件，或清理已归档对话后重试。', stats)
     return selected, stats

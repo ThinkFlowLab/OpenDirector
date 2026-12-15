@@ -46,7 +46,7 @@ Antigravity 沿用本机 agy 的账号登录，命令行里不传模型凭证。
 
 适配层为每轮创建 `agent-runs/<turn-id>/work/`，启动 harness 并注入本轮 CLI 执行入口。子进程 cwd、PWD 和 ACP 工作区始终指向本轮执行目录；会话身份单独持久化。原生工具以此目录为工作目录，通过继承的 PATH 查找 FFmpeg、ffprobe 等程序。
 
-模型网关的单次请求上限为 48 MiB。适配层在构造本轮上下文后按 UTF-8 JSON 字节数检查预算，默认 8 MiB，可用 `OPENDIRECTOR_CONTEXT_BUDGET_BYTES` 调整，且不超过网关上限减 64 KiB 输出预留；8 MiB 在网关上限之下为 CLI 系统提示、工具输出和请求封装留出余量。超过预算时从最旧的完整轮次开始丢弃，并在最后一条用户消息前注明省略轮数；仅剩最后一条用户消息仍超限时，本轮以 `context_budget_exceeded` 中断，提示新建对话、减少引用或清理归档。预算统计（`bytes`、`tokensEstimate`、`omittedTurns`、`reserve`、`limit`）写入 `agent-runs/timing/<turn>.json` 的 `contextBudget`，成功、裁剪和预算失败的本轮都会记录；`reserve` 预留给后续记忆信封，当前为 0。
+模型网关的单次请求上限为 48 MiB。适配层在构造本轮上下文后按 UTF-8 JSON 字节数检查预算，默认 8 MiB，可用 `OPENDIRECTOR_CONTEXT_BUDGET_BYTES` 调整，且不超过网关上限减 64 KiB 输出预留；8 MiB 在网关上限之下为 CLI 系统提示、工具输出和请求封装留出余量。超过预算时从最旧的完整轮次开始丢弃，并在最后一条用户消息前注明省略轮数；若注明后超出预算而最后一条用户消息本身可发送，则省略该注明；仅剩最后一条用户消息仍超限时，本轮以 `context_budget_exceeded` 中断，提示精简当前消息或移除部分附件或引用。预算统计（`bytes`、`tokensEstimate`、`omittedTurns`、`reserve`、`limit`）写入 `agent-runs/timing/<turn>.json` 的 `contextBudget`，成功、裁剪和预算失败的本轮都会记录；`reserve` 预留给后续记忆信封，当前为 0。
 
 业务入口使用 Typer CLI。Agent 每轮先运行一次 `opendirector capabilities`，取得全部业务命令及其必填字段，只有某个字段的结构不明确时才用 `opendirector COMMAND --help-field payload` 查看；系统提示和各 runtime 的本轮执行上下文共用同一句发现规则（`CLI_DISCOVERY`），不再提示逐个命令运行 `--help`。人在终端里仍可用 `opendirector --help` 和子命令的 `--help`。
 

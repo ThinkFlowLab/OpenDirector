@@ -46,6 +46,25 @@ def test_fit_context_reserves_bytes_for_later_content():
     assert stats['reserve'] == 200
 
 
+def test_fit_context_omits_the_note_when_only_the_last_message_fits():
+    last = {'role': 'user', 'content': 'c' * 300}
+    messages = [*turn('a' * 3000, 'b' * 3000), last]
+    bare = estimate_context([last]).bytes
+    selected, stats = fit_context(messages, budget=bare)
+    assert selected == [last]
+    assert stats['bytes'] == bare
+    assert stats['omittedTurns'] == 1
+
+
+def test_fit_context_omits_the_note_at_the_reserve_boundary():
+    last = {'role': 'user', 'content': 'c' * 300}
+    messages = [*turn('a' * 3000, 'b' * 3000), last]
+    bare = estimate_context([last]).bytes
+    selected, stats = fit_context(messages, budget=bare + 200, reserve=200)
+    assert selected == [last]
+    assert (stats['bytes'], stats['reserve'], stats['omittedTurns']) == (bare, 200, 1)
+
+
 def test_fit_context_drops_the_oldest_turns_needed_to_fit():
     messages = [*turn('a' * 2000, 'b' * 2000), *turn('c' * 2000, 'd' * 2000),
                 {'role': 'user', 'content': 'e' * 100}]
