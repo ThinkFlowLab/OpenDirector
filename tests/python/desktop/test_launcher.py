@@ -94,8 +94,35 @@ def test_serve_keeps_running_after_reporting_ready(tmp_path, monkeypatch, encodi
         process.terminate.assert_called_once()
 
 
+def test_api_starts_with_parent_pipe_open(tmp_path):
+    env = {**os.environ, 'OPENDIRECTOR_ROOT': str(tmp_path),
+           'OPENDIRECTOR_LOCAL_MODELS_ROOT': str(tmp_path / 'inference'),
+           'OPENDIRECTOR_LOCAL_H3_ROOT': str(tmp_path / 'h3')}
+    process = subprocess.Popen(
+        [sys.executable, '-m', 'opendirector_api.server', '--port', '0', '--parent-control'],
+        env=env, stdin=subprocess.PIPE,
+    )
+    try:
+        discovery = tmp_path / '.opendirector' / 'server.json'
+        deadline = time.monotonic() + 30
+        while not discovery.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert discovery.is_file(), 'API must become ready while the parent pipe is open'
+        url = json.loads(discovery.read_text(encoding='utf-8'))['url']
+        request = urllib.request.Request(url + '/api/health', headers={'X-OpenDirector-Request': '1'})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as response:
+            assert response.status == 200
+        process.stdin.close()
+        assert process.wait(timeout=25) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        process.stdin.close()
+
+
 @pytest.mark.skipif(os.name != 'posix', reason='POSIX CLI lifecycle and signal propagation')
-@pytest.mark.parametrize('stop_signal', [signal.SIGINT, signal.SIGTERM, signal.SIGKILL])
+@pytest.mark.parametrize('stop_signal', [signal.SIGINT, signal.SIGTERM, signal.SIGKILL] if os.name == 'posix' else [])
 def test_cli_exit_and_abrupt_parent_death_release_api_port_and_runtime_lock(tmp_path, stop_signal):
     listener, port = bound_port()
     listener.close()
