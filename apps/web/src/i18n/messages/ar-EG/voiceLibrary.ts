@@ -12,7 +12,7 @@ export const voiceLibrary = {
   "voiceLibrary.create": "إنشاء صوت",
   "voiceLibrary.back": "العودة إلى الأصوات",
   "voiceLibrary.uploadGuidance":
-    "ارفع تسجيلًا واضحًا لمتحدث واحد لإنشاء صوت قابل لإعادة الاستخدام.",
+    "اختر تسجيلًا واضحًا لمتحدث واحد.",
   "voiceLibrary.emptyFavorites": "لا توجد أصوات مفضلة بعد.",
   "voiceLibrary.loadingFavorites": "جارٍ البحث عن الأصوات المحفوظة…",
   "voiceLibrary.unavailableFavorites":
@@ -52,9 +52,9 @@ export const voiceLibrary = {
   "voiceLibrary.description": "وصف المتحدث (اختياري)",
   "voiceLibrary.consent": "معرّف تسجيل الموافقة",
   "voiceLibrary.creating": "جارٍ الرفع وإنشاء الصوت…",
-  "voiceLibrary.formats": "الصيغ: {formats}؛ حتى {size} MB",
-  "voiceLibrary.durationMin": "{seconds} ثانية على الأقل",
-  "voiceLibrary.durationMax": "حتى {seconds} ثانية",
+  "voiceLibrary.formats": "{formats} · الحد الأقصى {size} MB",
+  "voiceLibrary.durationMin": "الحد الأدنى {seconds} ث",
+  "voiceLibrary.durationMax": "الحد الأقصى {seconds} ث",
   "voiceLibrary.fileInfo": "{name} · {size} MB · {seconds} ث",
   "voiceLibrary.checking": "جارٍ قراءة التسجيل…",
   "voiceLibrary.invalidAudio": "تعذّرت قراءة هذا التسجيل. اختر ملف صوت صالحًا.",
@@ -75,4 +75,10 @@ export const voiceLibrary = {
   "voiceLibrary.language": "اللغة",
   "voiceLibrary.style": "الأسلوب",
   "voiceLibrary.allFilter": "الكل: {field}",
+  "voiceLibrary.chooseFile": "اختيار صوت",
+  "voiceLibrary.replaceFile": "استبدال الصوت",
+  "voiceLibrary.regenerate": "إعادة الإنشاء",
+  "voiceLibrary.transcriptHint": "فرّغ التسجيل كلمة كلمة، بما فيه التكرارات.",
+  "voiceLibrary.localId": "معرّف التسجيل (قابل للتحرير)",
+  "voiceLibrary.localIdNote": "المعرّف المولّد للتتبع المحلي فقط. ارفع فقط تسجيلات لديك إذن باستخدامها.",
 } satisfies Record<string, string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string }>;

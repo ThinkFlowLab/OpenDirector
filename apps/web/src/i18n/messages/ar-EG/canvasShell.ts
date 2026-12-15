@@ -201,7 +201,7 @@ export const canvasShell = {
   "canvas.selection.duplicate": "تكرار",
   "canvas.selection.deleteNode": "حذف العقدة",
 
-  "canvas.textWindow.mode": "عرض Markdown",
+  "canvas.textWindow.mode": "عروض النص",
   "canvas.textWindow.edit": "تحرير المصدر",
   "canvas.textWindow.preview": "معاينة",
   "canvas.textWindow.hint": "تتزامن التعديلات مع عقدة اللوحة أثناء الكتابة",

@@ -1006,4 +1006,5 @@ export const errors = {
   "errors.capability.label.aspectRatio": "نسبة العرض إلى الارتفاع",
   "errors.rules.happywanSource":
     "يتطلب تحرير الفيديو وتمديده فيديو مصدر واحدًا.",
+  "errors.tools.error.serviceUnavailable": "خدمة النموذج غير متاحة مؤقتًا. تحقق من حالة النموذج والمهام القائمة. لن تعيد هذه المهمة المحاولة تلقائيًا.",
 } as const;

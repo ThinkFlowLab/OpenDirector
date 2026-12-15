@@ -5,6 +5,7 @@ import { availability } from "./availability.ts";
 import { canvas } from "./canvas.ts";
 import { canvasNodes } from "./canvasNodes.ts";
 import { canvasShell } from "./canvasShell.ts";
+import { screenplay } from "./screenplay.ts";
 import { canvasWorkspace } from "./canvasWorkspace.ts";
 import { common } from "./common.ts";
 import { editors } from "./editors.ts";
@@ -34,6 +35,7 @@ export const arEG: Record<keyof ZhCatalog, MessageEntry> = {
   ...canvas,
   ...canvasNodes,
   ...canvasShell,
+  ...screenplay,
   ...canvasWorkspace,
   ...common,
   ...editors,

@@ -82,7 +82,7 @@ export const models = {
   "models.localH3.checkDriver": "برنامج التشغيل",
   "models.localH3.installPath": "موقع التثبيت",
   "models.localH3.installPathHint":
-    "تغييره ينقل إطار العمل والأوزان إلى المجلد الجديد؛ وتُوقف الخدمة العاملة أولًا.",
+    "تغيير المسار يوقف الخدمة وينقل مجلد التثبيت. تبقى الأوزان في ذاكرة مؤقتة منفصلة في مكانها.",
   "models.localH3.applyPath": "تطبيق المسار",
   "models.localH3.browsePath": "استعراض…",
   "models.localH3.movingPath": "جارٍ النقل…",
@@ -320,4 +320,10 @@ export const models = {
     "نص وإطارات مفتاحية ومراجع متعددة الوسائط وتحرير فيديو وتمديده.",
   "models.service.happywanReferences":
     "حتى 50 صورة و10 مقاطع فيديو و10 مقاطع صوت. يمكنك حفظ الإطار الأخير.",
+  "models.protocolOption.comfyuiImage": "صورة محلية (ComfyUI)",
+  "models.protocolOption.runninghub": "RunningHub standard model API",
+  "models.service.runninghubKeyNote": "استخدم مفتاح API من نوع Enterprise Shared. مفاتيح Consumer وEnterprise Dedicated غير مدعومة.",
+  "models.service.runninghubGetKey": "الحصول على مفتاح RunningHub API",
+  "models.service.runninghubSummary": "نص / إطار أول أو أخير / الإطاران معًا / من مسودة إلى نهائي",
+  "models.service.runninghubReferences": "JPEG أو PNG، حتى 30 MB لكل ملف. استخدم الحساب نفسه في سجل الإنشاء لعمل نسخة نهائية 1080p خلال 14 يومًا من مسودة 480p ناجحة.",
 } satisfies Record<string, string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string }>;

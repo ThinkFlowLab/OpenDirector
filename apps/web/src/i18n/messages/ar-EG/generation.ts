@@ -464,4 +464,10 @@ export const generation = {
   "generation.returnLastFrame": "حفظ الإطار الأخير",
   "generation.extendOutput":
     "صِف الاتجاه في الموجّه. اتجاه واحد يُرجع المقطع الجديد. والاتجاهان يُرجعان فيديو كاملًا يتضمن المقطع المصدر.",
+  "generation.runninghub.chooseFrame": "اختر إطارًا أول أو أخيرًا. لاستخدام النص فقط، افصل الصور.",
+  "generation.runninghub.frameRatio": "يحدد الإطار الأول نسبة العرض إلى الارتفاع. إذا قُدّم الإطار الأخير فقط، تنطبق نسبته.",
+  "generation.history.finalFromDraft": "نهائي 1080p · مُنشأ من مسودة",
+  "generation.history.finalizeDraft": "إنشاء نهائي 1080p",
+  "generation.history.draftDeadline": "مسودة 480p · استخدم الحساب الأصلي قبل {date}. يحتفظ المرشح الجديد بإعدادات المسودة.",
+  "generation.history.draftExpired": "انتهت مهلة 14 يومًا لإنشاء النسخة النهائية. يبقى الفيديو المحفوظ متاحًا.",
 } as const;

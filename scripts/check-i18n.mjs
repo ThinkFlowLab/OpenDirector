@@ -118,6 +118,12 @@ const arFiles = new Set(
   (await readdir(arDir)).filter((name) => name.endsWith(".ts")),
 );
 const localeInvariantKeys = new Set([
+  "localModels.turbo",
+  "localModels.lora",
+  "localModels.profile.bf16",
+  "localModels.profile.int8",
+  "localModels.cuda.vram",
+  "models.protocolOption.runninghub",
   "canvas.workspace.help.toolsKeys",
   "canvas.workspace.help.clipboardKeys",
   "canvas.workspace.help.clipboardKeysPc",

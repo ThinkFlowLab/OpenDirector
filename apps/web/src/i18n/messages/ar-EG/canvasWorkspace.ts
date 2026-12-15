@@ -489,4 +489,5 @@ export const canvasWorkspace = {
   "canvas.example.manual.share": "افتح رابط المشاركة (الرمز {code})",
   "canvas.example.state.downloadingPercent": "جارٍ التنزيل… {percent}%",
   "canvas.example.progress.label": "تقدّم التنزيل",
+  "canvas.workspace.save.server": "محفوظ على الخادم",
 } satisfies Record<string, string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string }>;

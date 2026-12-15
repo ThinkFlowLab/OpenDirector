@@ -9,9 +9,11 @@ import { migrationMessages } from './migration-locale.mjs';
 import { createUpdates } from './updates.mjs';
 import { Host, ownedURL, proxyRequest } from './host.mjs';
 import { resolveHostEnv } from './environment.mjs';
-import { messages, localeFor, isSupportedLocale, readLocalePreference, writeLocalePreference } from './locale.mjs';
-import { registerCommand, commandPath } from './command.mjs';
+import { messages, localeFor } from './locale.mjs';
+import { commandPath } from './command.mjs';
+import { showCommandGuide } from './command-guide.mjs';
 import { permissionGranted } from './permissions.mjs';
+import { isSupportedLocale, readLocalePreference, writeLocalePreference } from './locale.mjs';
 
 app.setName('OpenDirector');
 const desktopChrome = ['darwin', 'win32'].includes(process.platform);
@@ -28,10 +30,11 @@ let window;
 let migration;
 let workspace;
 let preferredLegacyProject;
+let managingCommand = false;
 let exporting = false;
 let quitting = false;
 let quitPending = false;
-let locale = localeFor(app.getLocale());
+let locale = 'en-US';
 const text = () => messages[locale];
 const userData = app.getPath('userData');
 const logs = join(userData, 'logs');
@@ -40,8 +43,8 @@ let migrationDeferred = false;
 mkdirSync(logs, { recursive: true });
 const logFile = join(logs, 'desktop.log');
 const log = createWriteStream(logFile, { flags: 'a', mode: 0o600 });
-try { locale = readLocalePreference(join(userData, 'locale'), app.getLocale()); }
-catch (error) { log.write(`Locale read failed: ${error.message}\n`); }
+try { locale = localeFor(readFileSync(join(userData, 'locale'), 'utf8')); }
+catch (error) { if (error.code !== 'ENOENT') log.write(`Locale read failed: ${error.message}\n`); }
 
 try { migrationDeferred = readFileSync(deferredMigration, 'utf8') === 'true'; }
 catch (error) { if (error.code !== 'ENOENT') log.write('Legacy migration preference could not be read\n'); }
@@ -136,11 +139,15 @@ function checkUpdatesItem() {
   } };
 }
 
+function commandAction() {
+  return { label: text().command, click: manageCommand };
+}
+
 function desktopActions() {
   return [
     checkUpdatesItem(),
     migrationAction(),
-    { label: text().command, click: manageCommand },
+    commandAction(),
     { label: text().data, click: () => shell.openPath(workspace) },
     { label: text().logs, click: () => shell.openPath(logs) },
   ];
@@ -169,7 +176,7 @@ function menu() {
   }
   const about = { role: 'about', label: text().app };
   Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'darwin' ? [
-    { label: text().app, submenu: [about, checkUpdatesItem(), migrationAction(), quit, ...shortcuts.slice(0, -1)] },
+    { label: text().app, submenu: [about, checkUpdatesItem(), migrationAction(), commandAction(), quit, ...shortcuts.slice(0, -1)] },
   ] : [
     { label: text().app, submenu: [about, ...desktopActions(), quit] },
     { label: text().edit, submenu: editing },
@@ -178,25 +185,24 @@ function menu() {
 }
 
 async function manageCommand() {
-  const destination = commandPath(homedir());
-  const { response } = await dialog.showMessageBox(window, { message: text().command, detail: destination,
-    buttons: [text().install, text().remove, text().cancel], cancelId: 2 });
-  if (response === 2) return;
-  if (response === 1) {
-    await dialog.showMessageBox(window, { message: text().commandRemoveHelp, detail: destination });
-    return;
-  }
+  if (managingCommand) return;
+  managingCommand = true;
   try {
-    const launcher = join(runtime, 'bin', process.platform === 'win32' ? 'opendirector.cmd' : 'opendirector');
-    const result = await registerCommand({ destination, launcher });
-    await dialog.showMessageBox(window, { message: text()[result === 'installed' ? 'commandDone' : 'commandAlreadyInstalled'], detail: destination });
-  } catch (error) {
-    await dialog.showMessageBox(window, { type: 'error', message: text().failed,
-      detail: error.message === 'command_collision' ? [text().collision, destination].join('\n') : error.message });
+    await showCommandGuide({
+      show: options => dialog.showMessageBox(window, options),
+      text: text(),
+      destination: commandPath(homedir()),
+      launcher: join(runtime, 'bin', process.platform === 'win32' ? 'opendirector.cmd' : 'opendirector'),
+      log,
+    });
+  } finally {
+    managingCommand = false;
   }
 }
 
 async function start() {
+  try { locale = readLocalePreference(join(userData, 'locale'), app.getLocale()); }
+  catch (error) { log.write(`Locale read failed: ${error.message}\n`); }
   void updates.start();
   powerMonitor.on('resume', updates.resume);
   app.once('will-quit', updates.stop);
@@ -326,8 +332,7 @@ async function start() {
       app.emit('second-instance');
       result.reactivationDuringShutdown = true;
       if (!(await host.stop())) throw new Error('Host exited without confirming session cleanup');
-      log.write(`smoke ${JSON.stringify(result)}\n`);
-      app.exit(0);
+      log.write(`smoke ${JSON.stringify(result)}\n`, error => app.exit(error ? 1 : 0));
     } catch (error) {
       log.write('Desktop smoke test failed\n');
       // CI receives assertion details on stderr. The persistent log contains
