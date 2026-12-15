@@ -772,20 +772,27 @@ def check_deadline(cancel=None, deadline: float | None = None) -> None:
 
 
 @contextmanager
-def memory_lock(store: MemoryStore, cancel=None, deadline: float | None = None):
-    if cancel is None and deadline is None:
+def memory_lock(store: MemoryStore, cancel=None, deadline: float | None = None, guard=None):
+    if cancel is None and deadline is None and guard is None:
         with store.lock:
             yield
         return
+    if deadline is None:
+        deadline = time.monotonic() + store.lock.timeout
     while True:
         check_deadline(cancel, deadline)
-        remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
-        timeout = 0.05 if remaining is None else min(0.05, remaining)
         try:
-            store.lock.acquire(timeout=timeout)
+            if guard is None:
+                store.lock.acquire(timeout=0)
+            else:
+                with guard():
+                    store.lock.acquire(timeout=0)
             break
         except FileLockTimeout:
-            continue
+            remaining = max(0.0, deadline - time.monotonic())
+            timeout = min(0.05, remaining)
+            if timeout > 0:
+                time.sleep(timeout)
     try:
         check_deadline(cancel, deadline)
         yield
@@ -909,6 +916,7 @@ def record_turn(
                 store.replace_records([*versions, *new_versions])
             else:
                 for item in new_versions:
+                    check_deadline(cancel, deadline)
                     store.append_record(item)
         all_versions = [*versions, *new_versions]
         new_index = fold(all_versions)

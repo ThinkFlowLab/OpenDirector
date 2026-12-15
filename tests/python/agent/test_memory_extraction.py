@@ -336,6 +336,42 @@ def test_record_turn_stops_before_writing_when_deadline_expires_inside_the_worke
     assert not store.events_path.exists()
 
 
+def test_record_turn_checks_deadline_before_each_record_append(tmp_path, monkeypatch):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.replace_records([])
+    cancel = threading.Event()
+    original_append = store.append_record
+    appended = []
+
+    def append_then_cancel(record):
+        original_append(record)
+        appended.append(record)
+        cancel.set()
+
+    monkeypatch.setattr(store, 'append_record', append_then_cancel)
+    with pytest.raises(TimeoutError):
+        record_turn(
+            store,
+            project_id=PROJECT,
+            conversation_id=CONVERSATION,
+            turn_id=TURN,
+            message={'id': str(TURN), 'role': 'user', 'text': 'Remember: keep 16:9'},
+            reply={'status': 'complete', 'text': 'done'},
+            preferences={'image': {'modelConfigId': 'model-config-1', 'modelName': 'Model X'}},
+            snapshot=snapshot(),
+            config_fingerprint=FINGERPRINT,
+            cancel=cancel,
+            deadline=time.monotonic() + 5,
+            now='2026-01-01T00:00:00Z',
+        )
+    assert len(appended) == 1
+    assert len(store.read_versions()[0]) == 1
+    assert not store.state_path.exists()
+    assert store.read_journal(CONVERSATION) == ([], False)
+
+
 def test_record_turn_recovers_journal_sequence_after_timeout_following_journal_append(tmp_path, monkeypatch):
     root = tmp_path / 'project'
     root.mkdir()

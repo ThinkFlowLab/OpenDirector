@@ -398,7 +398,9 @@ class Conversations:
                 if current != directory:
                     return None
                 store.ensure()
-            with agent_memory.memory_lock(store, cancel, deadline):
+            with agent_memory.memory_lock(
+                store, cancel, deadline, lambda: self._project_guard(project_id, directory),
+            ):
                 agent_memory.check_deadline(cancel, deadline)
                 with self.projects.local.transaction() as db:
                     agent_memory.check_deadline(cancel, deadline)
@@ -463,7 +465,17 @@ class Conversations:
                            project_id, request.turn_id, error)
             return None
 
-    def record_memory_error(self, project_id: UUID, request: MemoryRequest, error: str) -> None:
+    @contextmanager
+    def _project_guard(self, project_id: UUID, directory):
+        with self.projects.local.transaction() as db:
+            self.projects._recover()
+            current, _ = self.projects._find(db, project_id)
+            if current != directory:
+                raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
+            yield
+
+    def _write_memory_event(self, project_id: UUID, event: dict,
+                            failure: str, *failure_args) -> None:
         try:
             directory = self.path(project_id)
             store = MemoryStore(directory)
@@ -473,23 +485,36 @@ class Conversations:
                 if current != directory:
                     return
                 store.ensure()
-            with store.lock:
+
+            with agent_memory.memory_lock(
+                store, guard=lambda: self._project_guard(project_id, directory),
+            ):
                 with self.projects.local.transaction() as db:
                     self.projects._recover()
                     current, _ = self.projects._find(db, project_id)
                     if current != directory:
                         return
-                    agent_memory.record_event(store, {
-                        'type': 'extract_error',
-                        'at': _utc_now(),
-                        'mode': request.mode,
-                        'conversationId': str(request.conversation_id),
-                        'turnId': str(request.turn_id),
-                        'error': error[:500],
-                    })
+                    agent_memory.record_event(store, event)
+        except ProjectError as error:
+            logger.warning('agent.memory.project_unavailable project_id=%s error=%s',
+                           project_id, error)
         except Exception:
-            logger.exception('agent.memory.error_event.failed project_id=%s turn_id=%s',
-                             project_id, request.turn_id)
+            logger.exception(failure, *failure_args)
+
+    def record_memory_error(self, project_id: UUID, request: MemoryRequest, error: str) -> None:
+        self._write_memory_event(project_id, {
+            'type': 'extract_error',
+            'at': _utc_now(),
+            'mode': request.mode,
+            'conversationId': str(request.conversation_id),
+            'turnId': str(request.turn_id),
+            'error': error[:500],
+        }, 'agent.memory.error_event.failed project_id=%s turn_id=%s', project_id, request.turn_id)
+
+    def record_memory_event(self, project_id: UUID, event: dict) -> None:
+        self._write_memory_event(
+            project_id, event, 'agent.memory.envelope_event.failed project_id=%s', project_id,
+        )
 
     def queue(self, project_id: UUID, session: str, message: dict, conversation_id: UUID | None = None) -> dict:
         """Store a supplementary message that runs after the active turn.
@@ -837,12 +862,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         task.add_done_callback(memory_tasks.discard)
         return task
 
-    def schedule_memory_event(store: MemoryStore, event: dict) -> asyncio.Task:
+    def schedule_memory_event(project_id: UUID, event: dict) -> asyncio.Task:
         async def run() -> None:
             try:
-                await asyncio.to_thread(agent_memory.record_event, store, event)
+                await asyncio.to_thread(conversations.record_memory_event, project_id, event)
             except Exception:
-                logger.exception('agent.memory.envelope_event.failed')
+                logger.exception('agent.memory.envelope_event.failed project_id=%s', project_id)
 
         task = asyncio.create_task(run())
         memory_tasks.add(task)
@@ -1275,8 +1300,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 except Exception:
                     logger.exception(f'agent.memory.context.failed project_id={project_id} turn_id={turn_id}')
                     memory_context = agent_memory.MemoryContext('', 0, None, {})
-                if memory_context.event and memory_store is not None:
-                    schedule_memory_event(memory_store, memory_context.event)
+                if memory_context.event:
+                    schedule_memory_event(project_id, memory_context.event)
                 memory_prefix = memory_context.prefix
                 memory_reserve = memory_context.reserve
                 memory_version_candidate = memory_context.version

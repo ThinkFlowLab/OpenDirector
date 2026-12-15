@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import threading
 import time
 from uuid import UUID, uuid4, uuid5
@@ -14,7 +15,7 @@ import pytest
 from opendirector.agent.budget import estimate_context
 from opendirector.agent.decisions import AskUserInput, UpdatePlanInput
 from opendirector.agent.native import NativeRuntime
-from opendirector.infrastructure import local_projects
+from opendirector.infrastructure import local_projects, recycle
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
@@ -2456,6 +2457,43 @@ def test_memory_shadow_reply_does_not_wait_for_the_memory_lock(assistant, monkey
         event.get('type') == 'shadow_envelope' and event.get('records') == 1
         for event in _memory_events(store)
     ))
+
+
+def test_memory_event_task_does_not_recreate_a_trashed_project(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Trash Event {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _seed_preference(directory, pid)
+    store = _memory_store(directory)
+    store.lock.acquire(timeout=0)
+    try:
+        response = _memory_turn(client, path, cid, 'reply with held memory lock')
+        reply = frames(response)[-1]['conversation']['messages'][-1]
+        assert reply['status'] == 'complete'
+        time.sleep(0.2)
+        assert not any(event.get('type') == 'shadow_envelope' for event in _memory_events(store))
+        monkeypatch.setattr(recycle, 'recyclable', lambda path: False)
+        monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: shutil.rmtree(path))
+        session = client.headers['X-OpenDirector-Session']
+        assert client.delete('/api/creation/sessions/' + session).status_code == 200
+        revision = client.get(root).json()['project']['revision']
+        trashed = client.post(root + '/commands', json={
+            'type': 'project.trash',
+            'commandId': str(uuid4()),
+            'projectId': str(pid),
+            'payload': {},
+            'expectedVersions': [{'objectType': 'project', 'id': str(pid), 'revision': revision}],
+        })
+        assert trashed.status_code == 200, trashed.text
+        assert trashed.json()['status'] != 'rejected', trashed.text
+        assert not directory.exists()
+    finally:
+        store.lock.release()
+    time.sleep(0.3)
+    assert not directory.exists()
 
 
 def test_memory_conversation_delete_waits_for_memory_lock_without_holding_catalog_lock(

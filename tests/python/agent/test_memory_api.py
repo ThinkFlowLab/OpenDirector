@@ -173,6 +173,17 @@ def test_get_degraded_read_for_corrupt_tail_unknown_schema_and_damaged_state(api
     assert tail.status_code == 200 and corrupt_bytes != unknown_bytes
 
 
+def test_get_degrades_to_empty_for_symlinked_memory_directory(api, tmp_path):
+    client, _, project, _, project_dir, _ = api
+    target = tmp_path / 'memory-outside'
+    target.mkdir()
+    (project_dir / 'memory').symlink_to(target, target_is_directory=True)
+    response = client.get(project + '/memory')
+    assert response.status_code == 200
+    assert response.json() == {'version': None, 'mode': 'shadow', 'records': [], 'stats': {}}
+    assert list(target.iterdir()) == []
+
+
 def test_get_read_retries_once_on_transient_resolution_failure(api, monkeypatch):
     client, _, project, _, _, _ = api
     original = CreationProjects._navigation_basis

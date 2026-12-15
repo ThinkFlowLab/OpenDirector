@@ -119,10 +119,10 @@ def memory_routes(projects):
             _readonly_basis(projects, project_id, snapshot=False)
             return _empty()
         path, snapshot = _readonly_basis(projects, project_id, snapshot=True)
-        store = MemoryStore(path)
-        if not store.exists():
-            return _empty(mode)
         try:
+            store = MemoryStore(path)
+            if not store.exists():
+                return _empty(mode)
             versions, _ = store.read_versions()
             index = agent_memory.fold(versions)
             state = store.read_state()
