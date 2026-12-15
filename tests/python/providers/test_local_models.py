@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from dataclasses import replace
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -13,14 +14,20 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
+from opendirector import local_hardware
+from opendirector.application.library.voice_library import VoiceLibrary
 from opendirector.application.providers.local_engines import LocalAction
 from opendirector.domain.providers.local_catalog import Recipe, model_library
-from opendirector.domain.providers.local_models import load_catalog
+from opendirector.domain.providers.local_models import ModelRecipe, load_catalog
 from opendirector.domain.projects import ProjectError
-from opendirector.infrastructure.local_inference import LocalInferenceBackend
+from opendirector.infrastructure import local_model_worker
+from opendirector.infrastructure.cuda_inference import CUDA_PROJECT, MODEL, CudaInferenceBackend, MetalInferenceBackend
+from opendirector.infrastructure.local_inference import LocalInferenceBackend, Progress
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.integrations.providers import GenerationProviders
 from opendirector.local_h3 import catalog, supervisor
 from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.installer import Installer
@@ -34,6 +41,7 @@ pytestmark = pytest.mark.cpu
 class FakeProcess:
     def __init__(self):
         self.alive = True
+        self.image_adapter = None
         self.url = 'http://127.0.0.1:19231'
         self.token = 'private-inference-key'
         self.hold_stop = threading.Event()
@@ -49,11 +57,13 @@ class FakeProcess:
         self.alive = False
 
 
-class FakeBackend(LocalInferenceBackend):
+class FakeBackend(MetalInferenceBackend):
     def __init__(self, repository):
         super().__init__(repository)
         self.installs = 0
         self.downloads = []
+        self.adapter_downloads = []
+        self.cache = repository / 'hub'
         self.launched = []
         self.max_alive = {}
         self.hold_download = threading.Event()
@@ -97,6 +107,9 @@ class FakeBackend(LocalInferenceBackend):
         while not held.is_set():
             await asyncio.sleep(.01)
         return str(self.root / 'models' / recipe['id']), recipe['revision']
+
+    async def download_adapter(self, recipe: ModelRecipe, on_progress: Progress, *, log_id: str | None = None) -> None:
+        self.adapter_downloads.append(recipe['id'])
 
     async def launch(self, recipe, snapshot):
         process = FakeProcess()
@@ -143,6 +156,197 @@ def deploy(client, recipe='moss-image-base'):
     assert response.status_code == 202, response.text
     value = response.json()
     return wait_state(client, value['id'], 'ready')
+
+
+@pytest.fixture(params=['moss-image-base', 'moss-image-sft'])
+def moss_recipe(request: pytest.FixtureRequest) -> ModelRecipe:
+    return next(recipe for recipe in load_catalog()['models'] if recipe['id'] == request.param)
+
+
+def test_moss_profile_comes_from_running_service_only(tmp_path, moss_recipe):
+    with application(tmp_path) as (client, service, _):
+        record = deploy(client, moss_recipe['id'])
+        process = service.processes[record['id']]
+        process.image_adapter = moss_recipe['optionalAdapter']
+        config_id = record['configId']
+        assert service.configs.resolve(config_id, 'image', require_running=True)['imageAdapter']
+        assert 'imageAdapter' not in service.configs.resolve(config_id, 'image')
+        assert 'imageAdapter' not in client.get('/api/model-configs').json()[0]
+        process.image_adapter = None
+        assert 'imageAdapter' not in service.configs.resolve(config_id, 'image', require_running=True)
+
+
+@pytest.mark.parametrize('voice', [None, 'narrator'])
+@pytest.mark.parametrize('recipe', ['breeze-tts-2', 'breeze-tts-2-cuda'])
+def test_breeze_deployment_sends_voice_without_inline_reference(tmp_path, voice, recipe):
+    backend = FakeBackend(tmp_path)
+    if recipe == 'breeze-tts-2-cuda':
+        backend.catalog = CudaInferenceBackend.catalog
+    with application(tmp_path, backend) as (client, service, _):
+        deployment = deploy(client, recipe)
+        config = service.configs.resolve(deployment['configId'], 'audio', require_running=True)
+        rules = client.get('/api/model-configs').json()[0]['inputRules']['voiceLibrary']
+        assert rules['requiresTranscript'] and rules['supportsUploadedVoices']
+        assert not rules['requiresReferenceAudio']
+        library = VoiceLibrary(service.configs, httpx.MockTransport(lambda request: httpx.Response(200, json={'voices': []})))
+        assert library.list(config['id'])['capabilities'] == rules
+        library.validate_selection(config, 'default', None)
+        library.validate_selection(config, None, None)
+        assert config['modelId'] == 'BreezeBlue/Breeze-TTS-2'
+        assert config['protocol'] == 'openai'
+
+        def speech(request):
+            assert request.url.path.endswith('/v1/audio/speech')
+            assert json.loads(request.content) == {
+                'model': config['modelId'], 'input': '你好', 'voice': voice or 'default', 'response_format': 'mp3'}
+            return httpx.Response(200, content=b'audio')
+
+        provider = GenerationProviders(LocalProjects(tmp_path), httpx.MockTransport(speech))
+        task = {'kind': 'audio', 'projectId': 'owner', 'prompt': '你好', 'referenceIds': [], 'parameters': {}}
+        if voice:
+            task['parameters']['voice'] = voice
+        assert asyncio.run(provider.generate(config, task, AsyncMock())) == ('mp3', b'audio')
+
+
+def test_breeze_launch_uses_packaged_mps_profile(tmp_path, monkeypatch):
+    recipe = next(item for item in load_catalog()['models'] if item['id'] == 'breeze-tts-2')
+    snapshot = tmp_path / 'hub' / 'models--BreezeBlue--Breeze-TTS-2' / 'snapshots' / recipe['revision']
+    snapshot.mkdir(parents=True)
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+    launcher = LocalInferenceBackend(tmp_path / 'launcher')
+    launcher.python = Path(sys.executable)
+
+    async def create(*args, env, **kwargs):
+        assert env['TORCHDYNAMO_DISABLE'] == '1'
+        assert env['PYTORCH_ENABLE_MPS_FALLBACK'] == '0'
+        assert args[args.index('--served-model-name') + 1] == recipe['modelId']
+        entry = Path(args[args.index(str(snapshot)) - 2])
+        assert entry.parts[-2:] == ('local_breeze', 'serve.py')
+        assert entry.is_file()
+        profile = Path(args[args.index('--deploy-config') + 1])
+        assert 'model_runner: v2' in profile.read_text()
+        stdout = asyncio.StreamReader()
+        stdout.feed_data(b'{"childPid":12345}\n')
+        return SimpleNamespace(stdout=stdout, returncode=None)
+
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
+    launcher.open()
+    try:
+        process = asyncio.run(launcher.launch(recipe, snapshot))
+        process.log.close()
+    finally:
+        asyncio.run(launcher.close())
+
+
+def test_breeze_service_resolves_the_recording_and_transcript_before_synthesis(monkeypatch):
+    class Adapter:
+        name = 'breeze_tts_2'
+
+        def validate(self, request):
+            if request.ref_audio and not request.ref_text:
+                return 'missing transcript'
+
+    def resolve(request):
+        if request.voice == 'missing':
+            return 'missing audio'
+        if request.voice == 'untranscribed':
+            request.ref_audio = 'data:audio/wav;base64,UklGRg=='
+        if request.voice == 'alice':
+            request.ref_audio = 'data:audio/wav;base64,UklGRg=='
+            request.ref_text = '你好'
+
+    registry = {}
+    for module, values in {
+        'vllm_omni.entrypoints.cli.main': dict(main=lambda: None),
+        'vllm_omni.entrypoints.openai.tts_adapters': dict(TTS_ADAPTER_REGISTRY=registry),
+        'vllm_omni.entrypoints.openai.tts_adapters.breeze_tts_2': dict(BreezeTTS2Adapter=Adapter),
+    }.items():
+        monkeypatch.setitem(sys.modules, module, SimpleNamespace(**values))
+    from opendirector.infrastructure.local_inference import WORKER
+    runpy.run_path(str(WORKER.parent / 'local_breeze' / 'serve.py'), run_name='__main__')
+    adapter = registry['breeze_tts_2']()
+    adapter.ctx = SimpleNamespace(server=SimpleNamespace(_apply_uploaded_speaker=resolve))
+    request = SimpleNamespace(voice='alice', ref_audio=None, ref_text=None)
+    assert adapter.validate(request) is None
+    assert (request.voice, request.ref_audio, request.ref_text) == ('default', 'data:audio/wav;base64,UklGRg==', '你好')
+    assert adapter.validate(request) is None
+    assert adapter.validate(SimpleNamespace(voice='alice', ref_audio=None, ref_text='override'))
+    for voice in ('unknown', 'missing', 'untranscribed'):
+        assert adapter.validate(SimpleNamespace(voice=voice, ref_audio=None, ref_text=None))
+    default = SimpleNamespace(voice='default', ref_audio=None, ref_text=None)
+    assert adapter.validate(default) is None and default.ref_audio is None
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_invalid_moss_adapter_blocks_launch(tmp_path, monkeypatch, moss_recipe, missing):
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'cache'))
+    backend = LocalInferenceBackend(tmp_path)
+    recipe = moss_recipe
+    path = backend.root / 'adapters' / recipe['id'] / recipe['optionalAdapter']['file']
+    path.parent.mkdir(parents=True)
+    if missing:
+        recipe['accelerated'] = True
+    else:
+        path.write_bytes(b'truncated')
+    snapshot = backend.cache / ('models--' + recipe['modelId'].replace('/', '--')) / 'snapshots' / recipe['revision']
+    snapshot.mkdir(parents=True)
+    backend.open()
+    try:
+        with pytest.raises(ProjectError) as error:
+            asyncio.run(backend.launch(recipe, snapshot))
+        assert error.value.code == 'local_model_start'
+    finally:
+        asyncio.run(backend.close())
+
+
+@pytest.mark.parametrize('enabled, choice', [(True, None), (True, False), (True, True), (False, None)])
+def test_moss_launcher_uses_matching_adapter(tmp_path, monkeypatch, moss_recipe, enabled, choice):
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'cache'))
+    backend = LocalInferenceBackend(tmp_path)
+    recipe = moss_recipe
+    if recipe['id'] == 'moss-image-base':
+        filename = 'moss_base_4step_rank_64_lora.safetensors'
+        digest = 'db014c27ca4fe0d63c7bed56d3dcd69a91bae07d83aeb34f5286483272502fe4'
+        adapter_id = 'lvladikov-base-4step-r64'
+    else:
+        filename = 'moss_sft_4step_rank_64_lora.safetensors'
+        digest = 'ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767'
+        adapter_id = 'lvladikov-4step-r64'
+    path = backend.root / 'adapters' / recipe['id'] / filename
+    if enabled:
+        path.parent.mkdir(parents=True)
+        with path.open('wb') as file:
+            file.truncate(594633632)
+    snapshot = backend.cache / ('models--' + recipe['modelId'].replace('/', '--')) / 'snapshots' / recipe['revision']
+    snapshot.mkdir(parents=True)
+    if choice is not None:
+        recipe = {**recipe, 'accelerated': choice}
+    distilled = enabled and choice is not False
+
+    async def create(*args, env, **kwargs):
+        assert str(path) not in env.values() and digest not in env.values()
+        entry = args[args.index('serve') + 4:args.index(str(snapshot))]
+        if distilled:
+            assert Path(entry[0]).parts[-2:] == ('local_moss_image', 'serve.py')
+            assert entry[1:] == (str(path), digest, 'serve')
+        else:
+            assert entry == ('-m', 'vllm_omni.entrypoints.cli.main', 'serve')
+        stdout = asyncio.StreamReader()
+        stdout.feed_data(b'{"childPid":12345}\n')
+        return SimpleNamespace(stdout=stdout, returncode=None)
+
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
+    backend.open()
+    try:
+        process = asyncio.run(backend.launch(recipe, snapshot))
+        process.log.close()
+        if distilled:
+            assert process.image_adapter == {'id': adapter_id, 'sampling': {
+                'num_inference_steps': 4, 'guidance_scale': 1.0, 'flow_shift': 5.0}}
+        else:
+            assert process.image_adapter is None
+    finally:
+        asyncio.run(backend.close())
 
 
 def test_status_refreshes_runtime_and_weight_disk_space_independently(tmp_path, monkeypatch):
@@ -508,14 +712,128 @@ def test_controls_keep_local_request_protection_and_reject_untrusted_arguments(t
         assert client.post('/api/local-models', json={'recipeId': 'moss-image-base', 'command': 'arbitrary'}).status_code == 422
 
 
+def test_music_missing_weights_does_not_register_or_break_shared_runtime(tmp_path, monkeypatch):
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+    with application(tmp_path) as (client, service, backend):
+        response = client.post('/api/local-models', json={'recipeId': 'yue2-3b'})
+        failed = wait_state(client, response.json()['id'], 'failed')
+        assert failed['errorCode'] == 'local_model_runtime'
+        assert not failed['installed'] and not backend.launched and not backend.downloads
+        assert service.runtime_state == 'not_installed'
+        assert client.get('/api/model-configs').json() == []
+
+
+def prepare_music_files(backend, recipe):
+    runtime = backend.root / 'runtimes' / recipe['id']
+    (runtime / 'bin').mkdir(parents=True)
+    (runtime / 'bin/python').touch(mode=0o700)
+    (runtime / 'deploy.yaml').touch()
+    for artifact in (recipe, *recipe['dependencies']):
+        folder = backend.cache / ('models--' + artifact['modelId'].replace('/', '--')) / 'snapshots' / artifact['revision']
+        folder.mkdir(parents=True)
+        for name in artifact['requiredFiles']:
+            (folder / name).touch()
+
+
+def test_music_launch_is_scoped_to_recipe_and_pinned_cache(tmp_path, monkeypatch):
+    monkeypatch.delenv("TORCHDYNAMO_DISABLE", raising=False)
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+    backend = LocalInferenceBackend(tmp_path)
+    recipes = {r['id']: r for r in load_catalog()['models']}
+    music = recipes['yue2-3b']
+    asr = recipes['qwen3-asr-0.6b']
+    backend.python = tmp_path / 'shared/bin/python'
+    prepare_music_files(backend, music)
+    dependency = backend.snapshot_directory(music['dependencies'][0])
+    tokenizer = backend.prepared_snapshot(music) / 'qwen.tiktoken'
+    tokenizer.unlink()
+    assert not backend.prepared_available(music)
+    tokenizer.touch()
+    weights = dependency / 'model.safetensors'
+    weights.unlink()
+    assert not backend.prepared_available(music)
+    weights.touch()
+    calls = []
+
+    async def capture(*args, env, **kwargs):
+        calls.append((args, env))
+        stdout = asyncio.StreamReader()
+        stdout.feed_data(b'{"childPid":12345}\n')
+        return SimpleNamespace(stdout=stdout, returncode=None)
+
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', capture)
+    backend.open()
+    try:
+        asr_path = backend.snapshot_directory(asr)
+        asr_path.mkdir(parents=True)
+        for recipe, path in [(music, backend.prepared_snapshot(music)), (asr, asr_path)]:
+            process = asyncio.run(backend.launch(recipe, path))
+            process.log.close()
+        (args, env), (other, other_env) = calls
+        assert "TORCHDYNAMO_DISABLE" not in env and "TORCHDYNAMO_DISABLE" not in other_env
+        runtime = backend.root / 'runtimes/yue2-3b'
+        assert args[0] == str(runtime / 'bin/python')
+        assert args[args.index('--deploy-config') + 1] == str(runtime / 'deploy.yaml')
+        assert json.loads(args[args.index('--hf-overrides') + 1]) == {'yue2_vae_path': str(dependency)}
+        assert str(dependency) not in env.values() and 'PYTHONPATH' not in env
+        assert other[0] == str(backend.python) and '--deploy-config' not in other and '--hf-overrides' not in other
+        assert str(dependency) not in other_env.values()
+    finally:
+        asyncio.run(backend.close())
+
+
+def test_prepared_music_registers_without_shared_runtime_or_download(tmp_path, monkeypatch):
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+    with application(tmp_path) as (client, service, backend):
+        recipe = service.recipes['yue2-3b']
+        prepare_music_files(backend, recipe)
+        assert backend.prepared_available(recipe)
+        record = deploy(client, 'yue2-3b')
+        config = next(c for c in client.get('/api/model-configs').json() if c['id'] == record['configId'])
+        assert config['protocol'] == 'vllm_omni_music'
+        assert config['inputRules']['profile'] == 'vllm-omni-music'
+        assert config['localDeployment']['operation'] == 'music'
+        assert not backend.prepare_calls and not backend.downloads
+
+
 def test_asr_is_registered_as_transcription_not_speech_generation(tmp_path):
     with application(tmp_path) as (client, _, _):
-        value = deploy(client, 'moss-transcribe-diarize')
-        model = next(item for item in client.get('/api/model-configs').json() if item['id'] == value['configId'])
-        assert model['protocol'] == 'vllm_omni_asr' and model['inputRules']['profile'] == 'vllm-omni-asr'
-        tools = client.get('/api/tools').json()
-        assert tools['capabilities']['audio.transcribe'][0]['id'] == model['id']
-        assert model['id'] not in [item['id'] for item in tools['capabilities'].get('audio.speech', [])]
+        moss = deploy(client, 'moss-transcribe-diarize')
+        qwen = deploy(client, 'qwen3-asr-0.6b')
+        configs = {item['id']: item for item in client.get('/api/model-configs').json()}
+        assert configs[moss['configId']]['modelId'] == 'OpenMOSS-Team/MOSS-Transcribe-Diarize'
+        assert configs[qwen['configId']]['modelId'] == 'Qwen/Qwen3-ASR-0.6B'
+        for model in configs.values():
+            assert model['protocol'] == 'vllm_omni_asr' and model['inputRules']['profile'] == 'vllm-omni-asr'
+        capabilities = client.get('/api/tools').json()['capabilities']
+        assert {item['id'] for item in capabilities['audio.transcribe']} == set(configs)
+        assert not capabilities.get('audio.speech')
+
+
+def test_transcription_choices_track_live_deployments_without_hiding_settings(tmp_path):
+    with application(tmp_path) as (client, service, _):
+        remote = service.configs.save('audio', 'http://asr.test/v1', 'remote', '',
+                                      connection_type='self_hosted', protocol='vllm_omni_asr')
+        moss = deploy(client, 'moss-transcribe-diarize')
+        qwen = deploy(client, 'qwen3-asr-0.6b')
+
+        def assert_choices(expected):
+            catalog = client.get('/api/tools').json()
+            tool = next(item for item in catalog['tools'] if item['id'] == 'audio-transcribe')
+            assert tool['available'] is bool(expected)
+            choices = tool['models']['audio.transcribe']
+            assert [item['id'] for item in choices] == expected
+            assert [item['ready'] for item in choices] == [item != remote['id'] for item in expected]
+            assert [item['id'] for item in catalog['capabilities'].get('audio.transcribe', [])] == expected
+
+        assert_choices([moss['configId'], qwen['configId'], remote['id']])
+        assert client.post(f"/api/local-models/{moss['id']}/stop").status_code == 204
+        assert_choices([qwen['configId'], remote['id']])
+        service.configs.delete(remote['id'])
+        assert_choices([qwen['configId']])
+        service.processes[qwen['id']].alive = False
+        assert_choices([])
+        assert len(client.get('/api/model-configs').json()) == 2
 
 
 def test_runtime_lock_is_released_across_threads_and_exclusive(tmp_path):
@@ -545,13 +863,37 @@ def test_library_reports_platform_support_without_starting_deployments(
         response = client.get('/api/local-models/catalog')
         assert response.status_code == 200
         models = response.json()['models']
-        assert len(models) == 5
+        assert len(models) == 8
+        cuda = [r for model in models for r in model['recipes']
+                if r['engine'] == 'vllm-omni' and r['backend'] == 'cuda']
+        assert len(cuda) == 7
+        assert all(not r['platformSupported'] and 'Linux' in r['requirement'] for r in cuda)
+        assert client.post('/api/local-models/recipes/moss-image-base-cuda-4step/actions',
+                           json={'action': 'deploy'}).status_code == 409
         recipes = {recipe['id']: recipe for model in models for recipe in model['recipes']}
+        assert ('moss-image-sft-comfyui' in recipes) is h3_supported
+        if h3_supported:
+            windows = recipes['moss-image-sft-comfyui']
+            assert windows['capabilities'] == ['t2i']
+            assert windows['acceleration'] == 'available'
+            assert (windows['engine'], windows['backend']) == ('comfyui', 'cuda')
         h3 = recipes['comfyui-h3-lite']
         assert h3['platformSupported'] is h3_supported
         assert h3['capabilities'] == ['t2v', 'i2v', 'flf2v', 'r2v']
         assert h3['downloadBytes'] == catalog.artifact_bytes(catalog.artifacts_for(['t2v', 'r2v']))
         assert h3['license'] == catalog.LICENSE
+        breeze = recipes['breeze-tts-2']
+        assert breeze['platformSupported'] is omni_supported
+        assert breeze['capabilities'] == ['tts']
+        assert not breeze['referenceAudio'] and not breeze['dependencies']
+        music = recipes['yue2-3b']
+        assert music['capabilities'] == ['music']
+        assert music['platformSupported'] is omni_supported
+        assert music['dependencies'] == ['m-a-p/YuE2-Vae']
+        qwen = recipes['qwen3-asr-0.6b']
+        assert qwen['platformSupported'] is omni_supported
+        assert qwen['capabilities'] == ['asr']
+        assert qwen['downloadBytes'] == 1880619678
         nano = recipes['moss-tts-nano']
         assert nano['platformSupported'] is omni_supported
         assert nano['dependencies'] == ['OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano']
@@ -838,7 +1180,7 @@ class FixtureEngine:
     catalog_revision = 0
 
     def __init__(self, recipe: Recipe, config_id: str | None = None) -> None:
-        self.recipe = replace(recipe, id='fixture-image', engine='fixture', backend='cpu',
+        self.recipe = replace(recipe, id='fixture-image', engine='fixture', backend='cpu', acceleration=None,
                               actions=('start', 'stop'))
         self.config_id = config_id
         self.state = 'ready'
@@ -898,9 +1240,217 @@ def test_engine_restricts_library_actions_before_dispatch(tmp_path: Path) -> Non
         registry.engines += (extra,)
         models = client.get('/api/local-models/inventory').json()['models']
         options = next(model['recipes'] for model in models if model['modelId'] == recipe.model_id)
+        options = [item for item in options if item['platformSupported']]
+        assert [item.get('acceleration') for item in options] == ['missing', None]
         assert [item['actions'] for item in options] == [['deploy', 'start', 'stop', 'restart', 'remove'], ['start', 'stop']]
         url = '/api/local-models/recipes/fixture-image/actions'
         assert client.post(url, json={'action': 'deploy'}).status_code == 422
         assert client.post(url, json={'action': 'remove', 'deploymentId': 'fixture-install'}).status_code == 422
         assert extra.catalog_revision == 0
         assert not backend.downloads
+
+
+def test_moss_acceleration_survives_reopen_and_can_be_changed(tmp_path, monkeypatch, moss_recipe):
+    backend = FakeBackend(tmp_path)
+    recipe = moss_recipe
+    path = backend.root / 'adapters' / recipe['id'] / recipe['optionalAdapter']['file']
+    path.parent.mkdir(parents=True)
+    with path.open('wb') as f:
+        f.truncate(recipe['optionalAdapter']['bytes'])
+    seen = []
+    launch = backend.launch
+
+    async def capture(recipe, snapshot):
+        seen.append(recipe.get('accelerated'))
+        return await launch(recipe, snapshot)
+
+    monkeypatch.setattr(backend, 'launch', capture)
+    route = f"/api/local-models/recipes/{moss_recipe['id']}/actions"
+    with application(tmp_path, backend) as (client, service, _):
+        response = client.post(route, json={'action': 'deploy', 'accelerated': False})
+        assert response.status_code == 200, response.text
+        key = response.json()['deployment']['id']
+        assert wait_state(client, key, 'ready')['accelerated'] is False
+        assert client.post(route, json={'action': 'stop', 'deploymentId': key}).is_success
+        wait_state(client, key, 'stopped')
+    with application(tmp_path, backend) as (client, service, _):
+        assert service.record(key)['accelerated'] is False
+        assert client.post(route, json={'action': 'start', 'deploymentId': key, 'accelerated': True}).is_success
+        assert wait_state(client, key, 'ready')['accelerated'] is True
+        assert seen == [False, True]
+        assert not backend.adapter_downloads
+
+
+@pytest.mark.parametrize('choice', [None, True, False])
+def test_moss_missing_adapter_defaults_on(tmp_path: Path, moss_recipe: ModelRecipe, choice: bool | None) -> None:
+    with application(tmp_path) as (client, _, backend):
+        route = f"/api/local-models/recipes/{moss_recipe['id']}/actions"
+        data = {'action': 'deploy'}
+        if choice is not None:
+            data['accelerated'] = choice
+        key = client.post(route, json=data).json()['deployment']['id']
+        assert wait_state(client, key, 'ready')['accelerated'] is (choice is not False)
+        assert backend.adapter_downloads == ([] if choice is False else [moss_recipe['id']])
+        if choice is False:
+            assert client.post(route, json={'action': 'stop', 'deploymentId': key}).is_success
+            wait_state(client, key, 'stopped')
+            assert client.post(route, json={'action': 'start', 'deploymentId': key, 'accelerated': True}).is_success
+            wait_state(client, key, 'ready')
+            assert backend.adapter_downloads == [moss_recipe['id']]
+            assert len(backend.downloads) == 1
+
+
+def test_moss_adapter_download_uses_pinned_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moss_recipe: ModelRecipe,
+) -> None:
+    backend = FakeBackend(tmp_path)
+    adapter = moss_recipe['optionalAdapter']
+    cached = backend.snapshot_directory(adapter) / adapter['file']
+    manual = backend.root / 'adapters' / moss_recipe['id'] / adapter['file']
+    manual.parent.mkdir(parents=True)
+    manual.symlink_to(tmp_path / 'missing')
+    monkeypatch.setenv('HF_HUB_CACHE', str(backend.cache))
+
+    def fetch(*, repo_id: str, revision: str, filename: str) -> str:
+        assert (repo_id, revision, filename) == (adapter['modelId'], adapter['revision'], adapter['file'])
+        cached.parent.mkdir(parents=True)
+        with cached.open('wb') as file:
+            file.truncate(adapter['bytes'])
+        return str(cached)
+
+    monkeypatch.setitem(sys.modules, 'huggingface_hub', SimpleNamespace(hf_hub_download=fetch))
+    assert backend.acceleration(moss_recipe) == 'missing'
+    local_model_worker.download_adapter(adapter['modelId'], adapter['revision'], adapter['file'], adapter['bytes'])
+    assert backend.acceleration(moss_recipe) == 'available'
+    assert manual.is_symlink()
+    with application(tmp_path, backend) as (client, service, _):
+        assert service.weight_owners()[adapter['modelId'], adapter['revision']] == [moss_recipe['id']]
+        deploy(client, moss_recipe['id'])
+        assert not backend.adapter_downloads
+
+
+def test_moss_adapter_failure_blocks_launch(
+    tmp_path: Path, moss_recipe: ModelRecipe, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail(recipe: ModelRecipe, on_progress: Progress) -> None:
+        raise RuntimeError('offline')
+
+    with application(tmp_path) as (client, _, backend):
+        monkeypatch.setattr(backend, 'download_adapter', fail)
+        key = client.post('/api/local-models', json={'recipeId': moss_recipe['id']}).json()['id']
+        assert wait_state(client, key, 'failed')['errorCode'] == 'local_model_download'
+        assert not backend.launched
+
+
+def test_cuda_catalog_keeps_metal_visible_without_authorizing_metal(tmp_path, monkeypatch):
+
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
+    backend = CudaInferenceBackend(tmp_path)
+    with application(tmp_path, backend) as (client, service, _):
+        service.device.update(platform='Linux', arch='x86_64', supported=True)
+        models = client.get('/api/local-models/catalog').json()['models']
+        assert client.get('/api/local-models/inventory').json()['models'] == models
+        assert client.get('/api/local-models?library=true').json()['library'] == models
+        metal = [r for model in models for r in model['recipes'] if r['backend'] == 'metal']
+        assert {r['id'] for r in metal} == {item['id'] for item in load_catalog()['models']}
+        assert not any(r['platformSupported'] for r in metal)
+        for model in models:
+            supported = [r for r in model['recipes'] if r['engine'] == 'vllm-omni'
+                         and r['backend'] == 'cuda' and r['platformSupported']]
+            for source in model['recipes']:
+                if source['backend'] != 'metal':
+                    continue
+                assert any(set(source['capabilities']) <= set(target['capabilities'])
+                           and (not source['referenceAudio'] or target['referenceAudio'])
+                           and {'deploy', 'start', 'stop'} <= set(target['actions'])
+                           for target in supported), model['modelId']
+        sft, = [model for model in models if model['modelId'] == MODEL]
+        assert {r['backend']: r['platformSupported'] for r in sft['recipes']} == {'cuda': True, 'metal': False}
+        assert client.post('/api/local-models/recipes/moss-image-base/actions',
+                           json={'action': 'deploy'}).status_code == 409
+        assert client.post('/api/local-models', json={'recipeId': 'moss-image-sft'}).status_code == 409
+        assert not service.records
+
+
+
+@pytest.fixture(autouse=True)
+def isolated_h3_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+
+
+def test_memory_endpoint_samples_without_refreshing_catalog(tmp_path, monkeypatch):
+    with application(tmp_path) as (client, service, backend):
+        sample = {'gpuName': None, 'totalBytes': 16 << 30, 'usedBytes': 7 << 30}
+        probe = Mock(side_effect=[sample, None])
+        monkeypatch.setattr(backend, 'memory_usage', probe)
+        before = service.catalog_revision, service.revision
+        assert client.get('/api/local-models/memory').json() == sample
+        assert client.get('/api/local-models/memory').json() is None
+        assert (service.catalog_revision, service.revision) == before
+
+
+def test_cuda_empty_host_retry_start_and_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
+    backend = CudaInferenceBackend(tmp_path)
+    monkeypatch.setattr(backend, 'device', lambda: {'supported': True, 'platform': 'Linux', 'arch': 'x86_64'})
+    monkeypatch.setattr(backend, 'disk_space', lambda: {'runtimeFreeBytes': 60 << 30, 'weightsFreeBytes': 80 << 30})
+    monkeypatch.setattr(backend, 'check_gpu_memory', lambda minimum: None)
+    recipe = next(r for r in backend.catalog['models'] if r['operation'] == 'music')
+    attempts = []
+    downloads = []
+    launched = []
+
+    async def run(args: list[str | Path], *, log_id: str, env: dict[str, str] | None = None,
+                  on_progress: Progress | None = None, timeout: int | None = None) -> None:
+        if 'sync' in args:
+            assert '--frozen' in args and args[args.index('--python') + 1] == '3.12' and CUDA_PROJECT in args
+            assert env['UV_PYTHON_DOWNLOADS'] == 'automatic'
+            assert Path(env['UV_PROJECT_ENVIRONMENT']).is_relative_to(backend.root)
+            assert Path(env['UV_PYTHON_INSTALL_DIR']).is_relative_to(backend.root)
+            attempts.append(log_id)
+            if len(attempts) == 1:
+                raise RuntimeError('interrupted install')
+            backend.python.parent.mkdir(parents=True)
+            backend.python.touch()
+        elif 'verify' in args:
+            assert args[0] == backend.python
+        else:
+            assert 'download' in args and 'HF_HUB_OFFLINE' not in backend.environment()
+            assert args[5:7] == [recipe['modelId'], recipe['revision']]
+            assert json.loads(args[7]) == recipe['dependencies']
+            downloads.append(log_id)
+            for item in [recipe, *recipe['dependencies']]:
+                snapshot = backend.snapshot_directory(item)
+                snapshot.mkdir(parents=True, exist_ok=True)
+                for name in item['requiredFiles']:
+                    (snapshot / name).write_bytes(b'fixture')
+            on_progress(dict(artifact=recipe['modelId'], snapshot=str(backend.snapshot_directory(recipe).resolve()),
+                             revision=recipe['revision']))
+
+    async def spawn(item: ModelRecipe, args: list[str], env: dict[str, str], port: int,
+                    token: str, image_adapter: None) -> FakeProcess:
+        assert env['HF_HUB_OFFLINE'] == '1'
+        assert item['modelId'] == recipe['modelId']
+        launched.append(item['id'])
+        return FakeProcess()
+
+    monkeypatch.setattr(backend, '_run', run)
+    monkeypatch.setattr(backend, 'spawn_worker', spawn)
+    monkeypatch.setattr(backend, 'ready', AsyncMock())
+    route = f"/api/local-models/recipes/{recipe['id']}/actions"
+    with application(tmp_path, backend) as (client, service, _):
+        assert not backend.runtime.exists()
+        response = client.post(route, json={'action': 'deploy'})
+        key = response.json()['deployment']['id']
+        assert wait_state(client, key, 'failed')['errorCode'] == 'local_model_runtime'
+        assert not downloads and not launched and not service.record(key)['registered']
+        assert client.post(route, json={'action': 'deploy'}).is_success
+        wait_state(client, key, 'ready')
+        assert service.record(key)['registered']
+        assert json.loads(backend.sampling_config.read_text())['stages'][0]['default_sampling_params']['num_inference_steps'] == 4
+        assert client.post(route, json={'action': 'stop', 'deploymentId': key}).is_success
+        wait_state(client, key, 'stopped')
+        assert client.post(route, json={'action': 'start', 'deploymentId': key}).is_success
+        wait_state(client, key, 'ready')
+        assert len(attempts) == 2 and downloads == [recipe['id']] and launched == [recipe['id']] * 2

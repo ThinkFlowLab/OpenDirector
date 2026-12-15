@@ -173,8 +173,10 @@ export async function proxyRequest(request, host, fetcher, playback) {
     headers.set('Accept-Encoding', 'identity');
   }
   const upload = request.method === 'PUT' && /^\/api\/creation\/projects\/[^/]+\/uploads\/[^/]+$/.test(incoming.pathname);
+  const sessionRelease = request.method === 'DELETE' && /^\/api\/creation\/sessions\/[^/]+$/.test(incoming.pathname);
   const options = {
-    method: request.method, headers, redirect: 'manual', credentials: 'omit', cache: 'no-store', signal: request.signal,
+    method: request.method, headers, redirect: 'manual', credentials: 'omit', cache: 'no-store',
+    ...(sessionRelease ? {} : { signal: request.signal }),
   };
   if (request.body) {
     if (upload) {

@@ -1,12 +1,14 @@
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from opendirector.application.providers.local_engines import DeploymentControl, LocalAction, LocalEngines
+from opendirector.application.providers.local_engines import DeploymentControl, LocalAction, LocalEngines, MossEngine
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.domain.providers.local_catalog import ActionName
 from opendirector.domain.providers.local_models import CachedWeight, local_error
+from opendirector.local_h3 import moss
 
 
 class ActionInput(BaseModel):
@@ -17,6 +19,7 @@ class ActionInput(BaseModel):
     acceptLicense: StrictBool = False
     models: StrictBool = False
     framework: StrictBool = False
+    accelerated: StrictBool | None = None
 
 
 class WeightRemoval(BaseModel):
@@ -31,18 +34,28 @@ class DeploymentInput(BaseModel):
     recipeId: str = Field(min_length=1, max_length=100)
 
 
-def local_model_routes(service: LocalModels, engines: LocalEngines) -> APIRouter:
+def local_model_routes(service: LocalModels, engines: LocalEngines, windows: MossEngine) -> APIRouter:
     router = APIRouter(prefix='/api/local-models')
+
+    @router.get('/memory')
+    async def memory() -> dict[str, str | int | None] | None:
+        return await service.memory_usage()
 
     @router.get('/weights')
     async def weights() -> list[CachedWeight]:
-        return await service.weights()
+        result = await service.weights()
+        if weight := await asyncio.to_thread(windows.cached_weight):
+            result.append(weight)
+        return result
 
     @router.post('/weights/remove', status_code=204)
     async def remove_weights(value: WeightRemoval) -> None:
         if not value.confirm:
             raise local_error('local_weights_changed', 422)
-        await service.remove_weights(value.modelId, value.revision)
+        if (value.modelId, value.revision) == (moss.MODEL_ID, moss.REVISION) and windows.recipes():
+            await windows.remove_cached_weight()
+        else:
+            await service.remove_weights(value.modelId, value.revision)
 
     @router.get('/inventory')
     async def inventory() -> dict[str, object]:
@@ -64,7 +77,7 @@ def local_model_routes(service: LocalModels, engines: LocalEngines) -> APIRouter
     async def execute(recipe_id: str, value: ActionInput) -> dict[str, object]:
         return await engines.execute(recipe_id, LocalAction(
             action=value.action, deployment_id=value.deploymentId, capabilities=tuple(value.capabilities),
-            accept_license=value.acceptLicense, models=value.models, framework=value.framework))
+            accept_license=value.acceptLicense, models=value.models, framework=value.framework, accelerated=value.accelerated))
 
     @router.get('')
     async def status(library: bool = False) -> dict[str, object]:
