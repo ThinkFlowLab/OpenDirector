@@ -457,6 +457,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
             <select id="welcome-language" value={locale} onChange={(event) => setLocale(event.target.value as typeof locale)}>
               <option value="zh-CN">{t("common.chinese")}</option>
               <option value="en-US">{t("common.english")}</option>
+              <option value="ar-EG">{t("common.arabic")}</option>
             </select>
           </div>
         </header>
