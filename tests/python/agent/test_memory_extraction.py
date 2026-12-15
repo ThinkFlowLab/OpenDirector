@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5
@@ -333,6 +334,58 @@ def test_record_turn_stops_before_writing_when_deadline_expires_inside_the_worke
     assert not store.state_path.exists()
     assert store.read_journal(CONVERSATION) == ([], False)
     assert not store.events_path.exists()
+
+
+def test_record_turn_recovers_journal_sequence_after_timeout_following_journal_append(tmp_path, monkeypatch):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    common = {
+        'project_id': PROJECT,
+        'conversation_id': CONVERSATION,
+        'message': {'id': str(TURN), 'role': 'user', 'text': 'first'},
+        'reply': {'status': 'complete', 'text': 'done'},
+        'snapshot': snapshot(),
+        'config_fingerprint': FINGERPRINT,
+    }
+    record_turn(store, turn_id=TURN, now='2026-01-01T00:00:00Z', **common)
+    cancel = threading.Event()
+    original_append = store.append_journal_entry
+
+    def append_then_cancel(conversation_id, entry):
+        original_append(conversation_id, entry)
+        cancel.set()
+
+    monkeypatch.setattr(store, 'append_journal_entry', append_then_cancel)
+    second_turn = uuid4()
+    with pytest.raises(TimeoutError):
+        record_turn(
+            store,
+            turn_id=second_turn,
+            message={'id': str(second_turn), 'role': 'user', 'text': 'second'},
+            cancel=cancel,
+            deadline=time.monotonic() + 5,
+            now='2026-01-01T00:01:00Z',
+            **{key: value for key, value in common.items() if key != 'message'},
+        )
+    entries, corrupt = store.read_journal(CONVERSATION)
+    assert not corrupt and [item.seq for item in entries] == [1, 2]
+    assert store.read_state().conversations[str(CONVERSATION)].journalEvents == 1
+
+    recovered = MemoryStore(root)
+    third_turn = uuid4()
+    result = record_turn(
+        recovered,
+        turn_id=third_turn,
+        message={'id': str(third_turn), 'role': 'user', 'text': 'third'},
+        now='2026-01-01T00:02:00Z',
+        **{key: value for key, value in common.items() if key != 'message'},
+    )
+    assert result['journalSeq'] == 3
+    entries, corrupt = recovered.read_journal(CONVERSATION)
+    assert not corrupt and [item.seq for item in entries] == [1, 2, 3]
+    assert len({str(item.id) for item in entries}) == 3
+    assert recovered.read_state().conversations[str(CONVERSATION)].journalEvents == 3
 
 
 def test_record_turn_tombstones_deleted_asset_on_next_complete_turn(tmp_path):

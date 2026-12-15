@@ -210,7 +210,7 @@ def build_state(
     conversation_id: UUID | str | None = None,
     turn_id: UUID | str | None = None,
     injected_version: str | None = None,
-    increment_journal: bool = False,
+    journal_seq: int | None = None,
     config_fingerprint: str | None = None,
 ) -> MemoryState:
     conversations = dict(previous.conversations) if previous is not None else {}
@@ -222,8 +222,8 @@ def build_state(
             updates['lastTurnId'] = UUID(str(turn_id))
         if injected_version is not None:
             updates['lastInjectedVersion'] = injected_version
-        if increment_journal:
-            updates['journalEvents'] = prior.journalEvents + 1
+        if journal_seq is not None:
+            updates['journalEvents'] = journal_seq
         conversations[key] = prior.model_copy(update=updates)
     fingerprint = config_fingerprint if config_fingerprint is not None else (
         previous.configFingerprint if previous is not None else None
@@ -874,6 +874,12 @@ def record_turn(
         versions, corrupt_tail = store.read_versions()
         index = fold(versions)
         previous = store.read_state()
+        conversation_key = str(conversation_id)
+        prior_conversation = previous.conversations.get(conversation_key) if previous is not None else None
+        prior_journal_seq = prior_conversation.journalEvents if prior_conversation is not None else 0
+        existing_entries, _ = store.read_journal(conversation_id)
+        durable_journal_seq = max((item.seq for item in existing_entries), default=0)
+        journal_seq = max(prior_journal_seq, durable_journal_seq) + 1
         complete = isinstance(reply, Mapping) and reply.get('status') == 'complete'
         new_versions: list[MemoryRecord] = []
         reconciled: list[MemoryRecord] = []
@@ -913,15 +919,6 @@ def record_turn(
                 check_deadline(cancel, deadline)
                 store.compact_records(all_versions, new_index.records)
                 compacted = True
-        prior_conversation = previous.conversations.get(str(conversation_id)) if previous is not None else None
-        if prior_conversation is not None and prior_conversation.journalEvents:
-            journal_seq = prior_conversation.journalEvents + 1
-        else:
-            try:
-                existing_entries, _ = store.read_journal(conversation_id)
-                journal_seq = len(existing_entries) + 1
-            except (MemoryCorrupt, ProjectError, OSError):
-                journal_seq = 1
         entry = MemoryJournalEntry(
             id=journal_id(turn_id, 'turn', 'turn', journal_seq, f'{turn_id}:{journal_seq}'),
             seq=journal_seq,
@@ -948,7 +945,7 @@ def record_turn(
             conversation_id=conversation_id,
             turn_id=turn_id,
             injected_version=injected_version,
-            increment_journal=True,
+            journal_seq=journal_seq,
             config_fingerprint=config_fingerprint if complete else None,
         )
         check_deadline(cancel, deadline)

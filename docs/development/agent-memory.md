@@ -28,7 +28,7 @@ memory/
 - `records.jsonl`、journal 与 `events.jsonl` 的 JSONL 行解析只按 `\n` 切分，不把 `U+2028`/`U+2029`/`U+0085` 等合法 JSON 字符当作行分隔符；含这些字符的记录、journal 与事件写后重开保持完整。
 - `records.jsonl` 追加完整 JSON 行并 `fsync`；写路径拒绝符号链接和非常规文件，新建文件在 POSIX 上使用 `0600`（仅属主可读写）。
 - 压缩阈值：records 文件超过 4 MiB，或版本数超过当前记录数的 8 倍；压缩保留每个 id 的最新版本以及所有 `tombstone`/`suppressed` 版本，经临时文件、`fsync`、原子替换发布。
-- 每个会话 journal 最多 200 条或 512 KiB，超出时在锁内原子重建尾部（始终保留最新一条）；若 journal 尾部已有损坏片段，追加新条目前会原子重写为已解析条目加新条目，避免新记录落在坏片段之后。journal 只读尾部 8 条，不每轮注入。
+- 每个会话 journal 最多 200 条或 512 KiB，超出时在锁内原子重建尾部（始终保留最新一条）；若 journal 尾部已有损坏片段，追加新条目前会原子重写为已解析条目加新条目，避免新记录落在坏片段之后。journal 只读尾部 8 条，不每轮注入。journal 序号取持久化 journal 最大 `seq` 与会话游标 `journalEvents` 的较大值加一：若 journal 追加后超时或中断导致 state 游标落后，下一回合会从 journal 恢复序号并把 state 游标推进到新序号，不复用旧序号。
 - `events.jsonl` 超过 1 MiB 时裁剪到最新且不超过 500 条。
 - 删除会话时（仅 `shadow`/`auto`）在 `memory/.lock` 内删除对应 journal 并从 `state.json` 移除该会话游标；项目级 records 保留，`off` 保持 sidecar 原样。删除工程不留下跨工程数据；所有读写按工程目录隔离，删除/抑制端点校验工程记录归属。
 - 读取容忍 `records.jsonl`/journal 最后一行未写完（并发读可能看到半行）；中间行损坏或未知 `v` 视为 `MemoryCorrupt`，GET 返回空且不写入。`state.json` 缺失、损坏或未知 schema 时按只读降级，计数与 version 从 records 重新计算。
@@ -91,7 +91,7 @@ memory/
 
 - 首次加载（≤10k 记录）p95 ≤10ms；信封渲染热 p95 ≤30ms、冷 ≤100ms、硬超时 150ms；抽取 8s 超时；影子上下文 delta <5ms。
 - 本地 WSL2 临时目录实测（2026-12-15，`MemoryStore` 缓存命中）：100 条典型记录冷加载 1.43ms、热缓存读取 0.04–0.10ms、100 条信封渲染 0.56–0.64ms；`shadow` 上下文准备 0.60–0.67ms（不写事件，不获取写锁），每轮新建 store 时 `off` 0.15–0.29ms（median 0.16）对 `shadow` 首次 2.36–2.74ms（median 2.37）与后续 2.11–3.70ms（median 2.38，delta 约 2.22ms）；后台事件追加独立测量 0.32–0.56ms（median 0.36），不占用回复路径；1,000 条冷加载 99.70ms；10k 条活跃记录冷加载 223.13–302.68ms、热缓存读取 0.04–0.10ms、渲染首次 93.02ms 与复测 84.01–89.64ms（一次 236.21ms 离群）（文件 6,997,788 字节，纯 Python JSON + Pydantic 逐行校验是冷加载主耗时，10k 全量渲染/冷加载未达到 10ms/30ms 目标；诊断事件仍在后台任务中追加且不 `fsync`；默认 `off`，`shadow`/`auto` 需显式开启）。
-- 单元测试：`tests/python/agent/test_memory_store.py`、`test_memory_extraction.py`、`test_memory_render.py`、`test_memory_api.py`、`tests/python/core/test_local_json.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、管理删除与会话删除等待记忆锁时不持有工程事务、符号链接 `memory/` 降级且不中断回复；存储测试覆盖 Unicode 行分隔符往返与损坏 journal 尾部重写。
+- 单元测试：`tests/python/agent/test_memory_store.py`、`test_memory_extraction.py`、`test_memory_render.py`、`test_memory_api.py`、`tests/python/core/test_local_json.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、journal 追加后超时导致 state 游标落后的恢复（下一回合不复用序号）、管理删除与会话删除等待记忆锁时不持有工程事务、符号链接 `memory/` 降级且不中断回复；存储测试覆盖 Unicode 行分隔符往返与损坏 journal 尾部重写。
 - CI 分片：上述新测试列入 `scripts/ci/python_shards.json` 的 `agent-cli`。
 
 ## 已知边界
