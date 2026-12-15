@@ -1,5 +1,5 @@
 import { guardLargeVideoDataUrl, largeVideoState, verifyLargeVideoBytes } from './large-video.mjs';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, clipboard } from 'electron';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -47,13 +47,17 @@ export async function smokeWindow({ window, host, getLocale }) {
       throw new Error(`${error.message}: ${JSON.stringify(state)}`, { cause: error });
     }
     result.mediaDrop = projectId;
+    if (result.projectIds.length === 1) {
+      await smokeVideoFullscreen(window);
+      result.videoFullscreen = true;
+    }
     const fixture = process.env.OPENDIRECTOR_DESKTOP_SMOKE_LARGE_VIDEO;
     if (fixture) result.largeVideo = await smokeLargeVideo(window, host, projectId, JSON.parse(fixture), result.projectIds.length === 1);
   }
   if (result.projectIds.length === 1) await smokeTraceWindows(window, result.projectIds[0]);
   if (process.env.OPENDIRECTOR_DESKTOP_SMOKE_USER_PATH === '1') {
     const projectId = result.projectIds[0];
-    const headers = { 'X-OpenDirector-Request': '1', 'X-OpenDirector-Desktop': host.token };
+    const headers = { 'X-OpenDirector-Request': '1' };
     const statusResponse = await fetch(`${host.url}/api/creation/projects/${projectId}/assistant/runtimes/pi/status`, { headers });
     const statusPayload = statusResponse.ok ? await statusResponse.json() : { status: `http-${statusResponse.status}` };
     const modelsResponse = await fetch(`${host.url}/api/creation/projects/${projectId}/assistant/runtimes/pi/models`, { headers });
@@ -94,7 +98,21 @@ export async function smokeWindow({ window, host, getLocale }) {
   window.focus();
   window.webContents.focus();
   await waitFor(() => window.isFocused(), 'Desktop window could not take focus before search');
-  await window.webContents.executeJavaScript("document.querySelector('.od-sidebar-search-toggle').click()");
+  if (process.env.OPENDIRECTOR_DESKTOP_SMOKE_CLIPBOARD === '1') {
+    await waitFor(() => window.webContents.executeJavaScript('document.hasFocus()'), 'Renderer did not take document focus before the clipboard check');
+    await assertClipboardReadDenied(window);
+    await assertClipboardWrite(window, 'opendirector-smoke-click', true);
+  }
+  const searchButton = await waitFor(() => window.webContents.executeJavaScript(`(() => {
+    const button = document.querySelector('.od-sidebar-search-toggle');
+    if (!button) return null;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    return button.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+  })()`), 'Project search button is not clickable');
+  window.webContents.sendInputEvent({ type: 'mouseMove', ...searchButton });
+  window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...searchButton });
+  window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...searchButton });
   await waitFor(() => window.webContents.executeJavaScript("document.activeElement === document.querySelector('.od-sidebar-search')"), 'Project search did not take focus');
   const firstProject = await window.webContents.executeJavaScript("document.querySelector('.od-project-sidebar nav button span').textContent");
   for (const query of ['__no_matching_project__', `  ${firstProject.toLocaleUpperCase()}  `, '']) {
@@ -266,11 +284,121 @@ export async function smokeWindow({ window, host, getLocale }) {
     await window.webContents.executeJavaScript("document.querySelector('.od-caption-actions button').click()");
   }
   await waitFor(() => window.webContents.executeJavaScript(`localStorage.getItem('opendirector.desktop.sidebar.v1') === '${result.sidebarFinallyOpen ? 'open' : 'closed'}'`), 'Sidebar preference was not saved');
+  await assertFullscreen(window);
   await window.webContents.executeJavaScript('window.opendirectorDesktop.setExporting(true)');
   await delay(50);
   window.close();
-  if (window.isVisible() || !(await host.inspect())) throw new Error('Closing a window stopped the Host');
+  await assertWindowClosedAndHostRunning(window, host);
   return result;
+}
+
+async function assertWindowClosedAndHostRunning(window, host) {
+  const visible = () => !window.isDestroyed() && window.isVisible();
+  const deadline = performance.now() + 15_000;
+  while (performance.now() < deadline) {
+    if (!visible() && (await host.inspect())) return;
+    await delay(100);
+  }
+  throw new Error(`Closing a window stopped the Host (window visible: ${visible()})`);
+}
+
+async function assertClipboardReadDenied(window) {
+  const read = await window.webContents.executeJavaScript(
+    `navigator.clipboard.readText().then(() => 'granted', error => error.name)`, false);
+  if (read !== 'NotAllowedError') throw new Error('A clipboard read was not denied');
+}
+
+async function assertClipboardWrite(window, text, userGesture) {
+  const previous = await clipboard.readText();
+  try {
+    await window.webContents.executeJavaScript(
+      `navigator.clipboard.writeText(${JSON.stringify(text)}).then(() => true, error => { throw new Error('Clipboard write was rejected: ' + error.name); })`, userGesture);
+    let actual = await clipboard.readText();
+    for (let attempt = 0; attempt < 20 && actual !== text; attempt++) {
+      await delay(100);
+      actual = await clipboard.readText();
+    }
+    if (actual !== text) throw new Error('Clipboard write did not reach the system clipboard');
+  } finally {
+    await clipboard.writeText(previous);
+  }
+}
+
+async function assertFullscreen(window) {
+  const state = await window.webContents.executeJavaScript(`(async () => {
+    const element = document.querySelector('.cw-workspace') ?? document.body;
+    const outcome = await Promise.race([
+      element.requestFullscreen().then(() => 'entered', error => error.name),
+      new Promise(resolve => setTimeout(() => resolve('pending'), 10000)),
+    ]);
+    if (outcome !== 'entered') return { outcome };
+    const entered = document.fullscreenElement === element;
+    document.exitFullscreen().catch(() => {});
+    return { outcome, entered };
+  })()`, true);
+  if (state.outcome !== 'entered') throw new Error(`Fullscreen request did not enter fullscreen: ${state.outcome}`);
+  if (!state.entered) throw new Error('Fullscreen request did not make the element fullscreen');
+  await waitFor(() => window.webContents.executeJavaScript('!document.fullscreenElement'), 'Fullscreen did not exit');
+  await waitFor(() => !window.isFullScreen(), 'Fullscreen did not exit the window');
+}
+
+async function smokeVideoFullscreen(window) {
+  const { webContents } = window;
+  const evidence = process.env.OPENDIRECTOR_DESKTOP_EVIDENCE;
+  const capture = async name => {
+    if (!evidence) return;
+    mkdirSync(evidence, { recursive: true });
+    writeFileSync(join(evidence, `${name}.png`), (await webContents.capturePage()).toPNG());
+  };
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  window.focus();
+  webContents.focus();
+  await waitFor(() => window.isFocused(), 'Desktop window could not take focus before video fullscreen');
+  const video = 'video.cw-video-preview';
+  const point = await waitFor(() => webContents.executeJavaScript(`(async () => {
+    const video = document.querySelector('${video}');
+    if (!video?.poster) return null;
+    const { x, y, width, height } = video.getBoundingClientRect();
+    const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    if (document.elementFromPoint(point.x, point.y) !== video) return null;
+    const poster = new Image();
+    poster.src = video.poster;
+    await poster.decode();
+    return poster.naturalWidth > 0 ? point : null;
+  })()`), 'The dropped video poster did not render in the canvas viewport');
+  webContents.sendInputEvent({ type: 'mouseMove', ...point });
+  await waitFor(() => webContents.executeJavaScript(
+    `Boolean(document.querySelector('${video}')?.videoWidth)`),
+  'Hovering the dropped video did not decode the original');
+  const button = await waitFor(() => webContents.executeJavaScript(`(() => {
+    const frame = document.querySelector('${video}').closest('.cw-video-frame');
+    const button = frame.querySelector('button[aria-label="Full screen"], button[aria-label="全屏"]');
+    if (!button) return null;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    return button.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+  })()`), 'The dropped video did not show a clickable fullscreen control');
+  await capture('video-inline');
+  webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...button });
+  webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...button });
+  try {
+    await waitFor(async () => window.isFullScreen() && await webContents.executeJavaScript(
+      `document.fullscreenElement?.matches('${video}') === true`),
+    'Clicking the dropped video fullscreen control did not enter fullscreen');
+  } finally {
+    await capture('video-after-fullscreen-click');
+  }
+  webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await waitFor(async () => !window.isFullScreen() && await webContents.executeJavaScript(
+    'document.fullscreenElement === null'), 'Escape did not return the dropped video to the canvas');
+  await capture('video-after-fullscreen-exit');
+  await waitFor(() => webContents.executeJavaScript('!navigator.userActivation.isActive'), 'Video fullscreen user activation did not expire');
+  const automaticFullscreen = await webContents.executeJavaScript(`Promise.race([
+    document.querySelector('${video}').requestFullscreen().then(() => 'entered', error => error.name),
+    new Promise(resolve => setTimeout(() => resolve('pending'), 2000)),
+  ])`);
+  if (automaticFullscreen !== 'TypeError') throw new Error(`Unexpected automatic video fullscreen result: ${automaticFullscreen}`);
 }
 
 async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
@@ -299,7 +427,7 @@ async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
   ), 'Large video did not bind to a saved canvas node', 300);
   if (binding.blocked) throw new Error('Large video import attempted FileReader.readAsDataURL');
   const response = await fetch(`${host.url}/api/creation/projects/${projectId}/assets/${binding.assetId}/content`, {
-    headers: { 'X-OpenDirector-Request': '1', 'X-OpenDirector-Desktop': host.token },
+    headers: { 'X-OpenDirector-Request': '1' },
   });
   await verifyLargeVideoBytes(response, fixture);
   return binding;
@@ -309,14 +437,16 @@ async function completeWelcome(window) {
   const { webContents } = window;
   for (const [selector, label, error] of [
     ['.cw-welcome-intro .cw-welcome-primary', null, 'Welcome did not offer Get started'],
-    ['.cw-welcome-connection-options > button:last-child', null, 'Welcome did not offer an existing harness'],
-    ['.cw-welcome-options > button', 'OpenCode', 'Bundled OpenCode was not available in Welcome'],
-    ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting OpenCode'],
+    ['.cw-welcome-connection-options > button:first-child', null, 'Welcome did not offer a language model'],
+    ['.cw-welcome-options > button', 'desktop-smoke-agent', 'Saved language model was not available in Welcome'],
+    ['.cw-welcome-actions > .cw-welcome-primary', 'Continue', 'Welcome did not offer Continue after connecting the built-in agent'],
+    ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting the built-in agent'],
   ]) {
     await waitFor(() => webContents.executeJavaScript(`(() => {
       const label = ${JSON.stringify(label)};
       const buttons = document.querySelectorAll(${JSON.stringify(`dialog.cw-welcome[open] ${selector}`)});
-      const button = [...buttons].find(item => !item.matches(':disabled') && (!label || item.querySelector('strong')?.textContent === label));
+      const button = [...buttons].find(item => !item.matches(':disabled') &&
+        (!label || item.querySelector('strong')?.textContent === label || item.textContent?.trim() === label));
       if (!button) return false;
       button.click();
       return true;

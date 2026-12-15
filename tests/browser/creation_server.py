@@ -6,13 +6,15 @@ import argparse
 import asyncio
 from dataclasses import replace
 from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
 import subprocess
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from fastapi import Request
+from fastapi import HTTPException, Request
+import httpx
 from PIL import Image
 import uvicorn
 
@@ -20,8 +22,8 @@ from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api.main import create_app
-from opendirector.application.tool_operations import TOOLS, Output
-from opendirector.domain.capabilities import Segment, MediaResult
+from opendirector.application.media_tools.tool_operations import TOOLS, Output
+from opendirector.domain.providers.capabilities import Segment, MediaResult
 from opendirector.integrations.model_adapters import OpenAIImages, VllmOmniSegmentation
 from opendirector.integrations.providers import GenerationProviders
 
@@ -97,6 +99,38 @@ VllmOmniSegmentation.segment = fixture_segment
 OpenAIImages.image = fixture_image_edit
 
 
+async def runninghub_video(config, task, submitted):
+    """Exercise the RunningHub adapter without sending requests outside this process."""
+    remote_id = str(uuid4())
+    size = None
+
+    async def respond(request):
+        nonlocal size
+        if request.method == 'GET':
+            assert request.url.host == '93.184.216.34' and 'authorization' not in request.headers
+            video = await asyncio.to_thread(subprocess.check_output, [
+                'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=s={size}:r=10',
+                '-t', '3', '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1',
+                '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
+            return httpx.Response(200, content=video, headers={'Content-Type': 'video/mp4'})
+        body = json.loads(request.content)
+        if request.url.path == '/openapi/v2/query':
+            assert body['taskId'] == remote_id
+            return httpx.Response(200, json=dict(taskId=remote_id, status='SUCCESS',
+                results=[dict(url='https://93.184.216.34/video.mp4', outputType='mp4')]))
+        if request.url.path == '/openapi/v2/kling-v4.5-preview/text-to-video':
+            assert body['duration'] == '3' and body['resolution'] == '480p'
+            size = '854x480'
+        else:
+            assert request.url.path == '/openapi/v2/kling-v4.5-preview/draft-to-video'
+            assert body['taskId'] and not {'prompt', 'duration', 'resolution'} & body.keys()
+            size = '1920x1080'
+        return httpx.Response(200, json=dict(taskId=remote_id, status='RUNNING'))
+
+    adapter = GenerationProviders(None, httpx.MockTransport(respond), poll_interval=0)
+    return await adapter.generate(config, task, submitted)
+
+
 class FixtureProvider:
     def __init__(self):
         self.gate = asyncio.Event()
@@ -111,6 +145,8 @@ class FixtureProvider:
         self.calls.append(dict(id=task['id'], kind=task['kind'], referenceIds=task['referenceIds'], parameters=task['parameters']))
         await self.gate.wait()
         await asyncio.sleep(.2)
+        if config.get('protocol') == 'runninghub':
+            return await runninghub_video(config, task, submitted)
         if task['kind'] == 'text':
             return 'md', ('Fixture generated: ' + task['prompt']).encode('utf-8')
         if task['kind'] == 'video':
@@ -133,7 +169,7 @@ class FixtureProvider:
 provider = FixtureProvider()
 http_generation_calls = []
 if args.http_generation_fixture:
-    from opendirector.application import creation_generation
+    from opendirector.application.creation import creation_generation
 
     class HttpFixtureProvider(GenerationProviders):
         """Exercise request preparation and saved remote IDs with a local test service."""
@@ -146,10 +182,12 @@ if args.http_generation_fixture:
                 raise ProjectError('HTTP browser fixtures require a loopback test service')
             super().validate(kind, config)
 
-        async def generate(self, config, task, submitted, *, result_ready=None):
+        async def generate(self, config, task, submitted, *, result_ready=None, recovery_cache=None,
+                           extra_ready=None):
             self.validate(task['kind'], config)
             http_generation_calls.append(dict(id=task['id'], kind=task['kind']))
-            return await super().generate(config, task, submitted, result_ready=result_ready)
+            return await super().generate(config, task, submitted, result_ready=result_ready,
+                                          recovery_cache=recovery_cache, extra_ready=extra_ready)
 
     # Preserve the runtime's ProviderMedia wiring for frozen continuation inputs.
     creation_generation.GenerationProviders = HttpFixtureProvider
@@ -160,9 +198,26 @@ if args.assistant_fixture:
     from opendirector.agent.gateway import ToolGateway
     from opendirector_api import agent
 
+    failed_finishes = set()
+    update_conversation = agent.Conversations.update
+
+    def fixture_update(self, *args, **kwargs):
+        if kwargs.get('finish_turn_id') in failed_finishes:
+            failed_finishes.remove(kwargs['finish_turn_id'])
+            raise OSError(28, 'No space left on device')
+        return update_conversation(self, *args, **kwargs)
+
+    agent.Conversations.update = fixture_update
+
     async def fixture_agent(self, run):
         assistant_contexts.append(run.messages)
+        if run.runtime == 'codex' and not run.runtime_model:
+            yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+        if prompt == 'Test queued save failure':
+            failed_finishes.add(run.turn_id)
+            yield {'type': 'delta', 'text': 'Partial reply before the failed save'}
+            return
         if prompt == 'Result card: timeline':
             # A timeline-only delivery uses the same command and run ledger as an Agent turn.
             editor_id, item_id = str(uuid4()), str(uuid4())
@@ -276,10 +331,15 @@ async def gate_assistant(request: Request):
 @app.post('/api/creation-test-legacy-projects')
 async def legacy_fixture(request: Request):
     import json
+    import os
     from opendirector.domain.projects import identifier, project_name
     value = await request.json()
     project_id, name = identifier(value['id']), project_name(value['name'])
-    directory = root / 'projects' / name
+    projects_root = os.path.realpath(str(root / 'projects'))
+    target = os.path.normpath(os.path.join(projects_root, name))
+    if not target.startswith(projects_root + os.sep):
+        raise HTTPException(status_code=400, detail='Invalid project name')
+    directory = Path(target)
     directory.mkdir(parents=True, exist_ok=False)
     (directory / 'project.json').write_text(json.dumps(dict(formatVersion=1, id=project_id, name=name)))
     (directory / 'conversation.json').write_text('{"version":1,"messages":[],"draft":"preserve"}')

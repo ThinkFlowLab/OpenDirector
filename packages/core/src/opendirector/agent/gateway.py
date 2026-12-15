@@ -11,19 +11,20 @@ from uuid import UUID
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
 from opendirector.agent.context import AgentEvent, RunContext
-from opendirector.agent.tools import AgentTools, tools
+from opendirector.agent.tools import TASK_ACTION, TASK_TOOLS, AgentTools, parse_query, tools
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.creation.commands import COMMAND_MODELS
-from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
-from opendirector.domain.rule_facts import MAX_REFERENCES
+from opendirector.domain.creation.commands import COMMAND_MODELS, CanvasStatusQuery, JobStatusQuery
+from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_text
 
-REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1, max_length=MAX_REFERENCES)])
+REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1)])
 
 
 @dataclass(frozen=True, kw_only=True)
 class ToolResult:
     value: JsonValue
     error: str | None = None
+    wait_outcome: dict[str, JsonValue] | None = None
+    release_id: bool = False
 
     def event(self, name: str) -> AgentEvent:
         code = self.value.get('code') if isinstance(self.value, dict) else None
@@ -45,6 +46,7 @@ READ_ONLY_QUERIES = frozenset({'job.status', 'job.get', 'object.get', 'canvas.st
 # Queries that wait for a business state. Closing a turn cancels them; a read
 # that has not been answered is worth nothing once the turn is over.
 WAITING_QUERIES = frozenset({'job.status', 'canvas.status'})
+TERMINAL_JOB_STATES = frozenset({'succeeded', 'failed', 'cancelled', 'interrupted'})
 
 COMMAND_CONFLICT_ZH = (
     '工具调用标识被用于不同输入。修改输入后请省略 --operation-id 或使用新的操作标识；'
@@ -77,40 +79,106 @@ def _command_conflict(call_id: str) -> ToolResult:
     return ToolResult(value=value, error=COMMAND_CONFLICT_ZH)
 
 
-def wait_outcome(name, arguments, value):
-    """What a completed wait actually observed, recorded beside the tool record.
+_PLACEHOLDER_ID = UUID(int=0)
 
-    A wait window is a successful call even when its jobs are still running, so
-    the record's status alone cannot tell a finished wait from one that timed
-    out (#449). This records the observed states as data; how the execution
-    record presents them is left to the interface.
-    """
-    if name != 'query' or not isinstance(arguments, dict) or not isinstance(value, dict):
+
+def wait_outcome_for_query(query, value):
+    if not isinstance(value, dict):
         return None
-    kind = arguments.get('type')
-    if kind == 'job.status' and isinstance(value.get('jobs'), list):
+    if isinstance(query, JobStatusQuery) and isinstance(value.get('jobs'), list):
         statuses = {}
         for job in value['jobs']:
             status = job.get('status') if isinstance(job, dict) else None
             if isinstance(status, str):
                 statuses[status] = statuses.get(status, 0) + 1
-        return {'kind': kind, 'settled': value.get('terminal') is True, 'statuses': statuses}
-    if kind == 'canvas.status' and isinstance(value.get('status'), str):
-        return {'kind': kind, 'settled': value['status'] not in {'queued', 'running'}, 'status': value['status']}
+        all_terminal = value.get('terminal') is True
+        has_terminal = any(state in TERMINAL_JOB_STATES for state in statuses)
+        satisfied = query.waitSeconds <= 0 or all_terminal or (query.until == 'any' and has_terminal)
+        return {
+            'kind': query.type,
+            'settled': all_terminal,
+            'satisfied': satisfied,
+            'until': query.until,
+            'waitSeconds': query.waitSeconds,
+            'statuses': statuses,
+        }
+    if isinstance(query, CanvasStatusQuery) and isinstance(value.get('status'), str):
+        settled = value['status'] not in {'queued', 'running'}
+        return {
+            'kind': query.type,
+            'settled': settled,
+            'satisfied': query.waitSeconds <= 0 or settled,
+            'waitSeconds': query.waitSeconds,
+            'status': value['status'],
+        }
     return None
 
 
-def _read_only(name, arguments) -> bool:
-    """Whether this call may skip the execution lock.
-
-    Arguments are validated inside the call itself, so an argument shape that
-    is not a mapping or whose type is not a string is simply not read-only.
-    Raising here would leave the tool result contract.
-    """
-    if name != 'query' or not isinstance(arguments, dict):
-        return False
+def wait_outcome(name, arguments, value):
+    """What a completed status query or wait observed, recorded beside the tool record."""
+    if name != 'query' or not isinstance(arguments, dict) or not isinstance(value, dict):
+        return None
     kind = arguments.get('type')
-    return isinstance(kind, str) and kind in READ_ONLY_QUERIES
+    if kind == 'job.status':
+        try:
+            query = JobStatusQuery.model_validate({
+                'projectId': _PLACEHOLDER_ID,
+                'queryId': _PLACEHOLDER_ID,
+                **arguments,
+            })
+        except ValidationError:
+            return None
+        return wait_outcome_for_query(query, value)
+    if kind == 'canvas.status':
+        try:
+            query = CanvasStatusQuery.model_validate({
+                'projectId': _PLACEHOLDER_ID,
+                'queryId': _PLACEHOLDER_ID,
+                'objectId': _PLACEHOLDER_ID,
+                **arguments,
+            })
+        except ValidationError:
+            return None
+        return wait_outcome_for_query(query, value)
+    return None
+
+
+_LEASE_MUTATION_TOOLS = frozenset({
+    'local_model_control',
+    'execute_command',
+    'motion_edit',
+    'timeline_package_import',
+    'audio_transcribe',
+    'video_compress',
+    'video_matting',
+    'video_depth_capture',
+    'video_mask_composite',
+    'video_structure_reference',
+    'video_blockout',
+})
+
+
+def _requires_edit_lease(name: str, arguments: object) -> bool:
+    if name in _LEASE_MUTATION_TOOLS:
+        return True
+    if name == 'motion_render':
+        return isinstance(arguments, dict) and bool(arguments.get('publishItemId'))
+    if name in TASK_TOOLS and isinstance(arguments, dict):
+        action = TASK_ACTION.validate_python(arguments.get('action'))
+        return action in {'cancel', 'publish'}
+    return False
+
+
+def _query_type(name, arguments) -> str | None:
+    kind = arguments.get('type') if name == 'query' and isinstance(arguments, dict) else None
+    return kind if isinstance(kind, str) else None
+
+
+def _read_only(name, arguments) -> bool:
+    return (
+        name in {'motion_skills', 'motion_skill_read', 'motion_scene'} and isinstance(arguments, dict)
+        or _query_type(name, arguments) in READ_ONLY_QUERIES
+    )
 
 
 class ToolGateway:
@@ -121,6 +189,7 @@ class ToolGateway:
         self.execution_directory: Path | None = None
         self.roots: list[Path] = []
         self.closed = False
+        self.motion_inspect_session = None
         self.calls: dict[str, tuple[str, asyncio.Task[ToolResult]]] = {}
         self.lock = asyncio.Lock()
         self.execution_lock = asyncio.Lock()
@@ -137,10 +206,18 @@ class ToolGateway:
                     return _command_conflict(call_id)
                 task = previous[1]
             else:
-                task = asyncio.create_task(self.execute(call_id, name, deepcopy(arguments)))
+                task = asyncio.create_task(self._execute_call(call_id, identity, name, deepcopy(arguments)))
                 self.calls[call_id] = (identity, task)
         # Transport cancellation must not discard an accepted write or its receipt.
         return await asyncio.shield(task)
+
+    async def _execute_call(self, call_id: str, identity: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:
+        outcome = await self.execute(call_id, name, arguments)
+        if outcome.release_id:
+            async with self.lock:
+                if self.calls.get(call_id) == (identity, asyncio.current_task()):
+                    del self.calls[call_id]
+        return outcome
 
     async def execute(self, call_id: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:
         async with (nullcontext() if _read_only(name, arguments) else self.execution_lock):
@@ -149,31 +226,64 @@ class ToolGateway:
                     raise ProjectError('本轮工具入口已关闭。', 409)
                 if not call_id or len(call_id) > 512 or name not in self.names:
                     raise ProjectError('工具调用标识或名称无效。')
-                arguments = TypeAdapter(dict[str, JsonValue]).validate_python(arguments, strict=True)
+                try:
+                    arguments = TypeAdapter(dict[str, JsonValue]).validate_python(arguments, strict=True)
+                except ValidationError as failure:
+                    failure._invalid_tool_input = True
+                    raise
                 schema = next(item['function']['parameters'] for item in tools() if item['function']['name'] == name)
                 if 'properties' in schema and (set(arguments) - set(schema['properties']) or set(schema.get('required', [])) - set(arguments)):
-                    raise ProjectError('工具参数缺失或包含未定义字段。')
+                    err = ProjectError('工具参数缺失或包含未定义字段。')
+                    err._invalid_tool_input = True
+                    raise err
+                validated_query = parse_query(self.run.project_id, self.run.turn_id, call_id, arguments) if name == 'query' else None
+                forwarded = (
+                    validated_query.model_dump(mode='json', exclude={'projectId', 'queryId'})
+                    if validated_query is not None else arguments
+                )
+                try:
+                    reference_ids = (
+                        REFERENCE_IDS.validate_python(arguments['referenceIds'])
+                        if name == 'read_project' and 'referenceIds' in arguments else None
+                    )
+                    requires_edit_lease = _requires_edit_lease(name, arguments)
+                except ValidationError as failure:
+                    failure._invalid_tool_input = True
+                    raise
+                if requires_edit_lease:
+                    renewed = await asyncio.to_thread(
+                        self.business.projects.renew_agent_turn_lease,
+                        self.run.project_id,
+                        self.run.session,
+                        self.run.directory,
+                        still_active=lambda: not self.closed,
+                    )
+                    if name == 'local_model_control' and not renewed:
+                        raise ProjectError(contract_text('session_expired'), 409, code='session_expired')
+                if name == 'motion_inspect' and self.motion_inspect_session is None:
+                    from opendirector.application.motion.motion_web_render import MotionInspectSession
+                    self.motion_inspect_session = MotionInspectSession()
                 value = await self.business.execute(self.run.project_id, self.run.turn_id, self.run.session,
-                    call_id, name, arguments, self.roots, self.run.config,
+                    call_id, name, forwarded, self.roots, self.run.config,
                     self.run.runtime if self.run.config is None else None,
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
-                        if name == 'prompt_optimize' else {}))
-                if name in {'execute_command', 'timeline_package_import'} and isinstance(value, dict):
+                        if name == 'prompt_optimize' else {}),
+                    **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
+                if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':
-                        for changed in receipt['changed']:
+                        for changed in receipt.get('changed', ()):
                             if changed['objectType'] == 'editor_document':
                                 self.run.edited_documents[changed['id']] = changed['revision']
                 if name == 'read_project':
                     value['modelSelections'] = dict(self.model_selections)
                     references = self.run.turn_references
-                    if 'referenceIds' in arguments:
-                        ids = REFERENCE_IDS.validate_python(arguments['referenceIds'])
+                    if reference_ids is not None:
                         known = {ref.id: ref for ref in (*self.run.earlier_references, *references)}
-                        unknown = next((identity for identity in ids if identity not in known), None)
+                        unknown = next((identity for identity in reference_ids if identity not in known), None)
                         if unknown is not None:
                             raise ProjectError(f'聊天引用 {unknown} 不属于当前对话。', 409, code='reference_invalid')
-                        references = tuple(known[identity] for identity in dict.fromkeys(ids))
+                        references = tuple(known[identity] for identity in dict.fromkeys(reference_ids))
                     if references:
                         value['turnReferences'] = [ref.observation() for ref in references]
                 error = None
@@ -182,7 +292,8 @@ class ToolGateway:
                         error = '; '.join(issue['message'] for issue in value.get('issues', (value.get('receipt') or {}).get('issues', []))) or 'Timeline package import was rejected.'
                     elif value.get('error'):
                         error = str(value['error'])
-                return ToolResult(value={**value, 'error': error} if error else value, error=error)
+                observed = None if error or validated_query is None else wait_outcome_for_query(validated_query, value)
+                return ToolResult(value={**value, 'error': error} if error else value, error=error, wait_outcome=observed)
             except ValidationError as failure:
                 messages, codes = [], []
                 for issue in failure.errors(include_input=False, include_url=False):
@@ -194,17 +305,23 @@ class ToolGateway:
                     if issue['type'] in CONTRACT_MESSAGES:
                         codes.append(issue['type'])
                 error = '; '.join(messages)
-                return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error)
+                return ToolResult(value={'error': error, **({'code': codes[0]} if codes else {})}, error=error,
+                    release_id=bool(getattr(failure, '_invalid_tool_input', False)))
             except (ProjectError, ValueError, KeyError, OSError, UnicodeError) as failure:
                 details = {'error': str(failure)}
                 if isinstance(failure, ProjectError):
                     details['code'] = failure.code
-                return ToolResult(value=details, error=str(failure))
+                return ToolResult(value=details, error=str(failure),
+                    release_id=bool(getattr(failure, '_invalid_tool_input', False)))
 
     async def close(self) -> None:
         self.closed = True
         for identity, task in self.calls.values():
             name, arguments = json.loads(identity)
-            if name == 'query' and isinstance(arguments, dict) and arguments.get('type') in WAITING_QUERIES:
+            if _query_type(name, arguments) in WAITING_QUERIES:
                 task.cancel()
         await asyncio.gather(*(task for _, task in self.calls.values()), return_exceptions=True)
+        if self.motion_inspect_session is not None:
+            session = self.motion_inspect_session
+            self.motion_inspect_session = None
+            await asyncio.to_thread(session.close)
