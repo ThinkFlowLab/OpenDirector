@@ -32,10 +32,6 @@ class AssetInputError(ProjectError):
     pass
 
 
-class AssetInputError(ProjectError):
-    pass
-
-
 class AssetRef(Contract):
     assetId: UUID = Field(description='ID of a registered project asset from project.assets[].id or a successful asset command result.')
     revision: Revision = Field(description='Referenced immutable asset revision.')

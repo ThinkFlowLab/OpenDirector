@@ -1,12 +1,14 @@
 import * as en from "../../i18n/messages/en-US/screenplay.ts";
+import * as ar from "../../i18n/messages/ar-EG/screenplay.ts";
 import * as zh from "../../i18n/messages/zh-CN/screenplay.ts";
 
 export function isSoundSource(label: string) {
   const name = label
     .trim()
     .replace(zh.sourceDelivery, "")
-    .replace(en.sourceDelivery, "");
-  return zh.soundSource.test(name) || en.soundSource.test(name);
+    .replace(en.sourceDelivery, "")
+    .replace(ar.sourceDelivery, "");
+  return zh.soundSource.test(name) || en.soundSource.test(name) || ar.soundSource.test(name);
 }
 
 export type ScriptLine =
@@ -62,7 +64,7 @@ export function parseScreenplay(source: string) {
       if (line) scene?.lines.push({ kind: "note", text: raw });
       continue;
     }
-    const heading = zh.sceneHeading.exec(line) ?? en.sceneHeading.exec(line);
+    const heading = zh.sceneHeading.exec(line) ?? en.sceneHeading.exec(line) ?? ar.sceneHeading.exec(line);
     if (heading) {
       if (scene)
         scene.end =
@@ -80,10 +82,10 @@ export function parseScreenplay(source: string) {
       continue;
     }
     if (!scene) continue;
-    const names = zh.castLine.exec(line) ?? en.castLine.exec(line);
+    const names = zh.castLine.exec(line) ?? en.castLine.exec(line) ?? ar.castLine.exec(line);
     if (names) {
       for (const name of names[1]!
-        .split(/[,，、;；]/)
+        .split(/[,،，、;؛]/)
         .map((part) => part.trim())
         .filter(Boolean)) {
         if (isSoundSource(name)) continue;
