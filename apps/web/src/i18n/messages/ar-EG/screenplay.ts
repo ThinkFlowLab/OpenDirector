@@ -58,7 +58,7 @@ export const screenplay = {
 } as const;
 
 export const sceneHeading =
-  /^##[ \t]+(((?:المشهد|مشهد)\s*)(\d{1,6})(?=[\s.:：·-]|$).*)$/iu;
+  /^##[ \t]+(((?:المشهد|مشهد)\s*)([\d\u0660-\u0669\u06F0-\u06F9]{1,6})(?=[\s.:：·-]|$).*)$/iu;
 export const castLine = /^(?:الشخصيات|طاقم العمل)\s*[:：]\s*(.*)$/iu;
 export const sourceDelivery =
   /\s*[(（](?:تعليق صوتي|صوت خارجي|خارج الشاشة|V\.?O\.?|O\.?S\.?)[）)]$/iu;
