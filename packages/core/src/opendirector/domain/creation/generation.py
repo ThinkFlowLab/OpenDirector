@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, Field, JsonValue, field_validator, model_val
 
 from opendirector.domain.providers.minimax_models import MINIMAX_MODELS
 from opendirector.domain.providers import opendev_magi
-from opendirector.domain.media.image_presets import PRESETS
+from opendirector.domain.media.image_presets import PRESETS, preset_prompt
 from opendirector.domain.generation import GenerationFailure, ResultCheck
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (
@@ -23,6 +23,9 @@ from opendirector.domain.providers.video_capabilities import mixed_h3_guide_erro
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
 from .models import ImageQuality, ModelConfigPublic, ModelSnapshot, VideoMode
+
+
+ReferenceRole = Literal['reference', 'first_frame', 'last_frame', 'continuation', 'control', 'keyframe']
 
 
 class TextParameters(Contract):
@@ -274,7 +277,7 @@ class FollowingSource(Contract):
 
 class ReferenceBase(ProjectEntity):
     targetSpecId: UUID = Field(description='Target generation configuration ID.')
-    role: Literal['reference', 'first_frame', 'last_frame', 'continuation', 'control', 'keyframe'] = Field(default='reference', description='Business role of this binding or reference.')
+    role: ReferenceRole = Field(default='reference', description='Business role of this binding or reference.')
     frameTimeMs: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda value: value is None,
         description='For role keyframe: where in the generated video this picture is pinned, in milliseconds from its start.')
     order: int = Field(default=0, ge=0, strict=True, description='Reference ordering within the target configuration.')
@@ -304,7 +307,7 @@ Reference = Annotated[PinnedReference | FollowingReference, Field(discriminator=
 
 class ResolvedReference(Contract):
     referenceId: UUID = Field(description='Generation reference ID.')
-    role: Literal['reference', 'first_frame', 'last_frame', 'continuation', 'control', 'keyframe'] = Field(description='Business role of this binding or reference.')
+    role: ReferenceRole = Field(description='Business role of this binding or reference.')
     frameTimeMs: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None,
         description='For role keyframe: where in the generated video this picture is pinned, in milliseconds from its start.')
     asset: AssetRef = Field(description='Immutable asset version.')
@@ -539,6 +542,30 @@ def execution_spec(spec, references, rules):
     if mode == spec.parameters.videoMode:
         return spec
     return spec.model_copy(update={'parameters': spec.parameters.model_copy(update={'videoMode': mode})})
+
+
+def transmitted_assets(references):
+    """Keep the first transmitted binding for each asset, in request order."""
+    assets = {}
+    for reference in references:
+        if reference.transmission != 'context_only':
+            assets.setdefault(reference.asset.assetId, reference)
+    return assets
+
+
+def freeze_input_snapshot(spec: GenerationSpec, model: ModelSnapshot,
+                          references: tuple[ResolvedReference, ...]) -> InputSnapshot:
+    """Freeze the same normalized creative inputs for acceptance and read-only comparison."""
+    if model.inputRules is None:
+        raise ValueError('Effective input rules are required to freeze current inputs')
+    effective = execution_spec(spec, references, model.inputRules)
+    preset = preset_prompt(
+        effective.parameters.preset, effective.parameters.faceEmphasis,
+        tuple(reference.sourceTitle or reference.name for reference in transmitted_assets(references).values()
+              if reference.asset.kind == 'image'),
+    ) if effective.kind == 'image' else None
+    return InputSnapshot(spec=effective.model_copy(update={'purpose': 'generation', 'currentResultId': None}),
+                         model=model, references=references, presetPrompt=preset)
 
 
 def implicit_text_prompt(spec: GenerationSpec, references: tuple[ResolvedReference, ...] = ()) -> bool:

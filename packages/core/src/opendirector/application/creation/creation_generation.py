@@ -25,11 +25,11 @@ from opendirector.domain.creation.commands import CommandReceipt, command_finger
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
-                                                     reference_music_seconds, validate_generation)
+    freeze_input_snapshot, transmitted_assets, reference_music_seconds, validate_generation,
+)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
-from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.providers.runninghub_models import runninghub_parameters
@@ -108,13 +108,14 @@ def new_seed():
     return secrets.randbelow(2**31)
 
 
-def transmitted_assets(references):
-    """Keep the first transmitted binding for each asset, in request order."""
-    assets = {}
-    for reference in references:
-        if reference.transmission != 'context_only':
-            assets.setdefault(reference.asset.assetId, reference)
-    return assets
+def generation_model_snapshot(public: ModelConfigPublic, config: dict, local_engines) -> ModelSnapshot:
+    """Project the same model identity for Job acceptance and impact queries."""
+    return ModelSnapshot(
+        modelConfigId=public.id, inputRules=public.inputRules,
+        **(local_engines.job_metadata(config) if local_engines is not None else {}),
+        **{key: getattr(public, key) for key in
+           ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
+    )
 
 
 def reject_source_subtitle(snapshot, spec):
@@ -509,21 +510,10 @@ class CreationGeneration(GenerationRuntime):
             if wrap_provider_validate:
                 raise ContractError.from_error(error, effective_spec.id) from error
             raise
-        preset = preset_prompt(
-            effective_spec.parameters.preset, effective_spec.parameters.faceEmphasis,
-            tuple(reference.sourceTitle or reference.name for reference in transmitted_assets(resolved).values()
-                  if reference.asset.kind == 'image'),
-        ) if effective_spec.kind == 'image' else None
-        input_snapshot = InputSnapshot(
-            spec=effective_spec.model_copy(update={'purpose': 'generation', 'currentResultId': None}),
-            model=ModelSnapshot(
-                modelConfigId=public.id,
-                **(self.local_engines.job_metadata(config) if self.local_engines else {}),
-                inputRules=public.inputRules,
-                **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
-            ),
+        input_snapshot = freeze_input_snapshot(
+            effective_spec,
+            model=generation_model_snapshot(public, config, self.local_engines),
             references=resolved,
-            presetPrompt=preset,
         )
         stub = Job(
             id=job_id,
