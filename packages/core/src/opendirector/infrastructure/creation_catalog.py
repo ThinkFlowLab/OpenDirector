@@ -1,4 +1,5 @@
 """Project directory scan, catalog listing, and unreadable-folder cleanup."""
+from contextlib import ExitStack
 import os
 import stat
 import time
@@ -164,8 +165,8 @@ class ProjectCatalog:
         return path, self._parse_manifest(raw)
 
     @staticmethod
-    def _unreadable_item(path, reason, project_id=None):
-        return dict(id=project_id, name=path.name, path=str(path), reason=reason)
+    def _unreadable_item(path, reason, project_id=None, name=None):
+        return dict(id=project_id, name=name or path.name, path=str(path), reason=reason)
 
     def _catalog(self, *, navigation=False):
         # One directory scan for the whole listing: resolving each project with
@@ -212,7 +213,9 @@ class ProjectCatalog:
             except (ProjectError, OSError):
                 reason = f'工程 {project_id} 需要恢复，原文件已保留。'
                 warnings.append(reason)
-                unreadable.append(self._unreadable_item(paths[0], reason, project_id))
+                raw = manifests.get(project_id)
+                display_name = raw.get('name') if isinstance(raw, dict) and isinstance(raw.get('name'), str) else None
+                unreadable.append(self._unreadable_item(paths[0], reason, project_id, name=display_name))
         projects.sort(key=lambda item: (item['name'].casefold(), item['name']))
         unreadable.sort(key=lambda item: (item['name'].casefold(), item['name']))
         return dict(projects=projects, unreadable=unreadable, warnings=warnings)
@@ -242,14 +245,15 @@ class ProjectCatalog:
         if journal.exists() and not self._is_blocked(project_id):
             try:
                 with self._publication_lock(project_id).acquire(timeout=0):
-                    pass
+                    self._recover_project(project_id)
+                    return self._find(None, project_id)
             except Timeout:
                 # Ordinary publication leaves the directory in place. Its
                 # atomic manifest still names a complete immutable commit.
                 return self._find(None, project_id)
-        with self.local.transaction() as db:
-            self._recover()
-            return self._find(db, project_id)
+        with self._publication_lock(project_id):
+            self._recover_project(project_id)
+            return self._find(None, project_id)
 
     @staticmethod
     def _cleanup_blocker(db, project_id, path):
@@ -277,38 +281,47 @@ class ProjectCatalog:
             candidates = self._catalog()['unreadable']
         removed, failed = [], []
         for candidate in candidates:
-            with self.local.transaction() as db:
-                self._recover()
-                current = next((item for item in self._catalog()['unreadable']
-                                if item['path'] == candidate['path']), None)
-                if current is None:
+            with ExitStack() as stack:
+                candidate_id = candidate.get('id')
+                if candidate_id:
+                    try:
+                        pid = identifier(str(candidate_id))
+                    except ProjectError:
+                        pid = None
+                    if pid is not None:
+                        stack.enter_context(self._tool_lock(pid))
+                        stack.enter_context(self._publication_lock(pid))
+                        stack.enter_context(self._conv_lock(pid))
+                with self.local.transaction() as db:
+                    self._recover()
+                    current = next((item for item in self._catalog()['unreadable']
+                                    if item['path'] == candidate['path']), None)
+                    if current is None:
+                        continue
+                    path = Path(current['path'])
+                    blocker = self._cleanup_blocker(db, current['id'], path)
+                if blocker:
+                    failed.append(dict(name=current['name'], message=blocker))
                     continue
-                path = Path(current['path'])
-                blocker = self._cleanup_blocker(db, current['id'], path)
-            if blocker:
-                failed.append(dict(name=current['name'], message=blocker))
-                continue
-            if not path.exists() and not path.is_symlink():
-                continue
-            try:
-                directory(path)
-                recycle.remove(path, recoverable=self.delete_mode == 'recycle_bin')
-            except (OSError, ProjectError) as error:
-                failed.append(dict(name=current['name'], message=str(error)))
-                continue
-            removed.append(current['name'])
-            if current['id']:
-                journal = self._journal(current['id'])
-                if journal.exists():
-                    # The project is gone; its pending recovery must not recreate
-                    # a permanent catalog warning on the next read.
-                    journal.unlink()
-                    sync_directory(self.intents)
-            with self.local.lease_db_write() as db:
-                db.execute('DELETE FROM sessions WHERE path=?', (str(path),))
+                if not path.exists() and not path.is_symlink():
+                    continue
+                try:
+                    directory(path)
+                    recycle.remove(path, recoverable=self.delete_mode == 'recycle_bin')
+                except (OSError, ProjectError) as error:
+                    failed.append(dict(name=current['name'], message=str(error)))
+                    continue
+                removed.append(current['name'])
                 if current['id']:
-                    db.execute('DELETE FROM sessions WHERE project_id=?', (current['id'],))
-                    self.local.bump_project_fence(db, current['id'], '')
+                    journal = self._journal(current['id'])
+                    if journal.exists():
+                        journal.unlink()
+                        sync_directory(self.intents)
+                with self.local.lease_db_write() as db:
+                    db.execute('DELETE FROM sessions WHERE path=?', (str(path),))
+                    if current['id']:
+                        db.execute('DELETE FROM sessions WHERE project_id=?', (current['id'],))
+                        self.local.bump_project_fence(db, current['id'], '')
         if removed:
             sync_directory(self.root)
             with self.local.transaction():

@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { errorMessage } from "../../backend/api.ts";
 import {
   deploymentBusy,
+  useDeviceMemory,
+  type LocalModelsSnapshot,
   cachedWeights,
   deleteWeights,
   type CachedWeight,
   type LocalModelsClient,
   type LibraryModel,
   type LocalRecipe,
-  type DeploymentState,
   type LocalDeployment,
 } from "../../backend/localModels.ts";
 import {
@@ -19,17 +20,87 @@ import { useT } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { H3DeploymentDialog } from "../canvas/LocalModelSettings";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
+import { HuggingFaceLink, huggingFaceOwner, modelRepository } from "./HuggingFaceLink";
+import { publisherLogo } from "./ModelLogo";
 import "./local-models.css";
 
-export const localStateKey = (state: DeploymentState): MessageKey =>
-  `localModels.state.${state}`;
+function LocalModelIcon({ modelId, kind, size = 38 }: Pick<LocalRecipe, "modelId" | "kind"> & { size?: number }) {
+  const owner = huggingFaceOwner(modelRepository(modelId));
+  const logo = owner && publisherLogo(owner);
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="cw-omni-model-icon" data-kind={kind} style={{ width: size, height: size }}>
+      {logo && !failed ? (
+        <img src={logo} alt="" width={size} height={size} onError={() => setFailed(true)} />
+      ) : (
+        <CanvasIcon name={kind} size={Math.min(size, 22)} />
+      )}
+    </span>
+  );
+}
+
+const localStateKey = (deployment: LocalDeployment): MessageKey =>
+  deployment.progress?.phase === "merging_adapter"
+    ? "localModels.state.preparingWeights"
+    : `localModels.state.${deployment.state}`;
 const gib = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
+function MemoryFacts({ device }: { device: LocalModelsSnapshot["device"] }) {
+  const t = useT();
+  const unified = device.platform === "Darwin" && device.arch === "arm64";
+  const sample = useDeviceMemory(unified || ["Linux", "Windows"].includes(device.platform));
+  const gpu = sample?.gpuName ?? device.gpuName;
+  const total = sample?.totalBytes ?? (unified ? device.memoryBytes : device.vramBytes);
+  const used = sample?.usedBytes;
+  const ratio = total && used != null && used >= 0 && used <= total ? used / total : null;
+  const percent = ratio === null ? null : Math.round(ratio * 100);
+  const label = t(unified ? "localModels.memory" : "localModels.cuda.vram");
+  const hint = t(unified ? "localModels.unifiedUsage" : "localModels.deviceUsage");
+  const value = percent !== null && total && used != null
+    ? t("localModels.memoryUsed", { used: gib(used), total: gib(total), percent })
+    : t("localModels.usageUnavailable");
+  return (
+    <>
+      {!unified && (
+        <div>
+          <dt>{t("models.localH3.checkRam")}</dt>
+          <dd>{device.memoryBytes ? gib(device.memoryBytes) + " GiB" : t("localModels.unknown")}</dd>
+        </div>
+      )}
+      {(unified || gpu) && (
+        <div className="cw-memory" title={hint + " · " + value}>
+          <dt>
+            <span title={gpu}>{gpu ?? label}</span>
+            {percent !== null && <strong>{percent}%</strong>}
+          </dt>
+          <dd>
+            {!unified && <span>{label} · </span>}
+            {ratio !== null && used != null && (unified ? "≈ " : "") + gib(used) + " / "}
+            {total ? gib(total) + " GiB" : t("localModels.unknown")}
+            {ratio !== null && percent !== null ? (
+              <span className="cw-memory-track" role="meter" aria-label={hint}
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={value}>
+                <span style={{ width: (ratio * 100) + "%" }} />
+              </span>
+            ) : (
+              <span className="cw-memory-unavailable" role="img" aria-label={value}> — </span>
+            )}
+          </dd>
+        </div>
+      )}
+    </>
+  );
+}
+
 const errorKeys: Record<string, MessageKey> = {
+  local_moss_cuda: "localModels.error.cuda",
   local_model_platform: "localModels.error.platform",
   local_model_busy: "localModels.error.busy",
   local_model_disk: "localModels.error.disk",
   local_model_runtime: "localModels.error.runtime",
   local_model_download: "localModels.error.download",
+  local_cuda_memory: "localModels.cuda.memory",
+  local_cuda_probe: "localModels.cuda.probe",
+  local_cuda_weights: "localModels.cuda.weights",
   local_model_start: "localModels.error.start",
 };
 
@@ -41,6 +112,7 @@ const phaseKeys: Record<string, MessageKey> = {
   resolving_files: "localModels.phase.resolvingFiles",
   downloading_weights: "localModels.phase.downloadingWeights",
   downloading_dependency: "localModels.phase.downloadingDependency",
+  merging_adapter: "localModels.phase.mergingAdapter",
   finalizing_download: "localModels.phase.finalizingDownload",
   launching_process: "localModels.phase.launchingProcess",
   waiting_service: "localModels.phase.waitingService",
@@ -56,29 +128,42 @@ function LocalDeploymentProgress({
   const t = useT();
   if (!deploymentBusy(deployment.state)) return null;
   const metrics = localProgressMetrics(deployment);
-  const download = deployment.state === "downloading";
   const phase = deployment.progress?.phase;
+  const merging = phase === "merging_adapter";
+  const download = deployment.state === "downloading" && !merging;
+  const completed = merging ? deployment.progress?.completed : metrics.completed;
+  const total = merging ? deployment.progress?.total : metrics.total;
   return (
     <div
       className="cw-local-operation"
       aria-label={t("localModels.deploymentProgress")}
     >
-      <div className="cw-local-operation-phase" role="status">
-        <span>
-          {t((phase && phaseKeys[phase]) || localStateKey(deployment.state))}
+      <div className="cw-local-operation-phase">
+        <span role="status">
+          {t((phase && phaseKeys[phase]) || localStateKey(deployment))}
         </span>
+        {metrics.elapsed !== null && (
+          <small>{t("localModels.phaseElapsed", { time: metrics.elapsed })}</small>
+        )}
+        {merging && completed != null && total != null && (
+          <strong>{completed} / {total}</strong>
+        )}
         {download && metrics.percent !== null && (
           <strong>{metrics.percent}%</strong>
         )}
       </div>
-      {download && metrics.completed !== null && metrics.total !== null ? (
+      {(download || merging) && completed != null && total != null && total > 0 ? (
         <progress
-          aria-label={t("localModels.downloadProgress")}
-          max={metrics.total}
-          value={metrics.completed}
+          aria-label={t(merging ? "localModels.phase.mergingAdapter" : "localModels.downloadProgress")}
+          max={total}
+          value={completed}
         />
       ) : (
-        <progress aria-label={t("localModels.deploymentProgress")} />
+        <div
+          className="cw-local-wave"
+          role="progressbar"
+          aria-label={t("localModels.deploymentProgress")}
+        />
       )}
       {download && (
         <div className="cw-local-transfer">
@@ -100,11 +185,6 @@ function LocalDeploymentProgress({
       {phase === "downloading_dependency" && deployment.progress?.artifact && (
         <small className="cw-local-operation-artifact">
           {deployment.progress.artifact}
-        </small>
-      )}
-      {metrics.elapsed !== null && (
-        <small>
-          {t("localModels.phaseElapsed", { time: metrics.elapsed })}
         </small>
       )}
     </div>
@@ -129,7 +209,7 @@ function engineName(recipe: LibraryRecipe) {
 function selection(model: LibraryModel, recipe: LibraryRecipe): Selection {
   const task = recipe.capabilities[0];
   const operation =
-    task === "asr" || task === "tts"
+    task === "asr" || task === "tts" || task === "music"
       ? task
       : model.kind === "video"
         ? "video"
@@ -395,6 +475,8 @@ export function LocalModelsPanel({
   const [query, setQuery] = useState("");
   const [logId, setLogId] = useState<string | null>(null);
   const [list, setList] = useState(false);
+  const [onlyLora, setOnlyLora] = useState(false);
+  const [acceleration, setAcceleration] = useState<Record<string, boolean>>({});
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<"install" | "remove" | null>(null);
@@ -430,7 +512,18 @@ export function LocalModelsPanel({
     );
   const recipes = snapshot.library.flatMap((model) => model.recipes);
   const supported = recipes.some((recipe) => recipe.platformSupported);
-  const engines = [...new Map(recipes.map((r) => [r.engine, r])).values()];
+  const engineKey = (recipe: LibraryRecipe) => JSON.stringify([recipe.engine, recipe.backend]);
+  const engines = [...new Map(recipes.map((r) => [engineKey(r), r])).values()];
+  const storageLabels = new Map<string, string>();
+  for (const model of snapshot.library) {
+    for (const recipe of model.recipes) {
+      storageLabels.set(recipe.id, model.name + " · " + engineName(recipe));
+    }
+  }
+  const engineLabel = (name: string) => {
+    const engine = engines.find((item) => item.engine === name && item.platformSupported);
+    return engine ? engineName(engine) : name;
+  };
   const filters = [
     ["all", "localModels.all"],
     ["installed", "localModels.installed"],
@@ -442,9 +535,14 @@ export function LocalModelsPanel({
     snapshot.deployments.map((item) => [item.recipeId, item]),
   );
   const target = wizard ? deployments.get(wizard.id) : undefined;
+  const setupAction = target?.installed ? "start" : "deploy";
   const targetBusy = target && deploymentBusy(target.state);
 
   const managing = view === "deployments";
+  const hasMergedLora = (setup: string, kind: string) =>
+    setup === "cuda" && kind === "image";
+  const supportsLora = (r: LibraryRecipe, modelKind: string) =>
+    Boolean(r.acceleration) || hasMergedLora(r.setup, modelKind);
   const matches = snapshot.library.flatMap((model) => {
     if (managing)
       return model.recipes
@@ -454,9 +552,10 @@ export function LocalModelsPanel({
       return [];
     const options = model.recipes.filter(
       (r) =>
+        (!onlyLora || supportsLora(r, model.kind)) &&
         (showAll || !supported || r.platformSupported) &&
         (kind !== "installed" || deployments.get(r.id)?.installed) &&
-        [model.name, model.modelId, engineName(r)].some((text) =>
+        [model.name, model.modelId, modelRepository(model.modelId), engineName(r)].some((text) =>
           text.toLowerCase().includes(query.trim().toLowerCase()),
         ),
     );
@@ -472,7 +571,80 @@ export function LocalModelsPanel({
     else setWizard(recipe);
   };
 
+  function accelerated(recipe: Selection) {
+    if (!recipe.acceleration) return undefined;
+    const deployment = deployments.get(recipe.id);
+    if (
+      deployment?.state === "ready" ||
+      (deployment && deploymentBusy(deployment.state))
+    )
+      return deployment.accelerated ?? true;
+    return acceleration[recipe.id] ?? deployment?.accelerated ?? true;
+  }
+
+  function downloadSize(recipe: Selection) {
+    if (!recipe.downloadBytes) return t("localModels.sizeUnknown");
+    const skipped = accelerated(recipe) === false ? (recipe.adapterBytes ?? 0) : 0;
+    return `${gib(recipe.downloadBytes - skipped)} GiB`;
+  }
+
+  function loraSwitch(recipe: Selection) {
+    const merged = hasMergedLora(recipe.setup, recipe.kind);
+    if (!recipe.acceleration && !merged) return null;
+    const deployment = deployments.get(recipe.id);
+    const enabled = merged || accelerated(recipe);
+    const missing = enabled && recipe.acceleration === "missing";
+    const label = t(recipe.engine === "comfyui" ? "localModels.turbo" : "localModels.lora");
+    return (
+      <label
+        className="cw-lora"
+        title={t(
+          merged
+            ? "localModels.cuda.mergedLora"
+            : missing
+              ? "localModels.loraMissing"
+              : "localModels.loraHint",
+        )}
+      >
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label={label}
+          checked={enabled ?? false}
+          disabled={
+            merged ||
+            !recipe.platformSupported ||
+            pending !== null ||
+            deployment?.state === "ready" ||
+            !!(deployment && deploymentBusy(deployment.state))
+          }
+          onChange={(event) =>
+            setAcceleration({
+              ...acceleration,
+              [recipe.id]: event.target.checked,
+            })
+          }
+        />
+        {label}
+        <small>
+          {t(
+            missing
+              ? "localModels.loraMissing"
+              : enabled
+                ? "localModels.fourSteps"
+                : "localModels.standardSteps",
+          )}
+        </small>
+      </label>
+    );
+  }
+
   function deviceSummary() {
+    const profileLabels = {
+      bf16: "localModels.profile.bf16",
+      int8: "localModels.profile.int8",
+      "int8-lowvram": "localModels.profile.lowVram",
+    } as const;
     return (
       <dl className="cw-local-facts">
         <div>
@@ -484,28 +656,25 @@ export function LocalModelsPanel({
             · {snapshot!.device.arch}
           </dd>
         </div>
-        <div>
-          <dt>
-            {t(
-              snapshot!.device.platform === "Darwin"
-                ? "localModels.memory"
-                : "models.localH3.checkRam",
-            )}
-          </dt>
-          <dd>
-            {snapshot!.device.memoryBytes === null
-              ? t("localModels.unknown")
-              : `${gib(snapshot!.device.memoryBytes)} GiB`}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("localModels.runtimeFreeDisk")}</dt>
-          <dd>{gib(snapshot!.device.runtimeFreeBytes)} GiB</dd>
-        </div>
-        <div>
-          <dt>{t("localModels.weightsFreeDisk")}</dt>
-          <dd>{gib(snapshot!.device.weightsFreeBytes)} GiB</dd>
-        </div>
+        <MemoryFacts key={snapshot!.device.platform} device={snapshot!.device} />
+        {wizard?.engine !== "comfyui" && (
+          <>
+            <div>
+              <dt>{t("localModels.runtimeFreeDisk")}</dt>
+              <dd>{gib(snapshot!.device.runtimeFreeBytes)} GiB</dd>
+            </div>
+            <div>
+              <dt>{t("localModels.weightsFreeDisk")}</dt>
+              <dd>{gib(snapshot!.device.weightsFreeBytes)} GiB</dd>
+            </div>
+          </>
+        )}
+        {wizard?.memoryProfile && (
+          <div>
+            <dt>{t("localModels.autoProfile")}</dt>
+            <dd>{t(profileLabels[wizard.memoryProfile])}</dd>
+          </div>
+        )}
         {wizard && (
           <div>
             <dt>{t("localModels.engine")}</dt>
@@ -565,7 +734,7 @@ export function LocalModelsPanel({
       {view === "engines" ? (
         <div className="cw-engine-list">
           {engines.map((engine) => (
-            <article key={engine.engine}>
+            <article key={engineKey(engine)}>
               <header>
                 <CanvasIcon name="cube" size={20} />
                 <h4>{engineName(engine)}</h4>
@@ -578,7 +747,7 @@ export function LocalModelsPanel({
                 </span>
               </header>
               <p>{engine.requirement}</p>
-              {engine.engine === "vllm-omni" && (
+              {engine.engine === "vllm-omni" && engine.platformSupported && (
                 <small>
                   {t("localModels.runtimeVersion")} · {snapshot.runtime.id}
                 </small>
@@ -586,11 +755,11 @@ export function LocalModelsPanel({
               <ul>
                 {snapshot
                   .library!.filter((model) =>
-                    model.recipes.some((r) => r.engine === engine.engine),
+                    model.recipes.some((r) => engineKey(r) === engineKey(engine)),
                   )
                   .map((model) => (
                     <li key={model.modelId}>
-                      <CanvasIcon name={model.kind} size={16} />
+                      <LocalModelIcon modelId={model.modelId} kind={model.kind} size={16} />
                       {model.name}
                     </li>
                   ))}
@@ -600,6 +769,7 @@ export function LocalModelsPanel({
                 onClick={() => {
                   setQuery(engineName(engine));
                   setKind("all");
+                  setOnlyLora(false);
                   setShowAll(!engine.platformSupported);
                   setView("library");
                 }}
@@ -628,30 +798,37 @@ export function LocalModelsPanel({
           <header className="cw-local-heading">
             <div>
               <h3>{t("localModels.deployTitle", { name: wizard.name })}</h3>
-              <p>{t("localModels.wizardHint")}</p>
+              <p>{t(wizard.setup === "prepared" ? "localModels.preparedHint" : "localModels.wizardHint")}</p>
             </div>
+            {loraSwitch(wizard)}
           </header>
           {deviceSummary()}
+          {wizard.engine === "comfyui" && wizard.kind === "image" && (
+            <p className="cw-local-note">{t("localModels.mossWindows")}</p>
+          )}
           <dl className="cw-local-facts">
             <div>
               <dt>{t("localModels.weights")}</dt>
-              <dd>{wizard.modelId}</dd>
+              <dd><HuggingFaceLink modelId={wizard.modelId} /></dd>
             </div>
             <div>
-              <dt>{t("localModels.downloadSize")}</dt>
+              <dt>{t(wizard.setup === "standard" || wizard.setup === "cuda" ? "localModels.downloadSize" : "localModels.weightSize")}</dt>
               <dd>
-                {target?.totalBytes || wizard.downloadBytes
-                  ? `${gib(target?.totalBytes || wizard.downloadBytes!)} GiB`
-                  : t("localModels.sizeUnknown")}
+                {target?.totalBytes && !wizard.adapterBytes
+                  ? `${gib(target.totalBytes)} GiB`
+                  : downloadSize(wizard)}
               </dd>
             </div>
           </dl>
+          {hasMergedLora(wizard.setup, wizard.kind) && (
+            <p className="cw-local-note">{t("localModels.cuda.mergeSpace")}</p>
+          )}
           {wizard.dependencies.length > 0 && (
             <p className="cw-local-note">
               {t("localModels.dependency")} · {wizard.dependencies.join(", ")}
             </p>
           )}
-          {wizard.experimental && (
+          {wizard.experimental && wizard.setup === "standard" && (
             <p className="cw-local-note">{t("localModels.experimentalHint")}</p>
           )}
           {wizard.referenceAudio && (
@@ -659,8 +836,8 @@ export function LocalModelsPanel({
           )}
           <ol className="cw-omni-steps">
             {[
-              "localModels.step.environment",
-              "localModels.step.download",
+              wizard.setup === "prepared" ? "localModels.phase.checkingEnvironment" : "localModels.step.environment",
+              wizard.setup === "prepared" ? "localModels.checkWeights" : "localModels.step.download",
               "localModels.step.start",
               "localModels.step.register",
             ].map((key) => (
@@ -669,7 +846,7 @@ export function LocalModelsPanel({
           </ol>
           {target && (
             <div className="cw-omni-progress">
-              <strong role="status">{t(localStateKey(target.state))}</strong>
+              <strong role="status">{t(localStateKey(target))}</strong>
               <LocalDeploymentProgress deployment={target} />
               {target.errorCode && (
                 <p>
@@ -690,10 +867,14 @@ export function LocalModelsPanel({
             </div>
           )}
           <div className="cw-local-actions cw-local-wizard-actions">
-            {targetBusy ? (
+            {targetBusy && wizard.engine === "comfyui" ? null : targetBusy ? (
               <button
                 className="cw-settings-button"
-                disabled={pending !== null || target.state === "stopping"}
+                disabled={
+                  !wizard.actions.includes("stop") ||
+                  pending !== null ||
+                  target.state === "stopping"
+                }
                 onClick={() =>
                   void operate(wizard.id, () =>
                     client.execute(wizard.id, "stop", target!.id),
@@ -712,15 +893,24 @@ export function LocalModelsPanel({
             ) : (
               <button
                 className="cw-settings-button cw-settings-button-primary"
-                disabled={!supported || pending !== null}
+                disabled={
+                  !wizard.platformSupported ||
+                  !wizard.actions.includes(setupAction) ||
+                  pending !== null
+                }
                 onClick={() =>
                   void operate(wizard.id, () =>
-                    client.execute(wizard.id, "deploy"),
+                    client.execute(
+                      wizard.id,
+                      setupAction,
+                      target?.installed ? target.id : undefined,
+                      accelerated(wizard),
+                    ),
                   )
                 }
               >
                 {t(
-                  target?.installed
+                  target?.installed || wizard.setup === "prepared"
                     ? "localModels.start"
                     : "localModels.deploy",
                 )}
@@ -744,6 +934,7 @@ export function LocalModelsPanel({
                 onClick={() => {
                   setView("library");
                   setKind("all");
+                  setOnlyLora(false);
                   setQuery("");
                 }}
               >
@@ -766,6 +957,16 @@ export function LocalModelsPanel({
                   </button>
                 ))}
               </nav>
+              {snapshot.library.some((m) => m.recipes.some((r) => supportsLora(r, m.kind))) && (
+                <label className="cw-library-compat">
+                  <input
+                    type="checkbox"
+                    checked={onlyLora}
+                    onChange={(event) => setOnlyLora(event.target.checked)}
+                  />
+                  {t("localModels.filterLora")}
+                </label>
+              )}
               {supported && recipes.some((r) => !r.platformSupported) && (
                 <label className="cw-library-compat">
                   <input
@@ -823,18 +1024,20 @@ export function LocalModelsPanel({
             {matches.map(({ recipe, options }) => {
               const deployment = deployments.get(recipe.id);
               const busy = deployment && deploymentBusy(deployment.state);
-              const logDirectory = snapshot.directories?.[recipe.engine]?.logs;
+              const logDirectory =
+                snapshot.directories?.[recipe.id]?.logs ??
+                snapshot.directories?.[recipe.engine]?.logs;
               return (
-                <article className="cw-local-card" key={recipe.modelId}>
+                <article
+                  className="cw-local-card"
+                  key={managing ? recipe.id : recipe.modelId}
+                >
                   <div className="cw-local-card-heading">
-                    <span
-                      className="cw-omni-model-icon"
-                      data-kind={recipe.kind}
-                    >
-                      <CanvasIcon name={recipe.kind} size={22} />
-                    </span>
+                    <LocalModelIcon modelId={recipe.modelId} kind={recipe.kind} />
                     <div>
-                      <h4>{recipe.name}</h4>
+                      <h4>
+                        <HuggingFaceLink modelId={recipe.modelId} name={recipe.name} />
+                      </h4>
                       <p>{t(`localModels.operation.${recipe.operation}`)}</p>
                     </div>
                   </div>
@@ -866,22 +1069,25 @@ export function LocalModelsPanel({
                         {t("localModels.experimental")}
                       </span>
                     )}
+                    {(managing || list) && loraSwitch(recipe)}
                     {!recipe.platformSupported && (
                       <p>
                         {recipe.requirement || t("localModels.unavailable")}
                       </p>
                     )}
                   </div>
+                  {!managing && !list && loraSwitch(recipe)}
+                  {recipe.setup === "prepared" && !recipe.actions.includes("deploy") && (
+                    <p className="cw-local-note">{t("localModels.preparedMissing")}</p>
+                  )}
                   <div className="cw-local-card-status" role="status">
                     <span data-ready={deployment?.state === "ready"}>
                       {deployment
-                        ? t(localStateKey(deployment.state))
+                        ? t(localStateKey(deployment))
                         : t("localModels.notInstalled")}
                     </span>
                     <small>
-                      {recipe.downloadBytes
-                        ? `${gib(recipe.downloadBytes)} GiB`
-                        : t("localModels.sizeUnknown")}
+                      {downloadSize(recipe)}
                     </small>
                   </div>
                   {deployment?.progress?.percent != null && busy ? (
@@ -905,7 +1111,13 @@ export function LocalModelsPanel({
                     deployment.state === "stopped" ? (
                       <button
                         className="cw-settings-button cw-settings-button-primary"
-                        disabled={!recipe.platformSupported || pending !== null}
+                        disabled={
+                          !recipe.platformSupported ||
+                          !recipe.actions.includes(
+                            deployment?.installed ? "start" : "deploy",
+                          ) ||
+                          pending !== null
+                        }
                         onClick={() =>
                           (managing || recipe.setup === "h3") &&
                           deployment?.installed
@@ -914,6 +1126,7 @@ export function LocalModelsPanel({
                                   recipe.id,
                                   "start",
                                   deployment.id,
+                                  accelerated(recipe),
                                 ),
                               )
                             : open(recipe)
@@ -927,7 +1140,8 @@ export function LocalModelsPanel({
                               : "localModels.setUp",
                         )}
                       </button>
-                    ) : recipe.setup === "h3" && busy ? null : (
+                    ) : !recipe.actions.includes("stop") ||
+                      (recipe.engine === "comfyui" && busy) ? null : (
                       <button
                         className="cw-settings-button"
                         disabled={
@@ -947,6 +1161,7 @@ export function LocalModelsPanel({
                       </button>
                     )}
                     {managing &&
+                      recipe.actions.includes("restart") &&
                       deployment &&
                       (deployment.state === "ready" ||
                         deployment.state === "running") && (
@@ -985,26 +1200,28 @@ export function LocalModelsPanel({
                         {t("localModels.details")}
                       </button>
                     )}
-                    {deployment && !busy && (
-                      <button
-                        className="cw-settings-button cw-settings-button-quiet"
-                        disabled={pending !== null}
-                        onClick={() =>
-                          recipe.setup === "h3"
-                            ? setDialog("remove")
-                            : setRemoving(deployment.id)
-                        }
-                      >
-                        {t("localModels.remove")}
-                      </button>
-                    )}
+                    {deployment &&
+                      !busy &&
+                      recipe.actions.includes("remove") && (
+                        <button
+                          className="cw-settings-button cw-settings-button-quiet"
+                          disabled={pending !== null}
+                          onClick={() =>
+                            recipe.setup === "h3"
+                              ? setDialog("remove")
+                              : setRemoving(deployment.id)
+                          }
+                        >
+                          {t("localModels.remove")}
+                        </button>
+                      )}
                   </div>
                   {managing && logId === recipe.id && logDirectory && (
                     <StoragePath
                       label={t("localModels.logFile")}
                       path={
                         logDirectory +
-                        (recipe.setup === "h3"
+                        (recipe.engine === "comfyui"
                           ? "\\comfyui.log"
                           : "/" + recipe.id + ".log")
                       }
@@ -1043,37 +1260,41 @@ export function LocalModelsPanel({
           </div>
           {!managing && snapshot.device.supported && (
             <p className="cw-local-note">
-              {t("localModels.listHint")} {t("localModels.switchHint")}
+              {recipes.some((r) => r.setup === "cuda" && r.platformSupported)
+                ? t("localModels.cuda.hint")
+                : <>{t("localModels.listHint")} {t("localModels.switchHint")}</>}
             </p>
           )}
         </>
       )}
       {(view === "weightManager" || wizard) &&
-        Object.entries(snapshot.directories ?? {}).map(([engine, paths]) => (
-          <details
-            key={engine + view}
-            className="cw-local-storage"
-            open={view === "weightManager"}
-          >
-            <summary>
-              {t("localModels.storage")} ·{" "}
-              {engineName(engines.find((item) => item.engine === engine)!)}
-            </summary>
-            <StoragePath
-              label={t(
-                engine === "vllm-omni"
-                  ? "localModels.weightsDirectory"
-                  : "localModels.weights",
-              )}
-              path={paths.weights}
-            />
-            <StoragePath
-              label={t("localModels.runtimeDirectory")}
-              path={paths.runtime}
-            />
-            {engine === "vllm-omni" && <p>{t("localModels.logHint")}</p>}
-          </details>
-        ))}
+        Object.entries(snapshot.directories ?? {})
+          .filter(([key]) => !wizard || key === (snapshot.directories?.[wizard.id] ? wizard.id : wizard.engine))
+          .map(([engine, paths]) => (
+            <details
+              key={engine + view}
+              className="cw-local-storage"
+              open={view === "weightManager"}
+            >
+              <summary>
+                {t("localModels.storage")} ·{" "}
+                {storageLabels.get(engine) ?? engineLabel(engine)}
+              </summary>
+              <StoragePath
+                label={t(
+                  engine === "vllm-omni"
+                    ? "localModels.weightsDirectory"
+                    : "localModels.weights",
+                )}
+                path={paths.weights}
+              />
+              <StoragePath
+                label={t("localModels.runtimeDirectory")}
+                path={paths.runtime}
+              />
+              {engine === "vllm-omni" && <p>{t("localModels.logHint")}</p>}
+            </details>
+          ))}
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
 
+export type LocalAction = "deploy" | "start" | "stop" | "restart" | "remove";
 export type DeploymentState =
   | "preparing"
   | "downloading"
@@ -15,7 +16,7 @@ export interface LocalRecipe {
   name: string;
   modelId: string;
   kind: "image" | "audio" | "video";
-  operation: "image" | "tts" | "asr" | "video";
+  operation: "image" | "tts" | "asr" | "music" | "video";
   downloadBytes: number | null;
   experimental: boolean;
   referenceAudio: boolean;
@@ -26,7 +27,11 @@ export interface LibraryModel {
   kind: LocalRecipe["kind"];
   recipes: {
     id: string;
+    acceleration?: "available" | "missing";
+    adapterBytes?: number;
+    memoryProfile?: "bf16" | "int8" | "int8-lowvram";
     capabilities: string[];
+    actions: LocalAction[];
     engine: string;
     setup: string;
     requirement: string;
@@ -40,6 +45,7 @@ export interface LibraryModel {
   }[];
 }
 export interface LocalDeployment {
+  accelerated?: boolean | null;
   id: string;
   recipeId: string;
   configId: string | null;
@@ -62,6 +68,48 @@ export interface LocalDeployment {
     unit?: string;
   } | null;
 }
+interface DeviceMemory {
+  gpuName: string | null;
+  totalBytes: number;
+  usedBytes: number | null;
+}
+
+export function useDeviceMemory(enabled: boolean) {
+  const [memory, setMemory] = useState<DeviceMemory | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let pending: AbortController | undefined;
+    async function sample() {
+      const controller = new AbortController();
+      pending = controller;
+      const signal = controller.signal;
+      const next = await request<DeviceMemory | null>("/local-models/memory", {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        cache: "no-store",
+      }).catch(() => null);
+      if (signal.aborted) return;
+      setMemory(previous => next ?? (previous && { ...previous, usedBytes: null }));
+      timer = setTimeout(sample, 3000);
+    }
+    function stop() {
+      clearTimeout(timer);
+      pending?.abort();
+    }
+    function sync() {
+      stop();
+      if (!document.hidden) void sample();
+    }
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [enabled]);
+  return memory;
+}
+
 export interface LocalModelsSnapshot {
   revision: number;
   catalogRevision: number;
@@ -70,6 +118,8 @@ export interface LocalModelsSnapshot {
     platform: string;
     arch: string;
     memoryBytes: number | null;
+    gpuName?: string;
+    vramBytes?: number;
     runtimeFreeBytes: number;
     weightsFreeBytes: number;
   };
@@ -162,12 +212,13 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
     watchLibrary,
     execute: (
       recipe: string,
-      action: "deploy" | "start" | "stop" | "restart" | "remove",
+      action: LocalAction,
       deploymentId?: string,
+      accelerated?: boolean,
     ) =>
       act(
         "/local-models/recipes/" + encodeURIComponent(recipe) + "/actions",
-        json("POST", { action, deploymentId }),
+        json("POST", { action, deploymentId, accelerated }),
       ),
     error,
     refresh,

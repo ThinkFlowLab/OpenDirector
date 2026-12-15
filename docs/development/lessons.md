@@ -6,6 +6,26 @@ When implementing or reviewing a change, trace the affected behavior from its en
 
 When work exposes a consequential risk or a recurring problem, add a lesson or update an existing one with the trigger, failure, suggested check, and a verifiable issue, PR, or commit. Add evidence when a problem recurs. Move requirements proven durable in practice into the validation guide, and revise or remove outdated lessons. Do not count distinct defects as repetitions of the same problem, or add a lesson for every routine fix.
 
+## Queued replies share a stream but have separate turn IDs
+
+- [PR #904](https://github.com/ThinkFlowLab/OpenDirector/pull/904) reproduced an empty draft when a queued reply started after the user had saved new text, attachments and a skill in the original chat. Queue a message, save a different draft, switch chats, release the first turn and check the stored fields before and after reopening. Also stay on the original stream and verify that Stop targets the second turn and preserves the composer. A handoff frame alone cannot establish successful stream completion.
+
+## Provider admission and result recovery
+
+- [PR #902](https://github.com/ThinkFlowLab/OpenDirector/pull/902) reproduced a dispatch after a second host cancelled a queued job. Hold the service lock and separately pause the submission checkpoint. Cancel through the peer, release the wait and check the reopened job and provider call count.
+- Removing phase writes also lost RunningHub's conversion timestamp. Check that the first successful poll remains authoritative after a download timeout and restart. For a video with a requested last frame, expire the frame URL and return a fresh one on the next poll of the same task. Check both stored files and the submission count after recovery.
+- [PR #902 review](https://github.com/ThinkFlowLab/OpenDirector/pull/902#discussion_r4931532065) reproduced an empty HTTP 200 body replacing a private video locator with an unusable cache entry. Validate staged media before publishing it. Interrupt or truncate a transfer and reopen the project. Verify the original remote ID, one submission and one complete result after recovery.
+
+## Editing ownership and the change stream can diverge
+
+- [PR #901](https://github.com/ThinkFlowLab/OpenDirector/pull/901) reproduced a refused deletion after another window took over. The original window missed a subsequent rename. Check the server role, the visible role and the next persisted update in both windows. Delay the pageshow read until after a newer preview notification and check for transient returns to edit mode.
+- Closing the last stream during SQLite contention left a connection registered under a live process. Hold a writer through disconnect, release it, then check the exact connection IDs and detached timestamp. Retry a duplicate disconnect alongside a reconnect and verify the new stream survives.
+
+## Recovery can overlap catalog operations
+
+- [PR #898](https://github.com/ThinkFlowLab/OpenDirector/pull/898) reproduced duplicate names when a reader owned the rename journal but was still waiting for catalog access. Pause the reader there and race both create and rename with a case variant. Check the recovered receipt and catalog after reopening.
+- In the same PR, a conversion worker exited with a running task on disk. Check deletion from a second host before and after worker exit, with the editor lease released. Verify a live task still blocks deletion and an interrupted one is reported in both languages.
+
 ## Check script line endings after a fresh checkout
 
 - **Trigger / 触发：** Adding a script whose Git checkout rules specify CRLF while static checks enforce LF. / 新增脚本的 Git 检出规则指定 CRLF，静态检查要求 LF。
@@ -62,6 +82,12 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Reference merge follow-up:** Combining [#308](https://github.com/ThinkFlowLab/OpenDirector/pull/308) with #266 could merge cleanly while selecting capabilities from followed references and counting limits from followed plus pinned references. Use the same prepared reference list for both checks; verify pinned-only, mixed and duplicate-asset inputs after reopening. / **参考素材整合补充：** 能力选择和数量限制共用一次计算的请求素材，检查重开后的固定素材、混合素材及相同资产的去重；Git 自动合并成功不能证明两处使用相同输入。
 
 ## Operations across boundaries can lose identity or context
+
+- **Agent call ID reuse / Agent 调用 ID 复用**
+  The [gateway](https://github.com/ThinkFlowLab/OpenDirector/pull/762) kept call IDs reserved after [rejecting invalid input](https://github.com/ThinkFlowLab/OpenDirector/pull/762#pullrequestreview-6298263886). Release an ID only when input is explicitly rejected before binding and dispatch. Verify the rejection has no side effects and the same ID accepts corrected input. [Download destination conflicts](../../tests/python/agent/test_agent_artifacts.py) can return the same error code at exclusive creation and during copying. Only the former allows a new path under the same ID. If a host operation fails or execution fails after dispatch, retrying the same ID should replay the first result and changing arguments should return a conflict. / 网关曾在拒绝无效输入后仍占用调用 ID。只有在绑定和派发前明确拒绝输入时，才应释放 ID。检查拒绝请求没有产生副作用，且修正参数后可用原 ID 重试。下载时，独占创建文件与复制过程中发生的目标冲突可能返回相同的错误码。只有前者允许用原 ID 更换路径。宿主操作失败或派发后执行失败时，用原 ID 重试应返回首次结果，修改参数应返回冲突。
+- **Motion skill discovery and reads / Motion 技能发现与读取**
+  An unreadable manifest for another skill in the same source [blocked a listed exact match](https://github.com/ThinkFlowLab/OpenDirector/pull/762#pullrequestreview-6303783916). Verify the listed skill remains readable by its exact name. An unreadable higher-priority source, an uncertain case-insensitive match, or a file or metadata read failure cannot establish absence. [Restore access and retry](../../tests/python/agent/test_agent_gateway.py) with the original ID to replay the first error and a new ID to read again. / 同一来源中，另一个技能的清单不可读，曾导致按完整名称也无法读取列表中的技能。检查使用与列表完全一致的名称能否读取该技能。更高优先级的来源不可读、忽略大小写后无法确定匹配项、文件或元数据读取失败时，都不能判定目标不存在。恢复访问后，检查用原 ID 重试是否返回首次错误，用新 ID 是否会重新读取。
+- Turn shutdown can see a query before its arguments are validated. Exercise a pending query with a list or object as its type and verify that tasks drain and the inspector closes. For Motion edits, verify that a malformed submitted field can be corrected under the same call ID and that stored source and validator failures with the same error code retain their original result. [Gateway regressions](../../tests/python/agent/test_agent_gateway.py) / 对话关闭时可能遇到尚未校验参数的请求。用数组或对象作为查询类型，验证网关仍会等待任务收尾并关闭检查器。Motion 编辑应区分可用原 ID 纠正的输入错误与错误码相同的已存脚本或校验进程失败，后两者保留原结果。
 
 - **Manifest-read follow-up:** Investigating [PR #726](https://github.com/ThinkFlowLab/OpenDirector/pull/726), a local Windows browser run hit `PermissionError` while scanning `project.json`. The scan omitted the still-existing project and a negative lookup returned 404. Retry permission denials within a fixed bound and preserve terminal I/O failures when the catalog cannot prove absence; incomplete scans must not authorize a duplicate project. [HTTP regressions](../../tests/test_catalog_read_failures.py) cover recovery, persistent failures, real missing IDs, creation and readable neighboring projects. / **清单读取补充：** 扫描时短暂拒读不能等同于工程不存在；有限重试后仍失败，应报告存储问题。目录未读全时不能据此创建重复标识的工程，同时保留真实缺失和其他可读工程的正常行为。
 
@@ -183,6 +209,11 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Evidence / 证据：** [PR #759](https://github.com/ThinkFlowLab/OpenDirector/pull/759) switched weights to the shared cache while `device().freeBytes` and the setup page still reported the application directory's capacity. / 权重切换到共享缓存后，设备信息和部署页仍展示应用目录的空间。
 - **Check / 检查：** Report runtime and weight capacity separately, resolve symlinks and missing directories to the actual destination filesystem, and refresh capacity with status reads. The [mounted-volume regression](../../tests/python/providers/test_local_model_space.py) checks cold deployment in both directions without downloading model payloads. / 分别展示两处容量，按实际目标文件系统处理链接和尚未创建的目录，并随状态读取刷新；挂载卷回归覆盖两种空间不足方向，不下载模型数据。
 
+## A stop acknowledgement does not prove process cleanup
+
+- **Evidence:** [PR #904](https://github.com/ThinkFlowLab/OpenDirector/pull/904#discussion_r4933392533) reproduced a stop that returned while an unbounded final wait kept the conversation busy after a failed Windows tree termination.
+- **Check:** Bound the wait after escalation too. Simulate a timeout, an error exit and a success with a live child. Test an incomplete CLI request too, since waiting for connections to close before cancelling readers can prevent process cleanup from starting. Verify the terminal stream event, persisted partial reply and cleanup error, and admission of a new turn in the same conversation.
+
 ## A process exit and ownership of its descendants are separate facts
 
 - **Trigger:** Adapting browser fixture cleanup or sampled process memory to Windows.
@@ -230,7 +261,9 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Evidence:** Media and assistant requests returned storage-lock timeouts on a Windows project with over 800 commits. All the referenced files were present, and reading the committed head resolved the failing media requests.
 - **Check:** Read current media from the committed head and replay immutable history outside the catalog lock. Before publishing, recheck the head and rerun command validation if it changed. The asset and storage tests cover original bytes and a concurrent head change during replay.
 - **Rename follow-up:** [PR #544](https://github.com/ThinkFlowLab/OpenDirector/pull/544) reproduced receipt and change-feed reads reporting corruption when a concurrent rename moved a valid commit directory. Resolve the project again after a failed replay and retry when its location or manifest changed. Keep the integrity error when the basis stayed the same.
-- In [PR #380](https://github.com/ThinkFlowLab/OpenDirector/pull/380), reading the active conversation during timeline publication returned `409 storage_busy` because the read checked the write lock. Pause a canvas commit after its bundle is written. The active conversation and conversation list must remain readable, and a concurrent draft write must still return `storage_busy`.
+- **Subscription follow-up:** In [PR #894](https://github.com/ThinkFlowLab/OpenDirector/pull/894), a second project reused the original directory name after a rename. The subscriber observed the first rename and missed the next one. Recheck the watched path by project ID before reading changes. Test two renames with the old name reused in between and no local notifications. / 工程改名后，另一工程复用了原目录名，订阅端收到第一次改名却漏掉了第二次。读取变更前按工程 ID 重新确认监听路径。测试时在两次改名之间复用旧名称，全程不发送本地通知。
+- [PR #380](https://github.com/ThinkFlowLab/OpenDirector/pull/380) exposed conversation reads blocked by timeline publication. Under [#833](https://github.com/ThinkFlowLab/OpenDirector/issues/833), pause publication after the bundle write and verify that conversation reads and draft saves succeed. Revision resubmission and turn completion still wait for the published snapshot. / 在写完提交包后暂停发布，确认对话可读、草稿可保存，修订重发和回合完成仍等待发布后的快照。
+- [PR #869](https://github.com/ThinkFlowLab/OpenDirector/pull/869) reproduced a cross-project draft failure when decision preparation held the SQLite writer. Pause snapshot loading, decision reads, answer validation, JSON encoding and temporary file sync separately. Another project must be able to save a draft before the paused operation resumes. Recheck the browser lease after staging. If close wins, discard the temporary file. If publication wins, close must wait for it. / 决策准备期间占用 SQLite 写事务会阻塞其他工程。分别暂停快照加载、决策读取、答案校验、JSON 编码和临时文件刷盘，确认另一工程能在暂停解除前保存草稿。暂存后复查浏览器租约。会话先关闭则丢弃临时文件，发布先开始则关闭必须等待。
 
 ## An upstream response and a consumer finishing it are separate facts
 

@@ -9,6 +9,7 @@ from uuid import UUID, uuid5
 
 from filelock import Timeout
 
+from opendirector.agent.conversations import ConversationIndex
 from opendirector.agent.decision_models import (
     AnswerItemInput,
     AskUserInput,
@@ -63,7 +64,8 @@ class DecisionStore:
     for question dependency snapshots. Runtime and API imports remain here.
     """
 
-    def __init__(self, projects):
+    def __init__(self, projects, *, is_running_turn=None):
+        self.is_running_turn = is_running_turn
         self.projects = projects
 
     def _file(self, directory: Path) -> Path:
@@ -76,33 +78,43 @@ class DecisionStore:
         data = read_json(file)
         return {'tasks': dict(data.get('tasks') or {}), 'decisions': dict(data.get('decisions') or {})}
 
-    def _write_raw(self, directory: Path, data: dict) -> None:
+    def _write_raw(self, directory: Path, data: dict, *, publish_guard=None) -> None:
         file = self._file(directory)
         file.parent.mkdir(exist_ok=True)
-        durable_json(file, data)
+        durable_json(file, data, publish_guard=publish_guard)
 
     @contextmanager
     def _open_store(
         self, project_id: UUID, *, session: str | None = None,
-        open_project: bool = False, include_snapshot: bool = False,
+        include_snapshot: bool = False,
     ):
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            directory, manifest = self.projects._find(db, project_id)
+        pub_lock = self.projects._publication_lock(project_id)
+        timeout = 0 if self.projects._journal(project_id).exists() else pub_lock.timeout
+        with pub_lock.acquire(timeout=timeout), self.projects._conv_lock(project_id):
+            self.projects._recover_project(project_id)
+            directory, manifest = self.projects._find(None, project_id)
             if session is not None:
-                self.projects._lease(db, project_id, directory, session, browser_only=open_project)
-                if open_project:
-                    self.projects.local.acquire_edit_lease(db, {'id': str(project_id), 'path': str(directory)}, session)
-            snapshot = self.projects._current(db, project_id, directory, manifest).snapshot if include_snapshot else None
-            yield db, directory, snapshot, self._read_raw(directory)
+                with self.projects.local.lease_db_read() as db:
+                    self.projects._lease(db, project_id, directory, session, browser_only=True)
+            snapshot = self.projects._current(None, project_id, directory, manifest).snapshot if include_snapshot else None
+            data = self._read_raw(directory)
+            yield self._lease_write_guard(project_id, directory, session), directory, snapshot, data
+
+    @contextmanager
+    def _lease_write_guard(self, project_id: UUID, directory: Path, session: str | None):
+        with self.projects.local.lease_db_write() as db:
+            self.projects._lease(db, project_id, directory, session, browser_only=True)
+            self.projects.local.acquire_edit_lease(db, {'id': str(project_id), 'path': str(directory)}, session)
+            yield
 
     @staticmethod
     def _lazy_auto_task(directory: Path, data: dict, project_id: UUID, turn_id: UUID) -> dict | None:
-        conv_file = child(child(directory, 'agent-runs'), 'conversation.json')
-        if not conv_file.is_file():
-            return None
-        conv = read_json(conv_file)
+        index = ConversationIndex(directory, project_id)
         tid = str(turn_id)
+        cid = index.data['turnId'].get(tid)
+        if not cid:
+            return None
+        conv = index.get(cid)
         user_msg = next((m for m in conv.get('messages', []) if m.get('role') == 'user' and m.get('id') == tid), None)
         if user_msg is None:
             return None
@@ -143,11 +155,13 @@ class DecisionStore:
             None,
         )
 
-    @staticmethod
-    def _require_current_conversation(directory: Path, task: dict, project_id: UUID) -> None:
-        file = child(child(directory, 'agent-runs'), 'conversation.json')
-        current = read_json(file).get('conversationId') if file.is_file() else None
-        if task['conversationId'] != (current or str(uuid5(project_id, 'assistant'))):
+    def _require_current_conversation(self, directory: Path, task: dict, project_id: UUID, turn_id=None) -> None:
+        index = ConversationIndex(directory, project_id)
+        cid = task['conversationId']
+        if cid != index.active:
+            if (turn_id and cid in index.data['items'] and self.is_running_turn
+                    and self.is_running_turn(project_id, UUID(cid), turn_id)):
+                return
             raise ProjectError('请切回任务所属对话后再继续。', 409, code='task_conversation_changed')
 
     @staticmethod
@@ -271,8 +285,8 @@ class DecisionStore:
             return task
 
     def get_task(self, project_id: UUID, task_id: UUID | str) -> dict | None:
-        with self.projects.local.transaction():
-            self.projects._recover()
+        self.projects._published_manifest(project_id)
+        with self.projects._conv_lock(project_id):
             directory, _ = self.projects._find(None, project_id)
             if not self._file(directory).is_file():
                 return None
@@ -281,8 +295,8 @@ class DecisionStore:
 
     def task_for_turn(self, project_id: UUID, turn_id: UUID | str) -> dict | None:
         try:
-            with self.projects.local.transaction():
-                self.projects._recover()
+            self.projects._published_manifest(project_id)
+            with self.projects._conv_lock(project_id):
                 directory, _ = self.projects._find(None, project_id)
                 if not self._file(directory).is_file():
                     return None
@@ -299,7 +313,7 @@ class DecisionStore:
             task = self._find_task(data, turn_id) or self._lazy_auto_task(directory, data, project_id, turn_id)
             if task is None:
                 raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
-            self._require_current_conversation(directory, task, project_id)
+            self._require_current_conversation(directory, task, project_id, turn_id)
 
             existing = data['decisions'].get(request_id)
             if existing is not None:
@@ -482,7 +496,7 @@ class DecisionStore:
             task = self._find_task(data, turn_id) or self._lazy_auto_task(directory, data, project_id, turn_id)
             if task is None:
                 raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
-            self._require_current_conversation(directory, task, project_id)
+            self._require_current_conversation(directory, task, project_id, turn_id)
             stage = task['stage']
             plan = task.get('plan') or {}
             tid = str(turn_id)
@@ -560,7 +574,7 @@ class DecisionStore:
         submission: DecisionAnswerSubmit,
     ) -> dict:
         req_id = str(request_id)
-        with self._open_store(project_id, session=session, open_project=True, include_snapshot=True) as (_, directory, snapshot, data):
+        with self._open_store(project_id, session=session, include_snapshot=True) as (lease_write, directory, snapshot, data):
             decision = data['decisions'].get(req_id)
             if decision is None:
                 raise ProjectError('待回答的问题不存在。', 404, code='missing_object')
@@ -577,19 +591,23 @@ class DecisionStore:
                 and not self._decision_is_current(snapshot.model_dump(mode='json'), task, decision)
             ):
                 if self._invalidate_decision(decision, task):
-                    self._write_raw(directory, data)
+                    self._write_raw(directory, data, publish_guard=lease_write)
+                else:
+                    with lease_write:
+                        pass
                 raise ProjectError('该问题已失效。请查看当前任务状态后再继续。', 409, code='decision_version_invalidated')
 
             if decision.get('answers') is not None:
                 if decision.get('answerFingerprint') == fingerprint:
-                    return {
-                        'replayed': True,
-                        'requestId': req_id,
-                        'status': decision['status'],
-                        'continuationId': decision['continuationId'],
-                        'decision': decision,
-                        'task': task,
-                    }
+                    with lease_write:
+                        return {
+                            'replayed': True,
+                            'requestId': req_id,
+                            'status': decision['status'],
+                            'continuationId': decision['continuationId'],
+                            'decision': decision,
+                            'task': task,
+                        }
                 raise ProjectError('该问题已在其他页面提交了不同答案，已展示当前保存的结果。', 409, code='decision_answer_conflict')
 
             continuation_id = str(uuid5(UUID(req_id), 'continuation'))
@@ -606,7 +624,7 @@ class DecisionStore:
             if continuation_id not in task['segmentTurnIds']:
                 task['segmentTurnIds'].append(continuation_id)
 
-            self._write_raw(directory, data)
+            self._write_raw(directory, data, publish_guard=lease_write)
             return {
                 'replayed': False,
                 'requestId': req_id,
@@ -620,8 +638,8 @@ class DecisionStore:
         tid = str(task_id)
         explicit_selection = payload.retainStepIds is not None
         with self._open_store(
-            project_id, session=session, open_project=True, include_snapshot=explicit_selection,
-        ) as (_, directory, snapshot, data):
+            project_id, session=session, include_snapshot=explicit_selection,
+        ) as (lease_write, directory, snapshot, data):
             task = data['tasks'].get(tid)
             if task is None:
                 raise ProjectError('对话任务不存在。', 404, code='missing_object')
@@ -682,7 +700,7 @@ class DecisionStore:
                     task.pop('pendingModelTurnId')
             adjusted['modelAuthored'] = False
             task['stage'] = 'running' if running_auto else 'waiting_confirmation'
-            self._write_raw(directory, data)
+            self._write_raw(directory, data, publish_guard=lease_write)
             return task
 
     def public_state(self, project_id: UUID, conversation_id: UUID | str, active_turn_id: UUID | None = None) -> dict:
@@ -692,11 +710,10 @@ class DecisionStore:
         never guesses whether a segment, remote job or pending write finished.
         """
         cid = str(conversation_id)
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            directory, manifest = self.projects._find(None, project_id)
+
+        def evaluate(directory, manifest):
             if not self._file(directory).is_file():
-                return {'tasks': [], 'decisions': []}
+                return None, False, {'tasks': [], 'decisions': []}
             data = self._read_raw(directory)
             decisions = [decision for decision in data['decisions'].values() if decision['conversationId'] == cid]
             snapshot = None
@@ -712,14 +729,23 @@ class DecisionStore:
                     continue
                 if self._invalidate_decision(decision, task):
                     changed = True
-            if changed:
-                try:
-                    self.projects._find(db, project_id)
-                except Timeout:
-                    pass
-                else:
-                    self._write_raw(directory, data)
-            return {
+            return data, changed, {
                 'tasks': [task for task in data['tasks'].values() if task['conversationId'] == cid],
                 'decisions': decisions,
             }
+
+        self.projects._published_manifest(project_id)
+        with self.projects._conv_lock(project_id):
+            directory, manifest = self.projects._find(None, project_id)
+            _, changed, state = evaluate(directory, manifest)
+        if changed:
+            try:
+                with self.projects._publication_lock(project_id).acquire(timeout=0), self.projects._conv_lock(project_id):
+                    self.projects._recover_project(project_id)
+                    directory, manifest = self.projects._find(None, project_id)
+                    data, still_changed, state = evaluate(directory, manifest)
+                    if still_changed and data is not None:
+                        self._write_raw(directory, data)
+            except Timeout:
+                pass
+        return state

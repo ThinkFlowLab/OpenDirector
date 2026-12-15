@@ -120,7 +120,11 @@ main push、手动运行和 nightly 保持完整检查；`merge_group` 已接入
 
 Main pushes, manual runs and nightly retain full checks. Merge groups use the same full gate; Python ready selection remains disabled. When heavy checks are required, Python (imports, contracts, full pytest and bundled OpenCode), frontend/build/wheel and browser jobs run in parallel with browser fail-fast disabled; one failure does not cancel other journeys.
 
-最终 `checks` 汇总保留现有必需检查名称并始终执行。只有 static 成功且提供明确的 `docs_only`、正数变更路径数、PR / merge-group 事件和跳过决定时，才接受三条重检查线的 skipped；汇总会报告依据。任何失败、取消、意外跳过、无效决定或缺失回执仍失败。只有调用方显式关闭静态检查时，static 自身才允许 skipped，且此时必须跑重检查。静态失败造成的依赖跳过不能通过汇总。
+`windows-cli` 在 Windows 和 Python 3.14 上安装锁定依赖，运行 `python -m pytest tests/python/desktop/test_launcher.py -q`（限时 15 分钟）。它启动安装后的 `opendirector.exe serve`，检查首页和健康接口，并单独验证父进程管道打开时 API 能启动、管道关闭后能退出。同一任务还用真实子进程模拟 `taskkill` 超时、非零退出和未能终止进程，验证停止后可继续使用会话。该检查独立于桌面安装包的路径筛选。
+
+The `windows-cli` job installs locked dependencies on Windows with Python 3.14 and runs `python -m pytest tests/python/desktop/test_launcher.py -q` with a 15-minute job timeout. It launches the installed `opendirector.exe serve`, checks the home page and health endpoint, and separately verifies API readiness with the parent pipe open and shutdown on EOF. It also starts a real child and simulates a taskkill timeout, a nonzero exit and an ineffective success to verify that the conversation can resume. Desktop installer path filters do not affect this job.
+
+最终 `checks` 汇总保留现有必需检查名称并始终执行。只有 static 成功且提供明确的 `docs_only`、正数变更路径数、PR / merge-group 事件和跳过决定时，才接受重检查线的 skipped；汇总会报告依据。任何失败、取消、意外跳过、无效决定或缺失回执仍失败。只有调用方显式关闭静态检查时，static 自身才允许 skipped，且此时必须跑重检查。静态失败造成的依赖跳过不能通过汇总。
 
 The final `checks` aggregate preserves its required-check name and always runs. Only successful static checks with an explicit `docs_only` decision, a positive changed-path count and a PR or merge-group event can authorize skipped heavy lanes; the summary reports that evidence. Failures, cancellations, unexpected skips, invalid decisions and missing receipts still fail. Only an explicitly disabled static lane may itself be skipped, in which case heavy lanes must run. Dependency skips after static failure cannot pass the aggregate.
 
@@ -255,6 +259,10 @@ python -m pytest tests -q -ra -m nightly
 
 Initial classification: deterministic CLI discovery is ready; native-runtime subprocess/gateway integration is merge; opt-in installed DeepSeek/JiuwenSwarm engine and media acceptance is nightly, retaining existing environment skips. The dedicated bundled OpenCode regression against a local mock model remains unchanged regardless of marks. Unmarked cases stay in the transitional ready subset and the flake watchlist is unchanged; these initial modules do not establish completed suite-wide classification.
 
+三维白模测试在 `ready` 层保留每种容器和帧率的代表组合、两种时间戳抖动场景及人物帧超限拒绝。其余组合、另外两种抖动场景和内存峰值测试标记为 `nightly`。当前 PR 仍执行全部 CPU 用例。
+
+Video blockout keeps each container and frame rate represented in `ready`, along with two timestamp jitter cases and rejection above the person-frame limit. The other combinations, two more jitter cases, and the peak memory test carry the `nightly` mark. PRs still run the full CPU suite.
+
 ## 输入数量与助手参数 / Input counts and assistant parameters
 
 火山 Seedance 的生成能力查询应使用配置前缀下的 `/contents/generations/tasks`，包含文生视频和图生视频；未检查网关时状态保持 unknown，不能显示为适配器未匹配，也不能宣称真实生成已通过。运行 `python -m pytest tests/test_ark_availability.py tests/test_creation_parameters.py -k 'ark or seedance' -q`，核对 JSON 参数名、首帧用途、路由前缀及实际任务提交。该生成路径不代表独立视频工具已具备 Ark 适配器。
@@ -279,8 +287,25 @@ The image browser workflow covers pinned, followed and mixed references. With an
 
 Release checks use the real Bundled, OpenCode, Codex, Claude Code, JiuwenSwarm and DeepSeek Harness CLIs with local model fixtures. They verify that decodable pixels from the still and FFmpeg frame reach the model in order. The Bundled check also verifies that a text-only model receives no pixels. CI installs pinned external CLI versions and fails if a required CLI is unavailable. Pi and Antigravity stay out of this gate: they need provider credentials or an account sign-in that release CI does not provision.
 
+在 `python-native` 中，只有推送到 `main` 时才写入两份 Harness 缓存。PR 分别恢复 Node CLI 和 JiuwenSwarm 虚拟环境。任一缓存未命中、入口不可执行或文件校验失败时，CI 只重装对应工具。连续校验失败时，请删除对应的 Actions 缓存，让下次主分支推送重建。可在两个 Restore 步骤中查看下载耗时，在 Install 步骤中查看校验或安装耗时。
+
+Only pushes to `main` populate the two Harness caches in `python-native`. PRs restore the Node CLIs and the JiuwenSwarm virtual environment independently. A miss, a missing executable or a failed checksum rebuilds the affected tools. For repeated checksum failures, delete the affected Actions cache so the next main push can repopulate it. The Restore steps show download times. The Install step logs verification or installation times.
+
+升级 CLI 时，在 `scripts/ci/native-harness` 更新相应清单，再运行对应命令生成锁文件。
+
+To upgrade a CLI, edit its manifest in `scripts/ci/native-harness` and run the matching lock command there.
+
 ```bash
-OPENDIRECTOR_HARNESS_CI=1 python -m pytest tests/test_agent_visual_gate.py::test_harness_native_visual_input
+npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org
+uv pip compile requirements.in --python-version 3.12 --python-platform x86_64-manylinux_2_35 --no-annotate --no-header -o requirements.lock
+```
+
+在仓库根目录运行本地模型夹具回归，确保各 CLI 已在 `PATH` 中。
+
+Run the local model fixture regression from the repository root with the CLIs on `PATH`.
+
+```bash
+OPENDIRECTOR_HARNESS_CI=1 python -m pytest tests/python/agent/test_agent_visual_gate.py::test_harness_native_visual_input
 ```
 
 真实模型验收单独执行，使用隔离工程和合成素材。所选运行时的安装、认证或视觉能力不可用时，验收失败。
@@ -288,12 +313,27 @@ OPENDIRECTOR_HARNESS_CI=1 python -m pytest tests/test_agent_visual_gate.py::test
 Run the live model acceptance separately. It uses temporary projects and synthetic media and fails if a requested runtime's installation, authentication or visual input is unavailable.
 
 ```bash
-OPENDIRECTOR_VISUAL_GATE=all python -m pytest tests/test_agent_visual_gate.py -k live_runtime_visual_input
+OPENDIRECTOR_VISUAL_GATE=all python -m pytest tests/python/agent/test_agent_visual_gate.py -k live_runtime_visual_input
 ```
 
 可将 `all` 换成逗号分隔的运行时 ID。Bundled 从环境读取 `OPENDIRECTOR_VISUAL_GATE_URL`、`OPENDIRECTOR_VISUAL_GATE_MODEL` 和可选的 `OPENDIRECTOR_VISUAL_GATE_KEY`。其他运行时使用已配置的原生账户和模型，可用 `OPENDIRECTOR_VISUAL_GATE_<RUNTIME>_MODEL` 指定模型。JiuwenSwarm 的视觉模型可在原生 `model_client_config` 中声明 `supports_vision: true`。
 
 Replace `all` with comma-separated runtime IDs to select a subset. Bundled reads `OPENDIRECTOR_VISUAL_GATE_URL`, `OPENDIRECTOR_VISUAL_GATE_MODEL` and the optional `OPENDIRECTOR_VISUAL_GATE_KEY` from the environment. Other runtimes use their configured native accounts and models, with `OPENDIRECTOR_VISUAL_GATE_<RUNTIME>_MODEL` available as an override. JiuwenSwarm vision models can declare `supports_vision: true` in the native `model_client_config`.
+
+<a id="metal-linux-coverage"></a>
+## Metal 与 Linux 模型覆盖 / Metal and Linux model coverage
+
+默认在同一 PR 内交付新增的 Metal 模型及其 Linux CUDA 实现。按模型 ID、媒体类型、操作和参考音频能力检查单向包含关系。Linux 可以独有模型，配方 ID、权重布局、显存策略和启动参数可以不同。仅在 Linux 显示不可用的 Metal 卡片不算支持。
+
+Ship new Metal models and their Linux CUDA implementations in the same PR by default. Compare model IDs, media kinds, operations and reference audio in one direction. Linux can have additional models and different recipe IDs, storage layouts, memory strategies and launch arguments. A disabled Metal listing on Linux does not count.
+
+```sh
+python -m pytest -q tests/python/providers/test_local_models.py tests/python/providers/test_local_hardware.py
+```
+
+补充与操作对应的请求和输出测试。两端分别记录实际启动、就绪、一次真实请求、可解码媒体或转录结果、停止与重启。记录输入、模型版本和硬件。没有对应硬件时标明验证缺口，模拟启动不能替代真实推理。
+
+Add request and output tests for the operation. On each platform record startup, readiness, a real request, decodable media or transcription, stop and restart. Include the input, model revision and hardware. Disclose unavailable hardware. A mocked launch only checks command construction.
 
 ## 按风险选择验证
 

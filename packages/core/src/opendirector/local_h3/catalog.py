@@ -13,15 +13,8 @@ from opendirector.domain.providers.local_catalog import Recipe
 
 COMFYUI_VERSION = '0.47.0'
 COMFYUI_COMMIT = '8624999ebff41d7977b60bdb40a8726f36f24aab'
-COMFYUI_MIRRORS = (
-    'https://gitcode.com/gh_mirrors/co/ComfyUI.git',
-    'https://gitee.com/mirrors/ComfyUI.git',
-    'https://github.com/comfyanonymous/ComfyUI.git',
-)
-
 MODELSCOPE_REPO = 'Comfy-Org/minimax-H3'
 MODELSCOPE_REVISION = 'master'
-MODELSCOPE_ENDPOINT = 'https://modelscope.cn'
 
 
 @dataclass(frozen=True)
@@ -122,6 +115,7 @@ def supported_host(system: str, arch: str) -> bool:
 def library_recipe(*, system: str, arch: str) -> Recipe:
     return Recipe(id='comfyui-h3-lite', model_id=MODEL_ID, name='MiniMax H3 Lite', kind='video',
                   engine='comfyui', backend='cuda', capabilities=CAPABILITY_IDS,
+                  actions=('deploy', 'start', 'stop', 'restart', 'remove'),
                   setup='h3', requirement='Windows x64 · NVIDIA CUDA',
                   platform_supported=supported_host(system, arch),
                   download_bytes=artifact_bytes(artifacts_for(CAPABILITY_IDS)),

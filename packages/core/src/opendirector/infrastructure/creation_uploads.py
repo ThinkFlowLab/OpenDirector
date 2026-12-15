@@ -10,7 +10,7 @@ from PIL import Image, UnidentifiedImageError
 
 from pydantic import Field
 
-from opendirector.domain.creation.assets import MediaMetadata, UploadInfo
+from opendirector.domain.creation.assets import AssetInputError, MediaMetadata, UploadInfo
 from opendirector.domain.creation.base import Contract, Fingerprint, MediaKind
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_files import file_identity, upload_directory
@@ -26,7 +26,7 @@ from opendirector.media.fonts import FONT_SIGNATURES, inspect_font
 def asset_name(value):
     value = value.strip()
     if not value or len(value) > 255 or any(ord(char) < 32 or char in '/\\' for char in value):
-        raise ProjectError('素材名称不能为空，最长 255 字符，且不能包含路径或控制字符。')
+        raise AssetInputError('素材名称不能为空，最长 255 字符，且不能包含路径或控制字符。')
     return value
 
 
@@ -50,7 +50,7 @@ class UploadRecord(Contract):
     metadata: MediaMetadata = Field(description='Verified media properties.')
 
 
-def inspect_file(path: Path, name: str, *, expected_kind=None):
+def inspect_file(path: Path, name: str, *, expected_kind=None, verify_packets=False):
     """Reuse OpenDirector media limits and ffprobe, while keeping large files on disk."""
     suffix = Path(name).suffix.lower()
     size = path.stat().st_size
@@ -90,7 +90,7 @@ def inspect_file(path: Path, name: str, *, expected_kind=None):
             'audio' if suffix in {'.mp3', '.wav', '.m4a', '.ogg', '.flac'} else
             expected_kind if expected_kind in {'video', 'audio'} else None)
     if kind:
-        value = probe_file(path, kind, include_container=True, include_codecs=True)
+        value = probe_file(path, kind, include_container=True, include_codecs=True, verify_packets=verify_packets)
         container = value.pop('container')
         brand = value.pop('majorBrand')
         mime = ('audio/wav' if container == 'wav' else 'audio/mpeg' if container == 'mp3' else
