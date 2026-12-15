@@ -48,6 +48,10 @@ export const assistant = {
     "أوقف الرد الحالي أو انتظر انتهاءه قبل تبديل المحادثات",
   "assistant.sessions.disabled.adding":
     "جارٍ إضافة المراجع؛ انتظر قبل تبديل المحادثات",
+  "assistant.sessions.browsingWhileRunning": "معاينة المحادثة",
+  "assistant.sessions.backToRunning": "عودة",
+  "assistant.sessions.editPreview": "فتح المحادثة",
+  "assistant.sessions.running": "يرد الآن",
   "assistant.panel.log": "رسائل المحادثة",
   "assistant.panel.welcomeTitle": "ابدأ من فكرة",
   "assistant.panel.welcomeLead": "شكّل عملك التالي مع OpenDirector.",
@@ -176,6 +180,8 @@ export const assistant = {
   "assistant.reply.empty": "لم ينتج هذا الرد أي محتوى.",
   "assistant.failure.login":
     "لم يتم تسجيل الدخول إلى Agent CLI، أو رُفضت بيانات اعتماده. سجّل الدخول باستخدام ذلك الـCLI، أو اختر بيئة تشغيل أخرى في لوحة الوكيل.",
+  "assistant.failure.cleanup":
+    "قد تظل شجرة عمليات Agent CLI قيد التشغيل. تحقق من عمليات النظام قبل إعادة المحاولة.",
   "assistant.failure.exit":
     "خرج Agent CLI قبل انتهاء هذا الدور. تحقق من تسجيل دخوله وإعداداته؛ يحتفظ هذا الدور بمخرجاته في التتبّع.",
   "assistant.failure.output":
