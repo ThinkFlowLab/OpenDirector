@@ -12,6 +12,7 @@
       "tests/python/agent/test_agent_source_references.py",
       "tests/python/agent/test_agent_timing.py",
       "tests/python/agent/test_agent_tools_voices.py",
+      "tests/python/agent/test_agent_turn_mutex.py",
       "tests/python/agent/test_agent_visual_gate.py",
       "tests/python/agent/test_antigravity_runtime.py",
       "tests/python/assets/test_asset_download_cli.py",

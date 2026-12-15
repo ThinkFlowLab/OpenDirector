@@ -325,6 +325,13 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
             fence_after, fence_state = self.local.project_fence_state(db, project_id)
             if fence_state == 'trashing' or fence_after != fence_before:
                 return False
+            # Recover an expired or swept lease only while no other turn took the
+            # project over; a replaced turn must not come back after its lease lapsed.
+            if self.local.agent_session_superseded(db, project_id, session):
+                return False
+            holder = self.local.active_agent_session(db, project_id, now=now)
+            if holder is not None and holder["id"] != key:
+                return False
             now = time.time()
             db.execute(
                 "INSERT INTO sessions(id,project_id,expires,path) VALUES (?,?,?,?) "
