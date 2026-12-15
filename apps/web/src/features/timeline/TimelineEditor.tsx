@@ -1,6 +1,7 @@
 import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -344,7 +345,6 @@ export function TimelineEditor({
   const zoomPending = useRef<{ scale: number; scrollLeft: number } | null>(
     null,
   );
-  const zoomFrame = useRef(0);
   const zoomTo = (next: number, anchor?: number) => {
     const element = scrollRef.current;
     if (!element) return;
@@ -359,19 +359,29 @@ export function TimelineEditor({
       value,
     );
     zoomPending.current = { scale: value, scrollLeft: nextScrollLeft };
+    if (value === pixelsPerSecond) {
+      // No re-render will commit this scale (React bails out on an equal
+      // state value), so apply the correction now: the track is already
+      // at its target width and cannot clamp it.
+      element.scrollLeft = nextScrollLeft;
+      zoomPending.current = null;
+      return;
+    }
     setPixelsPerSecond(value);
-    cancelAnimationFrame(zoomFrame.current);
-    zoomFrame.current = requestAnimationFrame(() => {
-      zoomFrame.current = requestAnimationFrame(() => {
-        if (scrollRef.current === element && zoomPending.current)
-          element.scrollLeft = zoomPending.current.scrollLeft;
-        zoomPending.current = null;
-      });
-    });
   };
+  // Apply the anchored scroll only after the wider track is committed:
+  // assigning scrollLeft before the commit clamps it to the old maximum
+  // and the zoom loses its anchor.
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    const pending = zoomPending.current;
+    if (pending && pending.scale === pixelsPerSecond) {
+      if (element) element.scrollLeft = pending.scrollLeft;
+      zoomPending.current = null;
+    }
+  }, [pixelsPerSecond]);
   useEffect(
     () => () => {
-      cancelAnimationFrame(zoomFrame.current);
       zoomPending.current = null;
     },
     [],
