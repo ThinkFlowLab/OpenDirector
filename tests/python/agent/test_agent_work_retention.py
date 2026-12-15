@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from opendirector.agent.context import RunContext
+from opendirector.infrastructure import agent_work
 from opendirector.infrastructure.agent_work import prune_all, prune_work, remove_project_work
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
@@ -212,6 +213,37 @@ def test_prune_does_not_trust_linked_session_directory(tmp_path):
     assert not (scope / str(turns[0])).exists()
 
 
+@pytest.mark.parametrize('failure', ['parse', 'io'])
+def test_prune_skips_when_a_session_reference_cannot_be_read(tmp_path, monkeypatch, failure):
+    project_id = uuid4()
+    project = make_project(tmp_path / 'projects', 'unreadable', project_id)
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    scope = runtime_root / str(project_id)
+    turns = [make_turn(project, scope, index) for index in range(21)]
+    folder = project / 'agent-runs' / 'pi-sessions' / str(uuid4())
+    folder.mkdir(parents=True)
+    file = folder / 'session.json'
+    if failure == 'parse':
+        file.write_text('{broken', encoding='utf-8')
+    else:
+        file.write_text(json.dumps({'workTurnId': str(turns[0])}), encoding='utf-8')
+        real_read_text = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if path == file:
+                raise PermissionError(str(path))
+            return real_read_text(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, 'read_text', read_text)
+
+    stats = prune_work(project, scope, keep=20)
+
+    assert stats['skipped'] is True
+    assert stats['removedTurns'] == 0
+    assert (scope / str(turns[0]) / 'work').is_dir()
+    assert not (scope / 'prune-state.json').exists()
+
+
 def test_prune_all_skips_linked_project_directories(tmp_path):
     projects = tmp_path / 'projects'
     projects.mkdir()
@@ -353,6 +385,57 @@ def test_removing_a_project_drops_only_its_runtime_scope(tmp_path):
     assert (runtime_root / str(kept_id) / str(kept) / 'work').is_dir()
 
 
+def test_failed_runtime_scope_removal_is_retried_at_startup(tmp_path, monkeypatch):
+    projects = tmp_path / 'projects'
+    projects.mkdir()
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    project_id = uuid4()
+    work = runtime_root / str(project_id) / str(uuid4()) / 'work'
+    work.mkdir(parents=True)
+    (work / 'keep.txt').write_text('keep', encoding='utf-8')
+    scope = runtime_root / str(project_id)
+    original_delete = agent_work._delete
+
+    def refuse_scope(path):
+        if path == scope:
+            raise PermissionError(str(path))
+        return original_delete(path)
+
+    monkeypatch.setattr(agent_work, '_delete', refuse_scope)
+    remove_project_work(runtime_root, project_id)
+
+    assert scope.is_dir()
+    pending_file = runtime_root / 'pending-removals.json'
+    assert json.loads(pending_file.read_text(encoding='utf-8')) == {'projects': [str(project_id)]}
+    summary = prune_all(projects, runtime_root)
+    assert (summary['removedProjects'], summary['pendingProjects']) == (0, 1)
+    assert scope.is_dir() and pending_file.is_file()
+
+    monkeypatch.setattr(agent_work, '_delete', original_delete)
+    summary = prune_all(projects, runtime_root)
+    assert (summary['removedProjects'], summary['pendingProjects']) == (1, 0)
+    assert not scope.exists()
+    assert not pending_file.exists()
+
+
+def test_pending_runtime_removal_preserves_a_live_project_scope(tmp_path):
+    projects = tmp_path / 'projects'
+    project_id = uuid4()
+    project = make_project(projects, 'live', project_id)
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    scope = runtime_root / str(project_id)
+    turn = make_turn(project, scope, 0)
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    pending_file = runtime_root / 'pending-removals.json'
+    pending_file.write_text(json.dumps({'projects': [str(project_id)]}), encoding='utf-8')
+
+    summary = prune_all(projects, runtime_root)
+
+    assert (summary['removedProjects'], summary['pendingProjects']) == (0, 0)
+    assert (scope / str(turn) / 'work').is_dir()
+    assert not pending_file.exists()
+
+
 def test_a_copied_project_cannot_resume_another_projects_work(tmp_path):
     runtime_root = tmp_path / '.opendirector' / 'agent-work'
     source_id, copy_id = uuid4(), uuid4()
@@ -404,6 +487,39 @@ def test_prune_reclaims_external_pi_sessions_with_removed_turns(tmp_path):
     assert stats['freedBytes'] == 104 + old_size
     assert not files[turns[0]].exists()
     assert all(files[turn].is_file() for turn in turns[1:])
+
+
+def test_prune_keeps_pi_sessions_when_workspace_removal_fails(tmp_path, monkeypatch):
+    project_id = uuid4()
+    project = make_project(tmp_path / 'projects', 'external-pi-failure', project_id)
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    scope = runtime_root / str(project_id)
+    turns = [make_turn(project, scope, index) for index in range(22)]
+    sessions = scope / 'pi-sessions' / 'native'
+    sessions.mkdir(parents=True)
+    files = {}
+    for index, turn in enumerate(turns[:2]):
+        file = sessions / f'{index}_{uuid4()}.jsonl'
+        file.write_text(json.dumps({'type': 'session', 'id': str(uuid4()),
+                                    'cwd': str(scope / str(turn) / 'work')}) + '\n',
+                        encoding='utf-8')
+        touch(file, 1_700_000_000 + index)
+        files[turn] = file
+    failing = scope / str(turns[0])
+    original_delete = agent_work._delete
+
+    def refuse_workspace(path):
+        if path == failing:
+            raise PermissionError(str(path))
+        return original_delete(path)
+
+    monkeypatch.setattr(agent_work, '_delete', refuse_workspace)
+    stats = prune_work(project, scope, keep=20)
+
+    assert stats['removedTurns'] == 1
+    assert failing.is_dir() and files[turns[0]].is_file()
+    assert not (scope / str(turns[1])).exists()
+    assert not files[turns[1]].exists()
 
 
 def test_prune_reclaims_legacy_external_pi_sessions_with_removed_turns(tmp_path):

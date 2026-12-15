@@ -9,9 +9,11 @@ import stat
 from uuid import UUID
 
 from opendirector.infrastructure.creation_records import durable_json
+from opendirector.infrastructure.directories import sync_directory
 from opendirector.infrastructure.execution_files import is_reparse_or_link
 
 KEEP_TURNS = 20
+PENDING_REMOVALS = 'pending-removals.json'
 
 
 def _now() -> str:
@@ -38,26 +40,40 @@ def _project_id(project: Path) -> UUID | None:
     return _turn_id(saved.get('id')) if isinstance(saved, dict) else None
 
 
-def _references(project: Path) -> set[UUID]:
+def _references(project: Path) -> set[UUID] | None:
     turns = set()
     if is_reparse_or_link(project):
         return turns
     runs = project / 'agent-runs'
     if not runs.is_dir() or is_reparse_or_link(runs):
         return turns
-    for sessions in runs.iterdir():
+    try:
+        sessions_entries = list(runs.iterdir())
+    except OSError:
+        return None
+    for sessions in sessions_entries:
         if not sessions.name.endswith('-sessions') or is_reparse_or_link(sessions) or not sessions.is_dir():
             continue
-        for entry in sessions.iterdir():
+        try:
+            entries = list(sessions.iterdir())
+        except OSError:
+            return None
+        for entry in entries:
             if is_reparse_or_link(entry) or not entry.is_dir():
                 continue
             file = entry / 'session.json'
             if is_reparse_or_link(file):
                 continue
             try:
-                saved = json.loads(file.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
+                raw = file.read_text(encoding='utf-8')
+            except FileNotFoundError:
                 continue
+            except (OSError, ValueError):
+                return None
+            try:
+                saved = json.loads(raw)
+            except ValueError:
+                return None
             if not isinstance(saved, dict):
                 continue
             if turn := _turn_id(saved.get('workTurnId')):
@@ -68,6 +84,51 @@ def _references(project: Path) -> set[UUID]:
                 if len(parts) > 1 and parts[-1] == 'work' and (turn := _turn_id(parts[-2])):
                     turns.add(turn)
     return turns
+
+
+def _pending_file(runtime_root: Path) -> Path:
+    return runtime_root / PENDING_REMOVALS
+
+
+def _read_pending(runtime_root: Path) -> set[UUID]:
+    file = _pending_file(runtime_root)
+    if is_reparse_or_link(file) or not file.is_file():
+        return set()
+    try:
+        saved = json.loads(file.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return set()
+    values = saved.get('projects') if isinstance(saved, dict) else None
+    if not isinstance(values, list):
+        return set()
+    return {project for value in values if (project := _turn_id(value)) is not None}
+
+
+def _write_pending(runtime_root: Path, projects: set[UUID]) -> None:
+    file = _pending_file(runtime_root)
+    if not projects:
+        try:
+            file.unlink()
+        except FileNotFoundError:
+            return
+        sync_directory(runtime_root)
+        return
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    durable_json(file, {'projects': sorted(str(project) for project in projects)})
+
+
+def _remove_scope(runtime_root: Path, project_id: UUID) -> int | None:
+    scope = runtime_root / str(project_id)
+    if is_reparse_or_link(scope):
+        return None
+    if not scope.exists():
+        return 0
+    if not scope.is_dir():
+        return None
+    freed = _remove(scope)
+    if freed is None or scope.exists():
+        return None
+    return freed
 
 
 def _known_turns(project: Path, scope: Path) -> dict[UUID, list[Path]]:
@@ -120,7 +181,7 @@ def _session_turn(file: Path, root: Path) -> UUID | None:
     return _turn_id(work.parent.name)
 
 
-def _prune_native_sessions(root: Path, retained: set[UUID]) -> int:
+def _prune_native_sessions(root: Path, reclaimed: set[UUID]) -> int:
     if is_reparse_or_link(root) or not root.is_dir():
         return 0
     directory = root / 'pi-sessions'
@@ -134,7 +195,7 @@ def _prune_native_sessions(root: Path, retained: set[UUID]) -> int:
         if is_reparse_or_link(file) or not file.is_file():
             continue
         turn = _session_turn(file, root)
-        if turn is None or turn in retained:
+        if turn is None or turn not in reclaimed:
             continue
         result = _remove(file)
         if result is not None:
@@ -232,22 +293,31 @@ def _remove(path: Path) -> int | None:
 def prune_work(project: Path, scope: Path, *, keep: int = KEEP_TURNS,
                protected: set[UUID] | None = None) -> dict:
     """Delete unreferenced turns beyond the newest `keep` in this project's scope."""
+    references = _references(project)
+    if references is None:
+        return {'at': _now(), 'project': project.name, 'removedTurns': 0,
+                'freedBytes': 0, 'retainedTurns': 0, 'skipped': True}
     entries = _known_turns(project, scope)
-    retained = _references(project) | (protected or set())
+    retained = references | (protected or set())
     ordered = sorted(entries, key=lambda turn: max((_mtime(path) for path in entries[turn]), default=0.0),
                      reverse=True)
     retained.update(ordered[:keep])
     removed_turns = freed = 0
+    reclaimed: set[UUID] = set()
     for turn in ordered:
         if turn in retained:
             continue
-        results = [_remove(path) for path in entries[turn]]
-        if any(result is not None for result in results):
+        paths = entries[turn]
+        workspaces = [path for path in paths if path.is_dir()]
+        results = [_remove(path) for path in paths]
+        freed += sum(result for result in results if result is not None)
+        if any(result is not None for result in results) and not any(path.exists() for path in workspaces):
             removed_turns += 1
-            freed += sum(result for result in results if result is not None)
-    freed += _prune_native_sessions(scope, retained)
+            if workspaces:
+                reclaimed.add(turn)
+    freed += _prune_native_sessions(scope, reclaimed)
     if not is_reparse_or_link(project):
-        freed += _prune_native_sessions(project / 'agent-runs', retained)
+        freed += _prune_native_sessions(project / 'agent-runs', reclaimed)
     stats = {'at': _now(), 'project': project.name, 'removedTurns': removed_turns,
              'freedBytes': freed, 'retainedTurns': len(set(entries) & retained)}
     if not is_reparse_or_link(scope):
@@ -267,6 +337,23 @@ def prune_all(projects: Path, runtime_root: Path, *, keep: int = KEEP_TURNS) -> 
             project_id = _project_id(project)
             if project_id is not None:
                 scopes.setdefault(project_id, []).append(project)
+    pending = _read_pending(runtime_root)
+    still_pending: set[UUID] = set()
+    removed_projects = 0
+    for project_id in pending:
+        if project_id in scopes:
+            continue
+        removed = _remove_scope(runtime_root, project_id)
+        if removed is None:
+            still_pending.add(project_id)
+        else:
+            removed_projects += 1
+            freed += removed
+    if still_pending != pending:
+        try:
+            _write_pending(runtime_root, still_pending)
+        except OSError:
+            pass
     for project_id, paths in scopes.items():
         if len(paths) != 1:
             continue
@@ -274,10 +361,14 @@ def prune_all(projects: Path, runtime_root: Path, *, keep: int = KEEP_TURNS) -> 
             stats = prune_work(paths[0], runtime_root / str(project_id), keep=keep)
         except OSError:
             continue
+        if stats.get('skipped'):
+            continue
         projects_seen += 1
         removed_turns += stats['removedTurns']
         freed += stats['freedBytes']
-    summary = {'at': _now(), 'projects': projects_seen, 'removedTurns': removed_turns, 'freedBytes': freed}
+    summary = {'at': _now(), 'projects': projects_seen, 'removedTurns': removed_turns,
+               'freedBytes': freed, 'removedProjects': removed_projects,
+               'pendingProjects': len(still_pending)}
     runtime_root.mkdir(parents=True, exist_ok=True)
     durable_json(runtime_root / 'prune-state.json', summary)
     return summary
@@ -285,6 +376,19 @@ def prune_all(projects: Path, runtime_root: Path, *, keep: int = KEEP_TURNS) -> 
 
 def remove_project_work(runtime_root: Path, project_id: UUID) -> None:
     """Drop one project's runtime scope after its directory is permanently removed."""
-    scope = runtime_root / str(project_id)
-    if scope.is_dir() and not is_reparse_or_link(scope):
-        _remove(scope)
+    if is_reparse_or_link(runtime_root / str(project_id)):
+        return
+    pending = _read_pending(runtime_root)
+    if _remove_scope(runtime_root, project_id) is not None:
+        if project_id in pending:
+            pending.discard(project_id)
+            try:
+                _write_pending(runtime_root, pending)
+            except OSError:
+                pass
+        return
+    pending.add(project_id)
+    try:
+        _write_pending(runtime_root, pending)
+    except OSError:
+        pass

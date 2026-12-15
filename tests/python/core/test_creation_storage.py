@@ -881,6 +881,37 @@ def test_a_failed_delete_keeps_the_runtime_scope(projects, monkeypatch):
     assert scope.is_dir()
 
 
+def test_a_failed_runtime_scope_cleanup_after_permanent_delete_retries_at_startup(projects, monkeypatch):
+    from opendirector.infrastructure import agent_work
+
+    created = create(projects)
+    directory = project_dir(projects, created.projectId)
+    scope = seed_runtime_scope(projects, created.projectId)
+    monkeypatch.setattr(creation_projects.recycle, 'recyclable', lambda path: False)
+    monkeypatch.setattr(creation_projects.recycle, 'remove',
+                        lambda path, *, recoverable: shutil.rmtree(path))
+    original_delete = agent_work._delete
+
+    def refuse_scope(path):
+        if path == scope:
+            raise PermissionError(str(path))
+        return original_delete(path)
+
+    monkeypatch.setattr(agent_work, '_delete', refuse_scope)
+    assert projects.execute(trash(created)).status == 'noop'
+    assert not directory.exists()
+    assert scope.is_dir()
+    runtime_root = projects.local.state_dir / 'agent-work'
+    pending_file = runtime_root / 'pending-removals.json'
+    assert json.loads(pending_file.read_text(encoding='utf-8')) == {'projects': [str(created.projectId)]}
+
+    monkeypatch.setattr(agent_work, '_delete', original_delete)
+    summary = agent_work.prune_all(projects.root, runtime_root)
+    assert summary['removedProjects'] == 1
+    assert not scope.exists()
+    assert not pending_file.exists()
+
+
 def test_a_recoverable_delete_keeps_the_runtime_scope(projects, monkeypatch):
     created = create(projects)
     directory = project_dir(projects, created.projectId)
@@ -892,6 +923,7 @@ def test_a_recoverable_delete_keeps_the_runtime_scope(projects, monkeypatch):
     assert projects.execute(trash(created)).status == 'noop'
     assert not directory.exists()
     assert scope.is_dir()
+    assert not (projects.local.state_dir / 'agent-work' / 'pending-removals.json').exists()
 
 
 def test_restore_from_trash_is_not_offered(projects, unrecycled):
