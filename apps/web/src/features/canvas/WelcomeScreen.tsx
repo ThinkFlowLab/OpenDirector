@@ -702,10 +702,18 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
                     {t("firstRun.back")}
                   </button>
                   {selected.length === 0 ? (
-                    <button className="cw-welcome-primary" disabled={!assistant || taskDisabled || !canvasReady}
-                      onClick={() => onEnterWorkspace("canvas")}>
-                      {t("firstRun.enterCanvas")}
-                    </button>
+                    <>
+                      <button className="cw-welcome-primary" disabled={!assistant || taskDisabled || !canvasReady}
+                        onClick={() => onEnterWorkspace("canvas")}>
+                        {t("firstRun.enterCanvas")}
+                      </button>
+                      {!canvasReady && canUseCatalog && (
+                        <button className="cw-welcome-secondary cw-welcome-task-chat" disabled={!assistant || taskDisabled}
+                          onClick={() => onEnterWorkspace("agent")}>
+                          {t("firstRun.startInChat")}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <button className="cw-welcome-primary"
                       disabled={!assistant || !canvasReady || taskDisabled || openEditors.length > 0 || selected.length !== selections.length}
