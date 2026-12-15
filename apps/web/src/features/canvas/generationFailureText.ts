@@ -115,10 +115,21 @@ const BY_CATEGORY: Record<string, MessageKey> = {
   provider: "errors.generationFailure.provider",
 };
 
+export function generatedVideoLimitFailure(failure?: GenerationFailure | null) {
+  if (failure?.category !== "local" || failure.httpStatus !== 413) return null;
+  const match = /Generated video exceeds the limit \((\d+) MiB; (\d+) bytes\)\./.exec(failure.message);
+  if (!match) return null;
+  const bytes = Number(match[2]);
+  return { limit: Number(match[1]), bytes: new Intl.NumberFormat().format(bytes),
+    size: Number((bytes / (1024 * 1024)).toFixed(2)) };
+}
+
 export function generationFailureMessage(
   failure: GenerationFailure,
   t: Translate = defaultTranslate,
 ): string {
+  const size = generatedVideoLimitFailure(failure);
+  if (size) return t("settings.generatedVideoLimitFailure", size);
   const capability = capabilityErrorText(failure.message, t);
   if (capability) return capability;
   if (failure.providerCode === "voice_not_found")

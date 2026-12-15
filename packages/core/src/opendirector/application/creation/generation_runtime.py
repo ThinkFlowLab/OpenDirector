@@ -3,6 +3,7 @@ import asyncio
 from abc import ABC, abstractmethod
 from contextlib import nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 
 import anyio
 from opendirector.domain.projects import ProjectError
@@ -128,7 +129,7 @@ class GenerationRuntime(ABC):
 
     async def _run(self, task, pinned, config, mode='submit'):
         stage = 'save'
-        cache = gateway().results(pinned, task['id'])
+        cache = gateway().results(pinned, task['id'], video_limit_mib=self.settings.generated_video_limit_mib)
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
         async def save():
             async def write_checkpoint():
@@ -191,7 +192,10 @@ class GenerationRuntime(ABC):
                     if mode == 'download':
                         stage = 'download'
                         metadata = cache.metadata()
-                        suffix, data = await self.provider.resume_result(config, metadata['suffix'], metadata['url'])
+                        if hasattr(self.provider, 'resume_cached_result'):
+                            suffix, data = await self.provider.resume_cached_result(config, metadata['suffix'], metadata['url'], cache)
+                        else:
+                            suffix, data = await self.provider.resume_result(config, metadata['suffix'], metadata['url'])
                         extras = await self._resume_artifacts(config, task, cache, GeneratedArtifact(suffix, data))
                     else:
                         stage = 'poll' if task.get('externalTaskId') else 'submit'
@@ -217,7 +221,11 @@ class GenerationRuntime(ABC):
                                 {'role': item.role, 'variant': item.variant, 'track': item.track,
                                  'suffix': item.suffix, 'data': item.data} for item in extras])
                         if cached is None:
-                            await asyncio.to_thread(cache.save, suffix, data)
+                            if isinstance(data, Path):
+                                if data != cache.directory / 'output':
+                                    raise ProjectError('生成结果未写入任务缓存。', 409)
+                            else:
+                                await asyncio.to_thread(cache.save, suffix, data)
                         await save()
                     try:
                         asset = await asyncio.to_thread(self._commit_output, task, pinned, suffix if asset is None else None, data if asset is None else None)
@@ -257,6 +265,9 @@ class GenerationRuntime(ABC):
                 details = failure.details
                 if details.stage == 'check':
                     task['technicalCheck'] = {'status': 'failed', 'facts': {}, 'message': details.message, 'humanReviewRequired': True}
+            elif getattr(failure, 'code', None) == 'generated_video_size_limit':
+                details = GenerationFailure(category='local', stage=stage, httpStatus=413, message=task['error'],
+                    suggestion='请在通用设置里调高上限，再恢复原任务。 / Raise the limit in General settings and resume the original job.')
             elif isinstance(failure, TimeoutError) and stage not in {'save', 'adopt'}:
                 details = transport_failure('poll' if task.get('externalTaskId') else stage, timeout=True).details
                 if task.get('externalTaskId'):
