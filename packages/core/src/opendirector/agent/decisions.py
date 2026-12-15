@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import ExitStack, contextmanager
+import copy
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
@@ -464,6 +465,32 @@ class DecisionStore:
             if err.status == 404:
                 return None
             raise
+
+    def decisions_for_turn(self, project_id: UUID, turn_id: UUID | str, *, directory: Path | None = None) -> list[dict]:
+        tid = str(turn_id)
+        if directory is None:
+            try:
+                directory, _ = self.projects._published_manifest(project_id)
+            except ProjectError as err:
+                if err.status == 404:
+                    return []
+                raise
+        if not self._file(directory).is_file():
+            return []
+        data = self._read_raw(directory)
+        matches = []
+        for decision in data['decisions'].values():
+            if decision.get('answers') is None or decision.get('status') == 'invalidated':
+                continue
+            task = data['tasks'].get(decision.get('taskId')) or {}
+            belongs = (
+                decision.get('turnId') == tid
+                or decision.get('continuationId') == tid
+                or (tid in task.get('segmentTurnIds', []) and task.get('latestTurnId') == tid)
+            )
+            if belongs:
+                matches.append(copy.deepcopy(decision))
+        return sorted(matches, key=lambda item: str(item.get('requestId', '')))
 
     def record_question(self, project_id: UUID, turn_id: UUID, call_id: str, payload: AskUserInput) -> dict:
         request_id = str(uuid5(turn_id, f'ask_user:{call_id}'))
