@@ -137,6 +137,8 @@ export function AssistantPanel({
   const t = useT();
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
   const { value } = chat;
+  const browsing = chat.browsingWhileRunning;
+  const displayed = chat.browsingConversation ?? value;
   const { results, timelines, snapshot } = useAssistantResults(documentId, open && !collapsible, value.messages);
   const [headingCatalogs, setHeadingCatalogs] = useState<RuntimeCatalogs>({});
   const unusable = chat.runtimes.filter((item) => UNUSABLE_RUNTIME.has(item.status)).map((item) => item.id);
@@ -216,11 +218,12 @@ export function AssistantPanel({
     value.thinking, value.builtinModelThinking, onAgentModel]);
   const locked =
     readOnly ||
+    browsing ||
     !chat.loaded ||
     chat.adding ||
     checkingReferences ||
     (chat.sending && !chat.started);
-  const latestReply = value.messages.at(-1);
+  const latestReply = displayed.messages.at(-1);
   const showSuggestions = open && !locked && !chat.changing && !chat.sending &&
     chat.canSend && !pending && latestReply?.status === "complete";
   const latest = useRef({ value, selectedNodes, open, showSuggestions, lockedIds });
@@ -248,7 +251,8 @@ export function AssistantPanel({
           ? t("assistant.sessions.disabled.adding")
           : "";
   const changeConversation = async (id?: string, create = false) => {
-    if (sessionDisabledReason) return false;
+    if (create ? sessionDisabledReason : sessionActionDisabledReason)
+      return false;
     confirming.current?.abort();
     pendingReferences.cancel();
     const changed = await chat.changeConversation(id, create);
@@ -513,7 +517,7 @@ export function AssistantPanel({
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
           event.stopPropagation();
-          if (!readOnly) setDragOver(true);
+          if (!readOnly && !browsing) setDragOver(true);
         }
       }}
       onDragLeave={(event) => {
@@ -525,18 +529,19 @@ export function AssistantPanel({
           event.preventDefault();
           event.stopPropagation();
           setDragOver(false);
-          void upload([...event.dataTransfer.files]);
+          if (!browsing) void upload([...event.dataTransfer.files]);
         }
       }}
     >
       {open && mediaPreview && hoveredAsset && <AttachmentHover key={hoveredAsset.id} projectId={documentId} asset={resolveAsset(hoveredAsset)} anchor={mediaPreview.anchor} />}
       <AssistantConversations
         key={`${documentId}:${open}`}
-        activeId={value.conversationId}
-        messageCount={value.messages.length}
-        hasDraft={Boolean(value.draft.trim() || value.assets.length || value.skills?.length)}
+        activeId={displayed.conversationId}
+        messageCount={displayed.messages.length}
+        hasDraft={Boolean(displayed.draft.trim() || displayed.assets.length || displayed.skills?.length)}
         projectTitle={documentTitle}
         items={chat.threads}
+        runningIds={chat.runningIds}
         loading={chat.threadsLoading}
         error={chat.threadsError}
         disabledReason={sessionDisabledReason}
@@ -566,7 +571,18 @@ export function AssistantPanel({
             el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {!value.messages.length && (
+        {browsing && (
+          <div role="status" className="cw-assistant-preview">
+            <span>{t("assistant.sessions.browsingWhileRunning")}</span>
+            <button type="button" onClick={chat.returnToRunningConversation}>
+              {t("assistant.sessions.backToRunning")}
+            </button>
+            <button type="button" disabled={chat.changing || readOnly} onClick={() => void chat.editPreview()}>
+              {t("assistant.sessions.editPreview")}
+            </button>
+          </div>
+        )}
+        {!displayed.messages.length && (
           <div className="cw-assistant-welcome">
             <div className="cw-assistant-avatar">
               <img src={openDirectorLogo} alt="" />
@@ -579,18 +595,19 @@ export function AssistantPanel({
             </p>
           </div>
         )}
-        {value.messages.map((message, index) => {
-          const previous = value.messages[index - 1];
-          const next = value.messages[index + 1];
+        {displayed.messages.map((message, index) => {
+          const previous = displayed.messages[index - 1];
+          const next = displayed.messages[index + 1];
           const editable = message.role === "user" &&
             next?.role === "assistant" &&
             (next.status === "stopped" || next.status === "interrupted") &&
-            index === value.messages.length - 2 &&
-            !chat.sending;
+            index === displayed.messages.length - 2 &&
+            !chat.sending &&
+            !browsing;
           const trace = message.role === "assistant" && message !== latestReply && message.status !== "streaming" &&
             previous?.role === "user" && new URLSearchParams({
               traceProject: documentId,
-              ...(value.conversationId ? { conversation: value.conversationId } : {}),
+              ...(displayed.conversationId ? { conversation: displayed.conversationId } : {}),
               turn: previous.id,
               runtime: message.runtime ?? "default",
               ...(message.traceEngine ? { traceEngine: message.traceEngine } : {}),
@@ -616,7 +633,7 @@ export function AssistantPanel({
               {message.role === "assistant" ? (
                 <AssistantReply
                   message={message}
-                  thinking={chat.thinkingNow}
+                  thinking={!browsing && chat.thinkingNow}
                   t={t}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
@@ -661,7 +678,7 @@ export function AssistantPanel({
               ) : (
                 (masked ? maskSecrets(message.text) : message.text) ||
                 (message.status === "streaming"
-                  ? chat.thinkingNow
+                  ? !browsing && chat.thinkingNow
                     ? t("assistant.activity.thinking")
                     : t("assistant.activity.replying")
                   : assistantFailureText(message, t) || t("assistant.reply.empty"))
@@ -749,7 +766,7 @@ export function AssistantPanel({
         );
         })}
       </div>
-      <div className={`cw-assistant-composer-area${chat.editing ? " is-editing" : ""}`}>
+      {!browsing && <div className={`cw-assistant-composer-area${chat.editing ? " is-editing" : ""}`}>
         {chat.editing && (
           <div className="cw-assistant-editing" role="status">
             <span>{t("assistant.panel.editingNotice")}</span>
@@ -802,78 +819,81 @@ export function AssistantPanel({
               aria-label={t(stagedCount ? "assistant.panel.pendingAria" : "script.assistant")}
               aria-busy={checkingReferences || chat.adding}
             >
-              <div className="cw-pending-reference-heading">
-                <span role="status" title={stagedCount ? undefined : scriptSource?.title}>
-                  {stagedCount ? (
-                    <>
-                      {t("assistant.panel.pendingCount", { count: stagedCount })} ·{" "}
-                      {referenceDisabled
-                        ? t("assistant.panel.pendingDisabled")
-                        : t("assistant.panel.pendingHint")}
-                    </>
-                  ) : scriptSource?.title}
-                </span>
-                <button
-                  type="button"
-                  aria-label={t(stagedCount ? "assistant.panel.pendingCancel" : "common.close")}
-                  onClick={pendingReferences.cancel}
-                >
-                  <CanvasIcon name="close" size={16} />
-                </button>
-              </div>
-              <div className="cw-pending-reference-list">
-                {staged.items.map((item) => (
-                  <div
-                    key={item.nodeId}
-                    className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
-                    title={item.error ?? item.title}
-                  >
-                    {item.thumbnail && !item.error ? (
-                      <AssetMedia as="img" src={item.thumbnail} alt="" />
-                    ) : (
-                      <CanvasIcon name={item.kind} size={20} />
-                    )}
-                    <span>{item.title}</span>
-                    {item.error && (
-                      <small className="cw-pending-reference-error">
-                        {item.error}
-                      </small>
+              <span role="status" className="cw-pending-hint">
+                {stagedCount ? (
+                  <>
+                    {t("assistant.panel.pendingCount", { count: stagedCount })} ·{" "}
+                    {t(referenceDisabled ? "assistant.panel.pendingDisabled" : "assistant.panel.pendingHint")}
+                  </>
+                ) : scriptSource?.title}
+              </span>
+              {scriptSource ? (
+                <details key={staged.id}>
+                  <summary title={scriptSource.title + " · " + t("script.assistant")}>
+                    <CanvasIcon name="text" size={15} />
+                    <span className={stagedCount ? "cw-pending-reference" : undefined}>
+                      {stagedCount ? scriptSource.title : t("script.assistant")}
+                    </span>
+                    <CanvasIcon name="chevron" size={12} />
+                  </summary>
+                  <div className="cw-script-requests" role="group" aria-label={t("script.assistant")}>
+                    {update ? (
+                      <>
+                        <span role="status">{t("script.versionChanged")}</span>
+                        <button
+                          type="button"
+                          className="cw-script-update"
+                          disabled={referenceDisabled || chat.changing}
+                          onClick={() => void confirmPending(editingText(content).length, update.task)}
+                        >
+                          {t("script.updateReference")}
+                        </button>
+                        <button type="button" disabled={checkingReferences} onClick={() => setUpdateRequest(null)}>
+                          {t("common.cancel")}
+                        </button>
+                      </>
+                    ) : (["adapt", "review"] as const).map(task =>
+                      task === "adapt" && lockedIds.has(scriptSource.nodeId) ? null : (
+                        <button
+                          type="button"
+                          key={task}
+                          disabled={referenceDisabled || chat.changing}
+                          title={t(`script.${task}Prompt`)}
+                          onClick={() => void confirmPending(editingText(content).length, task)}
+                        >
+                          {t(`script.${task}`)}
+                        </button>
+                      )
                     )}
                   </div>
-                ))}
-              </div>
-              {scriptSource && (
-                <div className="cw-script-requests" role="group" aria-label={t("script.assistant")}>
-                  {update ? (
-                    <>
-                      <span role="status">{t("script.versionChanged")}</span>
-                      <button
-                        type="button"
-                        className="cw-script-update"
-                        disabled={referenceDisabled || chat.changing}
-                        onClick={() => void confirmPending(editingText(content).length, update.task)}
-                      >
-                        {t("script.updateReference")}
-                      </button>
-                      <button type="button" disabled={checkingReferences} onClick={() => setUpdateRequest(null)}>
-                        {t("common.cancel")}
-                      </button>
-                    </>
-                  ) : (["adapt", "review"] as const).map(task =>
-                    task === "adapt" && lockedIds.has(scriptSource.nodeId) ? null : (
-                      <button
-                        type="button"
-                        key={task}
-                        disabled={referenceDisabled || chat.changing}
-                        title={t(`script.${task}Prompt`)}
-                        onClick={() => void confirmPending(editingText(content).length, task)}
-                      >
-                        {t(`script.${task}`)}
-                      </button>
-                    )
-                  )}
+                </details>
+              ) : (
+                <div className="cw-pending-reference-list">
+                  {staged.items.map(item => (
+                    <span
+                      key={item.nodeId}
+                      className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
+                      title={[item.title, item.error].filter(Boolean).join(" · ")}
+                    >
+                      {item.thumbnail && !item.error ? (
+                        <AssetMedia as="img" src={item.thumbnail} alt="" />
+                      ) : (
+                        <CanvasIcon name={item.kind} size={15} />
+                      )}
+                      <span>{item.title}</span>
+                      {item.error && <small>{item.error}</small>}
+                    </span>
+                  ))}
                 </div>
               )}
+              {stagedCount > 1 && <span>{stagedCount}</span>}
+              <button
+                type="button"
+                aria-label={t(stagedCount ? "assistant.panel.pendingCancel" : "common.close")}
+                onClick={pendingReferences.cancel}
+              >
+                <CanvasIcon name="close" size={14} />
+              </button>
             </div>
           )}
           <ChatReferenceEditor
@@ -1081,7 +1101,7 @@ export function AssistantPanel({
             </a>
           )}
         </div>
-      </div>
+      </div>}
       {collapsible && !layout.mobile && !layout.floating && (
         <div
           className="cw-assistant-resizer"

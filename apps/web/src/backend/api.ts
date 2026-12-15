@@ -124,12 +124,13 @@ export function setLeaseRecovery(recover: LeaseRecovery | undefined) {
 const PROJECT_PATH = /^\/creation\/projects\/([^/?]+)\//;
 
 // Leave connection capacity for opening projects and accepting commands.
-const backgroundReads = new PriorityLimiter(2);
+export const backgroundReads = new PriorityLimiter(3);
+const metadataReads = new PriorityLimiter(2);
 export function backgroundRead<T>(task: () => Promise<T>, signal?: AbortSignal) {
-  return backgroundReads.run(task, { signal });
+  return metadataReads.run(() => backgroundReads.run(task, { signal }), { signal });
 }
 
-const BACKGROUND_PROJECT_READ = /^\/creation\/projects\/[^/]+\/(?:assistant(?:\/[^?]*)?|reference-catalog(?!\?nodeId=)|reference-evidence|canvas-texts|history|version-counts)(?:\?|$)/;
+const BACKGROUND_PROJECT_READ = /^\/creation\/projects\/[^/]+\/(?:assistant\/(?!conversations(?:\/[^/?]+)?(?:\?|$))[^?]*|reference-catalog(?!\?nodeId=)|reference-evidence|canvas-texts|history|version-counts)(?:\?|$)/;
 
 export function request<T>(path: string, options: RequestInit = {}, leaseRenewed = false): Promise<T> {
   const run = () => requestNow<T>(path, options, leaseRenewed);
