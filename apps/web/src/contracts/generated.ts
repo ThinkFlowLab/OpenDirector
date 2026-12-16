@@ -83,7 +83,7 @@ export interface AssetProvenanceInput extends ContractInput {
   readonly sources?: ReadonlyArray<AssetRefInput>;
   readonly inputFingerprint?: string | null;
   readonly agentRunId?: string | null;
-  readonly agentRuntime?: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | null;
+  readonly agentRuntime?: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy" | null;
   readonly modelSnapshot?: ModelSnapshotInput | null;
   readonly prompt?: string | null;
   readonly importedFrom?: "generated" | "edited" | null;
@@ -122,7 +122,7 @@ export interface AssetWriteTextCommandInput extends CommandBaseInput {
 }
 
 export interface AssistantModelInput {
-  readonly runtime: "default" | "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity";
+  readonly runtime: "default" | "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy";
   readonly modelId?: string | null;
   readonly runtimeModel?: string | null;
   readonly thinking?: "auto" | "low" | "medium" | "high";
@@ -2436,7 +2436,7 @@ export interface AssetProvenance extends Contract {
   readonly sources: ReadonlyArray<AssetRef>;
   readonly inputFingerprint: string | null;
   readonly agentRunId: string | null;
-  readonly agentRuntime: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | null;
+  readonly agentRuntime: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy" | null;
   readonly modelSnapshot: ModelSnapshot | null;
   readonly prompt: string | null;
   readonly importedFrom: "generated" | "edited" | null;
@@ -2475,7 +2475,7 @@ export interface AssetWriteTextCommand extends CommandBase {
 }
 
 export interface AssistantModel {
-  readonly runtime: "default" | "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity";
+  readonly runtime: "default" | "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy";
   readonly modelId?: string | null;
   readonly runtimeModel?: string | null;
   readonly thinking?: "auto" | "low" | "medium" | "high";
