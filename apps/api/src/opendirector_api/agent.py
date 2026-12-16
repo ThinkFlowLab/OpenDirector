@@ -24,7 +24,7 @@ from opendirector.agent.catalog import model_choices
 from opendirector.agent.context import RunContext, RuntimeId
 from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
-from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status
+from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status
 from opendirector.agent.skills import skills
 from opendirector.agent import native, timing as agent_timing
 from opendirector.application.providers.model_availability import requests_for
@@ -103,6 +103,7 @@ def active_messages(messages):
     traceability, but neither may reach the next attempt's context. The reply id
     repeats the rule used when a turn is accepted.
     """
+    messages = [message for message in messages if message.get('status') != 'cancelled']
     gone = superseded_turn_ids(messages)
     reply_ids = {str(uuid5(UUID(turn_id), 'assistant')) for turn_id in gone}
     return [message for message in messages
@@ -847,13 +848,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         await asyncio.to_thread(conversations.path, project_id)
         if probe:
             return await configured_runtimes()
-        return [{**item, 'status': await runtime_status(item['id'], probe=False)}
-                for item in runtime_catalog()]
+        catalog = await runtime_catalog_cached()
+        return [{**item, 'status': 'not_installed' if not item['available']
+                 else ('ready' if item['engine'] == 'opencode' else 'checking')}
+                for item in catalog]
 
     @router.get('/runtimes/{runtime}/status')
     async def runtime_detail(project_id: UUID, runtime: Runtime):
         await asyncio.to_thread(conversations.path, project_id)
-        item = next(item for item in runtime_catalog() if item['id'] == runtime)
+        item = next(item for item in await runtime_catalog_cached() if item['id'] == runtime)
         return {**item, 'status': await runtime_status(runtime)}
 
     @router.get('/runtimes/{runtime}/models')
@@ -1021,12 +1024,20 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             chain.interruptible = True
             renewal = asyncio.create_task(renew_session())
             active = active_messages(saved['messages'])
-            previous_sources = {source['id']: source for reply in active[:-2]
+            # The history ends at this turn's own user message. Queued messages that
+            # arrived later sit after the streaming placeholder, so the end of the list
+            # is not the current turn.
+            current = next((index for index, item in enumerate(active)
+                            if item['role'] == 'user' and item['id'] == message['id']), None)
+            if current is None:
+                raise RuntimeError(f'turn {turn_id} has no user message in its conversation')
+            history = active[:current + 1]
+            previous_sources = {source['id']: source for reply in history[:-1]
                                 for source in reply.get('sources', [])}
             snapshot = await asyncio.to_thread(projects.snapshot, project_id)
             assets = {str(asset.id): asset for asset in snapshot.assets}
             context = []
-            for reply in active[:-1]:
+            for reply in history:
                 content = reply['text'] or '(empty reply)'
                 bound = [TurnReference.model_validate(ref).observation() for ref in reply.get('turnReferences', [])]
                 if bound:
@@ -1051,7 +1062,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
                 skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
-                earlier_references=tuple(TurnReference.model_validate(ref) for reply in active[:-2]
+                earlier_references=tuple(TurnReference.model_validate(ref) for reply in history[:-1]
                     for ref in reply.get('turnReferences', [])))
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
