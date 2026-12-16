@@ -5,7 +5,7 @@ import { useT } from "../../i18n/I18nProvider";
 
 const RUNTIMES: Record<HarnessRuntime, string> = {
   codex: "Codex", claude: "Claude Code", opencode: "OpenCode", deepseek: "DeepSeek Harness",
-  jiuwenswarm: "JiuwenSwarm", pi: "Pi", antigravity: "Antigravity",
+  jiuwenswarm: "JiuwenSwarm", pi: "Pi", antigravity: "Antigravity", workbuddy: "WorkBuddy Code",
 };
 const CAPABILITIES = {
   agent: "models.harness.text",

@@ -1079,6 +1079,13 @@ def test_unbound_harness_settings_keep_choices_but_require_reverification(api):
     assert result['models'] == []
 
 
+def test_workbuddy_has_no_harness_generation_adapters(api):
+    client, _ = api
+    catalog = client.get('/api/harness-generation?runtime=workbuddy').raise_for_status().json()
+    assert catalog['adapters']['workbuddy'] == []
+    assert catalog['models'] == []
+
+
 def test_explicit_harness_reverification_clears_only_the_failed_capability(api, monkeypatch):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact

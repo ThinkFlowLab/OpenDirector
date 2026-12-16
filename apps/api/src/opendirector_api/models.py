@@ -115,7 +115,7 @@ class ModelConfigPublic(ModelConnection):
     modelId: str
 
 
-HarnessRuntime = Literal['codex', 'claude', 'opencode', 'deepseek', 'jiuwenswarm', 'pi', 'antigravity']
+HarnessRuntime = Literal['codex', 'claude', 'opencode', 'deepseek', 'jiuwenswarm', 'pi', 'antigravity', 'workbuddy']
 HarnessCapability = Literal['agent', 'image', 'video', 'audio']
 
 

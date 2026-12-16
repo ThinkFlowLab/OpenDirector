@@ -8,7 +8,7 @@ HARNESS_TURN_TIMEOUT_SECONDS = 240
 HARNESS_REQUESTABLE = ('agent', 'image', 'video', 'audio')
 HARNESS_CAPABILITIES = {
     'codex': ('agent', 'image'), 'claude': ('agent',), 'opencode': (), 'deepseek': (),
-    'jiuwenswarm': (), 'pi': (), 'antigravity': (),
+    'jiuwenswarm': (), 'pi': (), 'antigravity': (), 'workbuddy': (),
 }
 
 
