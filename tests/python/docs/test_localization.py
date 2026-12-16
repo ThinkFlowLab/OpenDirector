@@ -408,6 +408,13 @@ def test_arabic_error_catalog_covers_every_english_code():
     assert missing == [], f"codes without Arabic text: {missing}"
 
 
+def test_local_model_platform_message_is_platform_generic():
+    from opendirector_api.localization import ARABIC_BY_CODE
+    message = ARABIC_BY_CODE['local_model_platform']
+    assert message == 'هذا الجهاز لا يستوفي متطلبات محرك الاستدلال.'
+    assert 'macOS' not in message and 'Apple Silicon' not in message
+
+
 def test_domain_arabic_tables_match_their_base_tables():
     from opendirector.domain.creation.contract_messages import (
         CONTRACT_MESSAGES, CONTRACT_MESSAGES_AR)

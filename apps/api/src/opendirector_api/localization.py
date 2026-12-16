@@ -444,7 +444,7 @@ ARABIC_BY_CODE = {
     'workflow_assembly_busy': 'تشغيل التجميع هذا قيد المعالجة بالفعل. انتظر نتيجته.',
     'workflow_media_failed': 'فشلت معالجة الوسائط. تحقق من FFmpeg وفيديوهات المصدر.',
     'workflow_media_invalid': 'لا تتطابق إطارات المصدر أو هندستها أو مسارها الصوتي مع التجميع.',
-    'local_model_platform': 'يتطلب النشر المحلي حاليًا macOS 15 أو أحدث على Mac بمعالج Apple Silicon وPython 3.12.',
+    'local_model_platform': 'هذا الجهاز لا يستوفي متطلبات محرك الاستدلال.',
     'local_model_recipe': 'اختر نموذجًا محليًا من الكتالوج.',
     'local_model_busy': 'يعمل هذا النموذج المحلي. انتظر انتهاء طلباته قبل إيقافه.',
     'local_model_disk': 'مساحة القرص غير كافية. حرّر مساحة وحاول مرة أخرى.',

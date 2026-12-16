@@ -273,6 +273,8 @@ export const assistant = {
     "يستخدم Antigravity تسجيل الدخول والنماذج والمهارات العامة والإضافات وخوادم MCP الخاصة بتثبيت agy المحلي. يضع المثبّت agy في ~/.gemini/bin. شغّل agy مرة في طرفية لتسجيل الدخول، ثم افحص مرة أخرى.",
   "assistant.agent.piHint":
     "يستخدم Pi المزوّدين وتسجيل الدخول والامتدادات وخوادم MCP الخاصة بتثبيت pi المحلي في ~/.pi/agent. سجّل الدخول باستخدام pi auth login، ثم افحص مرة أخرى.",
+  "assistant.agent.workbuddyHint":
+    "يستخدم WorkBuddy Code تسجيل الدخول وفهرس النماذج الخاصين بتثبيت codebuddy (أو cbc) المحلي. ثبّت واجهة npm المستقلة باستخدام npm install -g @tencent-ai/codebuddy-code، أو استخدم الواجهة المدمجة مع تطبيق WorkBuddy لسطح المكتب. شغّل codebuddy في طرفية، وسجّل الدخول باستخدام /login، ثم افحص مرة أخرى.",
   "assistant.agent.configureModel": "إعداد نموذج المحادثة",
   "assistant.agent.installGuide": "دليل التثبيت ↗",
   "assistant.agent.terminal": "شغّل في طرفية:",
