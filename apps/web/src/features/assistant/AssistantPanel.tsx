@@ -819,78 +819,81 @@ export function AssistantPanel({
               aria-label={t(stagedCount ? "assistant.panel.pendingAria" : "script.assistant")}
               aria-busy={checkingReferences || chat.adding}
             >
-              <div className="cw-pending-reference-heading">
-                <span role="status" title={stagedCount ? undefined : scriptSource?.title}>
-                  {stagedCount ? (
-                    <>
-                      {t("assistant.panel.pendingCount", { count: stagedCount })} ·{" "}
-                      {referenceDisabled
-                        ? t("assistant.panel.pendingDisabled")
-                        : t("assistant.panel.pendingHint")}
-                    </>
-                  ) : scriptSource?.title}
-                </span>
-                <button
-                  type="button"
-                  aria-label={t(stagedCount ? "assistant.panel.pendingCancel" : "common.close")}
-                  onClick={pendingReferences.cancel}
-                >
-                  <CanvasIcon name="close" size={16} />
-                </button>
-              </div>
-              <div className="cw-pending-reference-list">
-                {staged.items.map((item) => (
-                  <div
-                    key={item.nodeId}
-                    className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
-                    title={item.error ?? item.title}
-                  >
-                    {item.thumbnail && !item.error ? (
-                      <AssetMedia as="img" src={item.thumbnail} alt="" />
-                    ) : (
-                      <CanvasIcon name={item.kind} size={20} />
-                    )}
-                    <span>{item.title}</span>
-                    {item.error && (
-                      <small className="cw-pending-reference-error">
-                        {item.error}
-                      </small>
+              <span role="status" className="cw-pending-hint">
+                {stagedCount ? (
+                  <>
+                    {t("assistant.panel.pendingCount", { count: stagedCount })} ·{" "}
+                    {t(referenceDisabled ? "assistant.panel.pendingDisabled" : "assistant.panel.pendingHint")}
+                  </>
+                ) : scriptSource?.title}
+              </span>
+              {scriptSource ? (
+                <details key={staged.id}>
+                  <summary title={scriptSource.title + " · " + t("script.assistant")}>
+                    <CanvasIcon name="text" size={15} />
+                    <span className={stagedCount ? "cw-pending-reference" : undefined}>
+                      {stagedCount ? scriptSource.title : t("script.assistant")}
+                    </span>
+                    <CanvasIcon name="chevron" size={12} />
+                  </summary>
+                  <div className="cw-script-requests" role="group" aria-label={t("script.assistant")}>
+                    {update ? (
+                      <>
+                        <span role="status">{t("script.versionChanged")}</span>
+                        <button
+                          type="button"
+                          className="cw-script-update"
+                          disabled={referenceDisabled || chat.changing}
+                          onClick={() => void confirmPending(editingText(content).length, update.task)}
+                        >
+                          {t("script.updateReference")}
+                        </button>
+                        <button type="button" disabled={checkingReferences} onClick={() => setUpdateRequest(null)}>
+                          {t("common.cancel")}
+                        </button>
+                      </>
+                    ) : (["adapt", "review"] as const).map(task =>
+                      task === "adapt" && lockedIds.has(scriptSource.nodeId) ? null : (
+                        <button
+                          type="button"
+                          key={task}
+                          disabled={referenceDisabled || chat.changing}
+                          title={t(`script.${task}Prompt`)}
+                          onClick={() => void confirmPending(editingText(content).length, task)}
+                        >
+                          {t(`script.${task}`)}
+                        </button>
+                      )
                     )}
                   </div>
-                ))}
-              </div>
-              {scriptSource && (
-                <div className="cw-script-requests" role="group" aria-label={t("script.assistant")}>
-                  {update ? (
-                    <>
-                      <span role="status">{t("script.versionChanged")}</span>
-                      <button
-                        type="button"
-                        className="cw-script-update"
-                        disabled={referenceDisabled || chat.changing}
-                        onClick={() => void confirmPending(editingText(content).length, update.task)}
-                      >
-                        {t("script.updateReference")}
-                      </button>
-                      <button type="button" disabled={checkingReferences} onClick={() => setUpdateRequest(null)}>
-                        {t("common.cancel")}
-                      </button>
-                    </>
-                  ) : (["adapt", "review"] as const).map(task =>
-                    task === "adapt" && lockedIds.has(scriptSource.nodeId) ? null : (
-                      <button
-                        type="button"
-                        key={task}
-                        disabled={referenceDisabled || chat.changing}
-                        title={t(`script.${task}Prompt`)}
-                        onClick={() => void confirmPending(editingText(content).length, task)}
-                      >
-                        {t(`script.${task}`)}
-                      </button>
-                    )
-                  )}
+                </details>
+              ) : (
+                <div className="cw-pending-reference-list">
+                  {staged.items.map(item => (
+                    <span
+                      key={item.nodeId}
+                      className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
+                      title={[item.title, item.error].filter(Boolean).join(" · ")}
+                    >
+                      {item.thumbnail && !item.error ? (
+                        <AssetMedia as="img" src={item.thumbnail} alt="" />
+                      ) : (
+                        <CanvasIcon name={item.kind} size={15} />
+                      )}
+                      <span>{item.title}</span>
+                      {item.error && <small>{item.error}</small>}
+                    </span>
+                  ))}
                 </div>
               )}
+              {stagedCount > 1 && <span>{stagedCount}</span>}
+              <button
+                type="button"
+                aria-label={t(stagedCount ? "assistant.panel.pendingCancel" : "common.close")}
+                onClick={pendingReferences.cancel}
+              >
+                <CanvasIcon name="close" size={14} />
+              </button>
             </div>
           )}
           <ChatReferenceEditor
