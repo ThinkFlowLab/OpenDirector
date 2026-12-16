@@ -740,6 +740,7 @@ try {
     await page.locator(".cw-script-card").click();
     await page.getByRole("button", { name: "展开编辑", exact: true }).click();
     await page.getByRole("button", { name: "剧本助手", exact: true }).click();
+    await page.locator("[data-pending-references] summary").click();
   };
   await openScript();
   const review = panel.getByRole("button", { name: "审稿", exact: true });
@@ -755,6 +756,7 @@ try {
   await page.locator(".cw-text-window textarea").fill(updatedScript);
   await page.getByRole("button", { name: "剧本", exact: true }).click();
   await page.getByRole("button", { name: "剧本助手", exact: true }).click();
+  await page.locator("[data-pending-references] summary").click();
   await review.click();
   const update = panel.getByRole("button", { name: "更新引用并继续", exact: true });
   await update.waitFor();
