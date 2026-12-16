@@ -224,9 +224,12 @@ def test_transcription_tool_saves_project_assets(tmp_path, entry, target, model_
 
 
 @pytest.mark.parametrize('mode', ['ask', 'auto'])
-@pytest.mark.parametrize('lose_receipt', [False, True])
-@pytest.mark.parametrize('explicit', [True, False])
-def test_transcription_step_preserves_model_identity(tmp_path, monkeypatch, mode, lose_receipt, explicit):
+@pytest.mark.parametrize(('selection', 'lose_receipt'), [
+    ('explicit', False), ('explicit', True),
+    ('implicit', False), ('implicit', True),
+    ('missing', False),
+])
+def test_transcription_step_preserves_model_identity(tmp_path, monkeypatch, mode, selection, lose_receipt):
     from opendirector.agent.decisions import DecisionStore, PlanConfirmInput, UpdatePlanInput, step_operation_id
     from opendirector.infrastructure.creation_projects import CreationProjects
     from opendirector.infrastructure.local_projects import LocalProjects
@@ -236,8 +239,6 @@ def test_transcription_step_preserves_model_identity(tmp_path, monkeypatch, mode
     assets = CreationToolAssets(projects)
     source = assets.import_file(str(pid), uuid4(), 'speech.wav', wav(), session)['id']
     configs = ModelConfigs(tmp_path)
-    model = configs.save('audio', 'http://asr.test/v1', QWEN_MODEL, '',
-                         connection_type='self_hosted', protocol='vllm_omni_asr', capability_auto_check=False)
     calls = []
 
     def respond(request):
@@ -258,8 +259,6 @@ def test_transcription_step_preserves_model_identity(tmp_path, monkeypatch, mode
             store.mark_model_dispatched(pid, task_id, turn)
         operation = str(step_operation_id(task, task['plan']['steps'][0]))
         args = dict(taskId=operation, sourceAssetId=str(source))
-        if explicit:
-            args['modelConfigId'] = model['id']
 
         async def submit(arguments):
             gateway = ToolGateway(tools, RunContext(runtime='codex', project_id=pid, turn_id=turn, session=session,
@@ -270,6 +269,18 @@ def test_transcription_step_preserves_model_identity(tmp_path, monkeypatch, mode
                 await gateway.close()
 
         try:
+            if selection == 'missing':
+                rejected = await submit(args)
+                assert rejected.value['code'] == 'tool_model_missing'
+                assert rejected.retryable is True and rejected.release_id is False
+                assert not store.get_task(pid, task_id)['pendingWrites']
+                assert not service.list(str(pid)) and not calls
+
+            model = configs.save('audio', 'http://asr.test/v1', QWEN_MODEL, '',
+                                 connection_type='self_hosted', protocol='vllm_omni_asr', capability_auto_check=False)
+            explicit = selection == 'explicit'
+            if explicit:
+                args['modelConfigId'] = model['id']
             if lose_receipt:
                 def interrupt(*args):
                     raise OSError('Lost agent receipt')
