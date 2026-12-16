@@ -234,6 +234,7 @@ html[data-desktop-platform="win32"]:not([data-desktop-fullscreen]) .cw-welcome {
 }
 .cw-welcome-task-actions .cw-welcome-secondary { justify-self: start; }
 .cw-welcome-task-actions .cw-welcome-primary { grid-column: 2; min-width: 160px; }
+.cw-welcome-task-actions .cw-welcome-task-chat { grid-column: 3; justify-self: end; }
 .cw-welcome-primary { border: 1px solid transparent; background: var(--cw-control-accent); color: var(--cw-control-on-accent); }
 .cw-welcome-primary:hover:not(:disabled) { background: var(--cw-control-accent-hover); }
 .cw-welcome-secondary { border: 1px solid var(--settings-border); background: transparent; color: var(--settings-text); }
@@ -398,6 +399,7 @@ html[data-desktop-platform="win32"]:not([data-desktop-fullscreen]) .cw-welcome {
   .cw-welcome-task-card input { top: calc(50% - 8px); right: 8px; }
   .cw-welcome-task-feedback { margin: 12px 0 8px; }
   .cw-welcome-task-actions { grid-template-columns: 1fr auto; }
+  .cw-welcome-task-actions .cw-welcome-task-chat { grid-column: 1; grid-row: 2; justify-self: stretch; }
 }
 @media (max-width: 480px) {
   .cw-welcome-shell { width: calc(100% - 28px); }

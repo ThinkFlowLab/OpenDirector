@@ -69,7 +69,7 @@ Search citations keep their native markers in the original reply and trace. Comp
 
 会话保存在 `agent-runs/conversations/<conversation_id>.json`。首次修改旧版会话时写入分文件和版本 2 的 `index.json`，保留原始 `conversation.json`。服务端先准备临时文件，发布前复查编辑权限。如果更新已有会话时在两次索引写入之间中断，下次读取会根据 `pending` 指向的文件恢复摘要和回合归属。
 
-同一会话按顺序执行回复。运行期间仍可提交补充消息：`POST /assistant/messages` 在空闲时直接开始一轮，在运行中返回 202 并按 `queueSeq` 把消息排入投递队列，本轮结束后依次运行。`end` 事件带 `nextTurnId` 时事件流不关闭，客户端因此能在同一条连接上接着收到下一轮；断线重连用 `GET /turns/{turn_id}/events?after=<seq>` 从已收到的最后一帧续读；链已经推进到下一轮时，客户端手里上一轮的 turn id 同样能找到这条链，不必等页面刷新。排队消息立即出现在会话里并可读；停止时整条链一起停止，排队消息标记为 `cancelled` 并保留下来供用户重新发送。运行事件转换为回复正文和工具活动，保存到对应会话；原生事件与业务工具事件追加到 `agent-runs/<turn-id>.<runtime>.jsonl`。桌面版 Default 的新回复记录 `traceEngine: pi`，按轮次读取 Pi 和模型轨迹。未标记的 Default 回复沿用 OpenCode 轨迹。
+同一会话按顺序执行回复。运行期间仍可提交补充消息：`POST /assistant/messages` 在空闲时直接开始一轮，在运行中返回 202 并按 `queueSeq` 把消息排入投递队列，本轮结束后依次运行。`end` 事件带 `nextTurnId` 时事件流不关闭，客户端因此能在同一条连接上接着收到下一轮；断线重连用 `GET /turns/{turn_id}/events?after=<seq>` 从已收到的最后一帧续读；链已经推进到下一轮时，客户端手里上一轮的 turn id 同样能找到这条链，不必等页面刷新。排队消息立即出现在会话里并可读；停止时整条链一起停止，排队消息标记为 `cancelled` 并保留下来供用户重新发送。后续回合的模型上下文会排除这些已取消的消息及其引用。运行事件转换为回复正文和工具活动，保存到对应会话；原生事件与业务工具事件追加到 `agent-runs/<turn-id>.<runtime>.jsonl`。桌面版 Default 的新回复记录 `traceEngine: pi`，按轮次读取 Pi 和模型轨迹。未标记的 Default 回复沿用 OpenCode 轨迹。
 
 Default 的模型网关在 `agent-runs/<turn-id>.model.jsonl` 记录实际转发的请求体，包括生效的系统消息、会话上下文、工具 Schema 与模型参数。请求 ID 关联上游 HTTP 状态、响应头等待耗时和传输错误。该文件仅供本地调试，创建权限为 `0600`，不记录 HTTP 鉴权头。回复片段、工具结果和 token 用量仍见原生轨迹。
 
@@ -79,7 +79,7 @@ Conversations in the same project can run concurrently. Open the history list to
 
 The first change to a legacy conversation preserves `conversation.json` and writes a version 2 index and individual files under `agent-runs/conversations/`. The service stages files before rechecking the lease for publication. If a thread update stops between index writes, the next read uses the thread marked `pending` to rebuild its summary and turn ownership.
 
-Replies within a chat run in order. Include `conversationId` when following or stopping a turn. Stop applies to the selected chain and its queued messages. A response with `pending: true` means cleanup is still in progress. Committed operations retain their receipts. Cancel accepted remote generation jobs separately.
+Replies within a chat run in order. Include `conversationId` when following or stopping a turn. Stop applies to the selected chain and its queued messages. Cancelled messages remain in history for explicit resubmission. Later turns exclude their text and references from model context. A response with `pending: true` means cleanup is still in progress. Committed operations retain their receipts. Cancel accepted remote generation jobs separately.
 
 停止原生 CLI 时，常规和强制终止都只等待有限时间。无法确认进程树已退出时，即使直接子进程随后退出，也将回复保存为 `interrupted`，保留已收到的文字和 `agent_cli_cleanup_failed`。会话可继续使用，重试前应先检查系统中是否仍有相关进程。
 

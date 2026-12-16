@@ -223,6 +223,9 @@ export function SettingsDialog({
               <div className="cw-settings-notice">
                 <span role="status">{t(canvasEntry.ready ? "firstRun.canvasModelReady" : "firstRun.canvasModelRequired")}</span>
                 <button type="button" disabled={!canvasEntry.ready} onClick={canvasEntry.onContinue}>{t("firstRun.enterCanvas")}</button>
+                {!canvasEntry.ready && (
+                  <button type="button" onClick={onClose}>{t("firstRun.backToChat")}</button>
+                )}
               </div>
             )}
             {theme.error && (
