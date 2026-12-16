@@ -118,10 +118,11 @@ try {
   assert.equal(await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true }).count(), 0);
 
   await editButton.click();
-  await editor.fill("第二版：森林短片");
+  await editor.fill("第二版：森林");
   const saved = await api(path);
   const revisionKey = `opendirector.chat.revision.${saved.conversationId}`;
   const turns = new RegExp(`${path}/turns$`);
+  const assistant = new RegExp(`${path}(?:\\?.*)?$`);
   let failedAttempt;
   const failTurns = async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -139,6 +140,12 @@ try {
   await panel.getByText("正在编辑已停止的消息，发送后会作为新的尝试。", { exact: true }).waitFor();
   await page.unroute(turns, failTurns);
 
+  await editor.fill("第二版：森林短片");
+  await page.route(assistant, (route) => route.fulfill({ status: 502, json: { detail: "read failed" } }), { times: 1 });
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  await panel.getByRole("alert").waitFor();
+  await until(() => api(path), (value) => value.draft === "第二版：森林短片",
+    "an edited revision must still autosave after a failed retry read");
   await api("/creation-test-assistant-gate", { open: true });
   const submit = page.waitForRequest(
     (request) =>
@@ -209,10 +216,7 @@ try {
   assert.ok(browserSession, "the browser owns a session");
   let committedBody;
   let turnPosts = 0;
-  const commitWithoutResponse = async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    turnPosts += 1;
-    committedBody = route.request().postDataJSON();
+  const commitTurn = async (body) => {
     const response = await fetch(base + "/api" + path + "/turns", {
       method: "POST",
       headers: {
@@ -220,10 +224,16 @@ try {
         "X-OpenDirector-Session": browserSession,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(committedBody),
+      body: JSON.stringify(body),
     });
     if (!response.ok) assert.fail(await response.text());
     await response.text();
+  };
+  const commitWithoutResponse = async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    turnPosts += 1;
+    committedBody = route.request().postDataJSON();
+    await commitTurn(committedBody);
     await route.abort("failed");
   };
   await page.route(turns, commitWithoutResponse);
@@ -261,7 +271,6 @@ try {
       json: { ...live, activeTurnId: committedBody.id, messages: live.messages.slice(0, -1) },
     });
   };
-  const assistant = new RegExp(`${path}(?:\\?.*)?$`);
   await page.route(assistant, stalePreflight);
   let eventReads = 0;
   const failFirstAttach = async (route) => {
@@ -352,8 +361,98 @@ try {
     "the retry attaches again and re-reads the conversation",
   );
   assert.equal(eventReads, 3, "each retry makes one attach request");
+  await page.unroute(assistant, stalePreflight);
+  await page.unroute(events, failFirstAttach);
+
+  const send = panel.getByRole("button", { name: "发送消息", exact: true });
+  const ordinary = [];
+  const openHistory = async () => {
+    await panel.getByRole("button", { name: "历史会话", exact: true }).click();
+    await panel.locator(".cw-assistant-session-row").first().waitFor();
+    await page.keyboard.press("Escape");
+  };
+  page.on("request", (request) => {
+    if (request.method() === "POST" && turns.test(request.url())) ordinary.push(request.postDataJSON());
+  });
+  await editor.fill("Result card: timeline");
+  await page.route(turns, commitWithoutResponse, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  await openHistory();
+  assert.equal((await api(path)).draft, "", "history must not restore an already submitted draft");
+  await send.click();
+  await panel.getByText("Timeline created.", { exact: true }).first().waitFor();
+  await send.waitFor();
+  assert.equal(ordinary.length, 1, "retrying a committed ordinary turn must not post again");
+  const project = await api(`/creation/projects/${projectId}`);
+  assert.equal(project.canvasItems.filter(item => item.kind === "timeline").length, 1);
+  assert.equal(await editorText(), "");
+  await editor.fill("Result card: timeline");
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("opendirector.chat.send.")) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  await page.route(turns, failTurns, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  assert.notEqual(ordinary[1].id, ordinary[0].id, "a deliberate repeat starts a new turn");
+  await send.click();
+  await panel.getByText("Timeline created.", { exact: true }).nth(1).waitFor();
+  assert.equal(ordinary[2].id, ordinary[1].id, "an uncommitted retry keeps the original ID");
+
+  await editor.fill("First draft");
+  await page.route(turns, commitWithoutResponse, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  await editor.fill("Changed draft");
+  await send.click();
+  await until(() => api(path), (value) => value.messages.some((item) => item.text === "Changed draft"),
+    "the edited request must reach the server");
+  assert.notEqual(ordinary[4].id, ordinary[3].id);
+  await send.waitFor();
+  await editor.fill("Result card: timeline");
+  await page.route(turns, failTurns, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  await editor.press("End");
+  await editor.press("x");
+  await editor.press("Backspace");
+  assert.equal(await editorText(), "Result card: timeline");
+  await page.route(assistant, async (route) => {
+    const stale = await route.fetch();
+    await commitTurn(failedAttempt);
+    await route.fulfill({ response: stale });
+  }, { times: 1 });
+  const retry = page.waitForResponse((response) => turns.test(response.url()));
+  await send.click();
+  await retry;
+  await send.waitFor();
+  assert.equal(ordinary.at(-1).id, failedAttempt.id);
+  await openHistory();
+  assert.equal((await api(path)).draft, "", "a late first commit must not be overwritten by its retry");
+  await send.click();
+  await panel.getByText("Timeline created.", { exact: true }).nth(2).waitFor();
+  assert.equal(await editorText(), "");
+  await editor.fill("Restore after reload");
+  await page.route(turns, commitWithoutResponse, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  await openHistory();
+  await page.reload();
+  await page.locator('[data-testid="canvas-workspace"][aria-busy="false"]').waitFor();
+  if (await openChat.isVisible()) await openChat.click();
+  await panel.getByText("Restore after reload", { exact: true }).first().waitFor();
+  assert.equal(await editorText(), "", "reload recovers the saved turn without restoring its submitted text");
+  const reloaded = await api(`/creation/projects/${projectId}`);
+  assert.equal(reloaded.canvasItems.filter(item => item.kind === "timeline").length, 3);
+  await editor.fill("A new unsent draft");
+  await openHistory();
+  assert.equal((await api(path)).draft, "A new unsent draft");
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(JSON.stringify({ passed: true, checks: 23 }));
+  console.log(JSON.stringify({ passed: true, checks: 37 }));
 } finally {
   await browser.close();
 }

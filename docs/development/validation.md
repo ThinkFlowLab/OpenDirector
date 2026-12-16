@@ -120,9 +120,9 @@ main push、手动运行和 nightly 保持完整检查；`merge_group` 已接入
 
 Main pushes, manual runs and nightly retain full checks. Merge groups use the same full gate; Python ready selection remains disabled. When heavy checks are required, Python (imports, contracts, full pytest and bundled OpenCode), frontend/build/wheel and browser jobs run in parallel with browser fail-fast disabled; one failure does not cancel other journeys.
 
-`windows-cli` 在 Windows 和 Python 3.14 上安装锁定依赖，运行 `python -m pytest tests/python/desktop/test_launcher.py -q`（限时 15 分钟）。它启动安装后的 `opendirector.exe serve`，检查首页和健康接口，并单独验证父进程管道打开时 API 能启动、管道关闭后能退出。该检查独立于桌面安装包的路径筛选。
+`windows-cli` 在 Windows 和 Python 3.14 上安装锁定依赖，运行 `python -m pytest tests/python/desktop/test_launcher.py -q`（限时 15 分钟）。它启动安装后的 `opendirector.exe serve`，检查首页和健康接口，并单独验证父进程管道打开时 API 能启动、管道关闭后能退出。同一任务还用真实子进程模拟 `taskkill` 超时、非零退出和未能终止进程，验证停止后可继续使用会话。该检查独立于桌面安装包的路径筛选。
 
-The `windows-cli` job installs locked dependencies on Windows with Python 3.14 and runs `python -m pytest tests/python/desktop/test_launcher.py -q` with a 15-minute job timeout. It launches the installed `opendirector.exe serve`, checks the home page and health endpoint, and separately verifies API readiness with the parent pipe open and shutdown on EOF. Desktop installer path filters do not affect this job.
+The `windows-cli` job installs locked dependencies on Windows with Python 3.14 and runs `python -m pytest tests/python/desktop/test_launcher.py -q` with a 15-minute job timeout. It launches the installed `opendirector.exe serve`, checks the home page and health endpoint, and separately verifies API readiness with the parent pipe open and shutdown on EOF. It also starts a real child and simulates a taskkill timeout, a nonzero exit and an ineffective success to verify that the conversation can resume. Desktop installer path filters do not affect this job.
 
 最终 `checks` 汇总保留现有必需检查名称并始终执行。只有 static 成功且提供明确的 `docs_only`、正数变更路径数、PR / merge-group 事件和跳过决定时，才接受重检查线的 skipped；汇总会报告依据。任何失败、取消、意外跳过、无效决定或缺失回执仍失败。只有调用方显式关闭静态检查时，static 自身才允许 skipped，且此时必须跑重检查。静态失败造成的依赖跳过不能通过汇总。
 
@@ -283,9 +283,9 @@ The image browser workflow covers pinned, followed and mixed references. With an
 
 ## Agent 原生视觉读取 / Agent native visual inspection
 
-发布检查使用真实 Bundled、OpenCode、Codex、Claude Code、JiuwenSwarm 和 DeepSeek Harness CLI 以及本地模型夹具，检查原图和 FFmpeg 抽帧是否以正确顺序作为可解码图片到达模型。Bundled 还检查纯文本模型不会收到图片。CI 安装固定版本的外部 CLI，所需 CLI 缺失即失败。Pi 和 Antigravity 不在此门禁内：它们依赖 release CI 未提供的本机服务商凭证或账号登录。
+发布检查使用真实 Bundled、OpenCode、Codex、Claude Code、JiuwenSwarm、DeepSeek Harness 和 WorkBuddy Code CLI 以及本地模型夹具，检查原图和 FFmpeg 抽帧是否以正确顺序作为可解码图片到达模型。Bundled 还检查纯文本模型不会收到图片。CI 安装固定版本的外部 CLI，所需 CLI 缺失即失败。Pi 和 Antigravity 不在此门禁内：它们依赖 release CI 未提供的本机服务商凭证或账号登录。
 
-Release checks use the real Bundled, OpenCode, Codex, Claude Code, JiuwenSwarm and DeepSeek Harness CLIs with local model fixtures. They verify that decodable pixels from the still and FFmpeg frame reach the model in order. The Bundled check also verifies that a text-only model receives no pixels. CI installs pinned external CLI versions and fails if a required CLI is unavailable. Pi and Antigravity stay out of this gate: they need provider credentials or an account sign-in that release CI does not provision.
+Release checks use the real Bundled, OpenCode, Codex, Claude Code, JiuwenSwarm, DeepSeek Harness and WorkBuddy Code CLIs with local model fixtures. They verify that decodable pixels from the still and FFmpeg frame reach the model in order. The Bundled check also verifies that a text-only model receives no pixels. CI installs pinned external CLI versions and fails if a required CLI is unavailable. Pi and Antigravity stay out of this gate: they need provider credentials or an account sign-in that release CI does not provision.
 
 在 `python-native` 中，只有推送到 `main` 时才写入两份 Harness 缓存。PR 分别恢复 Node CLI 和 JiuwenSwarm 虚拟环境。任一缓存未命中、入口不可执行或文件校验失败时，CI 只重装对应工具。连续校验失败时，请删除对应的 Actions 缓存，让下次主分支推送重建。可在两个 Restore 步骤中查看下载耗时，在 Install 步骤中查看校验或安装耗时。
 

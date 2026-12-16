@@ -48,6 +48,10 @@ export const assistant = {
     "Stop or wait for the current reply before switching conversations",
   "assistant.sessions.disabled.adding":
     "Adding references; wait before switching conversations",
+  "assistant.sessions.browsingWhileRunning": "Chat preview",
+  "assistant.sessions.backToRunning": "Back",
+  "assistant.sessions.editPreview": "Open chat",
+  "assistant.sessions.running": "Replying",
   "assistant.panel.log": "Conversation messages",
   "assistant.panel.welcomeTitle": "Start from an idea",
   "assistant.panel.welcomeLead": "Shape your next work with OpenDirector.",
@@ -169,6 +173,8 @@ export const assistant = {
   "assistant.reply.empty": "This reply produced no content.",
   "assistant.failure.login":
     "The Agent CLI is not signed in, or its credential was rejected. Sign in with that CLI, or choose another runtime in the Agent panel.",
+  "assistant.failure.cleanup":
+    "The Agent CLI process tree may still be running. Check system processes before retrying.",
   "assistant.failure.exit":
     "The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn keeps its output in the trace.",
   "assistant.failure.output":
@@ -261,6 +267,8 @@ export const assistant = {
     "Antigravity uses the sign-in, models, global skills, plugins and MCP servers of the local agy installation. The installer puts agy in ~/.gemini/bin. Run agy once in a terminal to sign in, then check again.",
   "assistant.agent.piHint":
     "Pi uses the providers, sign-in, extensions and MCP servers of the local pi installation in ~/.pi/agent. Sign in with pi auth login, then check again.",
+  "assistant.agent.workbuddyHint":
+    "WorkBuddy Code uses the sign-in and model catalog of the local codebuddy (or cbc) installation. Install the standalone npm CLI with npm install -g @tencent-ai/codebuddy-code, or use the CLI bundled with the WorkBuddy desktop app. Run codebuddy in a terminal, sign in with /login, then check again.",
   "assistant.agent.configureModel": "Configure conversation model",
   "assistant.agent.installGuide": "Installation guide ↗",
   "assistant.agent.terminal": "Run in a terminal:",

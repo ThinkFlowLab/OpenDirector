@@ -47,6 +47,10 @@ export const assistant = {
   "assistant.sessions.disabled.sending":
     "请先停止或等待当前回复结束，再切换会话",
   "assistant.sessions.disabled.adding": "正在添加参考，请稍候再切换会话",
+  "assistant.sessions.browsingWhileRunning": "会话预览",
+  "assistant.sessions.backToRunning": "返回原会话",
+  "assistant.sessions.editPreview": "切换到此会话",
+  "assistant.sessions.running": "回复中",
   "assistant.panel.log": "对话消息",
   "assistant.panel.welcomeTitle": "从一个想法开始",
   "assistant.panel.welcomeLead": "和 OpenDirector 一起构思你的下一部作品。",
@@ -168,6 +172,8 @@ export const assistant = {
   "assistant.reply.empty": "本次回复未生成内容。",
   "assistant.failure.login":
     "Agent 命令行未登录或凭据被拒绝：先用该命令行登录，或在助手面板改用其他运行时。",
+  "assistant.failure.cleanup":
+    "无法确认 Agent CLI 进程树已退出，可能仍有进程在运行。请检查系统进程后再重试。",
   "assistant.failure.exit":
     "Agent 命令行在本轮结束前退出：请检查其登录与配置，原始输出见本轮轨迹。",
   "assistant.failure.output":
@@ -254,6 +260,8 @@ export const assistant = {
     "Antigravity 使用本机 agy 安装中的登录状态、模型、全局 Skill、插件与 MCP 服务。安装器会把 agy 放在 ~/.gemini/bin。在终端运行一次 agy 完成登录后重新检查。",
   "assistant.agent.piHint":
     "Pi 使用本机 pi 安装（~/.pi/agent）中的服务商、登录状态、扩展与 MCP 服务。执行 pi auth login 登录后重新检查。",
+  "assistant.agent.workbuddyHint":
+    "WorkBuddy Code 使用本机 codebuddy（或 cbc）安装中的登录状态与模型目录。可独立安装 npm CLI（npm install -g @tencent-ai/codebuddy-code），或使用 WorkBuddy 桌面应用内置的 CLI。在终端运行 codebuddy 后执行 /login 完成登录，再重新检查。",
   "assistant.agent.configureModel": "配置对话模型",
   "assistant.agent.installGuide": "查看安装指南 ↗",
   "assistant.agent.terminal": "在终端执行：",

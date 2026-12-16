@@ -6,7 +6,6 @@ GenerationRuntime; every business write publishes a creation commit.
 import asyncio
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-import hashlib
 import hmac
 import re
 import secrets
@@ -18,7 +17,7 @@ from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, visible_item_ids
 from opendirector.application.library.voice_library import VoiceLibrary
 from opendirector.application.providers.model_availability import ModelAvailability, generation_request
-from opendirector.application.creation.generation_runtime import GenerationRuntime, _self_hosted_video
+from opendirector.application.creation.generation_runtime import GenerationRuntime, SubmissionCancelled, retry_storage_lock
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem, VideoCanvasItem, AudioCanvasItem
 from opendirector.domain.creation.base import ObjectVersion
@@ -36,6 +35,7 @@ from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.providers.runninghub_models import runninghub_parameters
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import duration_matches
+from opendirector.domain.providers.video_capabilities import H3_STANDARD_VIDEO_SECONDS
 from opendirector.domain.media.video_output import apply_video_resolution
 from opendirector.domain.voices import voice_library_capabilities
 from opendirector.ports.gateway import gateway
@@ -135,6 +135,7 @@ class CreationGeneration(GenerationRuntime):
     def __init__(self, projects, configs, provider=None, *, availability=None):
         super().__init__()
         self.projects, self.configs = projects, configs
+        self.live_phases = projects.execution.phases
         self.local_engines = None
         self.assets = CreationAssets(projects)
         self.store = ProviderMedia(self)
@@ -147,8 +148,13 @@ class CreationGeneration(GenerationRuntime):
         return self.projects._published_manifest(project_id)[0]
 
     def get_job(self, project_id, job_id):
-        return next(
-            (j for j in self.projects.snapshot(project_id).jobs if str(j.id) == str(job_id)), None)
+        return self.projects.generation_job(project_id, job_id)
+
+    async def wait_for_job(self, project_id, job_id):
+        worker = self.jobs.get(str(job_id))
+        if worker is not None and worker.project_id == str(project_id):
+            await asyncio.wait((worker.future,))
+        return await retry_storage_lock(self.get_job, project_id, job_id)
 
     def task(self, job):
         spec, model = job.inputSnapshot.spec, job.inputSnapshot.model
@@ -192,6 +198,8 @@ class CreationGeneration(GenerationRuntime):
         adapter_content = {}
         if job.runningHubSucceededAt:
             adapter_content['runningHubSucceededAt'] = job.runningHubSucceededAt.isoformat()
+        if spec.kind == 'video' and spec.arkReferenceAssetIds:
+            adapter_content['arkReferenceAssetIds'] = {str(key): value for key, value in spec.arkReferenceAssetIds.items()}
         if model.protocol in {'kling_video', 'happywan_video'}:
             prefix = 'kling' if model.protocol == 'kling_video' else 'happywan'
             adapter_content = {
@@ -313,10 +321,16 @@ class CreationGeneration(GenerationRuntime):
                 params['seed'] = spec.parameters.seed if spec.parameters.seed is not None else new_seed()
                 seconds = None  # The control video sets the length.
             elif rules['profile'] == 'fasth3-omni':
-                params = video_parameters(node, records, duration_seconds=seconds)
+                maximum = H3_STANDARD_VIDEO_SECONDS[1]
+                if config.get('videoAdapter') == 'fasth3':
+                    outputs = rules['videoCapabilities']['outputs']
+                    maximum = max(maximum, max(max(output['durations']) for output in outputs))
+                params = video_parameters(node, records, duration_seconds=seconds, max_duration=maximum)
                 if config.get('videoAdapter') == 'fasth3_dual' and node.get('videoMode') == 'first_frame':
                     params['num_inference_steps'] = 20
                 params['seed'] = spec.parameters.seed if spec.parameters.seed is not None else new_seed()
+                if spec.parameters.h3Segment is None:
+                    params.pop('num_frames', None)
             elif rules['profile'] == 'standard-video':
                 params = {}
             if seconds is None and config.get('videoCapabilities') and not control:
@@ -428,38 +442,28 @@ class CreationGeneration(GenerationRuntime):
         folder = gateway().directory(gateway().child(self.projects.state_dir, 'creation-job-locks'))
         folder.mkdir(exist_ok=True)
         claim = FileLock(gateway().child(folder, f"{task['projectId']}-{task['id']}.lock"), timeout=0, thread_local=False)
-        remote = None
         try:
             claim.acquire()
         except Timeout:
             return
         token = None
         try:
-            if _self_hosted_video(task):
-                endpoint = hashlib.sha256(task['baseURL'].rstrip('/').encode()).hexdigest()
-                remote = FileLock(gateway().child(folder, f'service-{endpoint}.lock'), timeout=0, thread_local=False)
-                while True:
-                    try:
-                        remote.acquire()
-                        break
-                    except Timeout:
-                        await asyncio.sleep(.1)  # Outside worker capacity and execution timeout.
-            latest = self.get_job(task['projectId'], task['id'])
+            latest = await retry_storage_lock(self.get_job, task['projectId'], task['id'])
             if latest is None or latest.status == 'succeeded':
                 return
-            task = self.task(latest)
-            mode = self.recovery(task, pinned)
+            task = await retry_storage_lock(self.task, latest)
+            mode = await retry_storage_lock(self.recovery, task, pinned)
             if mode not in {'submit', 'remote', 'download', 'local'} or latest.cancelRequested and (latest.remoteCancellation == 'confirmed' or mode == 'submit'):
                 return
             if mode in {'submit', 'remote'} and config is None:
                 config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
+            if config is None:
+                config = {**latest.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
             token = _INPUTS.set(latest)
             await super()._run(task, pinned, config, mode)
         finally:
             if token is not None:
                 _INPUTS.reset(token)
-            if remote is not None:
-                remote.release()
             claim.release()
 
     def _validate_spec_submission(
@@ -895,7 +899,8 @@ class CreationGeneration(GenerationRuntime):
                                   inputFingerprint=fingerprint, status='applied',
                                   pipelineExecutionId=execution['executionId'])
         if command.type == 'generation.submit':
-            pending = asyncio.create_task(asyncio.to_thread(self.prepare, command, session=session, source=source, agent_origin=agent_origin))
+            pending = asyncio.create_task(retry_storage_lock(
+                self.prepare, command, session=session, source=source, agent_origin=agent_origin))
             async def finish():
                 try:
                     receipt = await pending
@@ -938,6 +943,10 @@ class CreationGeneration(GenerationRuntime):
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
             return
+        submitting = task['status'] == 'running' and task['phase'] in {'queued', 'submit'} and not task.get('externalTaskId')
+        initial = _INPUTS.get()
+        if submitting and job.cancelRequested and not (initial and initial.cancelRequested):
+            raise SubmissionCancelled(job.phase)
         changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'runningHubSucceededAt', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
         changes['adopted'] = task.get('adopted', job.adopted)
         if changes['status'] == 'cancelled' and job.cancelRequested:
@@ -957,6 +966,10 @@ class CreationGeneration(GenerationRuntime):
         if receipt.status == 'rejected':
             code = 'revision_conflict' if receipt.issues and all(
                 issue.code == 'revision_conflict' for issue in receipt.issues) else None
+            if submitting and code == 'revision_conflict':
+                current = self.get_job(project_id, job.id)
+                if current and current.cancelRequested:
+                    raise SubmissionCancelled(current.phase)
             raise ProjectError('任务状态发生并发修改，请重新读取原任务。', 409, code=code)
 
     def _result_asset(self, task, directory):
@@ -992,7 +1005,8 @@ class CreationGeneration(GenerationRuntime):
         # the provider request or reusing an obsolete adoption decision.
         for attempt in range(16):
             try:
-                return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
+                with self.projects.execution.registration((str(job.projectId), str(job.inputSnapshot.spec.id))):
+                    return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
             except ProjectError as error:
                 if error.code != 'revision_conflict' or attempt == 15:
                     raise
@@ -1115,18 +1129,23 @@ class CreationGeneration(GenerationRuntime):
             position={'x': x, 'y': y}, width=width, height=height, parentId=origin.parentId,
             binding={'role': 'material', 'objectRef': asset_ref(asset)})
 
-    async def recover(self, project_id, job_id, session=None, *, explicit=False):
-        job = self.get_job(project_id, job_id)
+    async def recover(self, project_id, job_id, session=None, *, explicit=False, wait=False):
+        job = await retry_storage_lock(self.get_job, project_id, job_id)
         if job is None or job.status == 'succeeded':
             return job
         worker = self.jobs.get(str(job_id))
         if worker and not worker.future.done():
-            return job
+            if not wait:
+                return job
+            await asyncio.wait((worker.future,))
+            job = await retry_storage_lock(self.get_job, project_id, job_id)
+            if job is None or job.status == 'succeeded':
+                return job
         if job.cancelRequested and not explicit:
             return job
-        task = self.task(job)
-        pinned = str(self.directory(project_id))
-        mode = self.recovery(task, pinned)
+        task = await retry_storage_lock(self.task, job)
+        pinned = str(await retry_storage_lock(self.directory, project_id))
+        mode = await retry_storage_lock(self.recovery, task, pinned)
         if job.cancelRequested and (job.remoteCancellation == 'confirmed' or mode not in {'remote', 'download', 'local'}):
             return job  # Stop intent can be reconciled, never turned into a fresh submission.
         if mode not in {'submit', 'remote', 'download', 'local'}:
@@ -1163,7 +1182,15 @@ class CreationGeneration(GenerationRuntime):
         if config is not None:
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
         self._launch(task, pinned, config, mode)
+        if wait:
+            await asyncio.wait((self.jobs[str(job_id)].future,))
         return job
+
+    async def settle_submission(self, project_id, command_id):
+        """Wait for an already accepted submission continuation before control."""
+        pending = self.accepting.get((str(project_id),str(command_id)))
+        if pending:
+            await asyncio.shield(pending)
 
     async def cancel(self, project_id, job_id, session):
         self.cancelled.add(job_id)
@@ -1196,9 +1223,12 @@ class CreationGeneration(GenerationRuntime):
             self.checkpoint(project_id, task, str(self.directory(project_id)))
         self.cancelled.discard(job_id)
 
-    async def start(self):
+    async def start(self, *, workshop=None):
         for project in self.projects.list_projects()['projects']:
-            for job in self.projects.snapshot(project['id']).jobs:
+            snapshot = self.projects.snapshot(project['id'])
+            if workshop and snapshot.editorDocuments:
+                await asyncio.to_thread(workshop.recover_interrupted_runs, snapshot.editorDocuments)
+            for job in snapshot.jobs:
                 if job.status in {'queued', 'running', 'interrupted'} or job.status == 'failed' and job.resumeAllowed:
                     if job.cancelRequested:
                         await self.cancel(project['id'], str(job.id), None)
@@ -1212,3 +1242,4 @@ class CreationGeneration(GenerationRuntime):
             if not any(key in self.committing and value is worker for key, value in self.jobs.items()):
                 worker.future.cancel()
         await asyncio.gather(*(w.future for w in workers), return_exceptions=True)
+        await self.downloads.close()

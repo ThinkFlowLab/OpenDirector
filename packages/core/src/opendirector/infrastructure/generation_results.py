@@ -1,5 +1,7 @@
 """Private recovery cache. Locators never appear in public task receipts."""
+import anyio
 import hashlib
+from opendirector.infrastructure.rename import replace_file_atomic
 import json
 import os
 from pathlib import Path
@@ -7,9 +9,11 @@ import re
 import tempfile
 from urllib.parse import urlsplit
 
+from opendirector.domain.generation import GeneratedVideoTooLarge
 from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.infrastructure.app_settings import default_video_limit_mib
+from opendirector.infrastructure.creation_uploads import inspect_file
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.media.async_work import blocking
 from opendirector.media.probe import probe_file
@@ -41,12 +45,6 @@ def _locator_url(url):
     return url
 
 
-def video_limit_error(limit, size):
-    return ProjectError(
-        f'生成视频超限 / Generated video exceeds the limit ({limit // (1024 * 1024)} MiB; {size} bytes).',
-        413, code='generated_video_size_limit')
-
-
 class GenerationResults:
     def __init__(self, directory, task_id, *, video_limit_mib=default_video_limit_mib):
         self.video_limit_mib = video_limit_mib
@@ -66,7 +64,7 @@ class GenerationResults:
             return None
         try:
             value = read_json(path)
-            if value['suffix'] not in {'png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'mp3', 'wav', 'md', 'txt'}:
+            if value['suffix'] not in {'png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'md', 'txt'}:
                 raise ValueError()
             if value.get('url'):
                 parts = urlsplit(value['url'])
@@ -101,7 +99,41 @@ class GenerationResults:
         self._prepare()
         write_json(child(self.directory, 'submission.json'), {'submission': value, 'sha256': _submission_digest(value)})
 
-    def data(self):
+    async def stream(self, suffix, chunks, limit=MAX_ASSET_BYTES, *, artifact=None):
+        await anyio.to_thread.run_sync(self._prepare)
+        target = self.artifact_file(artifact) if artifact else child(self.directory, 'output')
+        if not artifact:
+            metadata = self.metadata()
+            if metadata and metadata['suffix'] != suffix:
+                raise ProjectError('生成结果格式与恢复记录不一致。', 409)
+            if not metadata:
+                write_json(child(self.directory, 'result.json'), {'suffix': suffix})
+        fd, temporary = tempfile.mkstemp(prefix=f'{target.name}.staging-', dir=self.directory)
+        size = 0
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                async for chunk in chunks:
+                    size += len(chunk)
+                    if size > min(limit, MAX_ASSET_BYTES):
+                        raise ProjectError('生成结果超过 50 MB，无法保存到项目。', 413)
+                    await anyio.to_thread.run_sync(stream.write, chunk)
+                await anyio.to_thread.run_sync(stream.flush)
+                await anyio.to_thread.run_sync(os.fsync, stream.fileno())
+            staged = Path(temporary)
+            if not size:
+                raise ProjectError('生成服务返回了无法识别或不完整的结果。')
+            expected = 'image' if suffix == 'jpg' else 'video'
+            kind, _ = await anyio.to_thread.run_sync(
+                lambda: inspect_file(staged, f'result.{suffix}', expected_kind=expected, verify_packets=True))
+            if kind != expected:
+                raise ProjectError('文件实际类型与声明类型不一致。')
+            await anyio.to_thread.run_sync(replace_file_atomic, staged, target)
+            if not artifact:
+                write_json(child(self.directory, 'result.json'), {'suffix': suffix})
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+    def data(self, *, load=True):
         metadata = self.metadata()
         path = child(self.directory, 'output')
         if not metadata or not path.exists():
@@ -110,17 +142,16 @@ class GenerationResults:
         if metadata['suffix'] == 'mp4' and metadata.get('fileBacked') is True:
             limit = self.video_limit_mib() * 1024 * 1024
             if size > limit:
-                raise video_limit_error(limit, size)
+                raise GeneratedVideoTooLarge(limit, size, 'total')
             return 'mp4', path
         if size > MAX_ASSET_BYTES:
             raise ProjectError('生成恢复缓存超过大小限制。', 409)
-        return metadata['suffix'], path.read_bytes()
+        return metadata['suffix'], path.read_bytes() if load else None
 
     async def stream_video(self, chunks, declared_size=None):
-        """Checkpoint a complete original after writing bounded chunks."""
         limit = await blocking(self.video_limit_mib) * 1024 * 1024
         if declared_size is not None and declared_size > limit:
-            raise video_limit_error(limit, declared_size)
+            raise GeneratedVideoTooLarge(limit, declared_size, 'total')
         self._prepare()
         metadata = self.metadata() or {}
         if metadata.get('suffix', 'mp4') != 'mp4':
@@ -133,7 +164,7 @@ class GenerationResults:
                 async for chunk in chunks:
                     size += len(chunk)
                     if size > limit:
-                        raise video_limit_error(limit, size)
+                        raise GeneratedVideoTooLarge(limit, size, 'received')
                     await blocking(stream.write, chunk)
                 if not size or (declared_size is not None and size != declared_size):
                     raise ProjectError('成片下载不完整，请恢复原任务。', 502)
@@ -144,14 +175,15 @@ class GenerationResults:
 
                 await blocking(sync)
             try:
-                media = await blocking(probe_file, Path(temporary), 'video', include_container=True)
+                media = await blocking(probe_file, Path(temporary), 'video',
+                                       include_container=True, verify_packets=True)
                 if 'mp4' not in media['container'].split(',') or media['majorBrand'] == 'qt':
                     raise ValueError()
             except (ProjectError, ValueError):
                 raise ProjectError('无法读取生成的 MP4，请恢复原任务。', 502, code='invalid_generated_video') from None
             write_json(child(self.directory, 'result.json'),
                        {**metadata, 'suffix': 'mp4', 'fileBacked': True})
-            os.replace(temporary, output)
+            await blocking(replace_file_atomic, Path(temporary), output)
             return output
         finally:
             Path(temporary).unlink(missing_ok=True)
@@ -181,7 +213,7 @@ class GenerationResults:
         prepared = []
         for record in records:
             data = record['data']
-            if len(data) > MAX_ASSET_BYTES:
+            if data is not None and len(data) > MAX_ASSET_BYTES:
                 raise ProjectError('生成结果超过 50 MB，无法保存到项目。', 413)
             identity = {'role': record['role'], 'variant': record.get('variant'), 'track': record.get('track'),
                         'suffix': record['suffix']}
@@ -192,13 +224,18 @@ class GenerationResults:
                 target = self.artifact_file(identity)
             except (KeyError, ValueError):
                 raise ProjectError('生成产物的标识无效，无法保存到项目。', 409) from None
+            if data is None:
+                if not target.is_file():
+                    raise ProjectError('生成恢复缓存无效，请保留原文件并核对任务。', 409)
+                prepared.append({key: value for key, value in identity.items() if value is not None})
+                continue
             fd, temporary = tempfile.mkstemp(prefix='.artifact-', dir=self.directory)
             try:
                 with os.fdopen(fd, 'wb') as stream:
                     stream.write(data)
                     stream.flush()
                     os.fsync(stream.fileno())
-                os.replace(temporary, target)
+                replace_file_atomic(Path(temporary), target)
             finally:
                 Path(temporary).unlink(missing_ok=True)
             prepared.append({key: value for key, value in identity.items() if value is not None})
@@ -257,7 +294,7 @@ class GenerationResults:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, child(self.directory, 'output'))
+            replace_file_atomic(Path(temporary), child(self.directory, 'output'))
             write_json(child(self.directory, 'result.json'), {'suffix': suffix})
         finally:
             Path(temporary).unlink(missing_ok=True)

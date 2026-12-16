@@ -49,10 +49,11 @@ async def empty_skills(*args):
 def assistant(tmp_path, monkeypatch):
     """A project whose first turn blocks until the test lets it finish."""
     contexts = []
-    gate = {'started': threading.Event(), 'release': threading.Event()}
+    gate = {'started': threading.Event(), 'release': threading.Event(), 'earlier': []}
 
     async def stream(self, run):
         contexts.append(run.messages)
+        gate['earlier'].append(run.earlier_references)
         gate['started'].set()
         yield {'type': 'delta', 'text': '收到：' + run.messages[-1]['content']}
         await asyncio.to_thread(gate['release'].wait, 10)
@@ -123,6 +124,7 @@ def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistan
         running = pool.submit(client.post, path + '/turns', json={
             'id': first, 'runtime': 'default', 'conversationId': cid, 'text': '先做这个'})
         assert gate['started'].wait(5)
+        assert client.put(path + '/draft', json={'conversationId': cid, 'draft': '再补一句'}).status_code == 200
         sent = client.post(path + '/messages', json={
             'id': second, 'runtime': 'default', 'conversationId': cid, 'text': '再补一句'})
         assert sent.status_code == 202, sent.text
@@ -132,6 +134,7 @@ def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistan
         waiting = client.get(path).json()
         assert [item['status'] for item in waiting['messages']] == ['complete', 'streaming', 'queued']
         assert waiting['activeTurnId'] == first
+        assert waiting['draft'] == ''
         # The ordering counter stays server-side: a view echoes the read model
         # back as a draft, and Draft forbids members it does not declare.
         assert 'queueSeq' not in waiting
@@ -215,6 +218,36 @@ def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
     assert [item['status'] for item in client.get(path).json()['messages']] == [
         'complete', 'stopped', 'cancelled']
     assert len(contexts) == 1
+
+
+def test_cancelled_requests_and_references_stay_in_history_only(assistant):
+    client, path, contexts, gate = assistant
+    base = path.removesuffix('/assistant')
+    asset = client.post(base + '/commands', json={
+        'projectId': base.rsplit('/', 1)[1], 'commandId': str(uuid4()), 'type': 'asset.writeText',
+        'payload': {'name': 'unused.md', 'text': 'draft'}}).json()['changed'][0]['id']
+    first = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(client.post, path + '/turns', json={'id': first, 'text': 'opening'})
+        assert gate['started'].wait(5)
+        for text in ('discard one', 'discard two'):
+            queued = client.post(path + '/messages', json={'id': str(uuid4()), 'text': text, 'assets': [asset]})
+            assert queued.status_code == 202
+        assert client.post(path + f'/turns/{first}/stop').is_success
+        gate['release'].set()
+        pending.result(timeout=5)
+
+    for text, assets in (('continue', []), ('discard one', [asset]), ('next', [])):
+        result = client.post(path + '/turns', json={'id': str(uuid4()), 'text': text, 'assets': assets})
+        assert frames(result)[-1]['error'] is None
+    saved = client.get(path).json()['messages']
+    assert [row['text'] for row in saved if row['status'] == 'cancelled'] == ['discard one', 'discard two']
+    assert saved[2]['turnReferences'][0]['asset']['assetId'] == asset
+    assert [row['content'] for row in contexts[1] if row['role'] == 'user'] == ['opening', 'continue']
+    assert [row['content'].splitlines()[0] for row in contexts[2] if row['role'] == 'user'] == [
+        'opening', 'continue', 'discard one']
+    assert gate['earlier'][:3] == [(), (), ()]
+    assert [str(ref.id) for ref in gate['earlier'][3]] == [saved[-4]['turnReferences'][0]['id']]
 
 
 def test_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch):
@@ -429,3 +462,28 @@ def test_stop_and_interruption_of_a_dispatched_turn_keep_its_duration(gated, man
     last = replies(client, path)[-1]
     assert last['status'] == 'interrupted' and last['durationMs'] == 250
     assert trace_of(client, path)[failed]['durationMs'] == 250
+
+
+def test_background_dispatch_preserves_draft_saved_after_queueing(gated):
+    client, path, contexts, gates = gated
+    cid = client.get(path).json()['conversationId']
+    other, first, second = (str(uuid4()) for _ in range(3))
+    draft = dict(conversationId=cid, draft='Keep this draft', draftContent=[{'type': 'text', 'text': 'Keep this draft'}],
+                 skills=['screenplay'], assets=[{'id': str(uuid4()), 'name': 'notes.txt'}])
+    with ThreadPoolExecutor() as pool:
+        pending = start_chain(pool, client, path, cid, first, second, gates, contexts)
+        try:
+            assert client.put(path + '/draft', json=draft).status_code == 200
+            assert client.post(path + '/conversations', json={'id': other}).status_code == 200
+            gates['a'].set()
+            assert wait_until(lambda: 'b' in gates)
+            saved = client.get(path + '/conversations/' + cid).json()
+            assert saved['activeTurnId'] == second
+            assert {key: saved[key] for key in draft} == draft
+        finally:
+            for gate in gates.values():
+                gate.set()
+        assert frames(pending.result(timeout=5))[-1]['error'] is None
+    assert client.get(path).json()['conversationId'] == other
+    reopened = client.post(path + '/conversations/' + cid + '/activate').json()
+    assert {key: reopened[key] for key in draft} == draft

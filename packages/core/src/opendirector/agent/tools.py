@@ -368,6 +368,11 @@ def tools() -> list[dict]:
          ['modelConfigId', 'connectionId', 'voiceId']),
     ]:
         result.append(tool_schema(name, description, {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False}))
+    from opendirector.domain.creation.character_workshop import WorkshopRequest
+    workshop_request = WorkshopRequest.model_json_schema()
+    workshop_definitions = workshop_request.pop('$defs', {})
+    result.append(tool_schema('workshop', 'Read or execute character replacement workshop operations using the same persisted service as the UI. Use sourceName with anchor or nameAnchor to place rectangles of the same person under a shared binding in one segment. split/merge edit both tracks while retaining results. keep places source footage and requires replaceConfirmed when occupied. selectCandidate places a completed video candidate on the result track. adopt accepts a candidate. deleteResult clears current result content while retaining historical runs. cancel stops selected runIds during analysis or execution and requests cancellation of submitted jobs. Use save for editable intent and prompt for analysis/compilation without generation. exportTimeline creates a new timeline node with editable source and result clips, including unadopted candidates, and fills gaps with source footage; download creates the same editable timeline document without a canvas node. Video rendering uses the shared browser timeline renderer, so the browser must stay open for export or download. language sets analysis/prompt language. Never invent user-confirmed anchors. Query project editorDocuments for revisions and data.',
+        {'type':'object','properties':{'editorId':{'type':'string','format':'uuid'},'request':workshop_request},'$defs':workshop_definitions,'required':['editorId'],'additionalProperties':False}))
     return result
 
 
@@ -433,7 +438,7 @@ class AgentTools:
     async def execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto',
-                      motion_inspect_session=None) -> JsonValue:
+                      motion_inspect_session=None, stop_event=None) -> JsonValue:
         if name in {'audio_transcribe', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
                     'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             try:
@@ -694,6 +699,7 @@ class AgentTools:
                 inspect_res = await asyncio.to_thread(
                     inspect_web_motion_frames,
                     chrome_session=motion_inspect_session,
+                    cancel_event=stop_event,
                     web=web_dump,
                     width=int(doc.data.width),
                     height=int(doc.data.height),
@@ -851,14 +857,19 @@ class AgentTools:
             deadline = _time.monotonic() + timeout_sec
             status = started
             while status.get('status') not in {'done', 'failed', 'cancelled'}:
+                if stop_event is not None and stop_event.is_set():
+                    await asyncio.to_thread(motion_web_render_manager.cancel_job, job_id)
+                    raise asyncio.CancelledError()
                 if _time.monotonic() >= deadline:
                     await asyncio.to_thread(motion_web_render_manager.cancel_job, job_id)
                     raise ProjectError('动效导出等待超时。', 504, code='motion_render_failed')
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.05)
                 status = motion_web_render_manager.get_status(job_id)
             if status.get('status') != 'done':
                 err_code = str(status.get('errorCode') or ('motion_render_cancelled' if status.get('status') == 'cancelled' else 'motion_render_failed'))
                 raise ProjectError(str(status.get('error') or 'Web 动效导出失败。'), 500, code=err_code)
+            if stop_event is not None and stop_event.is_set():
+                raise asyncio.CancelledError()
             out_src = motion_web_render_manager.get_video_path(job_id, expected_project_id=str(project_id))
             if work is not None and target_arg is not None:
                 def _write_exec_mp4() -> None:
@@ -872,6 +883,7 @@ class AgentTools:
                         project_id,
                         item_id=publish_item_id,
                         editor_id=doc.id,
+                        expected_editor_revision=doc.revision,
                         mp4_path=out_src,
                         command_id=command_id,
                         title=title,
@@ -954,6 +966,22 @@ class AgentTools:
             except VoiceInputError as err:
                 err._invalid_tool_input = True
                 raise
+        if name == 'workshop':
+            workshop = getattr(self.generation, 'character_workshop', None)
+            if workshop is None:
+                from opendirector.agent.prompt_rewrite import prepare_model
+                from opendirector.application.character_workshop import CharacterWorkshop
+                workshop = self.generation.character_workshop = CharacterWorkshop(self.projects, self.generation,
+                    prompt_optimization=self.prompt_optimization, cli_rewrite=cli_prompt_rewrite, cli_prepare=prepare_model)
+            editor_id = UUID(arguments['editorId'])
+            if not arguments.get('request'):
+                return (await asyncio.to_thread(workshop.get, project_id, editor_id)).model_dump(mode='json')
+            request = arguments['request']
+            if request.get('action') in {'generate', 'generateBatch', 'frame', 'prompt'} and (native_runtime or config):
+                selection = AssistantModel(runtime=native_runtime or 'default', modelId=(config or {}).get('id'),
+                    runtimeModel=runtime_model, thinking=thinking)
+                request = {**request, 'assistantModel': selection.model_dump(mode='json')}
+            return (await workshop.action(project_id, editor_id, request, session, source='agent')).model_dump(mode='json')
         if name == 'read_project':
             try:
                 view = arguments.get('view', 'full')

@@ -16,6 +16,7 @@ Harness 指承担模型调用、工具执行和上下文管理的 Agent 执行�
 | DeepSeek Harness | dsh，优先 PATH，再查找常见 CLI 安装目录，以 acp profile 运行标准 JSON-RPC | CLI 原生 profile、模型目录与认证 |
 | Pi | pi，优先 PATH，再查找 `~/.pi/agent/bin`，每轮一个 `--mode json` 进程读取原生 JSONL 事件流 | 本机 `~/.pi` 的 provider 认证、设置与模型目录 |
 | Antigravity | agy，优先 PATH，再查找安装器使用的 `~/.gemini/bin`，每轮一个 `--input-format stream-json --output-format stream-json` 进程，提示从 stdin 输入 | 本机 agy 的账号登录、模型目录与全局设置 |
+| WorkBuddy Code | codebuddy/cbc，优先 PATH，再查找 WorkBuddy 桌面应用内置 CLI 目录与 npm 全局等常见 CLI 安装目录，每轮一个 `-p --input-format stream-json --output-format stream-json --replay-user-messages` 进程，提示以 stream-json 用户消息写入 stdin | CLI 原生认证与模型目录（含推理档位） |
 
 Default 与 OpenCode CLI 分别配置。外部 CLI 不读取 OpenDirector 保存的模型凭证。进程继承服务端环境，包括 PATH 和第三方 API 配置。
 
@@ -65,11 +66,29 @@ Default 将模型配置中的输入模态传入内置引擎。外部 harness 使
 
 Search citations keep their native markers in the original reply and trace. Completed Codex MCP web-search results supply validated source IDs, HTTP(S) URLs and titles through `sources` events; the conversation retains this metadata with the reply. The UI splits tool activities using raw text offsets before formatting prose citations as source links, and uses the same formatting for copying. Code examples remain literal. Missing sources and incomplete final markers have a localized fallback. For saved Codex replies without source metadata, queries derive it from the matching turn's project-local trace without rewriting the conversation; a bounded metadata cache is invalidated by trace modification time and size. Reading a trace never requests a model call.
 
-同一工程同时只执行一个回复。运行期间仍可提交补充消息：`POST /assistant/messages` 在空闲时直接开始一轮，在运行中返回 202 并按 `queueSeq` 把消息排入投递队列，本轮结束后依次运行。`end` 事件带 `nextTurnId` 时事件流不关闭，客户端因此能在同一条连接上接着收到下一轮；断线重连用 `GET /turns/{turn_id}/events?after=<seq>` 从已收到的最后一帧续读；链已经推进到下一轮时，客户端手里上一轮的 turn id 同样能找到这条链，不必等页面刷新。排队消息立即出现在会话里并可读；停止时整条链一起停止，排队消息标记为 `cancelled` 并保留下来供用户重新发送。运行事件转换为回复正文和工具活动，保存到对应会话；原生事件与业务工具事件追加到 `agent-runs/<turn-id>.<runtime>.jsonl`。桌面版 Default 的新回复记录 `traceEngine: pi`，按轮次读取 Pi 和模型轨迹。未标记的 Default 回复沿用 OpenCode 轨迹。
+同一工程的不同会话可以同时回复。打开历史会话先预览，选择「切换到此会话」后即可编辑草稿或发送消息。切换会话、关闭画布和断开事件流只会停止当前视图的订阅。回到会话时，客户端读取已保存的消息和草稿，并重新连接仍在运行的回合。协议 2 通过 `assistant_runs` 更新运行中的会话列表。
+
+普通消息发送后，如果浏览器没有收到确认，同一标签页会保留回合 ID 和请求摘要。原样重试时，客户端先检查会话，接回运行中的回复或读取已保存的结果。服务端未收到请求时沿用原 ID。修改请求或在确认后再次发送会创建新回合。
+
+会话保存在 `agent-runs/conversations/<conversation_id>.json`。首次修改旧版会话时写入分文件和版本 2 的 `index.json`，保留原始 `conversation.json`。服务端先准备临时文件，发布前复查编辑权限。如果更新已有会话时在两次索引写入之间中断，下次读取会根据 `pending` 指向的文件恢复摘要和回合归属。
+
+同一会话按顺序执行回复。运行期间仍可提交补充消息：`POST /assistant/messages` 在空闲时直接开始一轮，在运行中返回 202 并按 `queueSeq` 把消息排入投递队列，本轮结束后依次运行。`end` 事件带 `nextTurnId` 时事件流不关闭，客户端因此能在同一条连接上接着收到下一轮；断线重连用 `GET /turns/{turn_id}/events?after=<seq>` 从已收到的最后一帧续读；链已经推进到下一轮时，客户端手里上一轮的 turn id 同样能找到这条链，不必等页面刷新。排队消息立即出现在会话里并可读；停止时整条链一起停止，排队消息标记为 `cancelled` 并保留下来供用户重新发送。后续回合的模型上下文会排除这些已取消的消息及其引用。运行事件转换为回复正文和工具活动，保存到对应会话；原生事件与业务工具事件追加到 `agent-runs/<turn-id>.<runtime>.jsonl`。桌面版 Default 的新回复记录 `traceEngine: pi`，按轮次读取 Pi 和模型轨迹。未标记的 Default 回复沿用 OpenCode 轨迹。
 
 Default 的模型网关在 `agent-runs/<turn-id>.model.jsonl` 记录实际转发的请求体，包括生效的系统消息、会话上下文、工具 Schema 与模型参数。请求 ID 关联上游 HTTP 状态、响应头等待耗时和传输错误。该文件仅供本地调试，创建权限为 `0600`，不记录 HTTP 鉴权头。回复片段、工具结果和 token 用量仍见原生轨迹。
 
-停止或流连接断开时，适配层终止进程组，Gateway 关闭新调用入口并等待已接受操作结束；API 保存部分回复并释放运行占用。业务操作以各自回执确认，远端生成任务仍通过任务取消命令处理。
+显式停止只作用于指定会话的回复和排队消息。客户端在续读和停止请求中携带 `conversationId`。如果停止请求返回 `pending: true`，清理仍在进行，需等该会话释放后再发送。已提交的操作保留原有回执，已受理的远端生成任务需单独取消。
+
+Conversations in the same project can run concurrently. Open the history list to preview another chat, then select **Open chat** to edit its draft or send a message. Switching chats or disconnecting detaches the viewer. Reopening restores the saved messages and draft and reconnects to any active reply. Protocol 2 reports running chats through `assistant_runs`.
+
+Until the browser confirms an ordinary send, the tab retains the turn ID and a digest of the request. An unchanged retry first checks the conversation and attaches to an active reply or restores a saved result. If the request never arrived, the retry uses the original ID. Changing the request or sending again after confirmation starts a new turn.
+
+The first change to a legacy conversation preserves `conversation.json` and writes a version 2 index and individual files under `agent-runs/conversations/`. The service stages files before rechecking the lease for publication. If a thread update stops between index writes, the next read uses the thread marked `pending` to rebuild its summary and turn ownership.
+
+Replies within a chat run in order. Include `conversationId` when following or stopping a turn. Stop applies to the selected chain and its queued messages. Cancelled messages remain in history for explicit resubmission. Later turns exclude their text and references from model context. A response with `pending: true` means cleanup is still in progress. Committed operations retain their receipts. Cancel accepted remote generation jobs separately.
+
+停止原生 CLI 时，常规和强制终止都只等待有限时间。无法确认进程树已退出时，即使直接子进程随后退出，也将回复保存为 `interrupted`，保留已收到的文字和 `agent_cli_cleanup_failed`。会话可继续使用，重试前应先检查系统中是否仍有相关进程。
+
+Normal and forced CLI shutdown both use bounded waits. If tree cleanup cannot be confirmed, the reply retains its partial text and records `interrupted` with `agent_cli_cleanup_failed`, even if a fallback stops the direct child. The conversation can continue. Check for surviving processes before retrying.
 
 原生 CLI 的 stdout 不保证每行都是事件：它会在事件之间输出警告、横幅、纯文本错误或结构化日志。事件按各运行时自己的类型集合与必需字段识别，其余行按诊断记入本轮轨迹（截断到 2000 字符，并替换本轮任务令牌与 provider 密钥），本轮继续；失败信息里保留它的首行，按 200 字符截断；只有整轮没有任何可读事件才判为失败。失败的一轮在助手消息上同时保存解释文字和稳定的 `errorCode`：`agent_cli_login` 表示命令行凭据被拒绝，`agent_cli_exit` 表示进程退出并附带它自己的首行输出，`agent_cli_output_invalid` 表示只有不可读输出而没有事件。界面按当前显示语言重新渲染该代码，事后切换语言仍是同一句解释；原始输出留在轨迹与错误文本里供排查。
 
@@ -138,6 +157,7 @@ English summary: a Job created by an Agent `generation.submit` records `agentRun
 | 桌面版 Default | 内置 Pi 使用 read 和系统 Shell，Windows 使用 PowerShell，业务操作经 opendirector CLI 校验 |
 | 外部 Pi | `--approve --tools read,bash,write,edit`：只读、Shell 和文件编辑；Skill 与 `AGENTS.md` 由原生加载器从本轮目录读取，业务操作通过 Shell 调用 opendirector |
 | Antigravity | `--settings` 仅本次生效：固定 `agentMode` 为默认模式、开启终端沙箱并使用 `proceed-in-sandbox`，命令在沙箱内自动运行；沙箱会拦截 opendirector 连接本地应用的 socket，因此只允许 `command(opendirector)` 在沙箱外运行。另允许 `read_file(*)` 和写入本轮执行目录，拒绝 `execute_url(*)`、`download_url(*)`；其他命令申请离开沙箱或其余需审批的动作在 headless 模式下自动拒绝，不使用 `--dangerously-skip-permissions`。用户全局设置可能启用 auto 模式（v1.5.7 起默认），该模式会自行判断沙箱外命令，所以按次固定模式。Skill 由原生加载器从本轮目录的 `.agents/skills` 读取，业务操作通过 Shell 调用 opendirector |
+| WorkBuddy Code | 权限模式固定为 `dontAsk`，明确允许 Skill、Read、ViewImage、Shell 与业务 CLI；Shell 工具名在 Windows 为 PowerShell、其余平台为 Bash；按轮固定，不继承用户全局设置。就绪探针用 `--max-turns 0` 的零模型调用 headless 启动，未登录时按门禁文本判 `needs_login` |
 
 Antigravity 的上述策略只在 macOS 上用已登录的 agy 验证过；Linux 与 Windows 上 agy 是否按该策略执行沙箱尚未验证，目前不承诺这两个平台的支持。
 

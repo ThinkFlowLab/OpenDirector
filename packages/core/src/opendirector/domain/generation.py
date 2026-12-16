@@ -18,6 +18,21 @@ class ResultCheck(BaseModel):
     humanReviewRequired: bool = Field(default=True, description='Whether creative quality still requires human review.')
 
 
+class VideoSaveLimit(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    limitBytes: int = Field(gt=0)
+    bytes: int = Field(gt=0)
+    sizeKind: Literal['total', 'received']
+
+
+class GeneratedVideoTooLarge(ProjectError):
+    def __init__(self, limit: int, size: int, size_kind: Literal['total', 'received']):
+        self.video_save_limit = VideoSaveLimit(limitBytes=limit, bytes=size, sizeKind=size_kind)
+        label = '已接收至少' if size_kind == 'received' else '文件大小'
+        super().__init__(f'生成视频超限：{label} {size} 字节，上限 {limit} 字节。',
+                         413, code='generated_video_size_limit')
+
+
 class GenerationFailure(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     category: Literal['input', 'reference', 'authentication', 'permission', 'quota', 'rate_limit',
@@ -28,6 +43,7 @@ class GenerationFailure(BaseModel):
     providerCode: str | None = Field(default=None, max_length=160, description='Provider error code.')
     requestId: str | None = Field(default=None, max_length=200, description='Provider request ID.')
     httpStatus: int | None = Field(default=None, ge=100, le=599, description='Provider HTTP response status.')
+    videoSaveLimit: VideoSaveLimit | None = Field(default=None, description='Generated video save-limit observation when available.')
     providerStatus: Literal['failed', 'cancelled', 'expired'] | None = Field(default=None, description='Provider terminal task status.')
 
 

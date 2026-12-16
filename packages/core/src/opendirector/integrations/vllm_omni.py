@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error
@@ -214,7 +215,9 @@ class VllmOmniGeneration:
                     if status == 'completed':
                         stage = 'download'
                         if result_ready:
-                            await result_ready('mp4', url + '/content')
+                            pending = await result_ready('mp4', url + '/content')
+                            if isinstance(pending, PendingDownload):
+                                return 'mp4', pending
                         return 'mp4', await self._download(client, config, url + '/content', recovery_cache)
                     if status in {'failed', 'cancelled', 'expired'}:
                         if status == 'failed' and _missing_latents(value):
@@ -243,7 +246,7 @@ class VllmOmniGeneration:
 
     async def resume_result(self, config, suffix, url, *, recovery_cache=None):
         try:
-            async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=trust_environment(config['url'], config=config), timeout=httpx.Timeout(240, connect=15)) as client:
+            async with download_client(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=trust_environment(config['url'], config=config), timeout=httpx.Timeout(240, connect=15)) as client:
                 return suffix, await self._download(client, config, url, recovery_cache if suffix == 'mp4' else None)
         except httpx.TimeoutException:
             raise transport_failure('download', timeout=True) from None

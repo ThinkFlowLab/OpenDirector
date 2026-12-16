@@ -77,10 +77,12 @@ const sessionReady = (async () => {
 export class ApiError extends Error {
   status: number | null;
   code: string;
-  constructor(message: string, status: number | null, code: string) {
+  readonly details?: unknown;
+  constructor(message: string, status: number | null, code: string, details?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -105,6 +107,7 @@ export async function responseError(response: Response) {
       : tNow("api.requestFailed", { status: response.status }),
     response.status,
     error?.code ?? "operation_rejected",
+    error?.details,
   );
 }
 
@@ -124,12 +127,13 @@ export function setLeaseRecovery(recover: LeaseRecovery | undefined) {
 const PROJECT_PATH = /^\/creation\/projects\/([^/?]+)\//;
 
 // Leave connection capacity for opening projects and accepting commands.
-const backgroundReads = new PriorityLimiter(2);
+export const backgroundReads = new PriorityLimiter(3);
+const metadataReads = new PriorityLimiter(2);
 export function backgroundRead<T>(task: () => Promise<T>, signal?: AbortSignal) {
-  return backgroundReads.run(task, { signal });
+  return metadataReads.run(() => backgroundReads.run(task, { signal }), { signal });
 }
 
-const BACKGROUND_PROJECT_READ = /^\/creation\/projects\/[^/]+\/(?:assistant(?:\/[^?]*)?|reference-catalog(?!\?nodeId=)|reference-evidence|canvas-texts|history|version-counts)(?:\?|$)/;
+const BACKGROUND_PROJECT_READ = /^\/creation\/projects\/[^/]+\/(?:assistant\/(?!conversations(?:\/[^/?]+)?(?:\?|$))[^?]*|reference-catalog(?!\?nodeId=)|reference-evidence|canvas-texts|history|version-counts)(?:\?|$)/;
 
 export function request<T>(path: string, options: RequestInit = {}, leaseRenewed = false): Promise<T> {
   const run = () => requestNow<T>(path, options, leaseRenewed);

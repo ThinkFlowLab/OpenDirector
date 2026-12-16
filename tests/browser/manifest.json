@@ -271,6 +271,14 @@
       "note": "First launch: workspace mode, assistant prerequisite, task-specific model setup and direct access to examples."
     },
     {
+      "file": "canvas/first_run_harness_without_model.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "First launch: a ready CLI harness starts without an OpenDirector language model when no text model is configured."
+    },
+    {
       "file": "node_media_upload.mjs",
       "lanes": ["gate"],
       "note": "Media uploaded into an existing node is saved as an asset instead of a page-local preview that disappears on refresh."
@@ -909,6 +917,15 @@
       ],
       "previewSafe": true,
       "note": "Motion Studio create, template load, duration edit, authoritative save, reload persistence, and zh-CN/en-US UI labels."
+    },
+    {
+      "file": "canvas/character_workshop.mjs",
+      "fixture": false,
+      "previewSafe": false,
+      "lanes": [
+        "manual"
+      ],
+      "note": "Requires creation_server.py --workshop-fixture, FFmpeg and FFprobe. Models are explicit doubles."
     }
   ]
 }

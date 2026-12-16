@@ -24,6 +24,7 @@ from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
+from opendirector.ports.execution import live_snapshot
 
 DELIVERY_GUIDANCE = ('Inspect this existing asset directly. Local copies and extracted inspection frames do not need '
     'publishing or new canvas items. Publish only new deliverables; create another display only when requested.')
@@ -31,8 +32,8 @@ DELIVERY_GUIDANCE = ('Inspect this existing asset directly. Local copies and ext
 COLLECTIONS = {'canvas_item': 'canvasItems', 'generation_spec': 'generationSpecs',
                'reference': 'references', 'editor_document': 'editorDocuments',
                'asset': 'assets', 'job': 'jobs', 'result': 'results'}
-DOWNSTREAM = {'text': {'text', 'image', 'video', 'motion'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject', 'motion'},
-              'video': {'text', 'video', 'audio', 'timeline', 'subject', 'motion'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
+DOWNSTREAM = {'text': {'text', 'image', 'video', 'motion'}, 'image': {'text', 'image', 'video', 'audio', 'timeline', 'subject', 'motion', 'character_workshop'},
+              'video': {'text', 'video', 'audio', 'timeline', 'subject', 'motion', 'character_workshop'}, 'audio': {'text', 'video', 'audio', 'timeline', 'motion'},
               'subject': {'image', 'video', 'audio'}}
 
 
@@ -356,6 +357,36 @@ class CreationCanvas:
         validate_frame_reference_limit(result)
         from opendirector.application.library.subject_library import SubjectLibrary
         SubjectLibrary(self.projects).validate_imports(before, result)
+        for doc in result.editorDocuments:
+            if doc.kind == 'character_workshop':
+                old = next((d for d in before.editorDocuments if d.id == doc.id), None)
+                anchors = {a.id:a for s in old.data.segments for b in s.bindings for a in b.anchors} if old else {}
+                if any(anchors.get(a.id) != a for s in doc.data.segments for b in s.bindings for a in b.anchors):
+                    raise ContractError('role_restricted', 'Create video anchors through the workshop service.', doc.id)
+                if doc.data.operations != (old.data.operations if old else {}):
+                    raise ContractError('role_restricted', 'Workshop receipts are written by the service.', doc.id)
+                if doc.data.runs != (old.data.runs if old else ()):
+                    raise ContractError('role_restricted', 'Execution evidence is written by the workshop service.', doc.id)
+                if old and doc.data.characters != old.data.characters:
+                    raise ContractError('role_restricted', 'Character references are edited by the workshop service.', doc.id)
+                if old and doc.data.source != old.data.source:
+                    raise ContractError('role_restricted', 'Workshop sources are edited by the service.', doc.id)
+                if old and {segment.id for segment in doc.data.segments} != {segment.id for segment in old.data.segments}:
+                    raise ContractError('role_restricted', 'Workshop segment structure is edited by the workshop service.', doc.id)
+                previous_segments = {segment.id: segment for segment in old.data.segments} if old else {}
+                if any(prior and (
+                    segment.bindings != prior.bindings
+                    or segment.start != prior.start
+                    or segment.end != prior.end
+                    or segment.intent != prior.intent
+                    or segment.selectedRunId != prior.selectedRunId
+                    or segment.adoptedRunId != prior.adoptedRunId
+                    or segment.resultClips != prior.resultClips
+                ) for segment in doc.data.segments for prior in [previous_segments.get(segment.id)]):
+                    raise ContractError('role_restricted', 'Bindings, timing and candidate placements are edited by the workshop service.', doc.id)
+                retained={s.id:s.resultClips for s in old.data.segments} if old else {}
+                if any(s.resultClips and s.resultClips!=retained.get(s.id) for s in doc.data.segments):
+                    raise ContractError('role_restricted', 'Retained results are edited by the workshop service.', doc.id)
         previous_inputs = {value.id: value for doc in before.editorDocuments for value in doc.inputConnections}
         items = {item.id: item for item in result.canvasItems}
         for doc in result.editorDocuments:
@@ -826,8 +857,8 @@ class CreationCanvas:
     def item_status(self, project_id: UUID, item_id: UUID) -> dict:
         return self._item_view(self.projects.snapshot(project_id), item_id)
 
-    @staticmethod
-    def _item_view(snapshot, item_id: UUID) -> dict:
+    def _item_view(self, snapshot, item_id: UUID) -> dict:
+        snapshot = live_snapshot(self.projects, snapshot)
         item = next((item for item in snapshot.canvasItems if item.id == item_id), None)
         if item is None:
             raise ProjectError('画布组件不在当前工程中。', 404)
@@ -859,6 +890,7 @@ class CreationCanvas:
         return self._job_views(self.projects.snapshot(project_id), object_ids)
 
     def _job_views(self, snapshot, object_ids: tuple[UUID, ...] = ()) -> dict:
+        snapshot = live_snapshot(self.projects, snapshot)
         jobs = {job.id: job for job in snapshot.jobs}
         if object_ids:
             missing = [str(identity) for identity in object_ids if identity not in jobs]
@@ -1025,6 +1057,7 @@ class CreationCanvas:
 
     def projection(self, project_id, snapshot=None):
         snapshot = self.projects.snapshot(project_id) if snapshot is None else snapshot
+        snapshot = live_snapshot(self.projects, snapshot)
         check_asset = self._asset_checker(snapshot)
         visible = visible_item_ids(snapshot)
         edges = self.reference_edges(project_id, snapshot, check_asset)
@@ -1075,6 +1108,7 @@ class CreationCanvas:
                     hiddenItemIds=[i.id for i in snapshot.canvasItems if i.id not in visible], edges=edges, capabilities=capabilities)
 
     def project_view(self, snapshot: ProjectSnapshot, *, view: str = 'full', item_ids: tuple[UUID, ...] = (), availability=None):
+        snapshot = live_snapshot(self.projects, snapshot)
         if view == 'full' and not item_ids:
             return snapshot
         items_by_id = {item.id: item for item in snapshot.canvasItems}

@@ -81,7 +81,7 @@ class CreationHistory:
             if entry['cursor'] <= cleared:
                 continue
             kind = entry['type']
-            if kind in UNDOABLE and entry['source'] in {'ui', 'agent'}:
+            if kind in UNDOABLE and entry['source'] in {'ui', 'agent', 'external'}:
                 # A fresh edit starts a new branch; undone edits are no longer
                 # redo candidates. Background execution facts do not clear it.
                 for key in future:
@@ -152,7 +152,8 @@ class CreationHistory:
         cleared, entries = self.projects.history_index(project_id)
         states = self._entry_states(cleared, entries)
         by_id = {entry['commandId']: entry for entry in entries}
-        return [dict(commandId=key, type=by_id[key]['type'], state=states[key], cursor=by_id[key]['cursor'])
+        return [dict(commandId=key, type=by_id[key]['type'], state=states[key], cursor=by_id[key]['cursor'],
+                     source=by_id[key]['source'])
                 for key in reversed(states)]
 
     def versions(self, project_id, spec_id):
@@ -243,6 +244,8 @@ class CreationHistory:
                     if actual is None:
                         raise ContractError('missing_object', '历史对象已不存在。', UUID(key))
                     for path, old_value, new_value in fields(left, right):
+                        if collection == 'editorDocuments' and actual.get('kind') == 'character_workshop' and path[:2] == ('data', 'operations'):
+                            continue
                         if collection == 'generationSpecs' and path == ('purpose',) and undo and old_value == 'draft' and any(str(job.inputSnapshot.spec.id) == key for job in before.jobs):
                             continue  # Accepted execution is not undone with an earlier reference edit.
                         if collection == 'canvasItems' and path[0] == 'binding' and undo and left.get('binding', {}).get('role') == 'empty':
