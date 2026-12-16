@@ -1191,8 +1191,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         in_flight_dispatch_renewal: asyncio.Task[bool] | None = None
         try:
             while True:
-                saved, error, status = await produce_one(chain, plan)
                 turn_id = UUID(plan['message']['id'])
+                saved, error, status = await produce_one(chain, plan)
                 if status != 'complete' or chain.stopped:
                     break
                 next_session = str(uuid4())

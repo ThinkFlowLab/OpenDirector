@@ -1533,8 +1533,10 @@ def test_failed_final_write_does_not_start_a_queued_message(finish_probe, assist
     assert_project_released(client, path, tmp_path, finish_probe)
 
 
-def test_queued_finish_failure_uses_the_queued_request_language(finish_probe, assistant, monkeypatch):
+@pytest.mark.parametrize('stop', [False, True], ids=['finish', 'stop'])
+def test_queued_finish_failure_uses_the_queued_request_language(finish_probe, assistant, monkeypatch, stop):
     client, path, _ = assistant
+    second_started = threading.Event()
     started, release = threading.Event(), threading.Event()
 
     async def stream(self, run):
@@ -1546,11 +1548,16 @@ def test_queued_finish_failure_uses_the_queued_request_language(finish_probe, as
             finish_probe.finish_failure = OSError(28, 'No space left on device')
         yield {'type': 'delta', 'text': 'partial reply'}
 
+        if stop and finish_probe.runs == 2:
+            second_started.set()
+            await asyncio.Event().wait()
+
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
     conversation = client.get(path).json()['conversationId']
-    followup = str(uuid4())
+    first_id, followup = str(uuid4()), str(uuid4())
     with ThreadPoolExecutor() as pool:
-        first = pool.submit(send, client, path, conversation, '第一条')
+        first = pool.submit(client.post, path + '/turns', json={
+            'id': first_id, 'runtime': 'default', 'conversationId': conversation, 'text': '第一条'})
         try:
             assert started.wait(5)
             for turn_id in (followup, str(uuid4())):
@@ -1560,9 +1567,13 @@ def test_queued_finish_failure_uses_the_queued_request_language(finish_probe, as
                 assert queued.status_code == 202, queued.text
         finally:
             release.set()
+        if stop:
+            assert second_started.wait(5)
+            assert client.post(path + f'/turns/{followup}/stop').status_code == 200
         ends = [event for event in frames(first.result(timeout=10)) if event['type'] == 'end']
-    assert len(ends) == 2 and ends[0]['nextTurnId'] == followup
-    assert ends[1]['turnId'] == followup and ends[1]['nextTurnId'] is None
+    assert [event['turnId'] for event in ends] == [first_id, followup]
+    assert ends[0]['error'] is None and ends[0]['nextTurnId'] == followup
+    assert ends[1]['nextTurnId'] is None
     assert ends[1]['conversation'] is None
     assert ends[1]['error'] == 'The reply could not be saved. Check the backend log.'
     assert finish_probe.runs == 2
