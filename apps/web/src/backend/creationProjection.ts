@@ -26,6 +26,7 @@ import {
   type CanvasNode,
   type CanvasResource,
   type GenerationSettings,
+  type TimelineData,
 } from "../features/providers/model.ts";
 import { tNow } from "../i18n/messages.ts";
 import {
@@ -344,8 +345,79 @@ export class CreationProjection {
     });
   }
 
+  async timelineData(doc: EditorDocument): Promise<TimelineData> {
+    if (doc.kind !== "timeline")
+      throw new Error(tNow("errors.backend.timelineSourceMissing"));
+    return {
+      fps: doc.data.fps,
+      width: doc.data.width,
+      height: doc.data.height,
+      ...(doc.data.fonts?.length
+        ? {
+            fonts: await Promise.all(
+              doc.data.fonts.map(async (font) => ({
+                id: font.id,
+                ...(await this.timelineResourceView(font.asset, font.title)),
+              })),
+            ),
+          }
+        : {}),
+      ...(doc.data.overlays?.length
+        ? {
+            overlays: await Promise.all(
+              doc.data.overlays.map(async ({ sourceAsset, ...overlay }) => ({
+                ...overlay,
+                style: {
+                  ...overlay.style,
+                  ...(overlay.style.background
+                    ? { background: { ...overlay.style.background } }
+                    : {}),
+                  ...(overlay.style.stroke
+                    ? { stroke: { ...overlay.style.stroke } }
+                    : {}),
+                },
+                ...(sourceAsset
+                  ? { source: await this.timelineResourceView(sourceAsset) }
+                  : {}),
+              })),
+            ),
+          }
+        : {}),
+      importedAssets: await Promise.all(
+        doc.data.importedAssets.map((r) => this.resource(r.asset, r.title)),
+      ),
+      tracks: await Promise.all(
+        doc.data.tracks.map(async (track) => ({
+          ...track,
+          clips: await Promise.all(
+            track.clips.map(async (clip) => ({
+              ...clip,
+              start: clip.start ?? undefined,
+              resource: await this.resource(
+                clip.resource.asset,
+                clip.resource.title,
+              ),
+            })),
+          ),
+        })),
+      ),
+    };
+  }
+
   async editorData(doc: EditorDocument): Promise<Partial<CanvasNode["data"]>> {
     switch (doc.kind) {
+      case "character_workshop":
+        return {
+          workshop: doc.data,
+          workshopSource: doc.data.source
+            ? await this.resource(doc.data.source)
+            : undefined,
+          workshopImages: await Promise.all(
+            doc.data.characters
+              .flatMap((c) => c.images)
+              .map((r) => this.resource(r)),
+          ),
+        };
       case "subject":
         return {
           subject: {
@@ -366,72 +438,7 @@ export class CreationProjection {
           },
         };
       case "timeline":
-        return {
-          timeline: {
-            fps: doc.data.fps,
-            width: doc.data.width,
-            height: doc.data.height,
-            ...(doc.data.fonts?.length
-              ? {
-                  fonts: await Promise.all(
-                    doc.data.fonts.map(async (font) => ({
-                      id: font.id,
-                      ...(await this.timelineResourceView(
-                        font.asset,
-                        font.title,
-                      )),
-                    })),
-                  ),
-                }
-              : {}),
-            ...(doc.data.overlays?.length
-              ? {
-                  overlays: await Promise.all(
-                    doc.data.overlays.map(
-                      async ({ sourceAsset, ...overlay }) => ({
-                        ...overlay,
-                        style: {
-                          ...overlay.style,
-                          ...(overlay.style.background
-                            ? { background: { ...overlay.style.background } }
-                            : {}),
-                          ...(overlay.style.stroke
-                            ? { stroke: { ...overlay.style.stroke } }
-                            : {}),
-                        },
-                        ...(sourceAsset
-                          ? {
-                              source:
-                                await this.timelineResourceView(sourceAsset),
-                            }
-                          : {}),
-                      }),
-                    ),
-                  ),
-                }
-              : {}),
-            importedAssets: await Promise.all(
-              doc.data.importedAssets.map((r) =>
-                this.resource(r.asset, r.title),
-              ),
-            ),
-            tracks: await Promise.all(
-              doc.data.tracks.map(async (track) => ({
-                ...track,
-                clips: await Promise.all(
-                  track.clips.map(async (clip) => ({
-                    ...clip,
-                    start: clip.start ?? undefined,
-                    resource: await this.resource(
-                      clip.resource.asset,
-                      clip.resource.title,
-                    ),
-                  })),
-                ),
-              })),
-            ),
-          },
-        };
+        return { timeline: await this.timelineData(doc) };
       case "stack":
         return { stack: { ...doc.data, nodeIds: [...doc.data.nodeIds] } };
       case "motion":
@@ -1082,7 +1089,7 @@ export class CreationProjection {
       const sourceId =
         asset?.provenance.sourceItemId ??
         (timelineSources.length === 1 ? timelineSources[0].id : undefined);
-      if (sourceId && snapshot.canvasItems.some((i) => i.id === sourceId))
+      if (sourceId && snapshot.canvasItems.some((i) => i.id === sourceId && i.kind !== "character_workshop"))
         document.edges.push({
           id: `publication:${item.id}:${asset!.id}`,
           source: sourceId,
@@ -1266,6 +1273,13 @@ export class CreationProjection {
     const slotAssets = new Map<string, AssetRef>();
     for (const edge of edges) {
       if (edge.target !== node.id || edge.intent !== "assembly_input") continue;
+      const published = node.type === "character_workshop"
+        ? node.data.workshop?.publishedPreviews?.find((asset) => asset.assetId === edge.assemblySlotId)
+        : undefined;
+      if (published) {
+        inputConnections.push({ id: edge.id, sourceId: edge.source, asset: published, slotId: published.assetId });
+        continue;
+      }
       const resource = assemblyResource(node, edge.assemblySlotId);
       if (!resource) throw new Error(tNow("errors.backend.assemblyMissing"));
       const sourceNode = nodes.find((item) => item.id === edge.source);
@@ -1287,7 +1301,8 @@ export class CreationProjection {
         sourceId: edge.source,
         asset,
         slotId:
-          node.type === "subject" && edge.assemblySlotId !== "main"
+          (node.type === "subject" && edge.assemblySlotId !== "main") ||
+          (node.type === "character_workshop" && edge.assemblySlotId !== "source")
             ? asset.assetId
             : edge.assemblySlotId!,
       };
@@ -1309,6 +1324,72 @@ export class CreationProjection {
     };
     const ref = (resource: CanvasResource) => this.importResource(resource);
     switch (kind) {
+      case "character_workshop": {
+        const data = node.data.workshop ?? {
+          operations: {},
+          source: null,
+          duration: 0,
+          fps: 25,
+          width: 1280,
+          height: 720,
+          characters: [],
+          segments: [],
+          runs: [],
+          analysisModelId: null,
+          videoModelId: null,
+          imageModelId: null,
+          resolution: "auto",
+          rules: "",
+        };
+        const source = node.data.workshopSource
+          ? await ref(node.data.workshopSource)
+          : null;
+        const images = await Promise.all(
+          (node.data.workshopImages ?? []).map(async (r) => ({
+            ref: await ref(r),
+            title: r.title,
+          })),
+        );
+        const characters = data.characters
+          .filter((c) =>
+            c.images.some((a) =>
+              images.some((r) => r.ref.assetId === a.assetId),
+            ),
+          )
+          .map((c) => ({
+            ...c,
+            images: c.images.filter((a) =>
+              images.some((r) => r.ref.assetId === a.assetId),
+            ),
+          }));
+        for (const image of images)
+          if (
+            !characters.some((c) =>
+              c.images.some((a) => a.assetId === image.ref.assetId),
+            )
+          )
+            characters.push({
+              id: crypto.randomUUID(),
+              name: image.title,
+              images: [image.ref],
+              mainImageId: image.ref.assetId,
+            });
+        return {
+          ...common,
+          kind,
+          data: {
+            ...data,
+            source,
+            characters,
+            ...(source?.assetId !==
+            (current?.kind === "character_workshop"
+              ? current.data.source?.assetId
+              : data.source?.assetId)
+              ? { segments: [], duration: 0 }
+              : {}),
+          },
+        };
+      }
       case "media_edit": {
         const task = node.data.taskDraft!;
         const sources = task.sourceNodeIds.map((id) => {
