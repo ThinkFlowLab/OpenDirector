@@ -608,7 +608,7 @@ class DecisionStore:
             call_id = f'cli:{previous_id}'
             if call_id in pending_calls:
                 raise ProjectError('原操作状态待核对，暂不能执行新版计划。', 409, code='continuation_status_unknown')
-            if call_id in write_calls or (key[1] == 'write' and previous['status'] == 'completed'):
+            if not pause_only and (call_id in write_calls or (key[1] == 'write' and previous['status'] == 'completed')):
                 drops_executed_write = True
 
         has_write_steps = any(step.kind == 'write' for step in steps)
@@ -630,7 +630,9 @@ class DecisionStore:
             status = 'pending'
             operation_id = None
             previous_id = old_operation_ids[previous['id']] if previous is not None else None
-            if previous is not None and previous['status'] != 'failed' and f'cli:{previous_id}' not in rejected_calls:
+            if pause_only and previous is not None:
+                status, operation_id = previous['status'], previous_id
+            elif previous is not None and previous['status'] != 'failed' and f'cli:{previous_id}' not in rejected_calls:
                 if previous['status'] == 'completed' or f'cli:{previous_id}' in execution_calls:
                     status, operation_id = previous['status'], previous_id
                 elif keep_by_position:

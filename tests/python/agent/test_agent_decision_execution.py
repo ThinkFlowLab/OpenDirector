@@ -520,8 +520,8 @@ def test_restart_between_claim_and_model_dispatch_is_retryable(tmp_path, draft_p
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('finish_segment', [False, True])
-async def test_known_revision_rejection_allows_adjustment_and_retry(draft_plan, finish_segment):
+@pytest.mark.parametrize('action', ['adjust', 'finish', 'pause'])
+async def test_known_revision_rejection_allows_adjustment_and_retry(draft_plan, action):
     projects, tools, project_id, task_id, session = draft_plan(steps=('Hide canvas item',))
     item_id = uuid4()
     assert send(projects, project_id, 'canvas.show', session=session, item=dict(
@@ -536,14 +536,25 @@ async def test_known_revision_rejection_allows_adjustment_and_retry(draft_plan, 
                  'expectedVersions': [{'objectType': 'canvas_item', 'id': str(item_id), 'revision': 2}]}
     first = await tools.execute(project_id, turn, session, f'cli:{operation_id}', 'execute_command', arguments, [], None, 'codex')
     assert first['status'] == 'rejected' and first['issues'][0]['code'] == 'revision_conflict'
-    if finish_segment:
+    adjustment = PlanAdjustInput(planRevision=1)
+    if action == 'pause':
+        before = store.get_task(project_id, task_id)
+        continuation = save_duration_answer(store, project_id, turn, session)
+        paused = store.get_task(project_id, task_id)
+        assert paused['planRevision'] == 2 and paused['confirmedPlanRevision'] is None
+        assert paused['plan']['steps'] == before['plan']['steps']
+        assert paused['acceptedReceipts'] == before['acceptedReceipts']
+        receipt, = paused['acceptedReceipts']
+        assert receipt['callId'] == f'cli:{operation_id}' and receipt['status'] == 'rejected'
+        adjustment = PlanAdjustInput(planRevision=2, expectedTurnId=continuation, retainStepIds=[])
+    elif action == 'finish':
         failed = store.finalize_segment(project_id, turn, reply_text='Revision conflict', segment_status='complete')
         assert failed['stage'] == 'execution_failed' and failed['plan']['steps'][0]['status'] == 'failed'
     assert not store.get_task(project_id, task_id)['pendingWrites']
-    edited = store.adjust_plan(project_id, session, task_id, PlanAdjustInput(planRevision=1))
+    edited = store.adjust_plan(project_id, session, task_id, adjustment)
     revised_step = edited['plan']['steps'][0]
     assert revised_step['status'] == 'pending' and step_operation_id(edited, revised_step) != operation_id
-    retry_turn = claim_execution(store, project_id, task_id, session, revision=2)
+    retry_turn = claim_execution(store, project_id, task_id, session, revision=edited['planRevision'])
     arguments['expectedVersions'][0]['revision'] = projects.snapshot(project_id).canvasItems[0].revision
     retry = await tools.execute(project_id, retry_turn, session, f'cli:{step_operation_id(edited, revised_step)}',
                                 'execute_command', arguments, [], None, 'codex')
