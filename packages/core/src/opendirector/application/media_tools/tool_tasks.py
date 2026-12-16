@@ -37,6 +37,10 @@ ACTIVE = {'queued', 'running'}
 MAX_SOURCES = 20
 
 
+class _MissingToolModelRejected(MissingToolModelError, ToolTaskWriteRejected):
+    pass
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -361,6 +365,8 @@ class ToolTasks(ToolTaskLifecycle):
         with self.projects._tool_lock(project_id):
             try:
                 initial = self._prepare_locked(project_id, value, session, inspect=True)
+            except MissingToolModelError as error:
+                raise _MissingToolModelRejected(error.capability) from error
             except ProjectError as error:
                 raise ToolTaskWriteRejected(str(error), error.status, code=error.code) from error
         if isinstance(initial, tuple):
