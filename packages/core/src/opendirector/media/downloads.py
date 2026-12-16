@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from opendirector.domain.url_import import MAX_DOWNLOAD_BYTES, MAX_DOWNLOAD_SECONDS, url_import_error
+from opendirector.domain.library.url_import import MAX_DOWNLOAD_BYTES, MAX_DOWNLOAD_SECONDS, url_import_error
 
 MAX_URL_LENGTH = 2048
 MAX_DOWNLOAD_HEIGHT = 1080
@@ -59,15 +59,20 @@ def download_format():
 
 
 def _stop(worker):
-    if worker.poll() is None:
-        try:
-            if WINDOWS:
+    if WINDOWS:
+        if worker.poll() is None:
+            try:
                 subprocess.run(['taskkill', '/PID', str(worker.pid), '/T', '/F'], capture_output=True, check=False, timeout=5)
-            else:
-                os.killpg(worker.pid, signal.SIGKILL)
-        except (OSError, subprocess.SubprocessError):
-            with suppress(ProcessLookupError):
-                worker.kill()
+            except (OSError, subprocess.SubprocessError):
+                with suppress(ProcessLookupError):
+                    worker.kill()
+    else:
+        try:
+            os.killpg(worker.pid, signal.SIGKILL)
+        except OSError:
+            if worker.poll() is None:
+                with suppress(ProcessLookupError):
+                    worker.kill()
     worker.wait()
 
 
@@ -75,10 +80,12 @@ def rejection(code, detail=''):
     return url_import_error(code, detail if code == 'url_import_failed' else '')
 
 
-def download_video(url: str, folder: Path, *, cancelled=None) -> DownloadedVideo:
+def download_video(url: str, folder: Path, *, cancelled=None,
+                   max_bytes: int = MAX_DOWNLOAD_BYTES,
+                   max_seconds: int = MAX_DOWNLOAD_SECONDS) -> DownloadedVideo:
     url = validate_url(url)
     request = {'url': url, 'folder': str(folder), 'format': download_format(),
-               'maxBytes': MAX_DOWNLOAD_BYTES, 'maxSeconds': MAX_DOWNLOAD_SECONDS}
+               'maxBytes': max_bytes, 'maxSeconds': max_seconds}
     worker = subprocess.Popen(WORKER, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               text=True, encoding='utf-8', start_new_session=not WINDOWS)
     chunks = []

@@ -5,19 +5,21 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT, REFERENCE_MEDIA_SECONDS
-from opendirector.domain.minimax_models import MINIMAX_MODELS
+from opendirector.domain.providers.minimax_models import MINIMAX_MODELS
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.generation_errors import protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.reference_inputs import data_uri, image_type, references, request_size, reference_text
-from opendirector.integrations.volcengine import bounded
+from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, bounded, retry_poll
 from opendirector.media.probe import probe, require_ffprobe
 
 class MinimaxVideoGeneration:
-    def __init__(self, store, transport=None, poll_interval=3):
+    def __init__(self, store, transport=None, poll_interval=3, retry_delays=DEFAULT_POLL_RETRY_DELAYS):
         self.store, self.transport, self.poll_interval = store, transport, poll_interval
+        self.retry_delays = retry_delays
 
     def validate(self, kind, config):
         if kind != 'video' or config['modelId'] not in MINIMAX_MODELS:
@@ -130,9 +132,12 @@ class MinimaxVideoGeneration:
                         raise protocol_failure(stage)
                     await submitted(external_id)
                 stage = 'poll'
+                query_url = base + '/query/video_generation/' + quote(external_id, safe='')
+                async def read_status():
+                    async with client.stream('GET', query_url, headers=auth_headers(config)) as response:
+                        return json.loads(await bounded(response, stage=stage, secrets=secrets, limit=1024 * 1024))
                 while True:
-                    async with client.stream('GET', base + '/query/video_generation/' + quote(external_id, safe=''), headers=auth_headers(config)) as response:
-                        value = json.loads(await bounded(response, stage=stage, secrets=secrets, limit=1024 * 1024))
+                    value = await retry_poll(read_status, self.retry_delays)
                     remote = value['task']
                     if remote['id'] != external_id:
                         raise protocol_failure(stage)
@@ -140,7 +145,9 @@ class MinimaxVideoGeneration:
                         stage = 'download'
                         url = remote['content']['url']
                         if result_ready:
-                            await result_ready('mp4', url)
+                            pending = await result_ready('mp4', url)
+                            if isinstance(pending, PendingDownload):
+                                return 'mp4', pending
                         return 'mp4', await self.download(client, url)
                     if remote['status'] in {'failed', 'cancelled'}:
                         raise provider_failure(remote, stage=stage, secrets=secrets, expected_task_id=external_id, http_status=200)
@@ -164,7 +171,7 @@ class MinimaxVideoGeneration:
 
     async def resume_result(self, config, suffix, url):
         try:
-            async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
+            async with download_client(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
                     trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15), follow_redirects=False) as client:
                 return suffix, await self.download(client, url)
         except httpx.TimeoutException:
