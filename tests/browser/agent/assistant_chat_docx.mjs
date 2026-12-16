@@ -41,8 +41,11 @@ function zip(entries) {
   const centrals = [];
   let offset = 0;
   for (const entry of entries) {
-    const name = Buffer.from(entry.name, "utf8");
-    const data = Buffer.from(entry.data, "utf8");
+    const name = entry.nameBytes
+      ? Buffer.from(entry.nameBytes)
+      : Buffer.from(entry.name, "utf8");
+    const flags = entry.flags ?? (entry.nameBytes ? 0 : 0x0800);
+    const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, "utf8");
     const deflated = deflateRawSync(data);
     const compressed = deflated.length < data.length;
     const payload = compressed ? deflated : data;
@@ -51,7 +54,7 @@ function zip(entries) {
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(flags, 6);
     local.writeUInt16LE(method, 8);
     local.writeUInt32LE(checksum, 14);
     local.writeUInt32LE(payload.length, 18);
@@ -61,7 +64,7 @@ function zip(entries) {
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(flags, 8);
     central.writeUInt16LE(method, 10);
     central.writeUInt32LE(checksum, 16);
     central.writeUInt32LE(payload.length, 20);
@@ -81,16 +84,23 @@ function zip(entries) {
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, directory, end]);
 }
-function docx(body) {
-  const types =
+function docx(body, { encoding = "utf-8", contentTypes, extraEntries = [] } = {}) {
+  const types = contentTypes ??
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
   const document =
     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
     `<w:body>${body}</w:body></w:document>`;
+  const data = encoding === "utf-16"
+    ? Buffer.concat([
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('<?xml version="1.0" encoding="UTF-16"?>' + document, "utf16le"),
+      ])
+    : document;
   return zip([
     { name: "[Content_Types].xml", data: types },
-    { name: "word/document.xml", data: document },
+    { name: "word/document.xml", data },
+    ...extraEntries,
   ]);
 }
 
@@ -157,16 +167,34 @@ try {
     "Default agent model must be saved",
   );
 
+  const alert = panel.locator(".cw-assistant-error");
   await fileInput.setInputFiles({
     name: "损坏.docx",
     mimeType: DOCX_MIME,
     buffer: Buffer.from("not a DOCX archive"),
   });
-  const alert = panel.locator(".cw-assistant-error");
   await alert.waitFor();
-  assert.match(await alert.innerText(), /无法解析此 DOCX 文件.*另存为未加密的副本后重试/);
+  assert.match(await alert.innerText(), /无法解析此文件.*另存为未加密的副本后重试/);
   assert.equal(await chips.count(), 0);
   await alert.getByRole("button", { name: "关闭助手提示", exact: true }).click();
+  const nestedTypes =
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Group><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Group></Types>';
+  await fileInput.setInputFiles({
+    name: "嵌套.docx",
+    mimeType: DOCX_MIME,
+    buffer: docx("<w:p><w:r><w:t>Nested override</w:t></w:r></w:p>", { contentTypes: nestedTypes }),
+  });
+  await alert.waitFor({ state: "visible" });
+  assert.match(await alert.innerText(), /无法解析此文件.*另存为未加密的副本后重试/);
+  assert.equal(await chips.count(), 0);
+  await alert.getByRole("button", { name: "关闭助手提示", exact: true }).click();
+  assert.equal(await chips.count(), 0, "rejected uploads leave no chat attachment chip");
+  assert.deepEqual(
+    await api(`/creation/projects/${projectId}/assets`),
+    [],
+    "rejected DOCX uploads leave no project assets",
+  );
 
   await fileInput.setInputFiles({ name: "留灯.docx", mimeType: DOCX_MIME, buffer: good });
   await chips.first().waitFor();
@@ -274,6 +302,77 @@ try {
   assert.ok(dropped.text.includes("老林：灯还亮着。"), "the dropped script body is read");
   assert.equal(dropped.text.includes("回家吧"), false);
 
+  const utf16 = docx(
+    "<w:p><w:r><w:t>第二场</w:t></w:r></w:p>" +
+      "<w:p><w:r><w:t>老林：UTF-16 正文可读。</w:t></w:r></w:p>",
+    { encoding: "utf-16" },
+  );
+  await fileInput.setInputFiles({ name: "utf16剧本.docx", mimeType: DOCX_MIME, buffer: utf16 });
+  await chips.first().waitFor();
+  assert.match(await chips.first().innerText(), /utf16剧本\.docx/);
+  const utf16Draft = await until(
+    () => api(assistantPath),
+    (state) => state.assets.length === 1,
+    "UTF-16 DOCX becomes the draft asset",
+  ).then((state) => state.assets[0]);
+  await editor.click();
+  await editor.pressSequentially("读取本轮DOCX");
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  const thirdTurn = await until(
+    () => api(assistantPath),
+    (state) =>
+      state.messages.length >= 6 &&
+      state.messages.at(-1)?.status === "complete" &&
+      !state.activeTurnId,
+    "UTF-16 DOCX turn completes",
+  );
+  const utf16Sent = thirdTurn.messages.filter((message) => message.role === "user").at(-1);
+  assert.deepEqual(utf16Sent.assets.map((asset) => asset.id), [utf16Draft.id]);
+  assert.ok(
+    thirdTurn.messages.at(-1).text.includes("老林：UTF-16 正文可读。"),
+    "the UTF-16 document body is read",
+  );
+
+  const cp437 = docx(
+    "<w:p><w:r><w:t>第二场</w:t></w:r></w:p>" +
+      "<w:p><w:r><w:t>老林：CP437 附加条目可读。</w:t></w:r></w:p>",
+    {
+      extraEntries: [
+        {
+          // UTF-8 flag unset: ZIP decodes these bytes as legacy CP437 "café.txt".
+          nameBytes: [0x63, 0x61, 0x66, 0x82, 0x2e, 0x74, 0x78, 0x74],
+          flags: 0,
+          data: "legacy attachment",
+        },
+      ],
+    },
+  );
+  await fileInput.setInputFiles({ name: "legacy-cp437.docx", mimeType: DOCX_MIME, buffer: cp437 });
+  await chips.first().waitFor();
+  assert.match(await chips.first().innerText(), /legacy-cp437\.docx/);
+  const cp437Draft = await until(
+    () => api(assistantPath),
+    (state) => state.assets.length === 1,
+    "CP437 legacy-extra-entry DOCX becomes the draft asset",
+  ).then((state) => state.assets[0]);
+  await editor.click();
+  await editor.pressSequentially("读取本轮DOCX");
+  await panel.getByRole("button", { name: "发送消息", exact: true }).click();
+  const fourthTurn = await until(
+    () => api(assistantPath),
+    (state) =>
+      state.messages.length >= 8 &&
+      state.messages.at(-1)?.status === "complete" &&
+      !state.activeTurnId,
+    "CP437 legacy-extra-entry DOCX turn completes",
+  );
+  const cp437Sent = fourthTurn.messages.filter((message) => message.role === "user").at(-1);
+  assert.deepEqual(cp437Sent.assets.map((asset) => asset.id), [cp437Draft.id]);
+  assert.ok(
+    fourthTurn.messages.at(-1).text.includes("老林：CP437 附加条目可读。"),
+    "the document with a legacy CP437 extra entry is read",
+  );
+
   const project = await api(projectPath);
   assert.equal(project.canvasItems.length, 0, "chat DOCX uploads do not create canvas items");
   assert.equal(project.editorDocuments.length, 0, "chat DOCX uploads do not create timelines");
@@ -287,6 +386,10 @@ try {
       turnReferencesUseSelectedAsset: true,
       canvasTimelineJobsUnchanged: true,
       corruptBilingualRejected: true,
+      nestedOverrideRejected: true,
+      rejectedUploadsLeaveNoAsset: true,
+      utf16Readable: true,
+      cp437ExtraEntryReadable: true,
     }),
   );
 } finally {

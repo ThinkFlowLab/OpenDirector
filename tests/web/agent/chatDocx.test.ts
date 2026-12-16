@@ -19,58 +19,18 @@ import {
   assertChatDocx,
   isDocxName,
 } from "../../../apps/web/src/features/library/chatDocx.ts";
-import { createZip } from "../../../apps/web/src/features/library/zipArchive.ts";
-import {
-  classifyImportFile,
-} from "../../../apps/web/src/features/media-tools/editorMedia.ts";
+import { classifyImportFile } from "../../../apps/web/src/features/media-tools/editorMedia.ts";
 import { uploadIssue } from "../../../apps/web/src/features/library/uploadPolicy.ts";
 import { assetDisplayName } from "../../../apps/web/src/features/library/assetNames.ts";
 import { assistantToolText } from "../../../apps/web/src/features/assistant/assistantToolText.ts";
 import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
+import { ApiError, setRequestLocale } from "../../../apps/web/src/backend/api.ts";
 
 const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const encoder = new TextEncoder();
 
-function contentTypes(mainType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml") {
-  return `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="${mainType}"/></Types>`;
-}
-
-function documentXml(body: string, prefix = "") {
-  return (
-    prefix +
-    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-    `<w:body>${body}</w:body></w:document>`
-  );
-}
-
-async function docxFile(
-  name: string,
-  body: string,
-  options: {
-    prefix?: string;
-    contentTypes?: string;
-    omitDocument?: boolean;
-    rawDocument?: string;
-  } = {},
-) {
-  const entries = [
-    {
-      path: "[Content_Types].xml",
-      data: encoder.encode(options.contentTypes ?? contentTypes()),
-      compress: true,
-    },
-  ];
-  if (!options.omitDocument)
-    entries.push({
-      path: "word/document.xml",
-      data: encoder.encode(options.rawDocument ?? documentXml(body, options.prefix)),
-      compress: true,
-    });
-  const blob = await createZip(entries);
-  return new File([await blob.arrayBuffer()], name, {
-    type: DOCX_MIME,
-  });
+function docxFile(name: string, content: string | Uint8Array = "docx bytes") {
+  return new File([content], name, { type: DOCX_MIME });
 }
 
 test("chat documents recognize .docx case-insensitively as file assets without opening other files", () => {
@@ -86,56 +46,12 @@ test("chat documents recognize .docx case-insensitively as file assets without o
   assert.ok(uploadIssue("file", "timeline"));
 });
 
-test("chat DOCX validation rejects corrupt, spoofed, empty, oversized and over-limit documents in both languages", async () => {
-  await assertChatDocx(
-    await docxFile(
-      "留灯.DOCX",
-      '<w:p><w:r><w:t>第二场</w:t></w:r></w:p><w:p><w:r><w:t>老林：爸，回家吧。</w:t></w:r></w:p><w:p><w:r><w:t>Intro</w:t><w:br/><w:t>At dawn</w:t></w:r></w:p>',
-    ),
-  );
-  await assertChatDocx(
-    await docxFile(
-      "链接.docx",
-      '<w:p><w:hyperlink><w:r><w:t>第二场 老林</w:t></w:r></w:hyperlink></w:p>',
-    ),
-  );
-  await assertChatDocx(
-    await docxFile("默认命名空间.docx", "", {
-      rawDocument:
-        '<document xmlns="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><body><p><r><t>第二场内容</t></r></p></body></document>',
-    }),
-  );
-
-  const invalidCases = [
-    new File(["not a zip"], "损坏.docx", { type: DOCX_MIME }),
-    await createZip([{ path: "readme.txt", data: encoder.encode("spoof") }]).then(
-      (blob) => new File([blob], "伪装.docx", { type: DOCX_MIME }),
-    ),
-    await docxFile("缺正文.docx", "", { omitDocument: true }),
-    await docxFile("缺类型.docx", "<w:p><w:r><w:t>正文</w:t></w:r></w:p>", {
-      contentTypes: contentTypes("application/pdf"),
-    }),
-    await docxFile("DTD.docx", '<w:p><w:r><w:t>&test;</w:t></w:r></w:p>', {
-      prefix: '<!DOCTYPE foo [<!ENTITY test "hi">]>',
-    }),
-  ];
+test("browser DOCX precheck only enforces type and 8 MiB size in both languages", async () => {
+  const utf16 = new Uint8Array([0xff, 0xfe, 0x3c, 0x00, 0x3f, 0x00]);
+  await assertChatDocx(docxFile("损坏.docx", "not a zip"));
+  await assertChatDocx(docxFile("utf16.docx", utf16));
   for (const locale of ["zh-CN", "en-US"] as const) {
     setActiveLocale(locale);
-    for (const file of invalidCases) {
-      await assert.rejects(assertChatDocx(file), (error: Error) => {
-        assert.match(error.message, locale === "zh-CN" ? /无法解析此 DOCX 文件/ : /Cannot parse this DOCX file/);
-        assert.match(error.message, locale === "zh-CN" ? /另存为未加密的副本后重试/ : /save an unencrypted copy before trying again/);
-        return true;
-      });
-    }
-    await assert.rejects(
-      assertChatDocx(await docxFile("空文档.docx", "<w:p><w:r><w:drawing/></w:r></w:p>")),
-      new RegExp(locale === "zh-CN" ? "未找到可读的正文段落|没有可读取的正文段落" : "No readable body paragraphs"),
-    );
-    await assert.rejects(
-      assertChatDocx(await docxFile("large.docx", `<w:p><w:r><w:t>${"汉".repeat(21846)}</w:t></w:r></w:p>`)),
-      new RegExp(locale === "zh-CN" ? "64 KiB" : "64 KiB"),
-    );
     await assert.rejects(
       assertChatDocx(new File([new Uint8Array(DOCX_MAX_BYTES + 1)], "huge.docx")),
       new RegExp(locale === "zh-CN" ? "8 MiB.*拆分" : "8 MiB.*split"),
@@ -144,17 +60,35 @@ test("chat DOCX validation rejects corrupt, spoofed, empty, oversized and over-l
   setActiveLocale("zh-CN");
 });
 
-test("chat upload accepts DOCX as a file asset but generation and non-DOCX files stay rejected", async () => {
+test("chat upload leaves DOCX content validation to the server and keeps non-chat rules", async () => {
   const originalFetch = globalThis.fetch;
   let fetchCalls = 0;
-  globalThis.fetch = async () => {
+  let putCalls = 0;
+  let uploadBody: BodyInit | null | undefined;
+  let uploadKind: string | null = null;
+  let uploadLocale: string | null = null;
+  let serverError = {
+    status: 422,
+    detail: "无法解析此文件。请用文字处理软件打开文档，另存为未加密的副本后重试。",
+    code: "docx_invalid",
+  };
+  globalThis.fetch = async (input, init) => {
     fetchCalls++;
-    throw new Error("network must not be reached");
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/reference-catalog") && (init?.method ?? "GET") === "GET")
+      return Response.json([]);
+    if (url.pathname.includes("/uploads/") && init?.method === "PUT") {
+      putCalls++;
+      uploadBody = init.body;
+      uploadKind = new Headers(init.headers).get("X-Asset-Kind");
+      uploadLocale = new Headers(init.headers).get("Accept-Language");
+      return Response.json(serverError, { status: serverError.status });
+    }
+    throw new Error(`${init?.method ?? "GET"} ${url.pathname}`);
   };
   try {
-    const doc = await docxFile("留灯.docx", "<w:p><w:r><w:t>第二场 老林</w:t></w:r></w:p>");
     await assert.rejects(
-      uploadReferenceFile("project", doc, new AbortController().signal, async () => {
+      uploadReferenceFile("project", docxFile("留灯.docx"), new AbortController().signal, async () => {
         throw new Error("unexpected choice");
       }),
       /不支持/,
@@ -174,18 +108,6 @@ test("chat upload accepts DOCX as a file asset but generation and non-DOCX files
     await assert.rejects(
       uploadReferenceFile(
         "project",
-        new File(["not docx"], "损坏.DOCX", { type: DOCX_MIME }),
-        new AbortController().signal,
-        async () => {
-          throw new Error("unexpected choice");
-        },
-        { allowDocx: true },
-      ),
-      /无法解析此 DOCX 文件/,
-    );
-    await assert.rejects(
-      uploadReferenceFile(
-        "project",
         new File([new Uint8Array(DOCX_MAX_BYTES + 1)], "huge.docx"),
         new AbortController().signal,
         async () => {
@@ -196,8 +118,78 @@ test("chat upload accepts DOCX as a file asset but generation and non-DOCX files
       /8 MiB/,
     );
     assert.equal(fetchCalls, 0);
+
+    const serverErrors = [
+      {
+        code: "docx_invalid",
+        status: 422,
+        detail: {
+          "zh-CN": "无法解析此文件。请用文字处理软件打开文档，另存为未加密的副本后重试。",
+          "en-US": "Cannot parse this file. Open it in Word and save it as an unencrypted DOCX.",
+        },
+      },
+      {
+        code: "docx_empty",
+        status: 422,
+        detail: {
+          "zh-CN": "未找到可读的正文段落。请将图片或表格中的文字转为正文。",
+          "en-US": "No readable DOCX body paragraphs. Convert text in images or tables to body paragraphs.",
+        },
+      },
+      {
+        code: "docx_size_limit",
+        status: 413,
+        detail: {
+          "zh-CN": "文档或其内部数据超出读取限制。请压缩图片或拆分文档。",
+          "en-US": "The DOCX file or its internal XML exceeds the read limit. Compress images or split the document.",
+        },
+      },
+      {
+        code: "docx_text_limit",
+        status: 413,
+        detail: {
+          "zh-CN": "文档正文超过 65,536 字节。请按场次拆分后重试。",
+          "en-US": "DOCX body text exceeds 64 KiB. Split the script by scene and try again.",
+        },
+      },
+    ] as const;
+    let attempts = 0;
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      setActiveLocale(locale);
+      setRequestLocale(locale);
+      for (const failure of serverErrors) {
+        const detail = failure.detail[locale];
+        serverError = { status: failure.status, detail, code: failure.code };
+        await assert.rejects(
+          uploadReferenceFile(
+            "project",
+            docxFile("嵌套.docx", `${failure.code} decided by server`),
+            new AbortController().signal,
+            async () => {
+              throw new Error("unexpected choice");
+            },
+            { allowDocx: true },
+          ),
+          (error: Error) => {
+            assert.ok(error instanceof ApiError);
+            assert.equal(error.status, failure.status);
+            assert.equal(error.code, failure.code);
+            assert.equal(error.message, detail);
+            return true;
+          },
+        );
+        attempts++;
+        assert.equal(putCalls, attempts);
+        assert.equal(fetchCalls, attempts * 2);
+        assert.equal(uploadKind, "file");
+        assert.equal(uploadLocale, locale);
+        assert.ok(uploadBody);
+      }
+    }
   } finally {
     globalThis.fetch = originalFetch;
+    setActiveLocale("zh-CN");
+    setRequestLocale("zh-CN");
   }
 });
 
@@ -281,13 +273,7 @@ test("chat DOCX upload registers file kind and same-name different content gets 
         revision: 1,
         fingerprint,
         path: `assets/${id}`,
-        metadata: {
-          size: staged.bytes.byteLength,
-          mimeType:
-            staged.kind === "file"
-              ? "application/octet-stream"
-              : "text/plain",
-        },
+        metadata: { size: staged.bytes.byteLength, mimeType: DOCX_MIME },
         provenance: { source: "upload" },
       };
       assets.push(asset);
@@ -313,14 +299,8 @@ test("chat DOCX upload registers file kind and same-name different content gets 
     throw new Error(`${method} ${url.pathname}`);
   };
   try {
-    const first = await docxFile(
-      "留灯.docx",
-      "<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>",
-    );
-    const second = await docxFile(
-      "留灯.docx",
-      "<w:p><w:r><w:t>第二场 老林：灯还亮着。</w:t></w:r></w:p>",
-    );
+    const first = docxFile("留灯.docx", "第二场 老林：爸，回家吧。");
+    const second = docxFile("留灯.docx", "第二场 老林：灯还亮着。");
     const a = await uploadReferenceFile(
       projectId,
       first,
@@ -358,7 +338,7 @@ test("chat reference rules allow DOCX file assets, enforce 8 MiB, and keep gener
     id: "docx-asset",
     name: "留灯.docx",
     kind: "file",
-    type: "application/octet-stream",
+    type: DOCX_MIME,
     size: 1200,
     fingerprint: "sha256:script",
     available: true,
@@ -414,7 +394,7 @@ test("removing a DOCX chip before send removes it from the turn reference list",
     id: "docx-asset",
     name: "留灯.docx",
     kind: "file",
-    type: "application/octet-stream",
+    type: DOCX_MIME,
     size: 1200,
     fingerprint: "sha256:script",
     available: true,

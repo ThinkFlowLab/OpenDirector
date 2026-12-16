@@ -60,9 +60,9 @@ Agent 工具 `read` 通过 `asset:<UUID>` 读取当前项目已登记的 DOCX，
 
 The Agent `read` tool accepts `asset:<UUID>` for an existing DOCX in the current project. It returns body paragraphs as `text` and a count of omitted top-level tables as `skippedTables`. Images, headers and text boxes are excluded. Limits are 8 MiB for the file, 256 KiB for the content types manifest and 4 MiB for the main XML. UTF-8 text over 64 KiB fails with guidance to split the script by scene. Plain text assets still return a string.
 
-聊天窗口仅对 DOCX 附件放行 `file` 素材：文件选择和拖放按扩展名大小写不敏感识别，上传前检查 8 MiB、包结构与正文读取限制，并以中英文原因和下一步提示拒绝损坏、伪装、空白或超限文档。发送时沿用聊天引用快照，Agent 通过本轮 `turnReferences` 的素材 ID 调用 `read(asset:<UUID>)`；上传与读取不创建画布节点、时间线或媒体任务，生成参考和项目素材提及入口仍拒绝 `file`。
+聊天窗口仅对 DOCX 附件放行 `file` 素材：文件选择和拖放按扩展名大小写不敏感识别，浏览器只预检 `.docx` 类型与 8 MiB 大小；服务端在素材上传准入和读取时统一校验包结构、内容类型清单、正文 XML 与 64 KiB 正文限制，并以中英文原因和下一步提示拒绝损坏、伪装、空白或超限文档。发送时沿用聊天引用快照，Agent 通过本轮 `turnReferences` 的素材 ID 调用 `read(asset:<UUID>)`；上传与读取不创建画布节点、时间线或媒体任务，生成参考和项目素材提及入口仍拒绝 `file`。
 
-The chat window admits DOCX attachments only as `file` assets: file selection and drop recognize the extension case-insensitively, preflight the 8 MiB limit, package structure and body read limits, and reject corrupt, spoofed, empty or oversized documents with bilingual reasons and next steps. Sending reuses chat reference snapshots, and the Agent calls `read(asset:<UUID>)` for the turn reference asset ID; uploading and reading create no canvas item, timeline or media task, while generation references and project mention candidates still reject `file`.
+The chat window admits DOCX attachments only as `file` assets: file selection and drop recognize the extension case-insensitively, while the browser preflights only the `.docx` type and 8 MiB size. The server applies one validation in both upload admission and read paths for package structure, content types, body XML and the 64 KiB body limit, rejecting corrupt, spoofed, empty or oversized documents with bilingual reasons and next steps. Sending reuses chat reference snapshots, and the Agent calls `read(asset:<UUID>)` for the turn reference asset ID; uploading and reading create no canvas item, timeline or media task, while generation references and project mention candidates still reject `file`.
 
 ## Skill 加载与媒体输入
 

@@ -12,6 +12,7 @@ import pytest
 
 from opendirector.application.creation.creation_artifacts import publish_artifact
 from opendirector.application.creation.creation_canvas import asset_ref
+from opendirector.application.library.docx import read_docx
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.agent.context import RunContext
 from opendirector.agent.gateway import ToolGateway
@@ -176,15 +177,30 @@ def test_agent_text_read_keeps_64_kib_budget_and_bom_decoding(publication):
             'read', {'path': str(source)}, roots=[work], config=None))
 
 
-def docx(path, body, *, prefix=''):
+def docx(path, body, *, prefix='', encoding='utf-8', content_types=None, legacy_extra=False):
+    document = prefix + (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:body>{body}</w:body></w:document>')
+    if encoding == 'utf-16':
+        document = '<?xml version="1.0" encoding="UTF-16"?>' + document
+        document = document.encode('utf-16')
+    legacy_name = b'legacy-\x82-note.txt'
+    placeholder = b'legacy-X-note.txt'
+    assert len(legacy_name) == len(placeholder)
     with ZipFile(path, 'w', ZIP_DEFLATED) as package:
-        package.writestr('[Content_Types].xml',
+        package.writestr('[Content_Types].xml', content_types or (
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
-            'officedocument.wordprocessingml.document.main+xml"/></Types>')
-        package.writestr('word/document.xml', prefix +
-            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            f'<w:body>{body}</w:body></w:document>')
+            'officedocument.wordprocessingml.document.main+xml"/></Types>'))
+        package.writestr('word/document.xml', document)
+        if legacy_extra:
+            # ASCII names have ZIP's UTF-8 flag unset; these legacy CP437 bytes
+            # then decode as an unrelated legacy attachment.
+            package.writestr(placeholder.decode('ascii'), 'legacy attachment')
+    if legacy_extra:
+        raw = path.read_bytes()
+        assert placeholder in raw
+        path.write_bytes(raw.replace(placeholder, legacy_name))
 
 
 @pytest.mark.anyio
@@ -209,6 +225,58 @@ async def test_read_docx_body(publication, body, expected):
     assert asset['kind'] == 'file'
     assert business.projects.snapshot(run.project_id) == before
     await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_read_docx_accepts_utf16_document_xml(publication):
+    business, run, work = publication
+    docx(work / 'utf16.docx', '<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>', encoding='utf-16')
+    asset = publish(publication, 'utf16.docx')['asset']
+    gateway = ToolGateway(business, run)
+    try:
+        result = await gateway.call('utf16', 'read', {'path': f"asset:{asset['id']}"})
+        assert not result.error, result
+        assert result.value == {'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_read_docx_accepts_legacy_cp437_extra_zip_entry(publication):
+    business, run, work = publication
+    docx(work / 'legacy.docx', '<w:p><w:r><w:t>第二场 老林：旧编码条目不影响正文。</w:t></w:r></w:p>',
+         legacy_extra=True)
+    with ZipFile(work / 'legacy.docx') as package:
+        legacy = package.getinfo('legacy-é-note.txt')
+        assert legacy.flag_bits & 0x800 == 0
+    asset = publish(publication, 'legacy.docx')['asset']
+    assert asset['kind'] == 'file'
+    assert asset['metadata']['mimeType'] == (
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+    gateway = ToolGateway(business, run)
+    try:
+        result = await gateway.call('legacy', 'read', {'path': f"asset:{asset['id']}"})
+        assert not result.error, result
+        assert result.value == {'text': '第二场 老林：旧编码条目不影响正文。', 'skippedTables': 0}
+    finally:
+        await gateway.close()
+
+
+def test_nested_docx_override_is_rejected_at_publish_admission_and_read(publication):
+    business, run, work = publication
+    nested_types = (
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Group><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
+        'officedocument.wordprocessingml.document.main+xml"/></Group></Types>')
+    docx(work / 'nested.docx', '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>',
+         content_types=nested_types)
+    with pytest.raises(ProjectError) as error:
+        publish(publication, 'nested.docx')
+    assert error.value.code == 'docx_invalid'
+    assert business.projects.snapshot(run.project_id).assets == ()
+    with (work / 'nested.docx').open('rb') as stream, pytest.raises(ProjectError) as read_error:
+        read_docx(stream, (work / 'nested.docx').stat().st_size)
+    assert read_error.value.code == 'docx_invalid'
 
 
 @pytest.mark.anyio
@@ -248,36 +316,47 @@ async def test_same_name_docx_chat_references_keep_versions_and_bodies_distinct(
     assert {str(asset.id) for asset in after.assets} == {first['id'], second['id']}
 
 
-@pytest.mark.anyio
-async def test_read_docx_failures(publication):
-    business, run, work = publication
-    gateway = ToolGateway(business, run)
-    script = work / 'script.docx'
+def test_read_docx_failures(tmp_path):
+    script = tmp_path / 'script.docx'
+    nested_types = (
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Group><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
+        'officedocument.wordprocessingml.document.main+xml"/></Group></Types>')
 
-    async def rejected(code, name='script.docx'):
-        asset = publish(publication, name)['asset']
-        before = business.projects.snapshot(run.project_id)
-        result = await gateway.call(str(uuid4()), 'read', {'path': f"asset:{asset['id']}"})
-        assert result.error and result.value['code'] == code, result
-        assert business.projects.snapshot(run.project_id) == before
+    def rejected(code):
+        with script.open('rb') as stream, pytest.raises(ProjectError) as error:
+            read_docx(stream, script.stat().st_size)
+        assert error.value.code == code
 
     script.write_bytes(b'not a document')
-    await rejected('docx_invalid')
+    rejected('docx_invalid')
     with ZipFile(script, 'w') as package:
         package.writestr('word/document.xml', '<document/>')
-    await rejected('docx_invalid')
+    rejected('docx_invalid')
     docx(script, '<w:p>')
-    await rejected('docx_invalid')
+    rejected('docx_invalid')
+    docx(script, '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', content_types=nested_types)
+    rejected('docx_invalid')
     docx(script, '<w:p><w:r><w:drawing/></w:r></w:p>')
-    await rejected('docx_empty')
+    rejected('docx_empty')
     docx(script, '<w:p><w:r><w:t>&test;</w:t></w:r></w:p>', prefix='<!DOCTYPE foo [<!ENTITY test "hi">]>')
-    await rejected('docx_invalid')
+    rejected('docx_invalid')
     docx(script, '<w:p><w:r><w:t>' + '汉' * 21846 + '</w:t></w:r></w:p>')
-    await rejected('docx_text_limit')
+    rejected('docx_text_limit')
     docx(script, ' ' * (4 * 1024 * 1024))
-    await rejected('docx_size_limit')
+    rejected('docx_size_limit')
+
+
+@pytest.mark.anyio
+async def test_read_text_rejects_non_docx_file(publication):
+    business, run, work = publication
+    gateway = ToolGateway(business, run)
     (work / 'other.bin').write_bytes(b'\x00\xff')
-    await rejected('invalid_input', 'other.bin')
+    asset = publish(publication, 'other.bin')['asset']
+    before = business.projects.snapshot(run.project_id)
+    result = await gateway.call(str(uuid4()), 'read', {'path': f"asset:{asset['id']}"})
+    assert result.error and result.value['code'] == 'invalid_input', result
+    assert business.projects.snapshot(run.project_id) == before
     await gateway.close()
 
 

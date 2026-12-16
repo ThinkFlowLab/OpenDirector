@@ -10,6 +10,8 @@ from opendirector.domain.projects import ProjectError
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 TYPES = '{http://schemas.openxmlformats.org/package/2006/content-types}'
 MAIN = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'
+DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+DOCX_MAX_BYTES = 8 * 1024 * 1024
 BREAKS = {W + 'br': '\n', W + 'cr': '\n', W + 'tab': '\t'}
 
 
@@ -37,7 +39,7 @@ def _paragraph(paragraph):
 
 
 def read_docx(stream, size):
-    if size > 8 * 1024 * 1024:
+    if size > DOCX_MAX_BYTES:
         raise ProjectError(contract_text('docx_size_limit'), 413, code='docx_size_limit')
     try:
         with ZipFile(stream) as package:
