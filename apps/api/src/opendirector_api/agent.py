@@ -33,7 +33,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, REFERENCE_CONTENT_PARTS
 from opendirector.infrastructure.local_projects import child
 from opendirector.integrations.chat_completions import gateway_output_limit
-from opendirector_api.localization import localized_error_for_language
+from opendirector_api.localization import localized_error_for_language, wants_english_language
 
 logger = logging.getLogger(__name__)
 
@@ -657,6 +657,7 @@ class Chain:
     stopped: bool = False
     interruptible: bool = False
     last: dict | None = None
+    unsaved: str | None = None  # the error this turn reports if the chain is cancelled
 
 
 def agent_routes(projects, generation, configs, provider=None, *, active=None, event_hub=None) -> APIRouter:
@@ -945,7 +946,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     **({'expectedRevision': value.expectedRevision} if value.expectedRevision is not None else {}),
                     **({'modelConfigId': str(value.modelId)} if value.modelId else {})}}
 
-    async def plan_for(project_id: UUID, message: dict, session: str, directory: Path, accept_language: str | None) -> dict:
+    async def plan_for(project_id: UUID, message: dict, session: str, directory: Path) -> dict:
         """Settings for a message that was accepted earlier and is due now.
 
         The message was validated when the user sent it, so this rebuilds the
@@ -966,7 +967,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 'model': message.get('model') or 'CLI 默认模型',
                 'model_is_cli_default': bool(message.get('modelIsCliDefault')),
                 'model_selections': model_selections,
-                'preferences': preferences_for(model_selections), 'accept_language': accept_language,
+                'preferences': preferences_for(model_selections), 'accept_language': message.get('language'),
                 'thinking': message.get('thinking') or 'auto', 'message': message}
 
     async def produce_one(chain: Chain, plan: dict) -> tuple[dict | None, str | None, str]:
@@ -984,6 +985,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         reported_model = None
         run_session = plan['run_session']
         timing: dict = {}
+        chain.unsaved = chain.last = None
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
         stop_renewal = threading.Event()
@@ -1122,8 +1124,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             for activity in activities:
                 if activity['status'] == 'running':
                     activity['status'] = 'interrupted'
+            cancelled = False
             try:
-                saved = await asyncio.to_thread(conversations.update, project_id, finish={
+                # A Stop landing mid-write must not abandon the write unobserved:
+                # wait for its real outcome, then let the cancellation continue.
+                write = asyncio.ensure_future(asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'model': plan['model'], 'modelIsCliDefault': plan.get('model_is_cli_default', False),
                     **({'reportedModel': reported_model}
@@ -1131,28 +1136,49 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     'runtime': message['runtime'], 'thinking': plan['thinking'], 'tools': activities,
                     'sources': list(sources.values()),
                     **({'plan': steps} if steps is not None else {}),
-                    **({'error': error, 'errorCode': error_code} if error else {})},
-                    conversation_id=chain.conversation_id,
-                    finish_turn_id=turn_id, edited_documents=edited_documents)
+                    **({'error': error, 'errorCode': error_code} if error else {})}, conversation_id=chain.conversation_id,
+                    finish_turn_id=turn_id, edited_documents=edited_documents))
+                try:
+                    saved = await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    cancelled = True
+                    saved = await write
             except Exception:
                 logger.exception(f'agent.turn.unfinished project_id={project_id} turn_id={turn_id}')
                 saved = None
+                unsaved = ('The reply could not be saved. Check the backend log.'
+                           if wants_english_language(plan.get('accept_language'))
+                           else '回复未能保存，请检查后端日志。')
+                error = f'{error}\n{unsaved}' if error else unsaved
+                chain.unsaved = error
+                if status == 'complete':
+                    status = 'interrupted'
             finally:
                 stop_renewal.set()
                 pending_renewal = in_flight_renewal
                 if renewal is not None:
                     renewal.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await renewal
+                    try:
+                        await asyncio.wait([renewal])
+                    except asyncio.CancelledError:
+                        cancelled = True
                 if pending_renewal is not None:
                     with suppress(Exception, asyncio.CancelledError):
                         await pending_renewal
+                chain.interruptible = True
                 try:
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3))
+                except asyncio.CancelledError:
+                    cancelled = True   # stop waiting on the ledger; run_chain still releases the lease
                 except Exception:
                     logger.exception(f'agent.turn.timing.failed project_id={project_id} turn_id={turn_id}')
+                finally:
+                    chain.interruptible = False
             chain.last = saved
+            if cancelled:
+                chain.unsaved = error   # run_chain reports this on the stopped end
+                raise asyncio.CancelledError
         return saved, error, status
 
     async def release_session(session: str) -> None:
@@ -1176,8 +1202,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         in_flight_dispatch_renewal: asyncio.Task[bool] | None = None
         try:
             while True:
-                saved, error, status = await produce_one(chain, plan)
                 turn_id = UUID(plan['message']['id'])
+                saved, error, status = await produce_one(chain, plan)
                 if status != 'complete' or chain.stopped:
                     break
                 next_session = str(uuid4())
@@ -1214,14 +1240,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 if chain.stopped:
                     message = dispatched['message']
                     plan = {'message': message, 'directory': plan['directory'],
-                            'model': message.get('model'), 'thinking': message.get('thinking')}
+                            'model': message.get('model'), 'thinking': message.get('thinking'),
+                            'accept_language': message.get('language')}
                 else:
-                    plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'], None)
+                    plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'])
                 plan['start'] = dispatched['conversation']
                 plan['run_session'] = run_session
                 saved = None
         except asyncio.CancelledError:
-            status, error = 'stopped', None
+            status, error = 'stopped', chain.unsaved
             raise
         finally:
             stop_dispatch_renewal.set()
@@ -1350,6 +1377,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         async with admission.setdefault(project_id, asyncio.Lock()):
             cid = await target_id(project_id, value)
             plan = await prepare(project_id, value, session, accept_language)
+            plan['message']['language'] = 'en' if wants_english_language(accept_language) else 'zh'
             chain = running(project_id, cid)
             if chain is not None and chain.stopped:
                 raise ProjectError('对话正在生成，请稍后重试。', 409)
@@ -1370,7 +1398,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session, cid)
             if dispatched is None:
                 raise ProjectError('这条消息未能开始执行，请重新发送。', 409)
-            started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
+            started = await plan_for(project_id, dispatched['message'], session, plan['directory'])
             started['start'] = dispatched['conversation']
             started['run_session'] = start_session
             return launch(project_id, started, UUID(dispatched['conversation']['conversationId']))
