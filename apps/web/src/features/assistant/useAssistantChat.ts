@@ -2,6 +2,7 @@ import { availabilityBlocker } from "../../backend/availability.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
 import { creationClient } from "../../backend/creationClient";
+import { fingerprint } from "../../backend/generation";
 import { errorMessage } from "../../backend/api";
 import {
   attachChat,
@@ -27,7 +28,7 @@ import {
   type ModelSelections,
   conversationIsEmpty,
 } from "../../backend/chat";
-import { flushChatDraft, rememberChat } from "../../backend/chatDrafts";
+import { flushChatDraft, markDraftSubmitted, rememberChat } from "../../backend/chatDrafts";
 import { getActiveLocale } from "../../i18n/messages.ts";
 import type { BackendModels } from "../../backend/models";
 import { loadNodeReferences } from "../../backend/referenceCatalog.ts";
@@ -55,26 +56,38 @@ export const attachment = ({
   size,
   fingerprint,
 }: ChatAsset): ChatAsset => ({ id, name, type, size, fingerprint });
-const pendingKey = (conversationId: string) =>
+const revisionKey = (conversationId: string) =>
   `opendirector.chat.revision.${conversationId}`;
-const pendingTurnId = (conversationId: string) => {
+const sendKey = (projectId: string, conversationId: string) =>
+  `opendirector.chat.send.${projectId}.${conversationId}`;
+const pendingInMemory = new Map<string, string>();
+const pendingTurn = (key: string) => {
+  const pending = pendingInMemory.get(key);
+  if (pending) return pending;
   try {
-    const store = globalThis.sessionStorage;
-    if (!store) return undefined;
-    return store.getItem(pendingKey(conversationId)) ?? undefined;
+    return globalThis.sessionStorage?.getItem(key) ?? undefined;
   } catch {
     return undefined;
   }
 };
-const rememberPendingTurnId = (conversationId: string, id?: string) => {
+const rememberPendingTurn = (key: string, value?: string) => {
+  if (value) pendingInMemory.set(key, value);
+  else pendingInMemory.delete(key);
   try {
-    const store = globalThis.sessionStorage;
-    if (!store) return;
-    if (id) store.setItem(pendingKey(conversationId), id);
-    else store.removeItem(pendingKey(conversationId));
+    if (value) globalThis.sessionStorage?.setItem(key, value);
+    else globalThis.sessionStorage?.removeItem(key);
   } catch {
   }
 };
+function clearConfirmedTurns(projectId: string, saved: Conversation) {
+  const cid = saved.conversationId;
+  if (!cid) return;
+  for (const key of [revisionKey(cid), sendKey(projectId, cid)]) {
+    const pending = pendingTurn(key)?.split("|")[0];
+    if (pending && saved.messages.some((message) => message.id === pending))
+      rememberPendingTurn(key);
+  }
+}
 
 const empty = (): Conversation => ({
   messages: [],
@@ -90,6 +103,7 @@ function restoreConversation(
   saved: Conversation,
   running = false,
 ): Conversation {
+  clearConfirmedTurns(projectId, saved);
   return {
     ...restoreAgentSelection(projectId, saved),
     messages: saved.messages.map(message => message.status === "streaming" && !running
@@ -511,86 +525,56 @@ export function useAssistantChat(
     )
       return;
     const input = current.current;
-    const revising = editing;
-    const pending =
-      revising && input.conversationId
-        ? pendingTurnId(input.conversationId)
-        : undefined;
-    const id = pending || crypto.randomUUID();
-    if (revising && input.conversationId)
-      rememberPendingTurnId(input.conversationId, id);
-    // The previous POST can have been committed while its start frame never
-    // reached this client. Before sending it again, look for that turn in the
-    // saved conversation and attach to it instead of duplicating the request.
-    if (revising && input.conversationId && pending === id) {
-      let saved: { conversation: Conversation; activeTurnId: string | null };
-      try {
-        saved = await conversation(projectId);
-      } catch (reason) {
-        if (alive.current) setError(displayError(errorMessage(reason)));
-        return;
-      }
-      const committed = saved.conversation.messages.some((message) => message.id === id);
-      if (saved.activeTurnId === id || committed) {
-        if (alive.current) setError("");
-        let recovered = false;
-        if (saved.activeTurnId === id) {
-          const accepted = await follow(id, async (turn, signal, onEvent) => {
-            try {
-              await attachChat(projectId, turn, signal, onEvent, t, current.current.conversationId);
-            } catch (reason) {
-              if (!(reason instanceof ChatTurnEnded)) throw reason;
-              if (!alive.current || signal.aborted) return;
-              try {
-                // The preflight saw this turn active, but it finished before
-                // attach. Re-read the conversation instead of restoring the
-                // preflight snapshot, which may miss the final reply.
-                const { conversation: latest } = await conversation(projectId);
-                if (alive.current)
-                  setValue(restoreConversation(projectId, latest));
-                recovered = true;
-              } catch (readReason) {
-                // The turn may still be committed, so keep the pending id and
-                // edit state: a retry must be able to attach again instead of
-                // posting a second turn.
-                if (alive.current)
-                  setError(displayError(errorMessage(readReason)));
-              }
-            }
-          });
-          // Only a stream that confirmed the turn, or a successful read-back,
-          // may clear the retry state. An attach that failed before its start
-          // frame leaves the committed turn reachable from the next send.
-          recovered = recovered || accepted;
-        } else if (alive.current) {
-          setValue(restoreConversation(projectId, saved.conversation));
-          recovered = true;
-        }
-        if (!recovered) return;
-        rememberPendingTurnId(input.conversationId);
-        setEditing(null);
-        return;
-      }
-    }
-    const accepted = await follow(id, async (turn, signal, onEvent) => {
-      await flushChatDraft(projectId);
-      await streamChat(
-        projectId,
-        turnRequest(input, {
-          id: turn,
-          modelId: agent?.id,
-          editing: revising,
-          revision: input.revision,
-        }),
-        signal,
-        onEvent,
-        t,
-      );
+    const cid = input.conversationId;
+    if (!cid) return;
+    const key = editing ? revisionKey(cid) : sendKey(projectId, cid);
+    const request = turnRequest(input, {
+      id: "",
+      modelId: agent?.id,
+      editing,
+      revision: input.revision,
     });
-    if (revising && accepted) {
-      if (input.conversationId) rememberPendingTurnId(input.conversationId);
-      setEditing(null);
-    }
+    let recovered = false;
+    const accepted = await follow(crypto.randomUUID(), async (turn, signal, onEvent) => {
+      const digest = editing ? undefined : await fingerprint(new Blob([JSON.stringify(request)]));
+      if (signal.aborted) return;
+      const [pending, previous] = pendingTurn(key)?.split("|") ?? [];
+      const id = pending && previous === digest ? pending : turn;
+      turnId.current = id;
+      if (pending === id) {
+        if (!editing) markDraftSubmitted(projectId, input);
+        const readPending = async () => {
+          const saved = await conversation(projectId);
+          signal.throwIfAborted();
+          if (saved.conversation.conversationId !== cid)
+            throw new Error(t("assistant.stream.interrupted"));
+          return saved;
+        };
+        let saved = await readPending();
+        if (saved.activeTurnId === id) {
+          try {
+            await attachChat(projectId, id, signal, onEvent, t, cid);
+            return;
+          } catch (reason) {
+            if (!(reason instanceof ChatTurnEnded)) throw reason;
+            if (signal.aborted) return;
+            saved = await readPending();
+          }
+        }
+        if (saved.conversation.messages.some((message) => message.id === id)) {
+          setValue(restoreConversation(projectId, saved.conversation, Boolean(saved.activeTurnId)));
+          recovered = true;
+          return;
+        }
+      }
+      if (editing || pending !== id) {
+        await flushChatDraft(projectId, { forSend: true });
+        if (signal.aborted) return;
+        rememberPendingTurn(key, digest ? `${id}|${digest}` : id);
+      }
+      await streamChat(projectId, { ...request, id }, signal, onEvent, t);
+    });
+    if (editing && (recovered || accepted)) setEditing(null);
   };
   const beginEdit = (turn: ChatMessage) => {
     if (submitting.current || !loaded) return;
@@ -634,7 +618,7 @@ export function useAssistantChat(
     current.current = next;
     rememberChat(projectId, next);
     setValue(next);
-    if (next.conversationId) rememberPendingTurnId(next.conversationId);
+    if (next.conversationId) rememberPendingTurn(revisionKey(next.conversationId));
     setEditing(null);
     setError("");
   };
@@ -686,12 +670,7 @@ export function useAssistantChat(
           const preserveDraft = replay || accepted;
           if (event.type === "start") {
             accepted = true;
-            const conversationId = event.conversation.conversationId;
-            if (conversationId) {
-              const pending = pendingTurnId(conversationId);
-              if (pending && event.conversation.messages.some((message) => message.id === pending))
-                rememberPendingTurnId(conversationId);
-            }
+            clearConfirmedTurns(projectId, event.conversation);
           }
           if (!alive.current) return;
           if (event.type === "start") {

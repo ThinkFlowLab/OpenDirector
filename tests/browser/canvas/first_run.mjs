@@ -120,6 +120,7 @@ try {
   assert.equal(await assistantTitle.count(), 0);
   assert.equal(await canvasMode.count(), 0);
   const enter = welcome.getByRole("button", { name: "Enter canvas", exact: true });
+  const chatStart = welcome.getByRole("button", { name: "Create with chat instead", exact: true });
   assert.equal(await enter.count(), 0);
   assert.equal(await savedMode(), null);
   await page.setViewportSize({ width: 375, height: 640 });
@@ -182,6 +183,7 @@ try {
   assert.ok(await enter.isDisabled());
   assert.ok(await welcome.getByRole("button", { name: "Import media", exact: true }).isDisabled());
   assert.ok(await welcome.getByRole("button", { name: "Open an example canvas", exact: true }).isDisabled());
+  assert.ok(await chatStart.isEnabled(), "The blocked canvas offers the chat route");
   assert.equal(await savedMode(), null);
   await welcome.getByRole("button", { name: "Back" }).click();
   const languageAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
@@ -441,6 +443,27 @@ try {
   await page.reload();
   await page.locator('.cw-workspace[aria-busy="false"][data-workspace-mode="agent"]').waitFor();
   assert.equal(await welcome.isVisible(), false);
+  await page.evaluate(() => {
+    localStorage.removeItem("opendirector.workspaceMode.v1");
+    localStorage.removeItem("opendirector.modelSetup.v1");
+  });
+  assert.equal(await savedMode(), null, "The chat route starts from a profile without a chosen mode");
+  assert.equal(await dismissed(), null);
+  await page.goto(url + "?setup=welcome");
+  await getStarted.click();
+  await chooseHarness();
+  await canvasMode.click();
+  assert.ok(await chatStart.isEnabled(), "Only language models keep the canvas blocked");
+  await welcome.locator("#welcome-language").selectOption("zh-CN");
+  const chatStartZh = welcome.getByRole("button", { name: "改用对话创作", exact: true });
+  await chatStartZh.waitFor();
+  await welcome.locator("#welcome-language").selectOption("en-US");
+  await chatStart.click();
+  await welcome.waitFor({ state: "hidden" });
+  await chat.waitFor();
+  assert.equal(await canvasRegion.isVisible(), false);
+  assert.equal(await savedMode(), "agent");
+  assert.equal(await dismissed(), "chat-ready");
   const settings = page.locator("#settings-dialog");
   for (const locale of ["en-US", "zh-CN"]) {
     const zh = locale === "zh-CN";
@@ -451,6 +474,7 @@ try {
       await notice.getByText(zh ? "首次进入画布前，请先配置一个图片或视频生成模型。" :
         "Set up an image or video generation model before entering the canvas for the first time.").waitFor();
       assert.ok(await notice.getByRole("button", { name: zh ? "进入画布" : "Enter canvas" }).isDisabled());
+      await notice.getByRole("button", { name: zh ? "回到对话" : "Back to chat" }).waitFor();
       const categories = settings.locator(".cw-model-categories");
       const bounds = await settings.locator(".cw-settings-body").boundingBox();
       const message = await notice.boundingBox();
@@ -484,6 +508,13 @@ try {
       await settings.waitFor({ state: "hidden" });
     }
   }
+  assert.equal(await savedMode(), "agent");
+  await page.getByTestId("workspace-mode-canvas").click();
+  await settings.waitFor();
+  await settings.locator(".cw-settings-notice").getByRole("button", { name: "Back to chat" }).click();
+  await settings.waitFor({ state: "hidden" });
+  await page.locator('.cw-workspace[data-workspace-mode="agent"]').waitFor();
+  assert.equal(await dismissed(), "chat-ready");
   assert.equal(await savedMode(), "agent");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByTestId("workspace-float-chat").click();
