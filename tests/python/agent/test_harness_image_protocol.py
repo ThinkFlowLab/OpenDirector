@@ -39,7 +39,7 @@ assert read() == {'method': 'initialized'}
 start = read()
 assert start['method'] == 'thread/start'
 assert start['params']['model'] == 'fixture-model'
-assert Path(start['params']['cwd']) == Path.cwd()
+assert Path(start['params']['cwd']).resolve() == Path.cwd()
 assert start['params']['ephemeral'] is True
 assert start['params']['sandbox'] == 'read-only'
 assert start['params']['approvalPolicy'] == 'never'
@@ -51,7 +51,7 @@ text, image = turn['params']['input']
 assert text == {'type': 'text', 'text': 'Rain on the final tram', 'text_elements': []}
 assert image['type'] == 'localImage'
 reference = Path(image['path'])
-assert reference.parent == Path.cwd()
+assert reference.resolve().parent == Path.cwd()
 assert reference.read_bytes().startswith(b'\\x89PNG')
 send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
 send(id=91, method='item/commandExecution/requestApproval', params={'threadId': 'fixture-thread'})
