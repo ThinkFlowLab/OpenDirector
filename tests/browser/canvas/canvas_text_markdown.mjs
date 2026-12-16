@@ -320,6 +320,7 @@ async function checkScreenplay() {
     await button("Expand editor").click();
     await button("Script").click();
     await button("Script assistant").click();
+    await page.locator("[data-pending-references] summary").click();
   };
   await reopenAssistant();
   const checkSkill = async (language, otherLanguage) => {
@@ -375,6 +376,7 @@ async function checkScreenplay() {
   await card.click();
   await button("Expand editor").click();
   await button("Script assistant").click();
+  await page.locator("[data-pending-references] summary").click();
   await button("Adapt to script").click();
   await button("Update reference and continue").click();
   await chat.getByText(/same text node/).waitFor();
@@ -431,6 +433,7 @@ async function checkScreenplay() {
   await button("剧本").click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("剧本助手").click();
+  await page.locator("[data-pending-references] summary").click();
   await button("审稿").click();
   await chat.locator("[data-reference]").waitFor();
   assert.match(await chat.innerText(), /审阅引用的剧本/);
@@ -457,6 +460,7 @@ async function checkScreenplay() {
   assert.equal(await button("编辑本场").count(), 0);
   assert.equal(await button("添加一场").count(), 0);
   await button("剧本助手").click();
+  await page.locator("[data-pending-references] summary").click();
   await button("审稿").waitFor();
   assert.equal(await button("改成剧本").count(), 0);
   assert.deepEqual(errors, []);

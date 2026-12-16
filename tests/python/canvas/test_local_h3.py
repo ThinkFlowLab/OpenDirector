@@ -94,6 +94,104 @@ def test_download_rejects_bad_digest(tmp_path, range_server):
     assert not destination.exists()
 
 
+def test_download_stops_scheduling_after_a_source_fails_and_resumes_on_the_next(tmp_path, monkeypatch):
+    monkeypatch.setattr(modelscope, 'RETRIES', 1)
+    monkeypatch.setattr(modelscope.time, 'sleep', lambda _: None)
+    data = b''.join(bytes([index]) * 4 for index in range(10))
+    digest = hashlib.sha256(data).hexdigest()
+    ranges = [f'bytes={start}-{start + 3}' for start in range(0, len(data), 4)]
+    lock = threading.Lock()
+    dead_ranges = []
+    dead_completed = set()
+    live_ranges = []
+
+    def handler(request):
+        host, rng = request.url.host, request.headers.get('range')
+        if rng == 'bytes=0-0':
+            return httpx.Response(206, content=data[:1],
+                                  headers={'content-range': f'bytes 0-0/{len(data)}'})
+        start, end = (int(value) for value in rng.removeprefix('bytes=').split('-'))
+        if host == 'dead.example':
+            with lock:
+                dead_ranges.append(rng)
+                if len(dead_ranges) <= 2:
+                    dead_completed.add(rng)
+                    return httpx.Response(206, content=data[start:end + 1])
+            raise httpx.ConnectError('offline', request=request)
+        live_ranges.append(rng)
+        return httpx.Response(206, content=data[start:end + 1])
+
+    destination = tmp_path / 'model.bin'
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        with pytest.raises(LocalH3Error):
+            modelscope.download(client, 'https://dead.example/model.bin', destination, size=len(data),
+                                sha256=digest, workers=2, chunk_bytes=4)
+        assert len(dead_ranges) < len(ranges)
+        assert 3 <= len(dead_ranges) <= 4
+        status = modelscope.download(client, 'https://live.example/model.bin', destination, size=len(data),
+                                     sha256=digest, workers=2, chunk_bytes=4)
+
+    assert status == 'downloaded' and destination.read_bytes() == data
+    assert not (set(live_ranges) & dead_completed)
+    assert set(live_ranges) | dead_completed == set(ranges)
+
+
+@pytest.mark.parametrize('total', ['*', 'unknown', ''])
+def test_download_rejects_an_unknown_range_total_before_fetching_ranges(tmp_path, total):
+    data = b'hello world'
+    calls = []
+
+    def handler(request):
+        calls.append(request.headers.get('range'))
+        content_range = f'bytes 0-0/{total}' if total else 'bytes 0-0'
+        return httpx.Response(206, content=data[:1], headers={'content-range': content_range})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client, \
+            pytest.raises(LocalH3Error) as error:
+        modelscope.download(client, 'https://broken.example/model.bin', tmp_path / 'model.bin',
+                            size=len(data), sha256=hashlib.sha256(data).hexdigest(), workers=2, chunk_bytes=4)
+    assert error.value.code == 'local_h3_download'
+    assert calls == ['bytes=0-0']
+
+
+def test_an_unknown_range_total_falls_back_to_the_next_source(tmp_path, monkeypatch):
+    from opendirector import local_download_sources as sources
+    from opendirector.local_h3 import catalog
+    from opendirector.local_h3.installer import Installer
+
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    (tmp_path / 'download-sources.toml').write_text(
+        '[policy]\nmode="custom"\n[sources.modelscope]\nmirrors=["https://backup.test"]', encoding='utf-8')
+    data = b'hello world'
+    item = catalog.Artifact('model.bin', len(data), hashlib.sha256(data).hexdigest())
+    installer = Installer(tmp_path / 'windows')
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    requests = []
+
+    async def probe(*args, **kwargs):
+        return 0.1
+
+    def fetch(request):
+        host, rng = request.url.host, request.headers.get('range')
+        requests.append((host, rng))
+        if rng == 'bytes=0-0':
+            total = '*' if host == 'backup.test' else str(len(data))
+            return httpx.Response(206, content=data[:1], headers={'content-range': f'bytes 0-0/{total}'})
+        start, end = (int(value) for value in rng.removeprefix('bytes=').split('-'))
+        return httpx.Response(206, content=data[start:end + 1])
+
+    monkeypatch.setattr(sources, 'endpoint_probe', probe)
+    with httpx.Client(transport=httpx.MockTransport(fetch), follow_redirects=True) as client:
+        installer._client = client
+        results = installer.ensure_models()
+
+    assert results == {'model.bin': 'downloaded'}
+    assert (installer.layout.models / 'model.bin').read_bytes() == data
+    assert requests[0] == ('backup.test', 'bytes=0-0')
+    assert any(host == 'modelscope.cn' and rng != 'bytes=0-0' for host, rng in requests)
+    assert not any(host == 'backup.test' and rng != 'bytes=0-0' for host, rng in requests)
+
+
 def test_align_frames_follows_h3_grid():
     assert align_frames(5) == 124
     assert align_frames(2) % 17 == 5
@@ -541,6 +639,72 @@ def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
         rejected = client.post('/api/local-h3/install', json={'acceptLicense': False})
         assert rejected.status_code == 409
         assert rejected.json()['code'] == 'local_h3_license'
+
+
+def test_supervisor_detaches_runtime_from_inherited_stdin(tmp_path, monkeypatch):
+    import subprocess
+    from opendirector.local_h3 import supervisor as module
+    from opendirector.local_h3.installer import Installer
+
+    installer = Installer(tmp_path)
+    installer.layout.ensure()
+    running = module.Supervisor(installer, port=18188)
+
+    class Status:
+        installed = True
+
+    class Process:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+    captured = {}
+    real_popen = subprocess.Popen
+
+    def fake_popen(args, **kwargs):
+        if not any('main.py' in str(item) for item in args):
+            return real_popen(args, **kwargs)
+        captured.update(kwargs)
+        return Process()
+
+    monkeypatch.setattr(installer, 'status', lambda *args, **kwargs: Status())
+    monkeypatch.setattr(module.Installer, 'platform_ok', True)
+    monkeypatch.setattr(module, 'low_memory_args', lambda: [])
+    monkeypatch.setattr(module, 'low_vram_args', lambda: [])
+    monkeypatch.setattr(module, '_port_available', lambda port: True)
+    monkeypatch.setattr(module, '_guard_child', lambda process: None)
+    monkeypatch.setattr(module.subprocess, 'Popen', fake_popen)
+    monkeypatch.setattr(running, 'healthy', lambda port, timeout=2: True)
+    monkeypatch.setattr(running, '_ours', lambda port: False)
+    monkeypatch.setattr(running, '_watch_exit', lambda process: None)
+
+    started = running.start(timeout=5)
+
+    assert started.pid == 4242 and started.port == 18188
+    assert captured['stdin'] is subprocess.DEVNULL
+
+
+def test_installer_child_processes_detach_stdin(tmp_path, monkeypatch):
+    import subprocess
+    from opendirector.local_h3 import installer as module
+    from opendirector.local_h3.installer import Installer
+
+    installer = Installer(tmp_path)
+    python = installer.layout.python
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+
+    monkeypatch.setattr(module.subprocess, 'run', fake_run)
+    installer._run(['python', '-m', 'pip', '--version'])
+    assert installer._imports('torch') is True
+    assert len(calls) == 2
+    assert all(call['stdin'] is subprocess.DEVNULL for call in calls)
 
 
 
