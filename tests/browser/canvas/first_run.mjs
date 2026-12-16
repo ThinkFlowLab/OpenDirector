@@ -97,11 +97,6 @@ try {
     await codexButton.waitFor();
     assert.equal(await welcome.getByRole("button", { name: /^Claude Code/ }).isDisabled(), true);
     await codexButton.click();
-    const languageStep = welcome.getByRole("searchbox", { name: "Search language models" });
-    await welcome.getByRole("heading", { name: "Choose how to create" }).or(languageStep).waitFor();
-    if (await languageStep.isVisible()) {
-      await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
-    }
     await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
   };
   await page.goto(`${url}?setup=models`);
@@ -361,18 +356,15 @@ try {
   await page.goto(url + "?setup=welcome&from=onboarding");
   await getStarted.click();
   await assistantTitle.waitFor();
-  await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
-  await welcome.getByRole("button", { name: /^Codex/ }).click();
-  const harnessLanguage = welcome.getByRole("searchbox", { name: "Search language models" });
-  await harnessLanguage.waitFor();
-  await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
-  await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
+  const beforeHarness = await page.request.get(base + projectPath + "/assistant", { headers });
+  assert.ok(beforeHarness.ok(), await beforeHarness.text());
+  const previousAgent = (await beforeHarness.json()).modelSelections.agent;
+  await chooseHarness();
   const harnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
   assert.ok(harnessAssistant.ok(), await harnessAssistant.text());
-  assert.equal((await harnessAssistant.json()).runtime, "codex");
-  assert.equal((await harnessAssistant.json()).modelSelections.agent, savedLanguage.id);
-  await welcome.getByRole("button", { name: "Back", exact: true }).click();
-  await harnessLanguage.waitFor();
+  const harnessDraft = await harnessAssistant.json();
+  assert.equal(harnessDraft.runtime, "codex");
+  assert.equal(harnessDraft.modelSelections.agent, previousAgent);
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
   await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
