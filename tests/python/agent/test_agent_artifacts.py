@@ -212,6 +212,43 @@ async def test_read_docx_body(publication, body, expected):
 
 
 @pytest.mark.anyio
+async def test_same_name_docx_chat_references_keep_versions_and_bodies_distinct(publication):
+    from opendirector.agent.references import resolve_turn_references
+    business, run, work = publication
+    (work / 'first').mkdir()
+    (work / 'second').mkdir()
+    docx(work / 'first' / 'script.docx', '<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>')
+    docx(work / 'second' / 'script.docx', '<w:p><w:r><w:t>第二场 老林：灯还亮着。</w:t></w:r></w:p>')
+    first = publish(publication, 'first/script.docx', identity='first', name='留灯.docx')['asset']
+    second = publish(publication, 'second/script.docx', identity='second', name='留灯.docx')['asset']
+    assert first['name'] == second['name'] == '留灯.docx'
+    assert first['kind'] == second['kind'] == 'file'
+    assert first['id'] != second['id']
+    assert first['fingerprint'] != second['fingerprint']
+
+    snapshot = business.projects.snapshot(run.project_id)
+    references = resolve_turn_references(snapshot, run.turn_id, [
+        {'type': 'reference', 'assetId': first['id'], 'name': first['name'], 'fingerprint': first['fingerprint']},
+    ], [second['id']])
+    assert [str(ref.asset.assetId) for ref in references] == [first['id'], second['id']]
+    assert [ref.asset.fingerprint for ref in references] == [first['fingerprint'], second['fingerprint']]
+
+    gateway = ToolGateway(business, run)
+    try:
+        read_first = await gateway.call('first', 'read', {'path': f"asset:{first['id']}"})
+        read_second = await gateway.call('second', 'read', {'path': f"asset:{second['id']}"})
+        assert read_first.value == {'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
+        assert read_second.value == {'text': '第二场 老林：灯还亮着。', 'skippedTables': 0}
+    finally:
+        await gateway.close()
+    after = business.projects.snapshot(run.project_id)
+    assert after.canvasItems == snapshot.canvasItems
+    assert after.editorDocuments == snapshot.editorDocuments
+    assert after.jobs == snapshot.jobs
+    assert {str(asset.id) for asset in after.assets} == {first['id'], second['id']}
+
+
+@pytest.mark.anyio
 async def test_read_docx_failures(publication):
     business, run, work = publication
     gateway = ToolGateway(business, run)

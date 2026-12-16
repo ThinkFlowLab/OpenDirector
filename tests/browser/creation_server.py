@@ -250,6 +250,23 @@ if args.assistant_fixture:
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+        if '读取本轮DOCX' in run.messages[-1]['content']:
+            gateway = ToolGateway(self.business, run)
+            try:
+                documents = []
+                for ref in run.turn_references:
+                    if ref.asset.kind != 'file':
+                        continue
+                    result = await gateway.call(str(ref.id), 'read', {'path': f"asset:{ref.asset.assetId}"})
+                    documents.append({
+                        'name': ref.name,
+                        'assetId': str(ref.asset.assetId),
+                        'text': result.value.get('text') if isinstance(result.value, dict) else result.error,
+                    })
+                yield {'type': 'delta', 'text': '\n'.join(f"{item['name']}: {item['text']}" for item in documents)}
+            finally:
+                await gateway.close()
+            return
         if prompt == 'Result card: timeline':
             # A timeline-only delivery uses the same command and run ledger as an Agent turn.
             editor_id, item_id = str(uuid4()), str(uuid4())
