@@ -8,6 +8,7 @@ import shlex
 import sys
 import time
 
+from opendirector.agent.gateway import wait_outcome
 from opendirector.domain.projects import ProjectError
 
 
@@ -18,10 +19,10 @@ def environment(work, socket, bridge_env=None):
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(exist_ok=True)
     if os.name == 'nt':
-        (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -X utf8 -m opendirector.cli %*\n')
+        (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -B -X utf8 -m opendirector.cli %*\n')
     else:
         launcher = cli_bin / 'opendirector'
-        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-m', 'opendirector.cli']) + ' "$@"\n')
+        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-B', '-m', 'opendirector.cli']) + ' "$@"\n')
         launcher.chmod(0o700)
     env['PATH'] = str(cli_bin) + os.pathsep + env.get('PATH', '')
     return env
@@ -69,9 +70,13 @@ async def start_server(gateway, queue, endpoint, pending):
                 if outcome.error and isinstance(outcome.value, dict) and isinstance(outcome.value.get('code'), str):
                     response['code'] = outcome.value['code']
                 detail = json.dumps(outcome.value, ensure_ascii=False, indent=2)
+                observed = None if outcome.error else getattr(outcome, 'wait_outcome', None)
+                if not outcome.error and observed is None:
+                    observed = wait_outcome(name, arguments, outcome.value)
                 await queue.put({**outcome.event(display_name), 'id': 'cli:' + key,
                     'arguments': arguments, 'result': detail[:65536],
                     'resultTruncated': len(detail) > 65536,
+                    **({'waitOutcome': observed} if observed else {}),
                     'timing': {'spawn': spawn, 'work': round(time.monotonic() - received, 3)}})
             except (ProjectError, ValueError, KeyError, OSError, TimeoutError) as failure:
                 response = {'error': str(failure)}

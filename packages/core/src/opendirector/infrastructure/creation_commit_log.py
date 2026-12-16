@@ -382,17 +382,26 @@ class CommitLog:
         """
         return self._current_record(db, project_id, path, manifest)[0]
 
-    def snapshot(self, project_id):
+    def _read_snapshot(self, project_id, known_head=None):
         path, manifest = self._published_manifest(project_id)
         while True:
             try:
                 record, _ = self._current_record(None, project_id, path, manifest)
-                return record.snapshot.model_copy(deep=True)
+                head = record.command.commandId
+                if known_head is not None and head == known_head:
+                    return head, None
+                return head, record.snapshot.model_copy(deep=True)
             except (OSError, ProjectError):
                 current = self._published_manifest(project_id)
                 if current == (path, manifest):
                     raise
                 path, manifest = current
+
+    def snapshot(self, project_id):
+        return self._read_snapshot(project_id)[1]
+
+    def snapshot_if_changed(self, project_id, known_head):
+        return self._read_snapshot(project_id, known_head)
 
     def head(self, project_id):
         """The current head commit, cheap enough to gate content-addressed caches.
@@ -400,8 +409,7 @@ class CommitLog:
         It skips the journal recovery that snapshot() runs: a caller only uses
         this to notice that a cached read is stale.
         """
-        with self.local.transaction() as db:
-            return self._find(db, project_id)[1].head
+        return self._find(None, project_id)[1].head
 
     def _read_manifest(self, project_id):
         """Resolve the current head under the catalog lock.
@@ -414,22 +422,38 @@ class CommitLog:
             self._recover()
             return self._find(db, project_id)
 
+    def _load_write_basis(self, path, manifest, command_id, *, with_history):
+        signature = _head_signature(path, manifest.head, self._verify_record_bytes)
+        if with_history != 'facts':
+            records = self._history(path, manifest)
+            head = records[0]
+            duplicate = next((r for r in records if r.command.commandId == command_id), None)
+        else:
+            head = self._record(path, manifest.head)
+            facts = self._history_facts(path, manifest)
+            records = facts
+            duplicate = self._record(path, command_id) if any(f.command_id == command_id for f in facts) else None
+        return signature, head, records, duplicate
+
+    def _assert_head_signature(self, path, manifest, signature):
+        if signature is None or signature != _head_signature(path, manifest.head, self._verify_record_bytes):
+            raise ProjectError('工程提交身份不一致，原文件已保留。', 409, code='storage_unavailable')
+
     @contextmanager
-    def _write_basis(self, project_id, command_id, *, with_history):
+    def _write_basis(self, project_id, command_id, *, with_history, catalog_lock=False):
+        if not catalog_lock:
+            self._recover_project(project_id)
+            path, manifest = self._find(None, project_id)
+            self._await_warm(project_id, manifest.head)
+            signature, head, records, duplicate = self._load_write_basis(path, manifest, command_id, with_history=with_history)
+            self._assert_head_signature(path, manifest, signature)
+            yield None, path, manifest, head, records, duplicate
+            return
         while True:
             path, manifest = self._read_manifest(project_id)
             self._await_warm(project_id, manifest.head)
-            signature = _head_signature(path, manifest.head, self._verify_record_bytes)
             try:
-                if with_history != 'facts':
-                    records = self._history(path, manifest)
-                    head = records[0]
-                    duplicate = next((r for r in records if r.command.commandId == command_id), None)
-                else:
-                    head = self._record(path, manifest.head)
-                    facts = self._history_facts(path, manifest)
-                    records = facts
-                    duplicate = self._record(path, command_id) if any(f.command_id == command_id for f in facts) else None
+                signature, head, records, duplicate = self._load_write_basis(path, manifest, command_id, with_history=with_history)
             except (OSError, ProjectError):
                 if (path, manifest) != self._read_manifest(project_id):
                     continue
@@ -438,8 +462,7 @@ class CommitLog:
                 self._recover()
                 if (path, manifest) != self._find(db, project_id):
                     continue
-                if signature is None or signature != _head_signature(path, manifest.head, self._verify_record_bytes):
-                    raise ProjectError('工程提交身份不一致，原文件已保留。', 409, code='storage_unavailable')
+                self._assert_head_signature(path, manifest, signature)
                 yield db, path, manifest, head, records, duplicate
                 return
 
@@ -519,11 +542,15 @@ class CommitLog:
         ) for r in records if r.visible_in_history)
 
     def receipt(self, project_id, command_id):
-        records = self.records(project_id)
-        found = next((record.receipt for record in records if str(record.command.commandId) == str(command_id)), None)
-        if found is None:
-            raise ProjectError('没有该命令的已提交回执。', 404)
-        return found.model_copy(deep=True)
+        return self.receipt_any(project_id, (command_id,))
+
+    def receipt_any(self, project_id, command_ids):
+        by_id = {str(record.command.commandId): record.receipt for record in self.records(project_id)}
+        for command_id in command_ids:
+            found = by_id.get(str(command_id))
+            if found is not None:
+                return found.model_copy(deep=True)
+        raise ProjectError('没有该命令的已提交回执。', 404, code='missing_receipt')
 
     def changes(self, project_id, *, after=0, limit=100):
         if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 200:
