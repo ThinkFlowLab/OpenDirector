@@ -20,12 +20,17 @@
 
 ## Windows 首次打开
 
-请从 [OpenDirector 官方 GitHub Releases](https://github.com/ThinkFlowLab/OpenDirector/releases) 下载 Windows x64 安装包（`OpenDirector-<tag>-win-x64-unsigned.exe`）。Windows 安装包未签名。运行安装包，然后从开始菜单打开 OpenDirector。安装器会为当前用户安装。
+请从 [OpenDirector 官方 GitHub Releases](https://github.com/ThinkFlowLab/OpenDirector/releases) 下载 Windows x64 安装包（`OpenDirector-<tag>-win-x64-unsigned.exe`）。其中 `<tag>` 是发布标签，例如 `v0.1.8` 对应 `OpenDirector-v0.1.8-win-x64-unsigned.exe`。Windows 安装包未签名。运行安装包，然后从开始菜单打开 OpenDirector。安装器会为当前用户安装。
 
-如需不显示安装窗口，请先用 GitHub Releases 上对应安装包旁的 `.sha256` 文件核对校验值，再运行：
+如需不显示安装窗口，请把安装包和 GitHub Releases 上对应安装包旁的 `.sha256` 文件保存到同一个文件夹，例如「下载」文件夹（`%USERPROFILE%\Downloads`）。将安装包的 SHA-256 与该 `.sha256` 文件中的值核对；比对不区分大小写。在 PowerShell 中进入该文件夹（例如：`cd "$env:USERPROFILE\Downloads"`），把命令中的 `<tag>` 换成发布标签（例如 `v0.1.8`），查看安装包的校验值：
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenDirector-<tag>-win-x64-unsigned.exe
+```
+
+确认输出的校验值与 `.sha256` 文件一致后，再静默运行安装包：
+
+```powershell
 Start-Process -FilePath .\OpenDirector-<tag>-win-x64-unsigned.exe -ArgumentList "/S" -Wait
 ```
 

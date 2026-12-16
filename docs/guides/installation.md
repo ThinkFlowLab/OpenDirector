@@ -20,12 +20,17 @@ If macOS says the **app** is damaged, reports malware, or says the app will dama
 
 ## First launch on Windows
 
-Download the Windows x64 installer, named `OpenDirector-<tag>-win-x64-unsigned.exe`, from [OpenDirector's official GitHub Releases](https://github.com/ThinkFlowLab/OpenDirector/releases). The installer is unsigned. Run the installer, then open OpenDirector from Start. It installs for the current user.
+Download the Windows x64 installer, named `OpenDirector-<tag>-win-x64-unsigned.exe`, from [OpenDirector's official GitHub Releases](https://github.com/ThinkFlowLab/OpenDirector/releases). The `<tag>` is the release tag, so `v0.1.8` gives `OpenDirector-v0.1.8-win-x64-unsigned.exe`. The installer is unsigned. Run the installer, then open OpenDirector from Start. It installs for the current user.
 
-To install without the installer window, compare the installer's SHA-256 with the `.sha256` file next to it on GitHub Releases, then run:
+To install without the installer window, save the installer and the `.sha256` file next to it on GitHub Releases to the same folder, for example your Downloads folder (`%USERPROFILE%\Downloads`). Compare the installer's SHA-256 with the value in the `.sha256` file; the comparison is case-insensitive. In PowerShell, open that folder first (for example: `cd "$env:USERPROFILE\Downloads"`), replace `<tag>` with the release tag (for example `v0.1.8`), and print the installer's hash:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenDirector-<tag>-win-x64-unsigned.exe
+```
+
+Once the printed hash matches the `.sha256` file, run the installer silently:
+
+```powershell
 Start-Process -FilePath .\OpenDirector-<tag>-win-x64-unsigned.exe -ArgumentList "/S" -Wait
 ```
 
