@@ -7,7 +7,8 @@ from urllib.parse import quote
 
 import httpx
 
-from opendirector.domain import opendev_magi
+from opendirector.integrations.downloads import PendingDownload
+from opendirector.domain.providers import opendev_magi
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.generation_errors import protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
@@ -117,7 +118,9 @@ class OpenDevMagiGeneration(VolcengineGeneration):
                         if not opendev_magi.public_https_url(url):
                             raise protocol_failure(stage)
                         if result_ready:
-                            await result_ready('mp4', url)
+                            pending = await result_ready('mp4', url)
+                            if isinstance(pending, PendingDownload):
+                                return 'mp4', pending
                         return await self.resume_result(config, 'mp4', url)
                     if status in FAILURES:
                         raise provider_failure({**value, 'status': FAILURES[status]}, stage=stage,

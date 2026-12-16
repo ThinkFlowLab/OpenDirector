@@ -16,6 +16,38 @@ A published tag is immutable and points at one `main` commit: the commit after t
 
 Pushing the tag starts [OpenDirector release](../../.github/workflows/desktop-release.yml). Wait for the verified installers and wheels to be attached to the draft and for PyPI publication to finish before publishing the GitHub Release. Notes are English and list the merges since the previous tag.
 
+## Mirror releases to AtomGit
+
+Publishing a GitHub Release also triggers [Mirror release to AtomGit](../../.github/workflows/mirror-release.yml) when the repository variable `GITCODE_RELEASE_ENABLED` is `true`. The workflow mirrors the release name, notes, prerelease/latest state and all assets to a project-controlled AtomGit repository. It pushes the GitHub tag to AtomGit when AtomGit does not already have it, then verifies that the AtomGit tag points to the same commit as the GitHub tag. Missing assets are downloaded from GitHub and uploaded directly to AtomGit. Existing assets with a matching size and digest are skipped; an existing attachment with a different size or digest fails the run.
+
+The English page keeps GitHub download links. Once the mirror is enabled, the Chinese page uses AtomGit download links for official installers; the pinned test release fallback stays on GitHub. After a successful mirror of the latest stable release, the mirror workflow starts a Website run on `main`. While the mirror is enabled, the Website workflow skips its own release-triggered refresh so the Chinese page is not published before the AtomGit assets exist.
+
+Set up the mirror once:
+
+1. Create or import a public repository on AtomGit and import the GitHub repository. A Pull mirror is optional: the workflow pushes each release tag that AtomGit does not already have. The workflows default to `Allen23333/OpenDirector`; override the target with repository variables `GITCODE_OWNER` and `GITCODE_REPO`. The API base defaults to `https://api.gitcode.com/api/v5` and can be overridden with `GITCODE_API_URL`.
+2. Create an AtomGit access token with write access to that repository and save it as the Actions secret `GITCODE_TOKEN`.
+3. Set the repository variable `GITCODE_RELEASE_ENABLED` to `true`.
+
+Merge the workflow changes before enabling the mirror. After merging, create the AtomGit repository and token, set the variable, and manually run the workflow for the current latest release. Until that run succeeds, the deployed website keeps its existing download links.
+
+The AtomGit repository must exist before the workflow can publish assets there. The workflow pushes the release tag itself; if the tag already exists at a different commit or the push fails, the run stops. Check the repository and token permissions, then run **Actions > Mirror release to AtomGit > Run workflow** with the release tag. Use the same manual run to backfill an older release or retry after a failed upload. A dry run prints the release payload and file list without writing to AtomGit. The workflow uses only the AtomGit token and needs no object storage or additional cloud service.
+
+### AtomGit 镜像发布
+
+仓库变量 `GITCODE_RELEASE_ENABLED` 为 `true` 时，发布 GitHub Release 还会触发 [Mirror release to AtomGit](../../.github/workflows/mirror-release.yml)。它把 Release 标题、正文、预发布/最新状态和全部附件镜像到项目可控的 AtomGit 仓库。AtomGit 没有对应 tag 时，流程会先推送 GitHub 的 tag，再核对 AtomGit tag 与 GitHub 标签指向同一 commit。缺失的附件从 GitHub 下载后直接上传到 AtomGit；已存在且大小和摘要一致的附件会跳过，同名附件的大小或摘要不一致时流程失败。
+
+英文页继续使用 GitHub 下载链接。启用镜像后，中文页的官方安装包使用 AtomGit 下载链接，固定的测试版回退链接仍指向 GitHub。最新稳定版同步成功后，镜像 workflow 会在 `main` 上启动一次 Website；镜像启用期间，Website 会跳过自身由 Release 触发的刷新，避免 AtomGit 附件尚未就绪时发布中文页。
+
+首次配置镜像：
+
+1. 在 AtomGit 创建或导入一个公开仓库并导入 GitHub 仓库。Pull mirror 是可选的：workflow 会推送 AtomGit 尚未拥有的 Release tag。workflow 默认目标是 `Allen23333/OpenDirector`；可以用仓库变量 `GITCODE_OWNER` 和 `GITCODE_REPO` 覆盖。API 地址默认是 `https://api.gitcode.com/api/v5`，可用 `GITCODE_API_URL` 覆盖。
+2. 创建一个对该仓库有写权限的 AtomGit 访问令牌，保存为 Actions secret `GITCODE_TOKEN`。
+3. 将仓库变量 `GITCODE_RELEASE_ENABLED` 设为 `true`。
+
+先合入 workflow 改动再启用镜像。合入后创建 AtomGit 仓库和令牌，设置变量，再手动对当前最新 Release 运行一次镜像。这次运行成功前，线上官网保持原有下载链接。
+
+流程发布附件前，AtomGit 仓库必须已经存在。workflow 会自行推送 Release tag；如果同名 tag 指向不同 commit 或推送失败，流程停止。检查仓库和令牌权限后，在 **Actions > Mirror release to AtomGit > Run workflow** 中填入 Release tag 重新运行。也可以用同样的手动运行回填旧版本或重试失败的上传。dry run 只打印 Release 内容和文件清单，不写入 AtomGit。流程只使用 AtomGit 令牌，不需要对象存储或其他云服务。
+
 ## Publish the Python wheels
 
 ```mermaid
@@ -29,13 +61,15 @@ flowchart LR
 
 - A repository admin protects the application release tags and sets the Actions secrets `TEST_PYPI_API_TOKEN` and `PYPI_API_TOKEN`. Scope each token to `opendirector` on its own index once the project exists there.
 - Wheels follow the version in `pyproject.toml`. The release builds for macOS 15+ Apple Silicon, Windows x64, and glibc 2.35+ Linux x86-64. On each platform the workflow checks TestPyPI installation on Python 3.11 and 3.12, using PyPI for dependencies. It trims a short video with external FFmpeg and checks the H.264 output with ffprobe. Installers and wheels have SHA-256 files in the draft release.
-- If an upload fails, rerun the failed jobs so they reuse the built wheels. The upload checks all existing release files that match the wheel set before sending missing wheels. A matching hash is skipped. A different hash or yanked file stops the upload. The existing desktop workflow's manual run is for installer recovery.
+- If an upload fails, rerun the failed jobs so they reuse the built wheels. The upload checks all existing release files that match the wheel set before sending missing wheels. A matching hash is skipped. A different hash or yanked file stops the upload.
+- If verification needs a fix on main after TestPyPI staging, dispatch OpenDirector release from main with the existing tag and the original tag-push run ID in source-run-id. Use a completed run with successful tag, installer and TestPyPI jobs and unexpired artifacts. The workflow checks the tag commit and reuses the original installers and wheels. The install matrix, draft attachment and production upload all check the same TestPyPI wheel hashes. Leave source-run-id empty for an installer-only manual run.
 
 ### Python wheel 发布
 
 - 管理员保护主程序的正式标签，并在 Actions Secrets 设置 `TEST_PYPI_API_TOKEN` 和 `PYPI_API_TOKEN`。各索引上的项目创建后，把 token 权限收窄到 `opendirector`。
 - wheel 版本取自 `pyproject.toml`。首批构建 macOS 15+ Apple Silicon、Windows x64 和 glibc 2.35+ Linux x86-64。各平台用 Python 3.11 和 3.12 从 TestPyPI 试装，依赖从 PyPI 安装。试装时用外部 FFmpeg 裁剪短片，再用 ffprobe 核验 H.264 输出。通过后，桌面安装包、wheel 和 SHA-256 一起附到 GitHub Release 草稿，同一批 wheel 再上传正式 PyPI。
 - 上传失败时重跑失败作业，复用原 wheel。已上传文件的哈希一致就跳过，发现冲突或文件已被撤回就停止。PyPI 上传成功后再发布 GitHub Release。
+- 如果 wheel 已上传 TestPyPI，安装验证仍需在 main 修复，从 main 手动运行 OpenDirector release，填写现有 tag，并在 source-run-id 中填写原 tag push 的运行 ID。原运行须已结束，标签检查、安装包和 TestPyPI 任务须通过，产物须仍在保留期内。补发会核对标签提交，复用原安装包和 wheel。安装矩阵、草稿附件和正式上传都核对同一份 TestPyPI wheel 哈希。只补桌面安装包时留空 source-run-id。
 
 ## Publish the DSH plugin on npm
 
