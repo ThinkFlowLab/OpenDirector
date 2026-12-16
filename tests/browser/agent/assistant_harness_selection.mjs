@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { launchBrowser } from "../engine.mjs";
+import { RULE_FACTS } from "../../../apps/web/src/contracts/ruleFacts.generated.ts";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
@@ -32,7 +33,7 @@ const apiModel = await api("/api/model-configs", {
   connectionType: "self_hosted", protocol: "openai", authMode: "none", apiKey: "", capabilityAutoCheck: false,
 });
 const harnessModel = {
-  ...apiModel, id: crypto.randomUUID(), modelId: "codex-image", connectionType: "harness",
+  ...apiModel, id: RULE_FACTS.codexImageConfigId, modelId: "codex-image", connectionType: "harness",
   protocol: "harness_cli", url: "harness://codex",
 };
 const codex = {

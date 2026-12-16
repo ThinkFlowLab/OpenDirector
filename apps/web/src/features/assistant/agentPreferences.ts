@@ -1,4 +1,5 @@
 import type { AssistantModelSelection, Conversation } from "../../backend/chat.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import type { GenerationKind } from "../providers/modelResolution.ts";
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
@@ -25,28 +26,20 @@ export function rememberMediaSelection(
 export function preferredMediaModel(
   projectId: string, conversationId: string | undefined, kind: GenerationKind,
   options: readonly { id: string }[], storage?: Storage,
+  saved?: string | null,
 ) {
+  let scoped: string | null = null;
+  let last: string | null = null;
   try {
     const target = storage ?? window.localStorage;
-    const scoped = conversationId ? target.getItem(mediaScope(projectId, conversationId, kind)) : null;
-    const last = target.getItem(`${mediaPrefix}:${kind}`);
-    return [scoped, last].find((id): id is string => id !== null && options.some((option) => option.id === id));
+    if (conversationId) scoped = target.getItem(mediaScope(projectId, conversationId, kind));
+    last = target.getItem(`${mediaPrefix}:${kind}`);
   } catch {
-    return undefined;
+    scoped = null;
   }
-}
-
-export function savedMediaModel(
-  projectId: string, conversationId: string | undefined, kind: GenerationKind,
-  saved: string | null | undefined, storage?: Storage,
-) {
-  try {
-    const scoped = conversationId
-      ? (storage ?? window.localStorage).getItem(mediaScope(projectId, conversationId, kind)) : null;
-    return scoped ?? saved;
-  } catch {
-    return saved;
-  }
+  const selected = scoped ?? saved;
+  if (kind === "image" && selected === RULE_FACTS.codexImageConfigId) return selected;
+  return [scoped, last, saved].find((id): id is string => id != null && options.some((option) => option.id === id));
 }
 
 function parse(value: string | null): Selection | null {

@@ -6,6 +6,7 @@ import {
   type ModelConfig,
 } from "../../backend/rules.ts";
 import { generationDefaults } from "../canvas/generationCatalog.ts";
+import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import type { GenerationSettings } from "./model.ts";
 
 export type GenerationKind = "image" | "video" | "audio";
@@ -103,8 +104,10 @@ export function newNodeGenerationSettings(
   models: readonly ModelConfig[],
   preferred?: PreferredModels,
 ): GenerationSettings {
-  const defaults = { ...generationDefaults(mode), modelConfigId: preferred?.[mode] ?? undefined };
-  const settings = applyModelResolution(defaults, resolveGenerationModel(defaults, mode, models));
+  const defaults = generationDefaults(mode);
+  if (mode === "image" && preferred?.image === RULE_FACTS.codexImageConfigId)
+    defaults.modelConfigId = preferred.image;
+  const settings = applyModelResolution(defaults, resolveGenerationModel(defaults, mode, models, preferred));
   const config = backendModel(settings, [...models]);
   if (config?.protocol === "higgsfield_open" && config.inputRules.videoCapabilities)
     settings.durationSeconds = config.inputRules.videoCapabilities.defaultDuration;

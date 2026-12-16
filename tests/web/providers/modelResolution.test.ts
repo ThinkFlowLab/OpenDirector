@@ -12,6 +12,7 @@ import {
 } from "../../../apps/web/src/features/providers/modelResolution.ts";
 import { backendAspectRatios } from "../../../apps/web/src/backend/rules.ts";
 import { hasFirstCanvasModel } from "../../../apps/web/src/features/providers/firstRunModels.ts";
+import { RULE_FACTS } from "../../../apps/web/src/contracts/ruleFacts.generated.ts";
 
 const config = (
   kind: ModelConfig["kind"],
@@ -40,6 +41,16 @@ const zeta = config("video", "zeta-video");
 const alpha = config("video", "alpha-video");
 const image = config("image", "alpha-image");
 const vision: ModelConfig = config("vision", "sam", { protocol: "openai" });
+
+test("new nodes ignore missing ordinary model preferences", () => {
+  assert.equal(newNodeGenerationSettings("video", [alpha], { video: "deleted" }).modelConfigId, alpha.id);
+  assert.equal(newNodeGenerationSettings("image", [image], { image: "deleted" }).modelConfigId, image.id);
+});
+
+test("a new image node keeps a pending Codex choice when another service is available", () => {
+  const codex = RULE_FACTS.codexImageConfigId;
+  assert.equal(newNodeGenerationSettings("image", [image], { image: codex }).modelConfigId, codex);
+});
 
 test("first canvas entry requires an image or supported video generator", () => {
   assert.equal(hasFirstCanvasModel([config("agent", "chat"), config("audio", "speech"), vision]), false);

@@ -1,5 +1,6 @@
 import asyncio
 from base64 import b64encode
+from binascii import crc32
 from io import BytesIO
 import json
 from pathlib import Path
@@ -81,6 +82,7 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('saved-jpeg', None),
     ('malformed', 'harness_generation_failed'),
     ('non-image', 'harness_generation_failed'),
+    ('broken-pixels', 'harness_generation_failed'),
     ('oversize', 'harness_image_missing'),
     ('timeout', 'harness_timeout'),
 ])
@@ -97,6 +99,14 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         result = {'result': '%%%'}
     elif result_source == 'non-image':
         result = {'result': b64encode(b'plain text').decode()}
+    elif result_source == 'broken-pixels':
+        start = png.index(b'IDAT')
+        end = start + 4 + int.from_bytes(png[start - 4:start], 'big')
+        chunk = b'IDAT' + bytes(end - start - 4)
+        damaged = png[:start] + chunk + crc32(chunk).to_bytes(4, 'big') + png[end + 4:]
+        with Image.open(BytesIO(damaged)) as image:
+            image.verify()
+        result = {'result': b64encode(damaged).decode()}
     elif result_source == 'oversize':
         monkeypatch.setattr(harness, 'IMAGE_LIMIT', 2048)
         result = {'result': b64encode(b'x' * 2049).decode()}

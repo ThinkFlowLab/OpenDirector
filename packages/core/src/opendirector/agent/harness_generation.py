@@ -88,8 +88,9 @@ def _image_bytes(item, image_root):
         if format_ not in {'PNG', 'JPEG', 'WEBP'} or image.width * image.height > 16_000_000:
             return None
         image.verify()
-    if format_ != 'PNG':
-        with Image.open(BytesIO(data)) as image, BytesIO() as output:
+    with Image.open(BytesIO(data)) as image, BytesIO() as output:
+        image.load()
+        if format_ != 'PNG':
             image.convert('RGBA').save(output, format='PNG')
             data = output.getvalue()
     return GeneratedArtifact('png', data) if len(data) <= IMAGE_LIMIT else None
@@ -201,5 +202,5 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192):
         raise
     except TimeoutError as error:
         raise _generation_error('harness_timeout') from error
-    except (ProjectError, OSError, ValueError, KeyError, TypeError, SyntaxError, Image.DecompressionBombError) as error:
+    except (ProjectError, OSError, EOFError, ValueError, KeyError, TypeError, SyntaxError, Image.DecompressionBombError) as error:
         raise _generation_error('harness_generation_failed') from error
