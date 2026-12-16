@@ -1370,9 +1370,25 @@ class DecisionStore:
 
     def _load_read_output(self, directory: Path, result_id: str) -> dict:
         try:
-            return read_json(self._read_output_path(directory, result_id))
-        except FileNotFoundError:
+            result = read_json(self._read_output_path(directory, result_id))
+            if not isinstance(result, dict) or not result:
+                raise ValueError
+            return result
+        except (FileNotFoundError, ValueError):
             raise ProjectError('原操作状态待核对，未重新派发。', 409, code='continuation_status_unknown') from None
+
+    def _accept_read(self, task, call_id, turn_id, step_id, tool_name, summary, input_fingerprint, file_receipt):
+        receipt = {'status': 'verified', 'stepId': step_id, 'tool': tool_name, 'summary': summary}
+        if pending := task.get('pendingReads', {}).pop(call_id, None):
+            receipt['resultId'] = pending['resultId']
+            receipt['result'] = {
+                k: file_receipt[k] for k in ('ok', 'filmstripPath', 'mobileFilmstripPath') if k in file_receipt
+            } if tool_name == 'motion_inspect' else file_receipt
+            if not task['pendingReads']:
+                del task['pendingReads']
+        task['acceptedReceipts'].append(self._receipt_entry(
+            call_id.removeprefix('cli:'), call_id, turn_id, tool_name, receipt, input_fingerprint=input_fingerprint,
+        ))
 
     def record_step_completion(
         self,
@@ -1454,6 +1470,8 @@ class DecisionStore:
                         if tool_name == 'motion_inspect' and 'resultId' in receipt:
                             return {**receipt, 'result': self._load_read_output(directory, receipt['resultId'])}
                         return receipt
+                    if pending and target is None:
+                        raise ProjectError('原操作状态待核对，未重新派发。', 409, code='continuation_status_unknown')
                     self._guard_read_operation(project_id, task, call_id, preflight if target is not None else None)
                     if target is None:
                         return None
@@ -1465,28 +1483,17 @@ class DecisionStore:
                             prior['resultId'] = str(uuid4())
                             task.setdefault('pendingReads', {})[call_id] = dict(
                                 resultId=prior['resultId'], type=tool_name, inputFingerprint=input_fingerprint,
+                                stepId=target['id'], turnId=str(turn_id), summary=summary,
                             )
                             self._write_raw(directory, data)
                         return prior
                 if target is None and read_step_id is None:
                     return None
                 if existing is None:
-                    command_id = effective_call.removeprefix('cli:')
-                    receipt = {'status': 'verified', 'stepId': read_step_id or target['id'], 'tool': tool_name, 'summary': summary}
-                    if pending:
-                        if preflight is None:
-                            durable_json(self._read_output_path(directory, pending['resultId']), file_receipt)
-                        receipt['resultId'] = pending['resultId']
-                        receipt['result'] = {
-                            k: file_receipt[k] for k in ('ok', 'filmstripPath', 'mobileFilmstripPath') if k in file_receipt
-                        } if tool_name == 'motion_inspect' else file_receipt
-                        del task['pendingReads'][effective_call]
-                        if not task['pendingReads']:
-                            del task['pendingReads']
-                    task['acceptedReceipts'].append(
-                        self._receipt_entry(command_id, effective_call, turn_id, tool_name, receipt,
-                                            input_fingerprint=input_fingerprint)
-                    )
+                    if pending and preflight is None:
+                        durable_json(self._read_output_path(directory, pending['resultId']), file_receipt)
+                    self._accept_read(task, effective_call, turn_id, read_step_id or target['id'],
+                                      tool_name, summary, input_fingerprint, file_receipt)
                 if target is not None:
                     target['status'] = 'completed'
                 self._write_raw(directory, data)
@@ -1527,6 +1534,21 @@ class DecisionStore:
         jobs = None
         resuming_decisions = {decision['taskId']: decision for decision in decisions if decision['status'] == 'resuming'}
         for task in tasks:
+            for call_id, pending in list(task.get('pendingReads', {}).items()):
+                try:
+                    with ExitStack() as stack:
+                        self._guard_read_operation(project_id, task, call_id, stack)
+                        result = self._load_read_output(directory, pending['resultId'])
+                except (ProjectError, OSError, ValueError):
+                    continue
+                step = _step_for_call(task, call_id)
+                if step is not None and step.get('kind') != 'read':
+                    continue
+                self._accept_read(task, call_id, pending['turnId'], step['id'] if step else pending['stepId'],
+                                  pending['type'], pending['summary'], pending['inputFingerprint'], result)
+                if step is not None:
+                    step['status'] = 'completed'
+                changed = True
             remaining_pending: list[dict] = []
             for pending in task.get('pendingWrites', []):
                 cmd_uuid = UUID(pending['commandId'])
@@ -1673,7 +1695,7 @@ class DecisionStore:
                 task for task in tasks
                 if (active_id is None or active_id not in (task['taskId'], *task.get('segmentTurnIds', [])))
                 and (
-                    task.get('pendingWrites') or task.get('pendingModelTurnId')
+                    task.get('pendingWrites') or task.get('pendingReads') or task.get('pendingModelTurnId')
                     or (task['stage'] == 'resuming' and task.get('pendingContinuationId'))
                     or (task['stage'] in {'executing', 'status_unknown', 'waiting_jobs'} and task.get('executionContinuationId'))
                 )

@@ -784,7 +784,8 @@ async def test_cli_read_identity_survives_gateway_recreation(project, tmp_path, 
 @pytest.mark.anyio
 @pytest.mark.parametrize('mode', ['ask', 'auto'])
 @pytest.mark.parametrize('tool', ['asset_download', 'timeline_package_export'])
-async def test_read_output_survives_interrupted_receipt_save(project, tmp_path, monkeypatch, mode, tool):
+@pytest.mark.parametrize('reopen', [False, True])
+async def test_read_output_survives_interrupted_receipt_save(project, tmp_path, monkeypatch, mode, tool, reopen):
     projects, pid, session = project
     call, request, get_task = read_step_gateway(project, tmp_path, mode)
     if tool == 'timeline_package_export':
@@ -811,12 +812,29 @@ async def test_read_output_survives_interrupted_receipt_save(project, tmp_path, 
             planRevision=1, retainStepIds=['step-1'], steps=['New', dict(content='Review', kind='read')],
         ))
         assert revised['plan']['steps'][1]['operationId'] == original['plan']['steps'][0]['operationId']
+    if reopen:
+        store = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+        conversation = uuid5(pid, 'assistant')
+        active = UUID(original['executionContinuationId'] if mode == 'ask' else original['taskId'])
+        assert not store.public_state(pid, conversation, active)['tasks'][0]['acceptedReceipts']
+        restored, = store.public_state(pid, conversation)['tasks']
+        assert not restored.get('pendingReads')
+        entry, = restored['acceptedReceipts']
+        assert entry['turnId'] == str(active) and entry['status'] == 'verified'
+        assert restored['plan']['steps'][-1]['status'] == 'completed'
+        if mode == 'ask':
+            assert restored['stage'] == 'completed'
+        else:
+            assert restored['plan']['steps'][0]['status'] == 'pending'
+        output.unlink()
     other = 'b' + output.name[1:]
     conflict = await call(tool, {**request, 'path': other})
     assert conflict.value.get('code') == 'command_conflict' and not (tmp_path / other).exists()
     assert (await call('read_project', {'view': 'summary'})).value.get('code') == 'command_conflict'
     replay = await call(tool, request)
     assert replay.error is None and replay.value['path'] == output.name
+    if reopen:
+        assert not output.exists()
     task = get_task()
     receipt, = task['acceptedReceipts']
     assert receipt['receipt']['stepId'] == task['plan']['steps'][-1]['id']
@@ -846,6 +864,13 @@ async def test_unconfirmed_read_output_cannot_be_dispatched_again(project, tmp_p
     assert retry.value['code'] == 'continuation_status_unknown' and not output.exists()
     changed = await call('asset_download', {**request, 'path': 'b.png'})
     assert changed.value['code'] == 'command_conflict' and not (tmp_path / 'b.png').exists()
+    pid = project[1]
+    store = DecisionStore(CreationProjects(LocalProjects(tmp_path)))
+    restored, = store.public_state(pid, uuid5(pid, 'assistant'))['tasks']
+    assert restored['pendingReads'] and not restored['acceptedReceipts']
+    assert restored['plan']['steps'][0]['status'] == 'pending'
+    retry = await call('asset_download', request)
+    assert retry.value['code'] == 'continuation_status_unknown' and not output.exists()
     assert not get_task()['acceptedReceipts']
 
 
