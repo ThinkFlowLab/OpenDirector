@@ -33,6 +33,10 @@ export function rememberChat(projectId: string, value: Conversation) {
 export function currentChat(projectId: string) {
   return latest.get(projectId)?.value;
 }
+export function markDraftSubmitted(projectId: string, value: Conversation) {
+  const draft = latest.get(projectId);
+  if (draft?.value === value) draft.submitted = true;
+}
 export function flushChatDraft(projectId: string, { forSend = false } = {}): Promise<void> {
   const draft = latest.get(projectId);
   if (!draft) return pending.get(projectId) ?? Promise.resolve();
@@ -41,7 +45,7 @@ export function flushChatDraft(projectId: string, { forSend = false } = {}): Pro
     .then(async () => {
       if (draft.submitted && !forSend) return;
       await saveChatDraft(projectId, draftOf(draft.value));
-      draft.submitted = forSend;
+      if (forSend) draft.submitted = true;
     });
   pending.set(projectId, next);
   void next

@@ -28,7 +28,7 @@ import {
   type ModelSelections,
   conversationIsEmpty,
 } from "../../backend/chat";
-import { flushChatDraft, rememberChat } from "../../backend/chatDrafts";
+import { flushChatDraft, markDraftSubmitted, rememberChat } from "../../backend/chatDrafts";
 import { getActiveLocale } from "../../i18n/messages.ts";
 import type { BackendModels } from "../../backend/models";
 import { loadNodeReferences } from "../../backend/referenceCatalog.ts";
@@ -542,6 +542,7 @@ export function useAssistantChat(
       const id = pending && previous === digest ? pending : turn;
       turnId.current = id;
       if (pending === id) {
+        if (!editing) markDraftSubmitted(projectId, input);
         const readPending = async () => {
           const saved = await conversation(projectId);
           signal.throwIfAborted();
@@ -566,9 +567,11 @@ export function useAssistantChat(
           return;
         }
       }
-      await flushChatDraft(projectId, { forSend: true });
-      if (signal.aborted) return;
-      rememberPendingTurn(key, digest ? `${id}|${digest}` : id);
+      if (editing || pending !== id) {
+        await flushChatDraft(projectId, { forSend: true });
+        if (signal.aborted) return;
+        rememberPendingTurn(key, digest ? `${id}|${digest}` : id);
+      }
       await streamChat(projectId, { ...request, id }, signal, onEvent, t);
     });
     if (editing && (recovered || accepted)) setEditing(null);
