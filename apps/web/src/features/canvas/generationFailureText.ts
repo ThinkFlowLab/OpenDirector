@@ -125,6 +125,8 @@ export function generationFailureMessage(
   if (capability) return capability;
   if (failure.providerCode === "voice_not_found")
     return t("errors.generationFailure.voiceNotFound");
+  if (failure.providerCode === "harness_settings_changed")
+    return t("models.harness.dispatchReverify");
   const exact = BY_MESSAGE[failure.message];
   if (exact) return t(exact);
   if (failure.stage === "download")

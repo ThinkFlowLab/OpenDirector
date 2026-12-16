@@ -25,6 +25,7 @@ export const models = {
   "models.harness.checking": "Checking…",
   "models.harness.referenceImageUnsupported": "The current Codex model does not accept images. Select an image-capable model in Codex.",
   "models.harness.generationFailed": "The Harness returned no usable result. Check its sign-in and generation settings.",
+  "models.harness.dispatchReverify": "The Harness verification for this job expired. Verify the capability in Settings, then submit a new generation.",
   "models.harness.codexText": "Codex · Text",
   "models.harness.codexImage": "Codex · Image generation",
   "models.harness.claudeText": "Claude Code · Text",

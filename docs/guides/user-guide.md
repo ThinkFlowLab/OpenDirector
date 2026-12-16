@@ -43,6 +43,8 @@ Open **Settings → Model connections**. Add models for chat, image, video, or a
 
 Connect an external Harness in the AI assistant, then open **Settings → Model connections → External Harness** to configure its generation capabilities. Save your choices and verify each capability you want to use. Verified text sources appear on text nodes. Verified Codex image generation appears on image nodes and in the assistant media picker. Switching Harnesses shows the capabilities for the newly selected connection. Verifying image generation makes one test image and may use your account quota. Images generated in the project are saved to its asset library. Refresh the capability status after changing the CLI installation, account, or default model. Use **Verify again** if the CLI still reports the capability as verified after you change accounts.
 
+Queued Harness jobs check the verified environment again before generation starts. If the check fails, verify the capability in Settings and start a new generation. A job with a saved output can recover that output without starting another CLI generation.
+
 For optional Kling 4.0 and Flash video generation, follow [Generate videos with Kling](kling-video.md). Both support text, first-frame, and image-reference generation. Standard Kling 4.0 also supports first-and-last frames. Adding the service preserves your existing model selection.
 
 1. Choose the connection type and API protocol.

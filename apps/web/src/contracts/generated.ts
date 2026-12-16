@@ -1161,6 +1161,7 @@ export interface ModelSnapshotInput extends ContractInput {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly harnessModelId?: string | null;
+  readonly harnessVerificationFingerprint?: string | null;
   readonly url: string;
   readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui" | "harness_cli";
   readonly connectionType: "api" | "self_hosted" | "harness";
@@ -3514,6 +3515,7 @@ export interface ModelSnapshot extends Contract {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly harnessModelId?: string | null;
+  readonly harnessVerificationFingerprint?: string | null;
   readonly url: string;
   readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui" | "harness_cli";
   readonly connectionType: "api" | "self_hosted" | "harness";

@@ -12068,6 +12068,20 @@
             "description": "Native Harness model resolved for this generation job.",
             "title": "Harnessmodelid"
           },
+          "harnessVerificationFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the verified Harness environment at job acceptance.",
+            "title": "Harnessverificationfingerprint"
+          },
           "url": {
             "description": "Provider API base URL.",
             "maxLength": 2048,
@@ -35420,6 +35434,20 @@
             "default": null,
             "description": "Native Harness model resolved for this generation job.",
             "title": "Harnessmodelid"
+          },
+          "harnessVerificationFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the verified Harness environment at job acceptance.",
+            "title": "Harnessverificationfingerprint"
           },
           "url": {
             "description": "Provider API base URL.",

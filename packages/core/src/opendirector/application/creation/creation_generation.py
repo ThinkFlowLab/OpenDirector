@@ -31,6 +31,7 @@ from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, harness_runtime
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
+from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
@@ -50,6 +51,7 @@ from opendirector.integrations.reference_inputs import reference_content
 from opendirector.media.filenames import with_extension
 
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
+_HARNESS_REVERIFY = 'Harness 环境已变化，请在设置中重新验证。'
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
 
@@ -159,6 +161,16 @@ class CreationGeneration(GenerationRuntime):
         parameters = task['parameters']
         model = _INPUTS.get().inputSnapshot.model
         config = {**config, 'harnessModelId': model.harnessModelId, 'inputModalities': model.inputModalities}
+        expected = model.harnessVerificationFingerprint
+        try:
+            if expected is None:
+                raise ProjectError(_HARNESS_REVERIFY, 409)
+            await asyncio.to_thread(self._prepare_harness_model, {**config, 'verificationFingerprint': expected},
+                                    gateway().harness_generation_environment)
+        except ProjectError as error:
+            raise GenerationError(GenerationFailure(category='input', stage='submit',
+                providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
+                suggestion='请在设置中重新验证 Harness，然后发起新的生成。'), 409) from error
         result = await gateway().generate_with_harness(
             config, prompt, thinking=parameters.get('thinking', 'auto'), max_tokens=parameters.get('max_tokens', 8192))
         return (result,)
@@ -456,7 +468,7 @@ class CreationGeneration(GenerationRuntime):
             return None
         environment = read_environment(harness_runtime(config['url']))
         if config['verificationFingerprint'] != environment['verificationFingerprint']:
-            raise ProjectError('Harness 环境已变化，请在设置中重新验证。', 409, code='harness_settings_changed')
+            raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
         return {'id': config['id'], **environment}
 
     async def _run(self, task, pinned, config, mode='submit'):
@@ -568,8 +580,9 @@ class CreationGeneration(GenerationRuntime):
                 modelConfigId=public.id,
                 **(self.local_engines.job_metadata(config) if self.local_engines else {}),
                 inputRules=public.inputRules,
-                **({'harnessModelId': config['harnessModelId'], 'inputModalities': config['inputModalities']}
-                   if config.get('harnessModelId') else {}),
+                **({'harnessModelId': config['harnessModelId'], 'inputModalities': config['inputModalities'],
+                    'harnessVerificationFingerprint': config['verificationFingerprint']}
+                   if config['protocol'] == HARNESS_PROTOCOL else {}),
                 **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
             ),
             references=resolved,

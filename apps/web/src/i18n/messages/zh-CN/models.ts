@@ -25,6 +25,7 @@ export const models = {
   "models.harness.checking": "检查中…",
   "models.harness.referenceImageUnsupported": "当前 Codex 模型不支持图片输入，请在 Codex 中选择支持图片的模型。",
   "models.harness.generationFailed": "Harness 未返回可用结果，请检查登录状态和生成能力设置。",
+  "models.harness.dispatchReverify": "当前任务的 Harness 验证已失效。请在设置中重新验证，再发起生成。",
   "models.harness.codexText": "Codex · 文本",
   "models.harness.codexImage": "Codex · 生图",
   "models.harness.claudeText": "Claude Code · 文本",

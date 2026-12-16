@@ -10,7 +10,7 @@ from opendirector.domain.providers.video_capabilities import VideoCapabilities a
 from opendirector.domain.providers.video_capabilities import VideoAdapter, check_video_config
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import SERVICE_VOICE_PATTERN
-from .base import Contract
+from .base import Contract, Digest
 from .harness_sources import HARNESS_CAPABILITIES, HARNESS_PROTOCOL, harness_config, harness_runtime
 
 ModelKind = Literal['agent', 'image', 'video', 'audio', 'vision']
@@ -318,6 +318,8 @@ class ModelSnapshot(Contract):
     modelId: str = Field(min_length=1, max_length=200, description='Provider-native model identifier.')
     harnessModelId: str | None = Field(default=None, exclude_if=lambda value: value is None,
         min_length=1, max_length=200, description='Native Harness model resolved for this generation job.')
+    harnessVerificationFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Fingerprint of the verified Harness environment at job acceptance.')
     url: str = Field(min_length=1, max_length=2048, description='Provider API base URL.')
     protocol: Protocol = Field(description='Provider wire protocol.')
     connectionType: Literal['api', 'self_hosted', 'harness'] = Field(description='Hosted, local, or native Harness connection type.')
@@ -338,8 +340,8 @@ class ModelSnapshot(Contract):
 
     @model_validator(mode='after')
     def connection(self):
-        if self.harnessModelId is not None and self.protocol != HARNESS_PROTOCOL:
-            raise ValueError('Native model selection requires a Harness generation source')
+        if self.protocol != HARNESS_PROTOCOL and (self.harnessModelId is not None or self.harnessVerificationFingerprint is not None):
+            raise ValueError('Native model selection and verification require a Harness generation source')
         ModelConnection(kind=self.kind, url=self.url, modelId=self.modelId,
                         connectionType=self.connectionType, protocol=self.protocol,
                         authMode='none', videoAdapter=self.videoAdapter, inputModalities=self.inputModalities)
