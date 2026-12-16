@@ -12,6 +12,8 @@ export const firstRun = {
   "firstRun.modeHint.canvas":
     "لصنّاع لديهم خبرة في الفيديو. اختر كيف تبدأ وأعدّ نموذج صورة أو فيديو للوحتك الأولى.",
   "firstRun.enterCanvas": "دخول اللوحة",
+  "firstRun.startInChat": "الإنشاء بالمحادثة بدلًا من ذلك",
+  "firstRun.backToChat": "عودة إلى المحادثة",
   "firstRun.welcomeStart": "ابدأ الآن",
   "firstRun.welcomeCanvasAlt":
     "لقطة من لوحة OpenDirector بها ست لقطات ستوري بورد والخط الزمني للتحرير بالأسفل",

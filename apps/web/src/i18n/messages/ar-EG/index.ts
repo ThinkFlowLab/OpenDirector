@@ -22,6 +22,7 @@ import { timeline } from "./timeline.ts";
 import { tools } from "./tools.ts";
 import { trace } from "./trace.ts";
 import { voiceLibrary } from "./voiceLibrary.ts";
+import { workshop } from "./workshop.ts";
 import { workspaceModes } from "./workspaceModes.ts";
 import type { MessageEntry } from "../../types.ts";
 
@@ -52,5 +53,6 @@ export const arEG: Record<keyof ZhCatalog, MessageEntry> = {
   ...tools,
   ...trace,
   ...voiceLibrary,
+  ...workshop,
   ...workspaceModes,
 };

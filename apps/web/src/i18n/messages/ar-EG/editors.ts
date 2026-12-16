@@ -266,6 +266,8 @@ export const editors = {
 
   "editors.modal.apply": "تطبيق التعديلات",
   "editors.modal.closeAria": "إغلاق المحرر",
+  "editors.modal.maximize": "تكبير",
+  "editors.modal.restoreSize": "استعادة الحجم",
   "editors.modal.resourceUnavailable": "مصدر الوسائط غير متاح",
   "editors.modal.addResource": "إضافة وسائط",
 

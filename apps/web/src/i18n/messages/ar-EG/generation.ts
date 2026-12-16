@@ -26,6 +26,8 @@ export const generation = {
   "generation.mode.firstLast": "الإطاران الأول والأخير",
   "generation.mode.control": "التحكم في البنية",
   "generation.duration.followsControl": "يتبع فيديو التحكم",
+  "generation.duration.controlLocked":
+    "في وضع التحكم في البنية، يحدد فيديو التحكم المدة. هذا الإعداد مقفل.",
   "generation.mode.continuation": "استكمال",
   "generation.imagePreset": "إعدادات الصور الجاهزة",
   "generation.videoMode": "وضع الفيديو",
