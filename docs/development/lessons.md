@@ -8,6 +8,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Queued replies share a stream but have separate turn IDs
 
+- On `3ce8ee0c`, cancelled requests leaked into later model input. Queue messages with attachments, stop the chain and continue. Check that the saved messages retain their references while the next prompt and earlier references exclude them. Resend one explicitly and verify that only its new reference reaches the following turn.
 - [PR #904](https://github.com/ThinkFlowLab/OpenDirector/pull/904) reproduced an empty draft when a queued reply started after the user had saved new text, attachments and a skill in the original chat. Queue a message, save a different draft, switch chats, release the first turn and check the stored fields before and after reopening. Also stay on the original stream and verify that Stop targets the second turn and preserves the composer. A handoff frame alone cannot establish successful stream completion.
 
 ## Provider admission and result recovery
