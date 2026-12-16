@@ -180,6 +180,8 @@ _LEASE_MUTATION_TOOLS = frozenset({
 
 
 def _requires_edit_lease(name: str, arguments: object) -> bool:
+    if name == 'workshop':
+        return isinstance(arguments, dict) and 'request' in arguments
     if name in _LEASE_MUTATION_TOOLS:
         return True
     if name == 'motion_render':
@@ -363,8 +365,9 @@ class ToolGateway:
                     self.attempted_after_waiting.set()
                     raise ProjectError('当前任务正在等待用户回答，已停止派发后续业务操作。', 409, code='task_waiting_input')
                 task_inspection = name in TASK_TOOLS and isinstance(arguments, dict) and arguments.get('action') == 'get'
+                workshop_read = name == 'workshop' and isinstance(arguments, dict) and 'request' not in arguments
                 if (stage in {'planning', 'resuming', 'waiting_confirmation'}
-                        and name not in READ_AND_PLANNING_TOOLS and not task_inspection):
+                        and name not in READ_AND_PLANNING_TOOLS and not task_inspection and not workshop_read):
                     raise ProjectError(
                         '当前处于交互式计划阶段，需用户确认当前计划版本后才能修改工程或发起生成。',
                         409,
@@ -416,7 +419,7 @@ class ToolGateway:
                     call_id, name, forwarded, self.roots, self.run.config,
                     self.run.runtime if self.run.config is None else None,
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
-                        if name == 'prompt_optimize' else {}),
+                        if name in {'prompt_optimize', 'workshop'} else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
                     **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):

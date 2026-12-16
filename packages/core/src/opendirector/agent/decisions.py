@@ -1141,10 +1141,17 @@ class DecisionStore:
             self._write_raw(directory, data, publish_guard=lease_write)
             return task
 
-    def require_write_authorization(self, project_id: UUID, turn_id: UUID) -> None:
+    def require_write_authorization(self, project_id: UUID, turn_id: UUID, *unbound_call_ids: str) -> None:
         task = self.task_for_turn(project_id, turn_id)
-        if task is not None:
-            _require_write_allowed(task, turn_id)
+        if task is None:
+            return
+        _require_write_allowed(task, turn_id)
+        for call_id in unbound_call_ids:
+            if _step_for_call(task, call_id) is not None or any(
+                entry.get('callId') == call_id for entry in (*task['acceptedReceipts'], *task['pendingWrites'])
+            ):
+                raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
+            self._guard_read_operation(project_id, call_id)
 
     def _guard_read_operation(self, project_id: UUID, call_id: str, preflight: ExitStack | None = None) -> None:
         if not call_id.startswith('cli:'):

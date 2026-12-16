@@ -1533,7 +1533,9 @@ async def test_missing_artifact_file_is_retryable_with_same_operation_id_and_all
         assert [a.name for a in projects.snapshot(project_id).assets] == ['deliverable.txt']
 
 
-def test_plan_with_read_and_inspection_steps_reaches_completed_and_voice_step_replays(tmp_path, draft_plan, monkeypatch):
+@pytest.mark.parametrize('read_tool', ['project', 'workshop'])
+def test_plan_with_read_and_inspection_steps_reaches_completed_and_voice_step_replays(tmp_path, draft_plan, monkeypatch, read_tool):
+    from unittest.mock import Mock
     from typer.testing import CliRunner
     from opendirector import cli
     from opendirector.application.library.voice_library import VoiceLibrary
@@ -1585,7 +1587,12 @@ def test_plan_with_read_and_inspection_steps_reaches_completed_and_voice_step_re
         return json.loads(res.output)
 
     monkeypatch.setattr(cli.Client, 'call', bridge_call)
-    run_cli('--operation-id', read_op, 'project', 'show')
+    if read_tool == 'workshop':
+        business.generation = Mock()
+        business.generation.character_workshop.get.return_value.model_dump.return_value = {'revision': 1}
+        assert run_cli('--operation-id', read_op, 'workshop', 'run', str(uuid4())) == {'revision': 1}
+    else:
+        run_cli('--operation-id', read_op, 'project', 'show')
     run_cli('--operation-id', inspect_op, 'plan', 'complete-step', '--step', 'step-2', '--summary', 'Verified notes.')
     voice_args = ('--operation-id', voice_op, 'voice', 'create', str(sample),
                   '--model', voice_model, '--connection', 'conn-1', '--name', 'Narrator')
@@ -2036,3 +2043,62 @@ async def test_pre_write_validation_failure_retries_only_original_input(draft_pl
         assert len(projects.snapshot(pid).generationSpecs) == 1
     finally:
         await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_workshop_respects_ask_steps_and_forwards_model(draft_plan, tmp_path):
+    from unittest.mock import AsyncMock, Mock
+
+    _, tools, pid, tid, session = draft_plan(({'content': 'Inspect', 'kind': 'read'}, 'Generate'))
+    store = tools.decisions
+    workshop = Mock()
+    workshop.get.return_value.model_dump.return_value = {'revision': 1}
+    workshop.action = AsyncMock(return_value=workshop.get.return_value)
+    tools.generation = Mock(character_workshop=workshop)
+    read = {'editorId': str(uuid4())}
+    request = {'action': 'generate', 'segmentId': str(uuid4()), 'revision': 1, 'operationId': str(uuid4())}
+    write = {**read, 'request': request}
+
+    def gateway(turn, stage):
+        return ToolGateway(tools, RunContext(
+            runtime='codex', runtime_model='selected', thinking='high', project_id=pid, turn_id=turn,
+            session=session, directory=tmp_path, config=None, messages=[], selected_skills=[],
+            mode='ask', task_id=tid, task_stage=stage,
+        ))
+
+    planning = gateway(tid, 'waiting_confirmation')
+    try:
+        assert (await planning.call('read', 'workshop', read)).value == {'revision': 1}
+        blocked = await planning.call('write', 'workshop', write)
+        assert blocked.error and blocked.value['code'] == 'plan_confirmation_required'
+        workshop.action.assert_not_awaited()
+    finally:
+        await planning.close()
+
+    turn = claim_execution(store, pid, tid, session)
+    first, second = store.get_task(pid, tid)['plan']['steps']
+    execution = gateway(turn, 'executing')
+    try:
+        read_id = f"cli:{first['operationId']}"
+        write_id = f"cli:{second['operationId']}"
+        for call_id, payload in (
+            (read_id, write), (write_id, write),
+            ('nested', {**read, 'request': {**request, 'operationId': second['operationId']}}),
+        ):
+            refused = await execution.call(call_id, 'workshop', payload)
+            assert refused.error and refused.value['code'] == 'command_conflict'
+        assert (await execution.call(f'cli:{uuid4()}', 'workshop', write)).error is None
+        workshop.action.assert_awaited_once()
+        sent = workshop.action.await_args.args[2]
+        assert sent['operationId'] == request['operationId']
+        assert sent['assistantModel']['runtimeModel'] == 'selected' and sent['assistantModel']['thinking'] == 'high'
+        await tools.execute(pid, turn, session, read_id, 'workshop', read, [], None)
+        task = store.get_task(pid, tid)
+        assert [step['status'] for step in task['plan']['steps']] == ['completed', 'pending']
+        store.adjust_plan(pid, session, tid, PlanAdjustInput(planRevision=1))
+        with pytest.raises(ProjectError) as stale:
+            await tools.execute(pid, turn, session, 'stale', 'workshop', write, [], None)
+        assert stale.value.code == 'plan_confirmation_required'
+        workshop.action.assert_awaited_once()
+    finally:
+        await execution.close()
