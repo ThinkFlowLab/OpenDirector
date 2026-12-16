@@ -696,6 +696,9 @@ class DecisionStore:
                 and (stage != 'executing' or task['planRevision'] != previous_revision)
             ):
                 task['stage'] = 'waiting_confirmation'
+            elif stage == 'running' and task['mode'] == 'auto' and not task.get('planOnly'):
+                for step in plan_obj['steps']:
+                    step['operationId'] = str(step_operation_id(task, step))
             self._write_raw(directory, data)
             return {'plan': plan_obj, 'task': task}
 
@@ -1279,6 +1282,8 @@ class DecisionStore:
         input_fingerprint: str,
         error: str,
         code: str | None = None,
+        *,
+        invalid_input: bool = False,
     ) -> bool:
         """Record a failure proven to have occurred before any business write was committed."""
         command_id = str(command_dict['commandId'])
@@ -1292,9 +1297,11 @@ class DecisionStore:
                 pending = task.get('pendingWrites', [])
                 task['pendingWrites'] = [p for p in pending if p.get('commandId') != command_id]
                 if task['stage'] == 'running':
-                    if len(task['pendingWrites']) != len(pending):
+                    if len(task['pendingWrites']) == len(pending):
+                        return False
+                    if invalid_input:
                         self._write_raw(directory, data)
-                    return False
+                        return False
                 existing_receipts = task.setdefault('acceptedReceipts', [])
                 if any(r.get('commandId') == command_id and not r.get('retryable') for r in existing_receipts):
                     self._write_raw(directory, data)

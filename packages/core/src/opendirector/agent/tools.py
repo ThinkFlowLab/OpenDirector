@@ -685,6 +685,7 @@ class AgentTools:
                     failure._retryable_pre_write = await asyncio.to_thread(
                         self.decisions.record_pre_write_failure,
                         project_id, turn_id, call_id, command, fingerprint, str(failure), code,
+                        invalid_input=getattr(failure, '_invalid_tool_input', False),
                     )
                     raise
             if name != 'timeline_package_import' or result['status'] != 'registered':
@@ -1437,6 +1438,7 @@ class AgentTools:
             failure._retryable_pre_write = await asyncio.to_thread(
                 self.decisions.record_pre_write_failure,
                 project_id, turn_id, call_id, command_dict, input_fp, str(failure), code,
+                invalid_input=getattr(failure, '_invalid_tool_input', False),
             )
             raise
         receipt_dict = receipt.model_dump(mode='json')

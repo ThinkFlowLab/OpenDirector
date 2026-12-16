@@ -757,7 +757,7 @@ async def test_auto_plan_tracks_progress_without_confirmation(project, tmp_path,
         assert task['stage'] == 'running' and task['confirmedPlanRevision'] is None
         assert await gateway._current_stage() == 'running'
         steps = task['plan']['steps']
-        call_id = f'cli:{step_operation_id(task, steps[0])}' if use_step_id else f'cli:{uuid4()}'
+        call_id = f"cli:{steps[0]['operationId']}" if use_step_id else f'cli:{uuid4()}'
         invalid = await gateway.call(call_id, 'execute_command', {
             'type': 'asset.writeText', 'payload': {'name': 'storyboard.csv', 'text': 'A short scene'},
         })

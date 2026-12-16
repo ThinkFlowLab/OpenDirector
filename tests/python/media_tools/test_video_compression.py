@@ -287,8 +287,11 @@ def test_explicit_compression_receipt_follows_durable_task_and_replays(project, 
     asyncio.run(go())
 
 
-@pytest.mark.parametrize('interruption', [None, 'after_task_ack', 'before_task_ack', 'before_publication_link'])
-def test_known_compression_publish_refusal_can_retry_after_completion(project, monkeypatch, interruption):
+@pytest.mark.parametrize(('mode', 'interruption'), [
+    ('ask', None), ('ask', 'after_task_ack'), ('ask', 'before_task_ack'), ('ask', 'before_publication_link'),
+    ('auto', None),
+])
+def test_known_compression_publish_refusal_can_retry_after_completion(project, monkeypatch, mode, interruption):
     store, pid, session = project
     project_id, task_id = UUID(pid), uuid4()
     config = ModelConfigs(store.local.repository)
@@ -309,17 +312,32 @@ def test_known_compression_publish_refusal_can_retry_after_completion(project, m
         await service.submit(pid, {'id': media_task, 'tool': 'video-compress', 'sourceAssetIds': [source],
                                    'parameters': {'preset': 'preview'}}, session)
         decisions.begin_task(project_id, uuid5(project_id, 'assistant'), task_id,
-                             mode='ask', runtime='codex', referenced_asset_ids=[])
-        decisions.save_plan(project_id, task_id, UpdatePlanInput(summary='Publish the compressed video', steps=['Publish video']))
-        approval = decisions.claim_plan_execution(project_id, session, task_id, PlanConfirmInput(planRevision=1))
-        turn = UUID(approval['continuationId'])
-        decisions.mark_model_dispatched(project_id, task_id, turn)
-        operation = step_operation_id(approval['task'], approval['task']['plan']['steps'][0])
-        gateway = ToolGateway(business, RunContext(runtime='codex', project_id=project_id, turn_id=turn, session=session,
-            directory=store.local.repository, config=None, messages=[], selected_skills=[], mode='ask', task_stage='executing'))
+                             mode=mode, runtime='codex', referenced_asset_ids=[])
+        saved = decisions.save_plan(project_id, task_id, UpdatePlanInput(
+            summary='Publish the compressed video', steps=['Publish video'],
+        ))
+        turn = task_id
+        if mode == 'ask':
+            saved = decisions.claim_plan_execution(project_id, session, task_id, PlanConfirmInput(planRevision=1))
+            turn = UUID(saved['continuationId'])
+            decisions.mark_model_dispatched(project_id, task_id, turn)
+        operation = step_operation_id(saved['task'], saved['task']['plan']['steps'][0])
+        context = RunContext(runtime='codex', project_id=project_id, turn_id=turn, session=session,
+            directory=store.local.repository, config=None, messages=[], selected_skills=[], mode=mode,
+            task_stage=saved['task']['stage'])
+        gateway = ToolGateway(business, context)
         call_id, arguments = f'cli:{operation}', {'taskId': media_task, 'action': 'publish'}
         try:
             refused = await gateway.call(call_id, 'compression_task', arguments)
+            fresh = ToolGateway(business, context)
+            try:
+                conflict = await fresh.call(call_id, 'execute_command', {
+                    'type': 'asset.writeText', 'payload': {'name': 'other.md', 'text': 'Unexpected'},
+                })
+                assert conflict.error and conflict.value['code'] == 'command_conflict'
+                assert len(store.snapshot(project_id).assets) == 1
+            finally:
+                await fresh.close()
             assert refused.error and refused.retryable and not refused.release_id
             reopened = DecisionStore(CreationProjects(LocalProjects(store.local.repository)))
             current = reopened.public_state(project_id, uuid5(project_id, 'assistant'), active_turn_id=turn)['tasks'][0]
@@ -371,6 +389,8 @@ def test_known_compression_publish_refusal_can_retry_after_completion(project, m
             if interruption in {None, 'before_publication_link'}:
                 placed = await gateway.call(call_id, 'compression_task', arguments)
                 assert placed.error is None and placed.value['placement'] == 'placed'
+            if mode == 'auto':
+                decisions.finalize_segment(project_id, turn, reply_text='Published', segment_status='completed')
             restored = reopened.public_state(project_id, uuid5(project_id, 'assistant'))['tasks'][0]
             assert restored['stage'] == 'completed' and restored['plan']['steps'][0]['status'] == 'completed'
             assert not restored['pendingWrites'] and len(store.snapshot(project_id).canvasItems) == 1
