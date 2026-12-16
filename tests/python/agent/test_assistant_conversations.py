@@ -2525,6 +2525,51 @@ def test_memory_conversation_delete_waits_for_memory_lock_without_holding_catalo
     assert not store.journal_path(cid).exists()
 
 
+def test_memory_off_does_not_compute_config_fingerprint(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    from opendirector.agent import memory as agent_memory
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('fingerprint must not run when memory is off')
+
+    monkeypatch.setattr(agent_memory, 'turn_config_fingerprint', forbidden)
+    root = _memory_project(client, f'Memory Off Fingerprint {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, _ = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    response = _memory_turn(client, path, cid, 'off turn skips fingerprint')
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert not (directory / 'memory').exists()
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'auto'])
+@pytest.mark.parametrize('entry', ['memory', 'journal'])
+def test_memory_invalid_sidecar_path_does_not_block_conversation_delete(
+        assistant, monkeypatch, tmp_path, mode, entry):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', mode)
+    root = _memory_project(client, f'Memory Delete Link {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, _ = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    target = tmp_path / f'outside-delete-{mode}-{entry}'
+    target.mkdir()
+    try:
+        if entry == 'memory':
+            (directory / 'memory').symlink_to(target, target_is_directory=True)
+        else:
+            (directory / 'memory').mkdir()
+            (directory / 'memory' / 'journal').symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip('the platform does not create symbolic links for this user')
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    assert cid not in {item['id'] for item in deleted.json()['items']}
+    assert list(target.iterdir()) == []
+
+
 @pytest.mark.parametrize('mode', ['shadow', 'auto'])
 def test_memory_symlink_does_not_abort_turn(assistant, monkeypatch, tmp_path, mode):
     client, _, _ = assistant

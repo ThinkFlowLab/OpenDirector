@@ -334,6 +334,19 @@ def test_delete_and_suppress_are_leased_and_idempotent(api):
     assert client.get(project + '/memory').status_code == 200
 
 
+def test_transition_rejects_symlinked_memory_directory(api, tmp_path):
+    client, _, project, _, project_dir, _ = api
+    target = tmp_path / 'memory-transition-outside'
+    target.mkdir()
+    try:
+        (project_dir / 'memory').symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip('the platform does not create symbolic links for this user')
+    response = client.delete(project + f'/memory/{uuid4()}')
+    assert response.status_code == 409
+    assert list(target.iterdir()) == []
+
+
 def test_transition_waits_for_memory_lock_without_holding_catalog_lock(api):
     client, _, project, pid, project_dir, _ = api
     store = MemoryStore(project_dir)

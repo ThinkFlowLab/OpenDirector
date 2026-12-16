@@ -386,7 +386,7 @@ class Conversations:
             result = public_conversation(value)
         return with_trace_sources(result, directory)
 
-    def record_memory(self, project_id: UUID, session: str | None, request: MemoryRequest,
+    def record_memory(self, project_id: UUID, request: MemoryRequest,
                       cancel=None, deadline: float | None = None) -> dict | None:
         try:
             agent_memory.check_deadline(cancel, deadline)
@@ -629,7 +629,13 @@ class Conversations:
     def delete(self, project_id: UUID, conversation_id: UUID, session: str) -> dict:
         directory = self.path(project_id)
         memory_on = agent_memory.memory_mode() != 'off'
-        store = MemoryStore(directory) if memory_on else None
+        store = None
+        if memory_on:
+            try:
+                store = MemoryStore(directory)
+            except (ProjectError, OSError):
+                logger.warning('agent.memory.journal_delete.skipped project_id=%s reason=invalid_store',
+                               project_id)
         locked = store is not None and store.exists()
         with store.lock if locked else nullcontext():
             with self._conv_scope(project_id) as (current_directory, _):
@@ -836,7 +842,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             try:
                 await asyncio.wait_for(
                     asyncio.to_thread(
-                        conversations.record_memory, project_id, None, request, cancel, deadline,
+                        conversations.record_memory, project_id, request, cancel, deadline,
                     ),
                     timeout=agent_memory.EXTRACTION_TIMEOUT_SECONDS,
                 )
@@ -1231,17 +1237,18 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     in_flight_renewal = None
 
         try:
-            try:
-                config_fingerprint_value = await asyncio.to_thread(
-                    agent_memory.turn_config_fingerprint,
-                    message['runtime'], plan.get('config'),
-                    model_config_id=message.get('modelConfigId'),
-                    selected_skills=message.get('skills') or [],
-                    available_skills=plan.get('available') or [],
-                )
-            except Exception:
-                logger.exception(f'agent.memory.fingerprint.failed project_id={project_id} turn_id={turn_id}')
-                config_fingerprint_value = agent_memory.turn_config_fingerprint(message['runtime'], None)
+            if memory_mode_value != 'off':
+                try:
+                    config_fingerprint_value = await asyncio.to_thread(
+                        agent_memory.turn_config_fingerprint,
+                        message['runtime'], plan.get('config'),
+                        model_config_id=message.get('modelConfigId'),
+                        selected_skills=message.get('skills') or [],
+                        available_skills=plan.get('available') or [],
+                    )
+                except Exception:
+                    logger.exception(f'agent.memory.fingerprint.failed project_id={project_id} turn_id={turn_id}')
+                    config_fingerprint_value = agent_memory.turn_config_fingerprint(message['runtime'], None)
             saved = plan['start']
             chain.conversation_id = UUID(saved['conversationId'])
             chain.events.put({'type': 'start', 'conversation': saved})

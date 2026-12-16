@@ -846,7 +846,7 @@ def prepare_memory_context(
     }
     return MemoryContext(
         prefix=prefix,
-        reserve=len(prefix.encode('utf-8')) + len(MEMORY_SEPARATOR.encode('utf-8')) if prefix else 0,
+        reserve=len(json.dumps(prefix + MEMORY_SEPARATOR, ensure_ascii=False).encode('utf-8')) - 2 if prefix else 0,
         version=version if prefix else None,
         stats=stats,
         event=event,

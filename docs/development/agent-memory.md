@@ -8,9 +8,9 @@
 | --- | --- |
 | `off`（默认） | 不读取、不写入、不注入、不调度抽取；GET memory 返回 `mode:'off'` 的空响应，DELETE/suppress 与会话删除为幂等 no-op，不构造 `MemoryStore` 也不创建/读取/修改 `memory/` 及其 `.lock`。 |
 | `shadow` | 回合结束且回复保存后异步抽取，写 records/journal/state/events；上下文组装时渲染 would-be 信封并把字节数、小节、丢弃数放进后台事件任务写入 `events.jsonl` 的 `shadow_envelope`，回复路径不等待 `memory/.lock`，本轮上下文与 `off` 逐字节相同。 |
-| `auto` | 与 `shadow` 一样抽取，并在上下文预算裁剪之后把信封注入最后一条 user message 前缀；信封 UTF-8 字节数加 2 字节 `\n\n` 分隔符作为 `reserve` 传给 `fit_context`（渲染硬上限相应留出 2 字节），`contextBudget.reserve` 写入 timing。其他取值按 `off` 处理。 |
+| `auto` | 与 `shadow` 一样抽取，并在上下文预算裁剪之后把信封注入最后一条 user message 前缀；信封加 `\n\n` 分隔符按 JSON 序列化后的 UTF-8 字节增量作为 `reserve` 传给 `fit_context`（与 `fit_context` 的 `json.dumps` 口径一致，渲染硬上限相应留出 2 字节分隔符），`contextBudget.reserve` 写入 timing。其他取值按 `off` 处理。 |
 
-`memory/` 目录只在 shadow/auto 的抽取初始化/写入、后台信封事件或管理写端点时创建；抽取在等待写锁前会先初始化空目录与锁文件，但超时不会写入 records/journal/state；读取路径和管理 GET 不创建目录，也不加写锁。若 `memory/` 是符号链接等路径异常，上下文准备与抽取按无记忆降级并记录日志，不中断本轮回复、不写入外部路径。
+`memory/` 目录只在 shadow/auto 的抽取初始化/写入、后台信封事件或管理写端点时创建；抽取在等待写锁前会先初始化空目录与锁文件，但超时不会写入 records/journal/state；读取路径和管理 GET 不创建目录，也不加写锁。若 `memory/` 或其子路径是符号链接等路径异常，上下文准备、抽取与会话删除的 sidecar 清理按无记忆降级并记录日志，不中断本轮回复或会话删除、不写入外部路径；管理写端点（DELETE/suppress）遇到该路径异常返回 409 且不触碰外部路径。
 
 ## Sidecar 布局
 
@@ -28,9 +28,9 @@ memory/
 - `records.jsonl`、journal 与 `events.jsonl` 的 JSONL 行解析只按 `\n` 切分，不把 `U+2028`/`U+2029`/`U+0085` 等合法 JSON 字符当作行分隔符；含这些字符的记录、journal 与事件写后重开保持完整。
 - `records.jsonl` 追加完整 JSON 行并 `fsync`；写路径拒绝符号链接和非常规文件，新建文件在 POSIX 上使用 `0600`（仅属主可读写）。
 - 压缩阈值：records 文件超过 4 MiB，或版本数超过当前记录数的 8 倍；压缩保留每个 id 的最新版本以及所有 `tombstone`/`suppressed` 版本，经临时文件、`fsync`、原子替换发布。
-- 每个会话 journal 最多 200 条或 512 KiB，超出时在锁内原子重建尾部（始终保留最新一条）；若 journal 尾部已有损坏片段，追加新条目前会原子重写为已解析条目加新条目，避免新记录落在坏片段之后。journal 只读尾部 8 条，不每轮注入。journal 序号取持久化 journal 最大 `seq` 与会话游标 `journalEvents` 的较大值加一：若 journal 追加后超时或中断导致 state 游标落后，下一回合会从 journal 恢复序号并把 state 游标推进到新序号，不复用旧序号。
+- 每个会话 journal 最多 200 条或 512 KiB，超出时在锁内原子重建尾部（始终保留最新一条）；若 journal 尾部已有损坏片段，追加新条目前会原子重写为已解析条目加新条目，避免新记录落在坏片段之后。journal 不每轮注入。journal 序号取持久化 journal 最大 `seq` 与会话游标 `journalEvents` 的较大值加一：若 journal 追加后超时或中断导致 state 游标落后，下一回合会从 journal 恢复序号并把 state 游标推进到新序号，不复用旧序号。
 - `events.jsonl` 超过 1 MiB 时裁剪到最新且不超过 500 条。
-- 删除会话时（仅 `shadow`/`auto`）在 `memory/.lock` 内删除对应 journal 并从 `state.json` 移除该会话游标；项目级 records 保留，`off` 保持 sidecar 原样。删除工程不留下跨工程数据；所有读写按工程目录隔离，删除/抑制端点校验工程记录归属。
+- 删除会话时（仅 `shadow`/`auto`）在 `memory/.lock` 内删除对应 journal 并从 `state.json` 移除该会话游标；项目级 records 保留，`off` 保持 sidecar 原样；若 `memory/` 或其子路径是符号链接等异常，跳过 sidecar 清理、不阻断会话删除。删除工程不留下跨工程数据；所有读写按工程目录隔离，删除/抑制端点校验工程记录归属。
 - 读取容忍 `records.jsonl`/journal 最后一行未写完（并发读可能看到半行）；中间行损坏或未知 `v` 视为 `MemoryCorrupt`，GET 返回空且不写入。`state.json` 缺失、损坏或未知 schema 时按只读降级，计数与 version 从 records 重新计算。
 
 ## Schema 与确定性身份
@@ -41,7 +41,7 @@ memory/
 - `evidence` 至少一项：`turnId`、`conversationId`、可选 `assetRef`（`assetId`、`revision`、`fingerprint`、`kind`）、`assetName`、`assetRole`、`configFingerprint`、`source`。
 - 媒体只存 `AssetRef` 指针，不存字节或 base64。
 - 记录 `id = uuid5(projectId, kind, subject, contentHash(normalized text))`；journal 行 `id = uuid5(turnId, rule, kind, index, contentHash(...))`。归一化文本为折叠空白并 casefold，重放/重建不产生重复记录。
-- 状态变化追加同 `id`、更大 `seq` 的新版本，不原地改写。去重键为 `(kind, subject, normalized text, scope)`；重复信号合并 evidence 并提高 confidence，不产生重复 active。
+- 状态变化追加同 `id`、更大 `seq` 的新版本，不原地改写。去重键为 `(kind, subject, normalized text, scope)`；重复候选/事实信号合并 evidence 并提高 confidence，重复 active preference 不追加新版本，不产生重复 active。
 
 `configFingerprint` 为 `sha256:` 覆盖排序后的 `{runtime, engineVersion, modelConfigId, modelId, providerId, protocol, inputModalities, skillsDigest, toolsDigest}`；`thinking` 是逐轮选择，不进入指纹。`skillsDigest` 为选中技能名与技能文件指纹的摘要；`toolsDigest` 为工具 schema 版本常量。
 
@@ -74,7 +74,7 @@ memory/
 - 只渲染 `status=active` 记录；顺序为 `[rules]`（constraint/preference）→ `[references]`（本轮引用素材指针）→ `[observations]`（fact/correction 等）→ `[decisions]`。`candidate`/`tombstone`/`suppressed`/`superseded` 不进入信封。
 - 排序按 kind 优先级、`updatedAt`、`id` 稳定；不含运行时时间戳，相同输入产生相同文本。
 - 预算：软目标 2 KiB，硬上限 4 KiB；超软目标时从低优先级末尾丢弃条目并记录 `dropped`；单条记录在硬上限内保留，超过硬上限则返回空信封。
-- 注入在本轮 `fit_context` 之后进行：`context[-1]['content'] = "<memory ...>…</memory>\n\n" + 原始内容`；`auto` 的 `reserve` 为信封字节数加 `\n\n` 两字节，信封渲染硬上限为 4094 字节。用户原话保持连续并位于最后一条 user message，已有模型偏好说明继续追加在其后。
+- 注入在本轮 `fit_context` 之后进行：`context[-1]['content'] = "<memory ...>…</memory>\n\n" + 原始内容`；`auto` 的 `reserve` 是 `prefix + "\n\n"` 经 `json.dumps(..., ensure_ascii=False)` 序列化后的 UTF-8 字节增量（扣除字符串两端引号 2 字节），计入换行、引号与反斜杠转义，与 `fit_context` 的序列化口径一致；信封渲染硬上限为 4094 字节。用户原话保持连续并位于最后一条 user message，已有模型偏好说明继续追加在其后。
 - 信封只存在于本轮 `RunContext`，不写回 `conversation.json`；L2 会话仍是用户原话的唯一负责人。`prepare_memory_context` 只读并返回诊断事件负载，不获取写锁也不写 `events.jsonl`；回复路径把事件调度成后台任务（`asyncio.to_thread(record_event, ...)`），即使抽取正持有 `memory/.lock`，`shadow`/`auto` 的回复也不等待锁；`shadow` 的 `shadow_envelope` 事件携带 `bytes`、`sections`、`dropped`、`records`、`version`、`injected:false`，`auto` 的 `auto_envelope` 为 `injected:true`。
 - 原生会话续聊路径 `native.py` 取 `context[-1:]` 与当前请求，天然保留前缀；`context.py`/`native.py` 无需为新开关增加分支。
 
@@ -90,7 +90,7 @@ memory/
 ## 性能门槛与验证
 
 - 首次加载（≤10k 记录）p95 ≤10ms；信封渲染热 p95 ≤30ms、冷 ≤100ms、硬超时 150ms；抽取 8s 超时；影子上下文 delta <5ms。
-- 本地 WSL2 临时目录实测（2026-12-16，候选源码回执）：100 条典型记录冷加载 1.77ms（文件 69,584 字节）、100 条信封渲染 0.69–0.73ms；`shadow` 上下文准备 0.76–0.93ms（8 次，median 0.81，不写事件，不获取写锁），每轮新建 store 时 `off` 0.25–0.47ms（median 0.31）对 `shadow` 首次 3.28–5.16ms（median 4.14）与后续 2.60–3.42ms（median 2.77）；后台事件追加独立测量 0.37–0.66ms（median 0.41，8 次，events 尾部 3,024 字节，不占用回复路径）；10/1,000 条冷加载 0.38ms/109.87ms（孤立复测 1,000 条为 19.43–24.56ms）；10k 条活跃记录冷加载 251.00–344.73ms（3 次：344.73、251.00、306.74ms）、热缓存读取 0.05–0.10ms、fold 11.82ms、渲染首次 110.73ms 与复测 103.76–106.47ms（一次 243.84ms 离群）（文件 6,997,788 字节，纯 Python JSON + Pydantic 逐行校验是冷加载主耗时，10k 全量渲染/冷加载未达到 10ms/30ms 目标；诊断事件仍在后台任务中追加且不 `fsync`；默认 `off`，`shadow`/`auto` 需显式开启）。
+- 本地 WSL2 临时目录实测（2026-12-16，候选源码回执）：100 条典型记录冷加载 1.77ms（文件 69,584 字节）、100 条信封渲染 0.69–0.73ms；`shadow` 上下文准备 0.76–0.93ms（8 次，median 0.81，不写事件，不获取写锁），每轮新建 store 时 `off` 0.25–0.47ms（median 0.31）对 `shadow` 首次 3.28–5.16ms（median 4.14）与后续 2.60–3.42ms（median 2.77）；后台事件追加独立测量 0.37–0.66ms（median 0.41，8 次，events 尾部 3,024 字节，不占用回复路径）；10/1,000 条冷加载 0.38ms/109.87ms；10k 条活跃记录冷加载 251.00–344.73ms（3 次：344.73、251.00、306.74ms）、热缓存读取 0.05–0.10ms、fold 11.82ms、渲染首次 110.73ms 与复测 103.76–106.47ms（一次 243.84ms 离群）（文件 6,997,788 字节，纯 Python JSON + Pydantic 逐行校验是冷加载主耗时，10k 全量渲染/冷加载未达到 10ms/30ms 目标；诊断事件仍在后台任务中追加且不 `fsync`；默认 `off`，`shadow`/`auto` 需显式开启）。
 - 单元测试：`tests/python/agent/test_memory_store.py`、`test_memory_extraction.py`、`test_memory_render.py`、`test_memory_api.py`、`tests/python/core/test_local_json.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、journal 追加后超时导致 state 游标落后的恢复（下一回合不复用序号）、管理删除与会话删除等待记忆锁时不持有工程事务、符号链接 `memory/` 降级且不中断回复、工程回收后后台事件任务不重建目录、锁内逐条追加检查截止时间；存储测试覆盖 Unicode 行分隔符往返与损坏 journal 尾部重写。
 - CI 分片：上述新测试列入 `scripts/ci/python_shards.json` 的 `agent-cli`。
 

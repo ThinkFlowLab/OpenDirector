@@ -155,10 +155,6 @@ class MemoryStore:
                 raise MemoryCorrupt('journal contains an invalid entry') from error
         return entries, corrupt_tail
 
-    def read_journal_tail(self, conversation_id: UUID | str, limit: int = 8) -> list[MemoryJournalEntry]:
-        entries, _ = self.read_journal(conversation_id)
-        return entries[-limit:] if limit > 0 else []
-
     def append_record(self, record: MemoryRecord) -> None:
         self.ensure()
         append_jsonl(self.records_path, record.model_dump(mode='json'))

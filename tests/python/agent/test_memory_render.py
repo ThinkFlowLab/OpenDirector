@@ -4,8 +4,9 @@ from uuid import UUID, uuid4
 import pytest
 
 from opendirector.agent import memory as agent_memory
+from opendirector.agent.budget import estimate_context, fit_context
 from opendirector.agent.memory import (
-    ENVELOPE_HARD_BYTES, ENVELOPE_SOFT_BYTES, fold, memory_version,
+    ENVELOPE_HARD_BYTES, ENVELOPE_SOFT_BYTES, MEMORY_SEPARATOR, fold, memory_version,
     prepare_memory_context, render_envelope,
 )
 from opendirector.domain.memory import MemoryEvidence, MemoryRecord, MemoryScope
@@ -146,7 +147,10 @@ def test_prepare_memory_context_auto_returns_bounded_prefix_and_reserve(tmp_path
     assert context.prefix.endswith('</memory>')
     assert 'candidate' not in context.prefix
     assert 'image → Model X' in context.prefix
-    assert context.reserve == len(context.prefix.encode('utf-8')) + 2
+    assert context.reserve == len(json.dumps(
+        context.prefix + MEMORY_SEPARATOR, ensure_ascii=False,
+    ).encode('utf-8')) - 2
+    assert context.reserve > len(context.prefix.encode('utf-8')) + len(MEMORY_SEPARATOR.encode('utf-8'))
     assert context.reserve <= ENVELOPE_SOFT_BYTES
     assert context.version == context.stats['version']
     assert context.event is not None and context.event['injected'] is True
@@ -199,8 +203,27 @@ def test_prepare_memory_context_respects_reference_lines_and_drops_to_fit(tmp_pa
     for index in range(1, 25):
         store.append_record(record(index, kind='constraint', text=f'rule {index} ' + 'x' * 120))
     context = prepare_memory_context(store, 'auto', references=[])
-    assert context.prefix and context.reserve <= ENVELOPE_HARD_BYTES
-    assert len(context.prefix.encode('utf-8')) + 2 == context.reserve
+    assert context.prefix
+    assert context.reserve == len(json.dumps(
+        context.prefix + MEMORY_SEPARATOR, ensure_ascii=False,
+    ).encode('utf-8')) - 2
+
+
+def test_prepare_memory_context_auto_reserve_covers_serialized_json_delta(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.append_record(record(
+        1, kind='preference', text='use "wide" shots\\take\nline', subject='model.image',
+    ))
+    context = prepare_memory_context(store, 'auto', references=[])
+    messages = [{'role': 'user', 'content': 'keep the raw text "quoted"\\path\nnext'}]
+    base = estimate_context(messages).bytes
+    budget = base + context.reserve
+    selected, stats = fit_context(messages, budget=budget, reserve=context.reserve)
+    assert stats['bytes'] + stats['reserve'] == budget
+    selected[-1]['content'] = context.prefix + MEMORY_SEPARATOR + selected[-1]['content']
+    assert estimate_context(selected).bytes <= budget
 
 
 def test_render_envelope_handles_model_dumped_references():
