@@ -39,6 +39,7 @@ export interface GenerationJob {
   message?: string;
   /** Service-reported reason for a failed or interrupted execution. */
   failure?: string;
+  videoIssue?: import("./generationFailureText.ts").VideoGenerationIssue;
   taskId?: string;
   serviceTask?: {
     protocol?: string | null;
@@ -279,7 +280,7 @@ export function reconcileGenerationJobs(
 }
 
 /** These actions continue or stop existing jobs; they never repeat submission. */
-export function generationTaskActions(job: GenerationJob) {
+export function generationTaskActions(job: GenerationJob, authoritative = false) {
   if (job.tool)
     return {
       recover: false,
@@ -288,6 +289,24 @@ export function generationTaskActions(job: GenerationJob) {
         (job.toolTask?.canCancel ?? job.status === "running") &&
         !job.toolTask?.cancelRequested,
     };
+  if (authoritative) {
+    const task = job.serviceTask;
+    return {
+      recover:
+        !!job.taskId &&
+        ["interrupted", "failed", "cancelled"].includes(job.status) &&
+        task?.resumeAllowed === true &&
+        (["remote", "download", "local"].includes(task.recovery ?? "") ||
+          (task.recovery === "submit" && !task.cancelRequested)) &&
+        task.remoteCancellation !== "confirmed",
+      cancel:
+        !!job.taskId &&
+        (job.status === "running" ||
+          (!!task?.externalTaskId &&
+            task.recovery === "remote" &&
+            task.remoteCancellation !== "confirmed")),
+    };
+  }
   const remote =
     !!job.taskId &&
     ["interrupted", "failed"].includes(job.status) &&
