@@ -27,6 +27,26 @@ FastH3 runs a fixed schedule (8 steps, guidance 1, audio shift 3; 20 steps for f
 
 To compare weight sets on one request, fix the node's `seed` (see [video model capabilities](video-model-capabilities.md)); FastH3 keeps drawing a seed per job.
 
+## In model settings
+
+Open Settings, Model connections, Video model, and manage a vLLM-Omni service. Expand a model's details and "References and output", then "H3 weights (LoRA and sampling)". The section appears for MiniMax-H3 and FastH3 models; FastH3 shows the adapter only, and switching a model to FastH3 keeps only its adapter and drops the errors of the fields it hides.
+
+1. Add an adapter: its name and the file path on the server. A connection holds one adapter.
+2. The section names the preset the filename matches. "Fill from file name" reads the preset for the path as typed and fills the partition, tasks, steps, shifts, sampler and scale it publishes; every field stays editable. Tasks outside the chosen partition cannot be ticked. Steps are whole numbers up to 1000, shifts above 0 and at most 100, and scales 0–10.
+3. Rules the server applies to these weights are listed under the fields. They are explanations only: OpenDirector saves what you enter and the server decides.
+4. Save the service. The canvas model picker shows the model as `MiniMax-H3 · <adapter name> · <n> steps`.
+
+| Preset | Recognised file | Fills | Rules shown |
+| --- | --- | --- | --- |
+| Pika Flex Turbo | `pika_h3_flex_turbo_<n>step[_draft\|_hd]_<fl2va\|ref2va>[_lite_rK].safetensors` | partition of the file, `n` steps, flow shift 6 (FL2VA) or 12 (Ref2VA), audio shift 3 | needs a dedicated `--task-type` matching the file; full files raise the LoRA buffer rank to 768 |
+| LightX2V Turbo | the nine published `minimax_h3_<fl2v\|ref2v>_turbo_…` files | steps; flow shift 6 for `_768p` files except `8step_v1.2` (12), 12 for the others; audio shift 3; `fl2v` tasks `t2va`, `fl2va` (`ref2va` for `8step_v1.2` on a Ref2VA server); `ref2v` partition and task `ref2va` | path must be the `--lora-path` file; scale multiplies the artifact's alpha; `ref2v` needs `--task-type ref2va`; a Ref2VA server refuses other `fl2v` files; ComfyUI exports are refused |
+| FlashGen | `minimax_h3_t2va_flashgen_4step_v1.0_768p_bf16.safetensors` (T2VA v1); other files named `flashgen` are recognised as FlashGen only | v1: 4 steps, task `t2va`, partition `fl2va` when undeclared; other files: nothing, because the v2 filenames are not published | runtime application only and no stacking; enter a v2 export's scale 1.0, flow shift 12 and audio shift 3 yourself; step execution needs the step count |
+| PAI Acc | `MiniMax-H3-<FL2VA\|Ref2VA>-Acc-8Step.safetensors` | partition of the file, 8 steps, flow shift 12, audio shift 3, `euler`, scale 1.0 | refused on a combined server, with step execution, merged application or `tea_cache`; keep the filename |
+| Server-fixed schedule | no adapter, a step count | nothing | the server may refuse any `lora` field |
+| Custom | any other file | nothing | the server may validate the adapter by its metadata |
+
+`POST /api/model-configs/h3-weights` returns the same preset, prefill and warning codes for a draft connection; it reads nothing from the server and saves nothing.
+
 ## Accepted jobs keep their weights
 
 Accepting a job freezes the declaration and its identity into the job's provider parameters (`h3Weights`). The identity covers the fields the requests carry: `delivery` with the adapter, steps, shifts and sampler. `partition` and `tasks` send nothing and do not change it, so a declaration of only those keeps the identity of an undeclared connection. The request is built from the frozen copy, so editing the connection later does not change a queued or running job. Recovering a job and auto-adopting its result both compare the frozen identity with the connection's current one: after a change, recovery stops the job for review and a finished result stays a candidate instead of replacing the current result. Dispatching or recovering an accepted job checks its mode against the declaration frozen with it, so declaring only `partition` or `tasks` later does not stop it, even when the new declaration no longer offers its mode. An accepted tool task keeps the connection it was accepted with and compares the same identity: declaring only `partition` or `tasks` does not stop it, even when the new declaration no longer serves its task; if the weights change before it runs, the task stops and asks for a new attempt, and a remote call it already made is not queried or cancelled through the changed connection.
