@@ -52,9 +52,9 @@ def runtime(project, provider):
     return CreationGeneration(store, configs, provider), config
 
 
-def configure(project, config):
+def configure(project, config, *, kind='text'):
     store, pid, session = project
-    target, spec = media(project)
+    target, spec = media(project, kind=kind)
     changed = spec.model_copy(update={'prompt': 'Use the source', 'modelConfigId': UUID(config['id'])})
     assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)], spec=changed).status == 'applied'
     return target, store.snapshot(pid).generationSpecs[-1]
@@ -166,6 +166,117 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         configs.save_harness_capabilities('codex', [])
         assert configs.harness_sources() == []
         assert store.snapshot(pid).jobs[0].asset == job.asset
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_harness_stages_large_reference_images_within_raw_byte_budget(project, monkeypatch):
+    from random import Random
+
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    configs.save_harness_capabilities('codex', ['image'])
+    _, revision = configs.harness_for_verification('codex', 'image')
+    configs.mark_harness_verified('codex', 'image', revision, 'vision-proof')
+    configs.codex_image_input = True
+    target, spec = configure(project, configs.harness_sources()[0], kind='image')
+    inputs = []
+    for ordinal in range(5):
+        image = BytesIO()
+        Image.frombytes('RGB', (1600, 1660), Random(ordinal).randbytes(1600 * 1660 * 3)).save(image, 'PNG', compress_level=0)
+        handle, name = uuid4(), f'reference-{ordinal}.png'
+        upload = CreationAssets(store).uploads.begin(pid, handle, session, name, expected_kind='image')
+        upload.write(image.getvalue())
+        upload.finish()
+        assert send(store, pid, 'asset.import', session=session, uploadHandle=handle,
+                    name=name, expectedKind='image').status == 'applied'
+        snapshot = store.snapshot(pid)
+        asset = next(item for item in snapshot.assets if item.name == name)
+        spec = next(item for item in snapshot.generationSpecs if item.id == spec.id)
+        target = next(item for item in snapshot.canvasItems if item.id == target.id)
+        linked = send(store, pid, 'reference.add', session=session,
+            versions=[ver('canvas_item', target), ver('generation_spec', spec)],
+            reference=dict(id=uuid4(), projectId=pid, binding='pinned', source=asset_ref(asset), targetSpecId=spec.id, order=ordinal))
+        assert linked.status == 'applied', linked
+        inputs.append(asset.metadata.size)
+
+    async def environment(runtime):
+        assert runtime == 'codex'
+        return {'harnessModelId': 'fixture-vision', 'inputModalities': ['text', 'image'], 'verificationFingerprint': 'vision-proof'}
+
+    seen = []
+    async def codex_image(parts, model):
+        assert model == 'fixture-vision'
+        seen.extend(len(b64decode(part['image_url']['url'].partition(',')[2])) for part in parts if part['type'] == 'image_url')
+        image = BytesIO()
+        Image.new('RGB', (32, 32)).save(image, 'PNG')
+        return GeneratedArtifact('png', image.getvalue())
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'codex_image', codex_image)
+    runner = CreationGeneration(store, configs)
+    try:
+        snapshot = store.snapshot(pid)
+        spec = next(item for item in snapshot.generationSpecs if item.id == spec.id)
+        target = next(item for item in snapshot.canvasItems if item.id == target.id)
+        submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+            expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+            payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
+        assert (await runner.execute(submit, session=session)).status == 'accepted'
+        await asyncio.gather(*(worker.future for worker in runner.jobs.values()))
+        job, = store.snapshot(pid).jobs
+        assert job.status == 'succeeded' and job.adopted, job.errorDetails
+        assert seen == inputs
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_harness_text_submission_enforces_the_catalog_image_count(project, monkeypatch):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'vision-proof')
+    configs.codex_image_input = True
+    config, = configs.harness_sources()
+    target, spec = configure(project, config)
+    limit = config['inputRules']['maxImages']
+    assert limit == 8
+    for ordinal in range(limit + 1):
+        _, asset = image_material(project, f'Reference {ordinal}')
+        snapshot = store.snapshot(pid)
+        spec = next(item for item in snapshot.generationSpecs if item.id == spec.id)
+        target = next(item for item in snapshot.canvasItems if item.id == target.id)
+        linked = send(store, pid, 'reference.add', session=session,
+            versions=[ver('canvas_item', target), ver('generation_spec', spec)],
+            reference=dict(id=uuid4(), projectId=pid, binding='pinned', source=asset_ref(asset), targetSpecId=spec.id, order=ordinal))
+        assert linked.status == 'applied', linked
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture-vision', 'inputModalities': ['text', 'image'], 'verificationFingerprint': 'vision-proof'}
+
+    async def generate(*args, **kwargs):
+        return GeneratedArtifact('md', b'Simulated text.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    try:
+        snapshot = store.snapshot(pid)
+        spec = next(item for item in snapshot.generationSpecs if item.id == spec.id)
+        target = next(item for item in snapshot.canvasItems if item.id == target.id)
+        submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+            expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+            payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
+        receipt = await runner.execute(submit, session=session)
+        assert receipt.status == 'rejected' and '最多支持 8 张图片' in receipt.issues[0].message, receipt
+        assert store.snapshot(pid).jobs == ()
     finally:
         await runner.close()
 

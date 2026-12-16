@@ -15,6 +15,8 @@ export const models = {
   "models.harness.save": "Save",
   "models.harness.verify": "Verify",
   "models.harness.verifyCapability": "Verify {capability}",
+  "models.harness.reverify": "Verify again",
+  "models.harness.reverifyCapability": "Verify {capability} again",
   "models.harness.verified": "Available",
   "models.harness.unverified": "Pending verification",
   "models.harness.unsupported": "Integration pending",

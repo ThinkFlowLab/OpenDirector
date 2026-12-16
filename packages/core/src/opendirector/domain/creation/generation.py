@@ -22,6 +22,7 @@ from opendirector.domain.rule_facts import (
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
+from .harness_sources import HARNESS_PROTOCOL
 from .models import ImageQuality, ModelConfigPublic, ModelSnapshot, VideoMode
 
 
@@ -673,7 +674,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError('参照音乐最多连接 1 个音频节点。')
     if any(kind not in rules.allowedKinds for kind in kinds):
         raise ValueError('当前模型不支持这种参考素材类型。')
-    for kind, limit in [('image', rules.maxImages), ('video', 1 if h3_segment is not None else rules.maxVideos), ('audio', rules.maxAudios)] if spec.kind != 'text' else []:
+    limits = [('image', rules.maxImages), ('video', 1 if h3_segment is not None else rules.maxVideos), ('audio', rules.maxAudios)]
+    for kind, limit in limits if spec.kind != 'text' or model.protocol == HARNESS_PROTOCOL else ():
         count = sum(ref.asset.kind == kind for ref in transmitted)
         if count > limit:
             label = {'image': '图片', 'video': '视频', 'audio': '音频'}[kind]

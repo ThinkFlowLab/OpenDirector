@@ -50,7 +50,7 @@ async def opencode_fallback(binary: str, configured_providers: list[str]) -> str
         await terminate(process, group=True)
 
 
-async def model_choices(runtime: str) -> list[dict]:
+async def model_choices(runtime: str, *, account_identity: dict | None = None) -> list[dict]:
     if runtime == 'deepseek':
         from opendirector.agent.deepseek import model_choices as deepseek_models
         return await deepseek_models()
@@ -143,9 +143,23 @@ async def model_choices(runtime: str) -> list[dict]:
                 process.stdin.write(b'{"method":"initialized"}\n')
                 try:
                     configuration = await request({'id': 3, 'method': 'config/read', 'params': {'includeLayers': False}}, 3)
-                    configured = configuration.get('config', {}).get('model')
+                    config = configuration.get('config', {})
+                    configured = config.get('model')
+                    if account_identity is not None and isinstance(config.get('model_provider'), str):
+                        account_identity['modelProvider'] = config['model_provider']
                 except ProjectError:
                     configured = None
+                if account_identity is not None:
+                    try:
+                        result = await request({'id': 4, 'method': 'account/read', 'params': {'refreshToken': False}}, 4)
+                    except ProjectError:
+                        result = {}
+                    account = result.get('account') or {}
+                    user_id = result.get('userId') or account.get('email')
+                    if isinstance(user_id, str) and user_id:
+                        account_identity['user'] = user_id
+                    account_identity.update({key: account[key] for key in ('type', 'workspaceName', 'planType')
+                                             if isinstance(account.get(key), str) and account[key]})
                 rows, cursor = [], None
                 while True:
                     result = await request({'id': 2, 'method': 'model/list',
@@ -173,5 +187,7 @@ async def model_choices(runtime: str) -> list[dict]:
         await terminate(process, group=True)
 
 
-async def codex_default_choice() -> dict:
-    return next((item for item in await model_choices('codex') if item.get('isDefault')), {})
+async def codex_default_choice(*, account_identity: dict | None = None) -> dict:
+    choices = (await model_choices('codex') if account_identity is None
+               else await model_choices('codex', account_identity=account_identity))
+    return next((item for item in choices if item.get('isDefault')), {})

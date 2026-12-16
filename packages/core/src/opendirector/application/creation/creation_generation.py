@@ -154,7 +154,7 @@ class CreationGeneration(GenerationRuntime):
             return await super()._produce(config, task, submitted, result_ready, cache)
         assets = [{'id': ident} for ident in task['referenceIds']]
         prompt = await asyncio.to_thread(reference_content, self.store, task['projectId'],
-            {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets})
+            {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets}, enforce_http_budget=False)
         parameters = task['parameters']
         model = _INPUTS.get().inputSnapshot.model
         config = {**config, 'harnessModelId': model.harnessModelId, 'inputModalities': model.inputModalities}

@@ -26,10 +26,13 @@ async def generation_environment(runtime: str) -> dict:
     from opendirector.agent.catalog import codex_default_choice, model_choices
     from opendirector.agent.runtime import runtime_readiness
 
-    if await runtime_readiness(runtime) != 'ready':
+    account_identity = {}
+    readiness = (await runtime_readiness(runtime, account_identity=account_identity) if runtime == 'claude'
+                 else await runtime_readiness(runtime))
+    if readiness != 'ready':
         raise ProjectError('请先安装并登录所选 Harness。', 409, code='harness_not_ready')
     if runtime == 'codex':
-        choice = await codex_default_choice()
+        choice = await codex_default_choice(account_identity=account_identity)
     else:
         choice = next((row for row in await model_choices(runtime) if row.get('isDefault')), {})
     if not choice.get('id'):
@@ -45,11 +48,9 @@ async def generation_environment(runtime: str) -> dict:
             executable.append((str(path), stat.st_size, stat.st_mtime_ns))
     except OSError as error:
         raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready') from error
-    # Only non-secret CLI identity and model metadata contribute to the digest.
-    adapter_version = 2 if runtime == 'claude' else 1
-    identity = (runtime, f'generation-adapter-v{adapter_version}', executable, choice['id'],
-                choice.get('label') if model is None else None, modalities)
-    return {'verificationFingerprint': sha256(json.dumps(identity).encode()).hexdigest(),
+    identity = (runtime, 'generation-adapter-v3', executable, choice['id'],
+                choice.get('label') if model is None else None, modalities, account_identity)
+    return {'verificationFingerprint': sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest(),
             'harnessModelId': model, 'inputModalities': modalities}
 
 

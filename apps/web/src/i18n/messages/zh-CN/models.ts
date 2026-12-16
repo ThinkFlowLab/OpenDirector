@@ -15,6 +15,8 @@ export const models = {
   "models.harness.save": "保存",
   "models.harness.verify": "验证",
   "models.harness.verifyCapability": "验证{capability}",
+  "models.harness.reverify": "重新验证",
+  "models.harness.reverifyCapability": "重新验证{capability}",
   "models.harness.verified": "可用",
   "models.harness.unverified": "待验证",
   "models.harness.unsupported": "待适配",

@@ -355,16 +355,17 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         runtime, kind = value.runtime, value.kind
         if kind not in HARNESS_CAPABILITIES[runtime]:
             raise ProjectError('此 Harness 未接入所选生成能力。', 422, code='harness_unsupported')
-        source, revision = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind)
+        _, revision = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind)
         async with harness_configuration:
             environment = await generation_environment(runtime)
             fingerprint = environment['verificationFingerprint']
             current = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind,
-                                              expected_revision=revision, fingerprint=fingerprint)
+                                              expected_revision=revision, fingerprint=fingerprint, force=value.force)
             if runtime == 'codex':
                 model_configs.codex_image_input = 'image' in environment['inputModalities']
             if current is None:
                 return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
+            source, revision = current
             if kind == 'image':
                 prompt = 'A single red circle centered on a white square background.'
                 error_code = 'harness_image_test'

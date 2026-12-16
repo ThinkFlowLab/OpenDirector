@@ -194,6 +194,9 @@ export function useBackendModels(projectId: string) {
   const [harnessCatalog, setHarnessCatalog] = useState<HarnessGenerationCatalog | null>(null);
   const [harnessError, setHarnessError] = useState("");
   const harnessSequence = useRef(0);
+  const [harnessVerification, setHarnessVerification] = useState<{
+    runtime: HarnessRuntime; kind: HarnessCapability;
+  } | null>(null);
   const [assistantRuntime, setAssistantRuntime] = useState<{ projectId: string; runtime: AgentRuntime } | null>(null);
   const reportAssistantRuntime = useCallback((id: string, runtime: AgentRuntime | null) => {
     setAssistantRuntime(current => {
@@ -250,8 +253,18 @@ export function useBackendModels(projectId: string) {
     }
   }, []);
   const saveHarnessCapabilities = (value: HarnessCapabilitiesInput) => updateHarness("", json("PUT", value));
-  const verifyHarnessCapability = (runtime: HarnessRuntime, kind: HarnessCapability) =>
-    updateHarness("/verify", json("POST", { runtime, kind }));
+  const verifyHarnessCapability = async (runtime: HarnessRuntime, kind: HarnessCapability, force: boolean) => {
+    const verification = { runtime, kind };
+    setHarnessVerification(verification);
+    try {
+      await updateHarness("/verify", json("POST", { runtime, kind, force }));
+    } catch (failure) {
+      await refreshHarness();
+      throw failure;
+    } finally {
+      setHarnessVerification(current => current === verification ? null : current);
+    }
+  };
   useEffect(() => {
     if (connected) void refreshHarness();
   }, [connected, activeHarness, refreshHarness]);
@@ -496,6 +509,7 @@ export function useBackendModels(projectId: string) {
     refreshActiveHarness,
     saveHarnessCapabilities,
     verifyHarnessCapability,
+    harnessVerification,
     settings,
     error,
     connected,

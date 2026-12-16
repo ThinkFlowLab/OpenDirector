@@ -127,6 +127,7 @@ class HarnessCapabilitiesSave(Model):
 class HarnessCapabilityCheck(Model):
     runtime: HarnessRuntime
     kind: HarnessCapability
+    force: bool = False
 
 
 class ToolBox(Model):

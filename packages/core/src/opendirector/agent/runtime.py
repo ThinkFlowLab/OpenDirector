@@ -76,7 +76,7 @@ def runtime_catalog() -> list[dict]:
             for spec in RUNTIMES.values()]
 
 
-async def runtime_readiness(engine: str) -> str:
+async def runtime_readiness(engine: str, *, account_identity: dict | None = None) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
     executable = installation(engine)
     if executable is None:
@@ -115,9 +115,14 @@ async def runtime_readiness(engine: str) -> str:
             return 'ready' if process.returncode == 0 and output.strip() else 'unknown'
         if engine == 'claude':
             try:
-                logged_in = json.loads(output)['loggedIn']
+                status = json.loads(output)
+                logged_in = status['loggedIn']
             except (ValueError, KeyError, TypeError):
                 return 'unknown'
+            if logged_in is True and account_identity is not None:
+                account_identity.update({key: status[key] for key in
+                    ('authMethod', 'apiProvider', 'configDirectory', 'userId', 'email', 'orgId', 'organizationId')
+                    if isinstance(status.get(key), str) and status[key]})
             return 'ready' if logged_in is True else 'needs_login'
         return 'ready' if process.returncode == 0 else 'needs_login'
     except TimeoutError:

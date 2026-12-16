@@ -25,6 +25,7 @@ export function HarnessGenerationSettings({ catalog }: { catalog: BackendModels 
         {runtime && <p>{RUNTIMES[runtime]}</p>}
       </div>
       {runtime && status === "ready" && <button type="button" className="cw-settings-button"
+        disabled={catalog.harnessVerification?.runtime === runtime}
         onClick={() => void catalog.refreshHarness()}>{t("models.reload")}</button>}
     </header>
     {!runtime && <p>{t("models.harness.empty")}</p>}
@@ -42,6 +43,8 @@ export function HarnessGenerationSettings({ catalog }: { catalog: BackendModels 
 function HarnessCapabilities({ catalog, runtime }: { catalog: BackendModels; runtime: HarnessRuntime }) {
   const t = useT();
   const [busy, setBusy] = useState<string | null>(null);
+  const verification = catalog.harnessVerification;
+  const pending = busy ?? (verification?.runtime === runtime ? verification.kind : null);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<HarnessCapability[] | null>(null);
   const settings = catalog.harnessCatalog;
@@ -75,14 +78,14 @@ function HarnessCapabilities({ catalog, runtime }: { catalog: BackendModels; run
       ? <button type="button" className="cw-settings-button" onClick={() => void catalog.refreshHarness()}>{t("models.reload")}</button>
       : <p role="status">{t("modelSetup.loading")}</p>) : (
       <form className="cw-model-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
-        <fieldset className="cw-model-harness-capabilities" disabled={busy !== null}>
+        <fieldset className="cw-model-harness-capabilities" disabled={pending !== null}>
           <legend>{t("models.harness.configure")}</legend>
           {(Object.keys(CAPABILITIES) as HarnessCapability[]).map(kind => {
             const enabled = selected.includes(kind);
             const supported = settings.adapters[runtime].includes(kind);
             const isSaved = saved?.capabilities.includes(kind);
-            const verified = saved?.verified.includes(kind);
-            const canVerify = supported && enabled && isSaved && !verified && !changed;
+            const verified = saved?.verified.includes(kind) ?? false;
+            const canVerify = supported && enabled && isSaved && !changed;
             return <div key={kind}>
               <label className="cw-harness-capability-choice">
                 <input type="checkbox" checked={enabled} onChange={() => toggle(kind)} />
@@ -93,9 +96,11 @@ function HarnessCapabilities({ catalog, runtime }: { catalog: BackendModels; run
                   <small>{t(verified ? "models.harness.verified" : "models.harness.unverified")}</small>
                 )}
                 {canVerify && <button type="button" className="cw-settings-button"
-                  aria-label={t("models.harness.verifyCapability", { capability: t(CAPABILITIES[kind]) })}
-                  onClick={() => void run(kind, () => catalog.verifyHarnessCapability(runtime, kind))}>
-                  {t(busy === kind ? "models.harness.checking" : "models.harness.verify")}
+                  aria-label={t(verified ? "models.harness.reverifyCapability" : "models.harness.verifyCapability",
+                    { capability: t(CAPABILITIES[kind]) })}
+                  onClick={() => void run(kind, () => catalog.verifyHarnessCapability(runtime, kind, verified))}>
+                  {t(pending === kind ? "models.harness.checking" :
+                    verified ? "models.harness.reverify" : "models.harness.verify")}
                 </button>}
               </div>
             </div>;

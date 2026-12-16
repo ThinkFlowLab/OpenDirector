@@ -16,7 +16,7 @@ from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, harness_config
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, harness_config, harness_config_id
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
 from opendirector.local_h3 import moss
@@ -206,8 +206,6 @@ class ModelConfigs:
         return self._verified_harness_configs(self._harness_connections())
 
     def harness_sources(self, *, runtime=None, fingerprint=None):
-        # Catalog consumers can still use regular models when optional settings
-        # are unreadable. Settings and generation resolve the connection strictly.
         if runtime is not None and not HARNESS_CAPABILITIES.get(runtime):
             return []
         with self.lock:
@@ -248,7 +246,7 @@ class ModelConfigs:
                                     'revisions': {kind: revisions.get(kind) or uuid4().hex for kind in selected}}
             write_json(self.harness_path, connections)
 
-    def harness_for_verification(self, runtime, kind, *, expected_revision=None, fingerprint=None):
+    def harness_for_verification(self, runtime, kind, *, expected_revision=None, fingerprint=None, force=False):
         with self.lock:
             connections = self._harness_connections()
             connection = connections.get(runtime)
@@ -257,9 +255,13 @@ class ModelConfigs:
                 raise ProjectError('Harness 配置已变化，请重新验证。', 409, code='harness_settings_changed')
             if not connection or kind not in connection['capabilities']:
                 raise ProjectError('请先保存这项 Harness 能力。', 409, code='harness_save_first')
-            if fingerprint is not None and connection['fingerprints'].get(kind) == fingerprint:
+            if not force and fingerprint is not None and connection['fingerprints'].get(kind) == fingerprint:
                 return None
-            if revision is None:
+            if force:
+                connection['fingerprints'].pop(kind, None)
+                if kind in connection['verified']:
+                    connection['verified'].remove(kind)
+            if revision is None or force:
                 revision = connection['revisions'][kind] = uuid4().hex
                 write_json(self.harness_path, connections)
             return harness_config(runtime, kind), revision
@@ -295,8 +297,10 @@ class ModelConfigs:
     def resolve(self, config_id: str, kind: str, *, include_harness=True, require_running=False) -> dict:
         with self.lock:
             item = next((item for item in self._read() if item["id"] == config_id and item["kind"] == kind), None)
-            if item is None and include_harness:
-                item = next((item for item in self._harness_configs() if item['id'] == config_id and item['kind'] == kind), None)
+            if item is None and include_harness and any(
+                    kind in supported and config_id == harness_config_id(runtime, kind)
+                    for runtime, supported in HARNESS_CAPABILITIES.items()):
+                item = next((item for item in self._harness_configs() if item['id'] == config_id), None)
             if item is None:
                 raise ProjectError("所选模型不存在或类别不符，请在设置中配置并重新选择。", 409)
             result = self._configured(item)

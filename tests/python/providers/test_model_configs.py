@@ -1079,12 +1079,53 @@ def test_unbound_harness_settings_keep_choices_but_require_reverification(api):
     assert result['models'] == []
 
 
+def test_explicit_harness_reverification_clears_only_the_failed_capability(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, _ = api
+    endpoint = '/api/harness-generation'
+    calls = []
+    fail_text = False
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'same-profile'}
+
+    async def generate(source, prompt, **kwargs):
+        calls.append(source['kind'])
+        if fail_text and source['kind'] == 'agent':
+            raise ProjectError('Test account is unavailable.')
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).is_success
+    for kind in ('agent', 'image'):
+        assert client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': kind}).is_success
+    request = {'runtime': 'codex', 'kind': 'agent'}
+    assert client.post(endpoint + '/verify', json=request).is_success
+    assert calls == ['agent', 'image']
+
+    fail_text = True
+    retry = client.post(endpoint + '/verify', json={**request, 'force': True})
+    assert retry.status_code == 409 and retry.json()['code'] == 'harness_text_test'
+    settings = client.get(endpoint + '?runtime=codex').raise_for_status().json()
+    assert settings['connections'][0]['verified'] == ['image']
+    assert [item['kind'] for item in settings['models']] == ['image']
+
+    fail_text = False
+    renewed = client.post(endpoint + '/verify', json=request).raise_for_status().json()
+    assert set(renewed['connections'][0]['verified']) == {'agent', 'image'}
+    assert calls == ['agent', 'image', 'agent', 'agent']
+
+
 def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monkeypatch):
     from opendirector.agent import catalog, harness_generation, prompt_rewrite, runtime
     from opendirector.integrations.providers import GeneratedArtifact
 
     client, store = api
-    environment = {'status': 'ready', 'model': 'fixture-vision', 'modalities': ['text', 'image']}
+    environment = {'status': 'ready', 'model': 'fixture-vision', 'modalities': ['text', 'image'],
+                   'account': 'first-fixture-account'}
     executable = store.repository / 'fixture-cli'
     executable.write_text('first install', encoding='utf-8')
     dispatched = []
@@ -1093,7 +1134,8 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
         assert name == 'codex'
         return environment['status']
 
-    async def model():
+    async def model(*, account_identity):
+        account_identity['user'] = environment['account']
         return {'id': environment['model'], 'inputModalities': environment['modalities']}
 
     async def generate(config, prompt, **_kwargs):
@@ -1121,12 +1163,18 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
     assert renewed['models'][0]['id'] == original['models'][0]['id']
     assert renewed['models'][0]['inputRules']['allowedKinds'] == ['text']
 
+    environment['account'] = 'second-fixture-account'
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    assert client.post(endpoint + '/verify', json=request).raise_for_status().json()['connections'][0]['verified'] == ['agent']
+    stored = ModelConfigs(store.repository).harness_path.read_text(encoding='utf-8')
+    assert 'fixture-account' not in stored
+
     executable.write_text('second install with different metadata', encoding='utf-8')
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
     environment['status'] = 'needs_login'
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
     assert client.post(endpoint + '/verify', json=request).json()['code'] == 'harness_not_ready'
-    assert dispatched == ['fixture-vision', 'fixture-text']
+    assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text']
 
 
 def test_verification_cannot_record_an_environment_that_changed_during_the_test(api, monkeypatch):
