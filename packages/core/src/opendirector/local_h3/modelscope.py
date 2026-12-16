@@ -14,7 +14,7 @@ import json
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
@@ -98,8 +98,9 @@ def _range_target(client: httpx.Client, url: str, size: int) -> str:
         if response.status_code != 206:
             raise LocalH3Error('local_h3_download', path=Path(url).name)
         content_range = response.headers.get('content-range', '')
-        total = int(content_range.rsplit('/', 1)[-1]) if '/' in content_range else size
-        if total != size:
+        _, separator, total = content_range.rpartition('/')
+        total = total.strip()
+        if not separator or not total.isascii() or not total.isdigit() or int(total) != size:
             raise LocalH3Error('local_h3_download', path=Path(url).name)
         return str(response.url)
 
@@ -166,14 +167,34 @@ def download(client: httpx.Client, url: str, destination: Path, *, size: int, sh
             if progress:
                 progress(min(transferred, size), size)
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = []
-        for chunk in pending:
-            if cancel is not None and cancel.is_set():
-                raise LocalH3Error('local_h3_download', path=destination.name)
-            futures.append(pool.submit(work, chunk))
-        for future in futures:
-            future.result()
+    limit = max(1, workers)
+    with ThreadPoolExecutor(max_workers=limit) as pool:
+        queue = iter(pending)
+        active: set[Future] = set()
+        failure: BaseException | None = None
+
+        def fill() -> None:
+            while len(active) < limit:
+                if cancel is not None and cancel.is_set():
+                    return
+                chunk = next(queue, None)
+                if chunk is None:
+                    return
+                active.add(pool.submit(work, chunk))
+
+        fill()
+        while active:
+            finished, active = wait(active, return_when=FIRST_COMPLETED)
+            for future in finished:
+                error = future.exception()
+                if error is not None and failure is None:
+                    failure = error
+            if failure is None and not (cancel is not None and cancel.is_set()):
+                fill()
+        if cancel is not None and cancel.is_set():
+            raise LocalH3Error('local_h3_download', path=destination.name)
+        if failure is not None:
+            raise failure
     if progress:
         progress(size, size)
     if sha256_file(part) != sha256:
