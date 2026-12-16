@@ -54,10 +54,9 @@ def step_operation_id(task: dict, step: dict) -> UUID:
     return uuid5(UUID(task['taskId']), f"plan:{task['planRevision']}:{step['id']}")
 
 
-def _write_step(task: dict, call_id: str) -> dict | None:
+def _step_for_call(task: dict, call_id: str) -> dict | None:
     return next((step for step in (task.get('plan') or {}).get('steps', [])
-                 if step.get('kind', 'write') == 'write'
-                 and call_id == f'cli:{step_operation_id(task, step)}'), None)
+                 if call_id == f'cli:{step_operation_id(task, step)}'), None)
 
 
 def _execution_continuation_id(task_id: str, revision: int) -> str:
@@ -1168,23 +1167,26 @@ class DecisionStore:
                     with self.projects.local.lease_db_read() as db:
                         self.projects._lease(db, project_id, directory, session)
                 _require_write_allowed(task, turn_id)
+                step = _step_for_call(task, call_id)
+                if step is not None and step.get('kind', 'write') != 'write':
+                    raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
                 for key in ('acceptedReceipts', 'pendingWrites'):
                     for existing in task.get(key, []):
-                        if existing.get('receipt', {}).get('stepId'):
-                            continue
                         same_command = existing.get('commandId') == command_id
                         same_cli_call = call_id.startswith('cli:') and existing.get('callId') == call_id
                         if not same_command and not same_cli_call:
                             continue
-                        if not same_command or existing.get('type') != command_dict['type'] or (
-                            existing.get('inputFingerprint') and existing['inputFingerprint'] != input_fingerprint
+                        if (
+                            existing.get('receipt', {}).get('stepId') or not same_command
+                            or existing.get('type') != command_dict['type']
+                            or (existing.get('inputFingerprint') and existing['inputFingerprint'] != input_fingerprint)
                         ):
                             raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
                         if key == 'pendingWrites':
                             raise ProjectError('原操作状态待核对，未重新派发。', 409, code='continuation_status_unknown')
                         if not existing.get('retryable') and existing.get('receipt'):
                             return existing['receipt']
-                if task['stage'] == 'running' and _write_step(task, call_id) is None:
+                if task['stage'] == 'running' and step is None:
                     return None
 
                 task.setdefault('pendingWrites', []).append({
@@ -1253,8 +1255,8 @@ class DecisionStore:
                 if task is None:
                     return
                 if task['stage'] == 'running':
-                    step = _write_step(task, call_id)
-                    if step is None:
+                    step = _step_for_call(task, call_id)
+                    if step is None or step.get('kind', 'write') != 'write':
                         return
                     jobs = {}
                     if receipt.get('jobIds'):
@@ -1363,31 +1365,32 @@ class DecisionStore:
                         raise ProjectError('步骤标识与操作 ID 不一致。', 409)
                     effective_call = expected_call
                 else:
-                    target = by_call.get(call_id)
-                    if target is None:
+                    if not call_id.startswith('cli:'):
                         return None
+                    target = by_call.get(call_id)
                     effective_call = call_id
 
                 kind = 'inspection' if step_id is not None else 'read'
-                if target.get('kind', 'write') != kind:
+                if target is not None and target.get('kind', 'write') != kind:
                     if step_id is not None:
                         raise ProjectError('只有检查步骤可以登记检查结果。', 422, code='plan_step_kind_mismatch')
-                    return None
+                    raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
 
-                command_id = str(step_operation_id(task, target))
-                receipt = {'status': 'verified', 'stepId': target['id'], 'tool': tool_name, 'summary': summary}
-                existing_receipts = task.setdefault('acceptedReceipts', [])
+                if any(item.get('callId') == effective_call for item in task.get('pendingWrites', [])):
+                    raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
                 existing = next((
-                    r for r in existing_receipts if r.get('callId') == effective_call and not r.get('retryable')
+                    r for r in task.get('acceptedReceipts', []) if r.get('callId') == effective_call
                 ), None)
-                if existing is not None and kind == 'inspection' and (
-                    existing.get('type') != tool_name or existing['receipt'].get('summary') != summary
+                if existing is not None and (
+                    not existing.get('receipt', {}).get('stepId') or existing.get('type') != tool_name
+                    or existing['receipt'].get('summary') != summary
                 ):
                     raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
+                if target is None:
+                    return None
                 if existing is None:
-                    task['acceptedReceipts'] = [
-                        r for r in existing_receipts if not (r.get('callId') == effective_call and r.get('retryable'))
-                    ]
+                    command_id = str(step_operation_id(task, target))
+                    receipt = {'status': 'verified', 'stepId': target['id'], 'tool': tool_name, 'summary': summary}
                     task['acceptedReceipts'].append(
                         self._receipt_entry(command_id, effective_call, turn_id, tool_name, receipt)
                     )

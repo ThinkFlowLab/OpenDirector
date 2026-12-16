@@ -668,6 +668,54 @@ async def test_inspection_replay_after_gateway_recreation(project, tmp_path, mod
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('mode', ['ask', 'auto'])
+@pytest.mark.parametrize('kind', ['read', 'inspection'])
+async def test_step_operation_kind_survives_gateway_recreation(project, tmp_path, mode, kind):
+    projects, pid, session = project
+    store = DecisionStore(projects)
+    tid = uuid4()
+    store.begin_task(pid, uuid5(pid, 'assistant'), tid, mode=mode, runtime='codex', referenced_asset_ids=[])
+    store.save_plan(pid, tid, UpdatePlanInput(summary='Review', steps=[{'content': 'Review', 'kind': kind}]))
+    turn = claim_execution(store, pid, tid, session) if mode == 'ask' else tid
+    task = store.get_task(pid, tid)
+    step, = task['plan']['steps']
+
+    async def call(name, arguments):
+        tools = AgentTools(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+        gateway = ToolGateway(tools, RunContext(
+            runtime='codex', project_id=pid, turn_id=turn, session=session, directory=tmp_path,
+            config=None, messages=[], selected_skills=[], mode=mode, task_id=tid, task_stage=task['stage'],
+        ))
+        try:
+            return await gateway.call(f"cli:{step['operationId']}", name, arguments)
+        finally:
+            await gateway.close()
+
+    read = ('read_project', {})
+    inspect = ('complete_step', {'stepId': step['id'], 'summary': 'Verified'})
+    action = read if kind == 'read' else inspect
+    if kind == 'inspection':
+        wrong = await call(*read)
+        assert wrong.error and wrong.value['code'] == 'command_conflict'
+        assert store.get_task(pid, tid) == task
+    assert (await call(*action)).error is None
+    verified = store.get_task(pid, tid)
+    assert verified['acceptedReceipts'][0]['status'] == 'verified'
+    write = ('execute_command', {'type': 'asset.writeText', 'payload': {'name': 'other.md', 'text': 'Unexpected'}})
+    conflict = await call(*write)
+    assert conflict.error and conflict.value['code'] == 'command_conflict'
+    assert (await call(*action)).error is None
+    assert store.get_task(pid, tid) == verified and not projects.snapshot(pid).assets
+    if mode == 'auto':
+        revised = store.adjust_plan(pid, session, tid, PlanAdjustInput(
+            planRevision=1, steps=['Write notes'], retainStepIds=[],
+        ))
+        detached = await call(*write)
+        assert detached.error and detached.value['code'] == 'command_conflict'
+        assert store.get_task(pid, tid) == revised and not projects.snapshot(pid).assets
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
 @pytest.mark.parametrize('motion_first', [False, True])
 async def test_cli_write_identity_survives_gateway_recreation(project, tmp_path, mode, motion_first):
     projects, pid, session = project
@@ -708,6 +756,22 @@ async def test_cli_write_identity_survives_gateway_recreation(project, tmp_path,
     assert (len(snapshot.assets), len(snapshot.editorDocuments)) == ((0, 1) if motion_first else (1, 0))
 
 
+def test_read_cannot_adopt_a_prior_write_receipt(draft_plan):
+    projects, tools, pid, tid, session = draft_plan(({'content': 'Read project', 'kind': 'read'},))
+    store = tools.decisions
+    turn = claim_execution(store, pid, tid, session)
+    step, = store.get_task(pid, tid)['plan']['steps']
+    call_id = f"cli:{step['operationId']}"
+    command = {'commandId': str(uuid4()), 'type': 'asset.writeText'}
+    store.record_accepted_receipt(pid, turn, call_id, command, 'original', {'status': 'applied'})
+    before = store.get_task(pid, tid)
+    reopened = DecisionStore(CreationProjects(LocalProjects(projects.local.repository)))
+    with pytest.raises(ProjectError) as conflict:
+        reopened.record_step_completion(pid, turn, call_id, 'read_project', 'completed')
+    assert conflict.value.code == 'command_conflict'
+    assert reopened.get_task(pid, tid) == before and step['status'] == 'pending'
+
+
 @pytest.mark.parametrize('retryable', [False, True])
 def test_cli_write_binding_before_acceptance(draft_plan, retryable):
     projects, tools, pid, tid, session = draft_plan()
@@ -723,6 +787,9 @@ def test_cli_write_binding_before_acceptance(draft_plan, retryable):
     with pytest.raises(ProjectError) as conflict:
         reopened.record_pending_write(pid, turn, call_id, {**command, 'commandId': str(uuid4())}, 'original')
     assert conflict.value.code == 'command_conflict'
+    with pytest.raises(ProjectError) as read:
+        reopened.record_step_completion(pid, turn, call_id, 'read_project', 'completed')
+    assert read.value.code == 'command_conflict'
     assert reopened.get_task(pid, tid) == before
     if retryable:
         assert reopened.record_pending_write(pid, turn, call_id, command, 'original') is None
@@ -991,10 +1058,12 @@ async def test_read_step_requires_a_successful_read_receipt(draft_plan, observat
         }, [], None, 'codex')
         assert status['status'] == 'rejected'
     else:
-        result = await tools.execute(project_id, turn, session, call_id, 'execute_command', {
-            'type': 'asset.writeText', 'payload': {'name': 'notes.md', 'text': 'This write cannot prove a read'},
-        }, [], None, 'codex')
-        assert result['status'] == 'applied'
+        with pytest.raises(ProjectError) as conflict:
+            await tools.execute(project_id, turn, session, call_id, 'execute_command', {
+                'type': 'asset.writeText', 'payload': {'name': 'notes.md', 'text': 'This write cannot prove a read'},
+            }, [], None, 'codex')
+        assert conflict.value.code == 'command_conflict'
+        assert store.get_task(project_id, task_id) == task and not projects.snapshot(project_id).assets
     final = store.finalize_segment(project_id, turn, reply_text='', segment_status='complete')
     assert final['stage'] == 'status_unknown' and final['plan']['steps'][0]['status'] == 'pending'
     assert all(entry['status'] != 'verified' for entry in final['acceptedReceipts'])
@@ -1429,7 +1498,9 @@ async def test_only_business_receipt_can_complete_write_step(draft_plan):
     task = business.decisions.get_task(project_id, task_id)
     call = f"cli:{task['plan']['steps'][0]['operationId']}"
     args = (project_id, turn, session, call)
-    await business.execute(*args, 'read_project', {}, [], None)
+    with pytest.raises(ProjectError) as conflict:
+        await business.execute(*args, 'read_project', {}, [], None)
+    assert conflict.value.code == 'command_conflict'
     task = business.decisions.finalize_segment(project_id, turn, reply_text='Done', segment_status='complete')
     assert task['stage'] == 'status_unknown' and task['plan']['steps'][0]['status'] == 'pending'
     assert not task['acceptedReceipts'] and not projects.snapshot(project_id).assets
