@@ -20,9 +20,10 @@ class ResultCheck(BaseModel):
 
 class VideoSaveLimit(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
-    limitBytes: int = Field(gt=0)
-    bytes: int = Field(gt=0)
-    sizeKind: Literal['total', 'received']
+    limitBytes: int = Field(gt=0, description='Configured limit for saving a generated video, in bytes.')
+    bytes: int = Field(gt=0, description='Known total size or the number of bytes received when the limit was exceeded.')
+    sizeKind: Literal['total', 'received'] = Field(
+        description='Whether bytes is the known total or only a lower bound on the total size.')
 
 
 class GeneratedVideoTooLarge(ProjectError):

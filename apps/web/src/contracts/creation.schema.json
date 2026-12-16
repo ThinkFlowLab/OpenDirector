@@ -20790,16 +20790,19 @@
         "additionalProperties": false,
         "properties": {
           "limitBytes": {
+            "description": "Configured limit for saving a generated video, in bytes.",
             "exclusiveMinimum": 0,
             "title": "Limitbytes",
             "type": "integer"
           },
           "bytes": {
+            "description": "Known total size or the number of bytes received when the limit was exceeded.",
             "exclusiveMinimum": 0,
             "title": "Bytes",
             "type": "integer"
           },
           "sizeKind": {
+            "description": "Whether bytes is the known total or only a lower bound on the total size.",
             "enum": [
               "total",
               "received"
@@ -44475,16 +44478,19 @@
         "additionalProperties": false,
         "properties": {
           "limitBytes": {
+            "description": "Configured limit for saving a generated video, in bytes.",
             "exclusiveMinimum": 0,
             "title": "Limitbytes",
             "type": "integer"
           },
           "bytes": {
+            "description": "Known total size or the number of bytes received when the limit was exceeded.",
             "exclusiveMinimum": 0,
             "title": "Bytes",
             "type": "integer"
           },
           "sizeKind": {
+            "description": "Whether bytes is the known total or only a lower bound on the total size.",
             "enum": [
               "total",
               "received"
