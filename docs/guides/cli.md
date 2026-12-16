@@ -13,7 +13,9 @@ opendirector canvas create-generation --help
 
 `serve` 和 `dev` 在数据目录存在 `.opendirector/video-gateway.yaml` 时一并启动[视频转发层](video-gateway.zh-CN.md)，也可用 `--video-gateway FILE` 指定配置文件。 / `serve` and `dev` also start the [video gateway](video-gateway.md) when `.opendirector/video-gateway.yaml` exists in the data directory, or when `--video-gateway FILE` names a configuration.
 
-普通终端默认连接 `http://127.0.0.1:18000`。使用 `--url` 或 `OPENDIRECTOR_API_URL` 指定服务，使用 `--project` 或 `OPENDIRECTOR_PROJECT_ID` 选择工程。全局选项放在子命令前。
+终端会查找当前数据目录已登记的本地服务。可使用 `--url` 或 `OPENDIRECTOR_API_URL` 指定服务，并用 `--project` 或 `OPENDIRECTOR_PROJECT_ID` 选择工程。全局选项放在子命令前。
+
+The terminal discovers the local server registered for its data directory. Use `--url` or `OPENDIRECTOR_API_URL` to select a server explicitly, and `--project` or `OPENDIRECTOR_PROJECT_ID` to select a project. Put global options before the subcommand.
 
 ```bash
 opendirector project list
@@ -30,11 +32,11 @@ opendirector --project PROJECT_UUID video create   --model MODEL_CONFIG_UUID   -
 
 ### 画布坐标与分组 / Canvas coordinates and groups
 
-`canvas.show` 和 `canvas.createGeneration` 接受 `positionSpace: "canvas"`，`canvas.move` 可在每个 `items` 条目中指定它。服务端会减去所有祖先分组的偏移。省略该字段或传 `"parent"` 时，继续使用组内坐标。顶层节点的两种坐标相同。在 `creation batch` 中，使用画布坐标的子节点应排在其父组之后。例如父组在 `(1600, 620)`，子节点用 `"canvas"` 提交 `(1650, 700)`，保存的组内坐标为 `(50, 80)`。
+`canvas.show` 和 `canvas.createGeneration` 接受 `positionSpace: "canvas"`，`canvas.move` 可在每个 `items` 条目中指定它。服务端会减去所有祖先分组的偏移。传 `"parent"` 时使用组内坐标。新建分组子节点必须显式指定坐标空间。顶层节点的两种坐标相同。在 `creation batch` 中，使用画布坐标的子节点应排在其父组之后。例如父组在 `(1600, 620)`，子节点用 `"canvas"` 提交 `(1650, 700)`，保存的组内坐标为 `(50, 80)`。
 
 换组时，用 `canvas.update` 同时提交 `parentId` 和 `preserveCanvasPosition: true`。传 `parentId: null` 可移到顶层。如果需要同时移动节点，则提交 `parentId`、`position` 和所需的 `positionSpace`。显式放置操作的回执通过 `canvasPlacements` 返回父组、保存坐标和最终画布坐标。启用 Run 或 Pipeline 自动布局时，最终位置仍由自动布局决定。
 
-Set `positionSpace: "canvas"` on `canvas.show` or `canvas.createGeneration`, or on individual `items` entries in `canvas.move`. The server subtracts the offsets of every ancestor group. Omit the field or pass `"parent"` to use parent-relative coordinates. Both spaces match at the canvas root. In `creation batch`, place a group before any child that uses canvas coordinates. For example, canvas position `(1650, 700)` inside a group at `(1600, 620)` is stored as `(50, 80)`.
+Set `positionSpace: "canvas"` on `canvas.show` or `canvas.createGeneration`, or on individual `items` entries in `canvas.move`. The server subtracts the offsets of every ancestor group. Pass `"parent"` to use parent-relative coordinates. Creating a new child item in a group requires an explicit coordinate space. Both spaces match at the canvas root. In `creation batch`, place a group before any child that uses canvas coordinates. For example, canvas position `(1650, 700)` inside a group at `(1600, 620)` is stored as `(50, 80)`.
 
 To reparent a node in place, send `parentId` and `preserveCanvasPosition: true` in the same `canvas.update`. Use `parentId: null` to move it to the root. To reparent and move the node together, send `parentId`, `position` and the desired `positionSpace`. Explicit placement receipts report the parent, stored position and final canvas position in `canvasPlacements`. Run or Pipeline auto-layout still controls final positions where enabled.
 
@@ -69,7 +71,13 @@ Pass `--operation-id UUID` before a write subcommand for idempotent retries. Rep
 
 读取类查询 `job.get`、`object.get`、`canvas.status`、`job.status` 与 `receipt.get` 不占用本轮执行锁，因此等待任务或查询回执不会阻塞同轮其他工具调用。`job.status` 是 `job wait` 使用的批量查询：一次快照读取回答整组任务，并按需等待终态。
 
-普通终端写入申请独立编辑租约，完成后释放。浏览器窗口打开工程后会一直保留编辑权，关闭标签页也不会释放，此时 CLI 写入会返回占用错误，并提示可改用 `--take-over`。在子命令前加 `--take-over` 会把编辑权从该窗口移到本次命令：原窗口立即转为预览，未完成的保存会被拒绝，之后可用“在此编辑”收回。Agent 使用 `--take-over` 前须先征得用户同意。本次命令持有的编辑权与普通 CLI 写入一样为 60 秒且不自动续期，进程被强行终止也不会长期占用；单条命令（例如上传大文件）超过 60 秒时，写入可能因会话过期被拒，原窗口此时已转为预览，需要重新执行或在窗口中收回。使用 `--session UUID` 时，接管的编辑权留在该会话、命令结束后不释放，仍在 60 秒后过期，除非该会话自行续期。
+普通 CLI 写入申请独立的 60 秒租约，可与正在编辑同一工程的浏览器协作。命令结束时默认释放租约。使用 `--session UUID` 可保留该命令行会话，租约到期后需重新打开。若明确指定本工程正在编辑的浏览器会话，命令沿用该会话，退出时不会关闭它。文件锁、节点锁和版本检查仍然生效。画布顶栏会提示外部工具或 AI 助手的修改，撤销或重做前可查看操作来源。互不影响的画布改动会自动合并。同一节点发生冲突时，其他改动可先保存，请逐个选择要保留的版本。删除与编辑相遇时，先核对所选操作是删除还是保留节点。确认期间选项暂时锁定，刷新失败后可以修改选择并重试。并发移动导致分组循环或缺少父分组时，画布保留本地草稿。请调整分组，或先导出副本再重新加载。
+
+如需独占浏览器编辑权，在子命令前加 `--take-over`。原窗口转为预览，未完成的保存可能被拒绝，可通过“在此编辑”收回。Agent 接管前须征得用户同意。接管租约同样是 60 秒，长时间操作可能需要重新执行。
+
+CLI writes use an independent 60-second lease alongside an editing browser. Commands normally release the lease on exit. Use `--session UUID` to keep a CLI session until expiry. Supplying the active browser session ID for this project reuses its editing session and leaves it open on exit. Locks and version checks still apply. The canvas identifies external and assistant changes in the toolbar and undo or redo labels. Independent changes merge automatically and can save while you resolve conflicts. For each conflict, choose a version and check whether that choice keeps or deletes the node. Choices are locked during confirmation. If the refresh fails, you can change your selection and retry. If concurrent moves create a cycle or leave a group without its parent, the canvas keeps your local draft. Adjust the grouping or export a copy before reloading.
+
+Use `--take-over` before a subcommand only when you need the browser's editing rights. The former editor enters preview and pending saves may fail. Use **Edit here** to reclaim editing. Agents need the user's agreement before takeover. The takeover lease also expires after 60 seconds, so longer operations may require a retry.
 
 Agent 的 Shell 通过 PATH 使用同一个 `opendirector`。宿主提供受令牌保护的本轮连接、工程范围、编辑会话和执行目录，文件登记限制在本轮执行目录。每次调用产生业务活动及回执，供聊天与轨迹页展示。
 
@@ -209,6 +217,28 @@ Use **Expand editor** for a viewport-filling source/preview window. Both views e
 
 通过「展开编辑」打开铺满应用视口的源码／预览窗口。两个界面编辑同一节点，切换视图和返回画布时保留源码选区、光标及滚动位置。「完成」、关闭和 Escape 与行内编辑一致，结束当前编辑界面但不丢弃草稿；撤销可还原完成的编辑。保存失败时保留本地草稿以便修正、重试。链接使用与助手回复相同的确认卡片。
 
+### Screenplay view / 剧本视图
+
+Select a text card and open the assistant. **Adapt to script** adds the saved node reference and a request to the chat draft. Edit the request before sending. The bundled `screenplay` skill is included when available and supported, unless a skill is already selected. The request asks the Agent to publish a new version of the same node. **Review script** asks for feedback in chat and is the only script action on a locked node. If the referenced text has changed, confirm the update to use the latest saved version or cancel to keep the draft as it is. Check the actual result after the run. No media generation is requested.
+
+The same Markdown works when written by hand or via CLI. Use a numbered heading such as `## Scene 1 INT. STATION – NIGHT`, then `Cast: Lan, Jo`, `△ Lan unfolds the ticket.` and `Jo (quietly): Are you leaving?` on separate lines. In **Expand editor → Script**, choose a character to filter scenes and highlight their lines. Choose that character again to clear the filter. **Edit scene** selects its source. **Add scene** appends an editable template. Dialogue time estimates use 3.5 Chinese characters or 2.5 English words per second. They exclude pauses and action.
+
+选中有正文的文本卡片，打开 AI 助手，点击「改成剧本」。助手会把已保存的节点引用和改写要求放进草稿，你可以补充时长、风格和必须保留的台词，再发送。运行环境支持且已发现内置 `screenplay` 技能时，草稿会带上该技能，已有技能选择会保留。改写要求 Agent 将新版本写回同一节点。「审稿」要求在对话里给建议，锁定的节点仅提供此操作。如果引用的正文已修改，确认更新即可使用最新保存的版本，取消则保留原草稿。这些任务都只处理文字，实际结果以运行回执和画布为准。
+
+也可以手写或通过 CLI 写入同样的 Markdown。每行写一项，例如
+
+```markdown
+# 末班车
+## 场1 夜 内 候车厅
+出场：林夏、陈舟
+△ 林夏摊开车票。
+陈舟（轻声）：你要走了吗？
+```
+
+「展开编辑」会自动识别带编号的中英文场头，切换界面语言不会改动正文。进入「剧本」后，点角色筛选场次并高亮其对白，再点一次取消筛选。「编辑本场」会选中对应源码，「添加一场」会在末尾追加可编辑模板。对白时长按每秒 3.5 个汉字或 2.5 个英文单词估算，不含停顿和动作。
+
+### Text commands / 文本命令
+
 ```bash
 opendirector --project PROJECT_UUID canvas text --help
 opendirector --project PROJECT_UUID --operation-id OPERATION_UUID canvas text create \
@@ -232,6 +262,11 @@ Updates and resizes require the `canvas_item` revision returned by `show`. Recei
 
 `canvas text show` 在两种 CLI 传输方式下都通过有界 HTTP 流读取 `/api/creation/projects/{projectId}/assets/{assetId}/content`，保留 UTF-8 BOM 和 CRLF。上限为 `MAX_CREATION_TEXT_BYTES`（1,048,576 字节）；共用 Agent `read` 工具仍保留原有的 64 KiB 预算。API 地址来自 `--url` 或 `OPENDIRECTOR_API_URL`，应用启动器会将该环境变量传给 Agent Shell。
 
+## Pipeline 分组组装 / Assemble a Pipeline group
+
+使用 `group configure-assembly --file assembly.json` 保存分组、目标时间线、成片节点和各段保留区间，再用 `pipeline start` 启动分组。Pipeline 复用输入未变化的片段，组装已采用的结果，并保留时间线的原声音轨。使用回执的 `pipelineExecutionId` 调用 `query pipeline.execution.get --object-id EXECUTION_ID`，重开项目后可继续查看执行记录。
+
+Use `group configure-assembly --file assembly.json` to save the group, target timeline, output node, and kept frame ranges. Start the group with `pipeline start`. The Pipeline reuses segments with unchanged inputs, assembles adopted outputs, and preserves the timeline soundtrack. Read the durable execution with `query pipeline.execution.get --object-id EXECUTION_ID` and the `pipelineExecutionId` from the start receipt.
 ## 在 Agent 命令中使用聊天引用
 
 在 Agent 会话中，`project show` 按消息中的顺序返回 `turnReferences`。选择画布节点时，每项记录节点 ID 和提交时选中的 `AssetRef`。直接上传到聊天的文件只携带 `AssetRef`。创建生成节点时，可重复传入 `--turn-reference` 来固定引用版本。视频裁切需要画布视频节点，会发布一个新节点并在编辑快照中保存来源和裁切时间。
@@ -257,6 +292,22 @@ opendirector --project PROJECT_UUID asset download --id ASSET_UUID --revision 1 
 ### Download original assets
 
 Use `project show` to get the asset ID and revision. `asset download` copies the original bytes of that revision to a new file. This read requires no editing lease or asset registration. In Agent Shell the active project is already selected, and the output path must stay inside the current execution directory.
+
+## Speech transcription / 语音转录
+
+Use `audio transcribe` with one registered audio or video asset. `--model` selects a speech recognition configuration; if omitted, OpenDirector prefers a ready model and skips stopped deployments. An explicit selection never falls back to another model. Qwen3-ASR-0.6B saves a text transcript. MOSS-Transcribe-Diarize also saves timestamped speaker segments as JSON. The task ID is the stable operation ID: query it, cancel it, or explicitly publish successful outputs to the canvas. Agents use `audio_transcribe` and `transcription_task` with the same project scope and validation.
+
+用 `audio transcribe` 转录一段已登记的音频或视频。`--model` 指定语音识别模型配置；省略时优先使用就绪模型，跳过已停止的部署。明确指定的模型不可用时不会自动换模。Qwen3-ASR-0.6B 仅保存转录文本。MOSS-Transcribe-Diarize 还会保存包含时间戳和说话人分段的 JSON。固定的操作 ID 同时是任务 ID，可用来查询、取消，或明确发布成功结果到画布。Agent 使用 `audio_transcribe` 和 `transcription_task`，遵守相同的工程范围和校验规则。
+
+```sh
+opendirector audio transcribe --asset-id ASSET_ID --operation-id TASK_ID --model ASR_MODEL_CONFIG_ID
+opendirector audio transcription-task TASK_ID
+opendirector audio transcription-task TASK_ID --action publish
+```
+
+The audio generation picker excludes speech recognition models. A missing optional capability declaration stays `unknown` and does not disable the configured transcription adapter; a running process alone does not prove a successful transcription.
+
+音频生成选择器不列出语音识别模型。服务未提供可选能力声明时保持 `unknown`，不会因此禁用已配置的转录适配器；进程运行也不代表转录任务已成功。
 
 ## Video compression / 视频压缩
 
@@ -308,17 +359,37 @@ opendirector video blockout-task TASK_ID --action publish
 
 ## Web Motion documents and rendering / 动效编辑文档与渲染
 
-Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, and `canvas attach-editor`. Use the `motion` command group to inspect skills, run rendered frame diagnostics, export local MP4 files, or atomically publish the rendered MP4 as a video node linked to its source Motion node (`provenance.source: "rendered"` and `provenance.sourceItemId`) through the same server-side headless Chrome + FFmpeg pipeline used by Motion Studio:
+Motion nodes are saved as `editor` documents with `kind: "motion"` and managed via `editor create`, `editor save`, `canvas show`, and `canvas attach-editor`, or through the dedicated `motion` subcommands below. Read built-in Motion Director skills directly with `motion skill-read`, inspect compact clip summaries and scoped source with `motion scene` (no edit lease required), create or update compositions from local HTML/CSS/JS files with `motion save-files`, apply incremental edits (`set-theme`, `upsert-clip`, `patch-clips`, `patch-css`, `patch-script`, `remove-clips`, `reorder-clip`) with `--expected-revision` / `--expected-version` concurrency checks, inspect sampled frames and legibility diagnostics (`overflowingClips`, `safeZoneBleedClips`) with `motion inspect --output-dir`, and run `motion render` when exporting a local MP4 or publishing a linked video node (`provenance.source: "rendered"` and `provenance.sourceItemId`):
 
-动效节点以 `kind: "motion"` 的编辑文档保存，可通过 `editor create`、`editor save`、`canvas show`、`canvas attach-editor` 管理。通过 `motion` 子命令组可查询技能、审看帧布局、导出本地 MP4，或将渲染后的 MP4 作为关联到源动效节点的视频结果节点（`provenance.source: "rendered"` 与 `provenance.sourceItemId`）原子发布到画布，与 Motion Studio 界面流程保持一致：
+动效节点以 `kind: "motion"` 的编辑文档保存，既可通过通用 `editor create`、`editor save`、`canvas show`、`canvas attach-editor` 管理，也可直接使用下方 `motion` 子命令组。可通过 `motion skill-read` 直接读取内置动效导演技能与参考规范，用 `motion scene` 免编辑锁读取精简片段摘要与按需源码，用 `motion save-files` 从本地 HTML/CSS/JS 文件创建或替换动效文档与画布节点，用增量编辑命令（`set-theme`、`upsert-clip`、`patch-clips`、`patch-css`、`patch-script`、`remove-clips`、`reorder-clip`）配合 `--expected-revision` / `--expected-version` 安全修改，用 `motion inspect --output-dir` 对关键时间点采样检帧并将接触表图片落盘（含 `overflowingClips`、`safeZoneBleedClips` 溢出定位），最终通过 `motion render` 导出本地 MP4 或原子发布关联到源动效节点的视频结果节点（`provenance.source: "rendered"` 与 `provenance.sourceItemId`）：
 
 ```bash
 opendirector motion skills
-opendirector --project PROJECT_UUID motion inspect --editor-id EDITOR_UUID --mode overview
+opendirector motion skill-read motion-director
+opendirector motion skill-read motion-director --file references/web-motion-cookbook.md
+
+opendirector --project PROJECT_UUID --operation-id OP_UUID motion save-files --create --x 120 --y 80 --title "Opening" --html-file stage.html --css-file stage.css --script-file stage.js --duration 8
+opendirector --project PROJECT_UUID motion scene --editor-id EDITOR_UUID
+opendirector --project PROJECT_UUID motion scene --editor-id EDITOR_UUID --clip-id hero --sections html --sections css
+
+opendirector --project PROJECT_UUID --operation-id OP2_UUID motion set-theme --editor-id EDITOR_UUID --expected-revision 1 --accent-color "#FF6B4A" --duration 10
+opendirector --project PROJECT_UUID --operation-id OP3_UUID motion upsert-clip --editor-id EDITOR_UUID --expected-revision 2 --clip-id hero --html-file hero.html
+opendirector --project PROJECT_UUID --operation-id OP4_UUID motion patch-clips --editor-id EDITOR_UUID --expected-revision 3 --patches '[{"id":"hero","dy":-24,"enterDuration":0.6}]'
+opendirector --project PROJECT_UUID --operation-id OP5_UUID motion patch-css --editor-id EDITOR_UUID --expected-revision 4 --find "font-size: 96px;" --replace "font-size: 76px;"
+opendirector --project PROJECT_UUID --operation-id OP6_UUID motion patch-script --editor-id EDITOR_UUID --expected-revision 5 --script-file stage.js
+opendirector --project PROJECT_UUID --operation-id OP7_UUID motion reorder-clip --editor-id EDITOR_UUID --expected-revision 6 --clip-id hero --position front
+
+opendirector --project PROJECT_UUID motion inspect --editor-id EDITOR_UUID --times 0.4,2.8,6.5 --mobile-preview --output-dir ./inspect-sheets
+opendirector --project PROJECT_UUID motion inspect --editor-id EDITOR_UUID --seam-at 4.0 --output-dir ./inspect-sheets
+opendirector --project PROJECT_UUID motion inspect --editor-id EDITOR_UUID --clip-id hero --range 2,4 --count 4 --targets '.inner' --output-dir ./inspect-sheets
 opendirector --project PROJECT_UUID motion render --editor-id EDITOR_UUID --output ./motion-out.mp4
-opendirector --project PROJECT_UUID --operation-id OP_UUID motion render --publish-item-id MOTION_ITEM_UUID --title "Intro.mp4"
+opendirector --project PROJECT_UUID --operation-id OP8_UUID motion render --publish-item-id MOTION_ITEM_UUID --title "Intro.mp4"
 ```
 
-`motion render` waits for `/api/creation/motion/render-jobs`; `--output` writes a local MP4 with exclusive file creation (`xb`), and `--publish-item-id` commits `canvas.publishMedia` with a frozen execution snapshot so the canvas projects the linked result edge from the source Motion node. Reuse the same `--operation-id` to safely replay a published render without re-rendering. Local Chrome/Chromium/Edge and FFmpeg are required (`OPENDIRECTOR_CHROME_BIN` and `OPENDIRECTOR_FFMPEG_BIN` override binary discovery).
+When `--output-dir` is supplied to `motion inspect`, labeled JPEG contact sheets (`filmstrip-r<revision>.jpg` and optional `filmstrip-mobile-r<revision>.jpg`) are written with exclusive file creation and returned via `filmstripPath` / `mobileFilmstripPath` while omitting bulky Base64 data URLs from stdout unless `--include-image` is also passed. Use `motion inspect` during iterative layout review, then export or publish with `motion render` and review the actual MP4. Inspection of the saved composition does not establish the exported file's encoded appearance, playback continuity or audio/video synchronization. If final-output review reveals a problem, correct the source, inspect the affected moments, export again and review the revised MP4. `motion render` waits for `/api/creation/motion/render-jobs`; `--output` writes a local MP4 with exclusive file creation (`xb`), and `--publish-item-id` commits `canvas.publishMedia` with a frozen execution snapshot so the canvas projects the linked result edge from the source Motion node. Reuse the same `--operation-id` to safely replay a mutation or published render without duplicating commits. A revised export uses a new operation ID and, when writing locally, a fresh output filename. Local Chrome/Chromium/Edge and FFmpeg are required (`OPENDIRECTOR_CHROME_BIN` and `OPENDIRECTOR_FFMPEG_BIN` override binary discovery).
 
-`motion render` 会等待 `/api/creation/motion/render-jobs` 完成；`--output` 以独占方式（`xb`）写入本地 MP4，`--publish-item-id` 则提交包含冻结执行快照的 `canvas.publishMedia`，使画布自动投影源动效节点到结果视频节点的关联连线。重试时复用同一 `--operation-id` 可幂等回放已发布结果而无需重复渲染。帧审看与 MP4 导出依赖本机 Chrome/Chromium/Edge 和 FFmpeg（可通过 `OPENDIRECTOR_CHROME_BIN` 与 `OPENDIRECTOR_FFMPEG_BIN` 指定路径）。
+当 `motion inspect` 指定 `--output-dir` 时，带时间戳标注的 JPEG 接触表（`filmstrip-r<revision>.jpg` 及可选的 `filmstrip-mobile-r<revision>.jpg`）会以独占方式写入目标目录并通过 `filmstripPath` / `mobileFilmstripPath` 返回路径，同时默认省略大体积 Base64 字段以避免标准输出截断（如需同时保留可显式加 `--include-image`）。迭代调优阶段按需使用 `motion inspect`，随后通过 `motion render` 导出或发布，并检查实际 MP4。对已保存构图的检帧不能证明导出文件的编码画面、连续播放或音画同步正确。成片检查发现问题时，修改源文件、检帧确认受影响时刻、重新导出并复查修订后的 MP4。`motion render` 会等待 `/api/creation/motion/render-jobs` 完成；`--output` 以独占方式（`xb`）写入本地 MP4，`--publish-item-id` 则提交包含冻结执行快照的 `canvas.publishMedia`，使画布自动投影源动效节点到结果视频节点的关联连线。完全相同的重试复用同一 `--operation-id`，可幂等回放修改或已发布结果而不会重复提交；修订后导出使用新的操作 ID，写入本地时使用新的输出文件名。帧审看与 MP4 导出依赖本机 Chrome/Chromium/Edge 和 FFmpeg（可通过 `OPENDIRECTOR_CHROME_BIN` 与 `OPENDIRECTOR_FFMPEG_BIN` 指定路径）。
+
+In an active Agent turn, repeated inspections reuse a browser session until the turn closes. If a system pause expires the Agent write lease, the active turn can renew it only while the project remains at its original directory; a renamed or trashed project is not reopened automatically. Ordinary CLI sessions retain the lease behavior described above.
+
+活跃 Agent 轮次中的多次检帧复用浏览器会话，轮次关闭时释放。系统暂停导致 Agent 写租约过期后，仅当工程仍位于原目录时恢复当前轮次租约；已改名或移入回收站的工程不会自动重开。普通终端 CLI 会话仍遵循上文租约规则。

@@ -1,9 +1,10 @@
 """Project-scoped assistant persistence and native runtime streaming."""
 import asyncio
-from contextlib import aclosing, suppress
+from contextlib import ExitStack, aclosing, contextmanager, suppress
 from dataclasses import dataclass, replace
 import json
 import logging
+import shutil
 from os import fstat
 from os.path import join, normpath
 from pathlib import Path
@@ -13,25 +14,25 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
-from anyio import CancelScope
 from fastapi import APIRouter, Header, Query
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from opendirector.agent.decisions import DecisionStore
+from opendirector.agent.conversations import ConversationIndex, conversation_summary, reused_ids
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.context import RunContext, RuntimeId
 from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog, runtime_status
 from opendirector.agent.skills import skills
-from opendirector.agent import timing as agent_timing
-from opendirector.application.model_availability import requests_for
+from opendirector.agent import native, timing as agent_timing
+from opendirector.application.providers.model_availability import requests_for
 from opendirector.domain.creation.base import agent_command_id
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.rule_facts import MAX_REFERENCES, PROMPT_MAX_LENGTH
-from opendirector.infrastructure.creation_projects import durable_json
-from opendirector.infrastructure.local_projects import child, read_json
-from opendirector.integrations.chat_completions import CHAT_MAX_TOKENS
+from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, REFERENCE_CONTENT_PARTS
+from opendirector.infrastructure.local_projects import child
+from opendirector.integrations.chat_completions import gateway_output_limit
 from opendirector_api.localization import localized_error_for_language
 
 logger = logging.getLogger(__name__)
@@ -40,10 +41,18 @@ logger = logging.getLogger(__name__)
 Runtime = RuntimeId
 TRACE_CHUNK_BYTES = 512 * 1024
 
-def _assistant_request(config):
+def _streaming_reply(reply_id: str, message: dict) -> dict:
+    reply = {'id': reply_id, 'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
+             **{key: message[key] for key in ('model', 'modelIsCliDefault', 'runtime') if key in message}}
+    if message.get('runtime') == 'default' and native.bundled_engine() == 'pi':
+        reply['traceEngine'] = 'pi'
+    return reply
+
+
+def _assistant_request(config, thinking: str = 'auto'):
     """Admission uses the same output ceiling as the configured model gateway."""
     return replace(requests_for(config, inputs={'text'})[0],
-                   parameters=(('max_tokens', CHAT_MAX_TOKENS),))
+                   parameters=(gateway_output_limit(config, thinking),))
 
 
 class Draft(BaseModel):
@@ -51,7 +60,7 @@ class Draft(BaseModel):
     model_config = ConfigDict(extra='forbid')
     draft: str = Field(default='', max_length=PROMPT_MAX_LENGTH)
     draftContent: list[dict[str, JsonValue]] | None = None
-    assets: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=MAX_REFERENCES)
+    assets: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=REFERENCE_CONTENT_PARTS)
     runtime: Runtime = 'default'
     runtimeModel: str | None = Field(default=None, max_length=200)
     harnessModels: dict[Literal["opencode", "codex", "claude", "jiuwenswarm", "deepseek", "pi", "antigravity"], Annotated[str, Field(max_length=200)] | None] = Field(default_factory=dict)
@@ -68,7 +77,7 @@ class Turn(BaseModel):
     modelId: UUID | None = None
     text: str = Field(min_length=1, max_length=PROMPT_MAX_LENGTH)
     content: list[dict[str, JsonValue]] | None = None
-    assets: list[UUID] = Field(default_factory=list, max_length=MAX_REFERENCES)
+    assets: list[UUID] = Field(default_factory=list, max_length=REFERENCE_CONTENT_PARTS)
     runtime: Runtime = 'default'
     runtimeModel: str | None = Field(default=None, max_length=200)
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
@@ -191,10 +200,6 @@ def public_conversation(value):
             and not key.startswith('_')}
 
 
-def reused_ids(value):
-    return [str(item) for item in (value.get('reusedCreateIds') or [])]
-
-
 def _monotonic() -> float:
     # Own indirection so turn timing never shares a patch point with other users of `time` in this module.
     return time.monotonic()
@@ -227,13 +232,42 @@ class Conversations:
         self._started: dict[str, float] = {}
         self._started_lock = threading.Lock()
 
+    @contextmanager
+    def _conv_scope(self, project_id: UUID, *, needs_snapshot: bool = False):
+        if not needs_snapshot:
+            self.projects._published_manifest(project_id)
+        with ExitStack() as stack:
+            if needs_snapshot:
+                stack.enter_context(self.projects._publication_lock(project_id))
+            stack.enter_context(self.projects._conv_lock(project_id))
+            if needs_snapshot:
+                self.projects._recover_project(project_id)
+            directory, manifest = self.projects._find(None, project_id)
+            yield directory, manifest
+
+    @contextmanager
+    def _lease_write_guard(self, project_id: UUID, directory: Path, session: str | None, *,
+                           browser_only: bool = True, agent_session: str | None = None):
+        if session is None and agent_session is None:
+            yield
+            return
+        with self.projects.local.lease_db_write() as db:
+            if session is not None:
+                self.projects._lease(db, project_id, directory, session, browser_only=browser_only)
+            if agent_session is not None:
+                self.projects.local.start_agent_session(db, project_id, directory, agent_session)
+            yield
+
     def path(self, project_id: UUID, session: str | None = None) -> Path:
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            directory, _ = self.projects._find(db if session else None, project_id)
-            if session:
+        directory, _ = self.projects._published_manifest(project_id)
+        if session:
+            with self.projects.local.lease_db_read() as db:
                 self.projects._lease(db, project_id, directory, session, browser_only=True)
-            return directory
+        return directory
+
+    @staticmethod
+    def index(directory, project_id):
+        return ConversationIndex(directory, project_id, Draft().model_dump(mode='json'))
 
     def update(self, project_id: UUID, session: str | None = None, *, draft: Draft | None = None,
                begin: dict | None = None, finish: dict | None = None, conversation_id: UUID | None = None,
@@ -242,18 +276,18 @@ class Conversations:
                agent_session: str | None = None) -> dict:
         finish_mono, finish_at = (_monotonic(), _utc_now()) if finish is not None else (None, None)
         mutating = draft is not None or begin is not None or finish is not None
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            # Chat reads use the published directory while a project command writes its next commit.
-            directory, manifest = self.projects._find(db if mutating or session else None, project_id)
+        needs_snapshot = (
+            (begin is not None and begin.get('revisionOf') is not None)
+            or (finish is not None and finish_turn_id is not None)
+        )
+        with self._conv_scope(project_id, needs_snapshot=needs_snapshot) as (directory, manifest):
             if session:
-                self.projects._lease(db, project_id, directory, session, browser_only=True)
-            folder = child(directory, 'agent-runs')
-            file = child(folder, 'conversation.json')
-            value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
-            value['conversationId'] = value.get('conversationId') or str(uuid5(project_id, 'assistant'))
+                with self.projects.local.lease_db_read() as db:
+                    self.projects._lease(db, project_id, directory, session, browser_only=True)
+            index = self.index(directory, project_id)
             supplied = draft.conversationId if draft is not None else conversation_id
-            if mutating and str(supplied) != value['conversationId'] and (supplied is not None or value.get('archivedConversations')):
+            value = index.get(conversation_id if not mutating or finish is not None else None)
+            if mutating and str(supplied) != value['conversationId'] and (supplied is not None or len(index.data['items']) > 1):
                 raise ProjectError('当前对话已切换，请重新加载后重试；原对话未覆盖。', 409)
             changed = False
             started = None
@@ -262,9 +296,7 @@ class Conversations:
                 changed = True
             if begin is not None:
                 # Tool commands and completed jobs use project + turn as their origin.
-                if any(message['id'] == begin['id']
-                       for conversation in [value, *value.get('archivedConversations', [])]
-                       for message in conversation['messages']):
+                if begin['id'] in index.data['turnId']:
                     raise ProjectError('这条消息已接受，请读取对话，不要重复发送。', 409)
                 expected = begin.pop('expectedRevision', expected_revision)
                 if expected is not None and expected != value.get('revision', 0):
@@ -275,16 +307,12 @@ class Conversations:
                     if blocked:
                         raise ProjectError(blocked, 409)
                     begin['inheritedJobs'] = inherited_jobs(value['messages'], str(revision_of),
-                        self.projects.snapshot(project_id).jobs)
+                        self.projects._current(None, project_id, directory, manifest).snapshot.jobs)
                 if before_begin is not None:
                     before_begin()
-                if agent_session is not None:
-                    self.projects.local.start_agent_session(db, project_id, directory, agent_session)
                 value['messages'].append(begin)
                 reply_id = str(uuid5(UUID(begin['id']), 'assistant'))
-                value['messages'].append({'id': reply_id,
-                    'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
-                    **{key: begin[key] for key in ('model', 'modelIsCliDefault', 'runtime') if key in begin}})
+                value['messages'].append(_streaming_reply(reply_id, begin))
                 value.update(draft='', draftContent=None, assets=[], skills=[],
                              revision=value.get('revision', 0) + 1)
                 changed = True
@@ -292,7 +320,7 @@ class Conversations:
                 # Unlike job results, directly published files can later be deleted.
                 # Keep just their immutable identity with the reply that delivered them.
                 if finish_turn_id is not None:
-                    snapshot = self.projects._current(db, project_id, directory, manifest).snapshot
+                    snapshot = self.projects._current(None, project_id, directory, manifest).snapshot
                     outputs = [{'id': str(asset.id), 'name': asset.name, 'fingerprint': asset.fingerprint}
                                for asset in snapshot.assets if asset.provenance.source == 'agent_written'
                                and asset.provenance.agentRunId == finish_turn_id]
@@ -316,8 +344,9 @@ class Conversations:
                     started = self._started.pop(finish['id'], None)
                 def stamped(message):
                     result = dict(finish)
-                    if message.get('startedAt'):
-                        result['startedAt'] = message['startedAt']
+                    for key in ('startedAt', 'traceEngine'):
+                        if key in message:
+                            result[key] = message[key]
                     if finish.get('status') in TIMED_STATUSES and started is not None:
                         result.setdefault('finishedAt', finish_at)
                         result.setdefault('durationMs', max(0, round((finish_mono - started) * 1000)))
@@ -327,8 +356,8 @@ class Conversations:
                 changed = True
             if changed:
                 try:
-                    folder.mkdir(exist_ok=True)
-                    durable_json(file, value)
+                    guard = self._lease_write_guard(project_id, directory, session, agent_session=agent_session if begin is not None else None)
+                    index.save(value, publish_guard=guard)
                 except BaseException:
                     if started is not None:
                         # The finish write failed: the message is still streaming on disk, so keep its start.
@@ -350,20 +379,15 @@ class Conversations:
         up later needs nothing but what the user sent and the settings frozen
         with it.
         """
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            directory, _, _ = self.projects._load(db, project_id)
-            self.projects._lease(db, project_id, directory, session, browser_only=True)
-            folder = child(directory, 'agent-runs')
-            folder.mkdir(exist_ok=True)
-            file = child(folder, 'conversation.json')
-            value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
-            value['conversationId'] = value.get('conversationId') or str(uuid5(project_id, 'assistant'))
+        needs_snapshot = message.get('revisionOf') is not None
+        with self._conv_scope(project_id, needs_snapshot=needs_snapshot) as (directory, manifest):
+            with self.projects.local.lease_db_read() as db:
+                self.projects._lease(db, project_id, directory, session, browser_only=True)
+            index = self.index(directory, project_id)
+            value = index.get()
             if conversation_id is not None and str(conversation_id) != value['conversationId']:
                 raise ProjectError('当前对话已切换，请重新加载后重试；原对话未覆盖。', 409)
-            if any(item['id'] == message['id']
-                   for conversation in [value, *value.get('archivedConversations', [])]
-                   for item in conversation['messages']):
+            if message['id'] in index.data['turnId']:
                 raise ProjectError('这条消息已接受，请读取对话，不要重复发送。', 409)
             expected = message.pop('expectedRevision', None)
             if expected is not None and expected != value.get('revision', 0):
@@ -374,87 +398,118 @@ class Conversations:
                 if blocked:
                     raise ProjectError(blocked, 409)
                 message['inheritedJobs'] = inherited_jobs(value['messages'], str(revision_of),
-                    self.projects.snapshot(project_id).jobs)
+                    self.projects._current(None, project_id, directory, manifest).snapshot.jobs)
             if 'queueSeq' in value:
                 value['_queueSeq'] = value.pop('queueSeq')
             value['_queueSeq'] = value.get('_queueSeq', 0) + 1
             queued = {**message, 'status': 'queued', 'queueSeq': value['_queueSeq']}
             value['messages'].append(queued)
-            durable_json(file, value)
+            if (value.get('draft') == message.get('text')
+                    and value.get('draftContent') == message.get('content')
+                    and value.get('skills', []) == message.get('skills', [])
+                    and [a.get('id') for a in value.get('assets', [])] == [a.get('id') for a in message.get('assets', [])]):
+                value.update(draft='', draftContent=None, assets=[], skills=[])
+            guard = self._lease_write_guard(project_id, directory, session)
+            index.save(value, publish_guard=guard)
         return queued
 
     def dispatch(self, project_id: UUID, session: str | None = None,
-                 agent_session: str | None = None) -> dict | None:
+                 agent_session: str | None = None, conversation_id: UUID | None = None) -> dict | None:
         """Start the oldest queued message as this turn's user message.
 
-        Dispatching takes the same lock as starting a run, so the project slot
+        Dispatching takes the same lock as starting a run, so the conversation slot
         never opens between one turn ending and the next beginning; a second run
         cannot slip in ahead of the message that is already waiting.
         """
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            directory, _, _ = self.projects._load(db, project_id)
+        with self._conv_scope(project_id) as (directory, _):
             if session:
-                self.projects._lease(db, project_id, directory, session)
-            folder = child(directory, 'agent-runs')
-            folder.mkdir(exist_ok=True)
-            file = child(folder, 'conversation.json')
-            value = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
-            value['conversationId'] = value.get('conversationId') or str(uuid5(project_id, 'assistant'))
+                with self.projects.local.lease_db_read() as db:
+                    self.projects._lease(db, project_id, directory, session)
+            store = self.index(directory, project_id)
+            value = store.get(conversation_id)
             pending = next((item for item in value['messages'] if item.get('status') == 'queued'), None)
             if pending is None:
                 return None
-            if agent_session is not None:
-                self.projects.local.start_agent_session(db, project_id, directory, agent_session)
             index = value['messages'].index(pending)
             pending['status'] = 'complete'
             reply_id = str(uuid5(UUID(pending['id']), 'assistant'))
-            value['messages'].insert(index + 1, {
-                'id': reply_id,
-                'role': 'assistant', 'text': '', 'status': 'streaming', 'startedAt': _utc_now(),
-                **{key: pending[key] for key in ('model', 'runtime') if key in pending}})
-            value.update(draft='', draftContent=None, assets=[], skills=[],
-                         revision=value.get('revision', 0) + 1)
-            durable_json(file, value)
+            value['messages'].insert(index + 1, _streaming_reply(reply_id, pending))
+            value['revision'] = value.get('revision', 0) + 1
+            guard = self._lease_write_guard(project_id, directory, session, browser_only=False, agent_session=agent_session)
+            store.save(value, publish_guard=guard)
             # Same boundary as update(begin): the clock starts once the write succeeded, inside the transaction.
             with self._started_lock:
                 self._started[reply_id] = _monotonic()
             result = public_conversation(value)
         return {'message': pending, 'conversation': with_trace_sources(result, directory)}
 
-    def cancel_queued(self, project_id: UUID, session: str | None = None) -> list[dict]:
+    def cancel_queued(self, project_id: UUID, session: str | None = None, conversation_id: UUID | None = None) -> list[dict]:
         """Mark messages that will not run as cancelled, keeping them readable."""
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            directory, _, _ = self.projects._load(db, project_id)
+        with self._conv_scope(project_id) as (directory, _):
             if session:
-                self.projects._lease(db, project_id, directory, session)
-            file = child(child(directory, 'agent-runs'), 'conversation.json')
-            if not file.exists():
-                return []
-            value = read_json(file)
+                with self.projects.local.lease_db_read() as db:
+                    self.projects._lease(db, project_id, directory, session)
+            index = self.index(directory, project_id)
+            value = index.get(conversation_id)
             cancelled = [item for item in value['messages'] if item.get('status') == 'queued']
             if not cancelled:
                 return []
             for item in cancelled:
                 item['status'] = 'cancelled'
-            durable_json(file, value)
+            guard = self._lease_write_guard(project_id, directory, session, browser_only=False)
+            index.save(value, publish_guard=guard)
         return cancelled
 
+    def _cleanup_sessions(self, runs: Path, removed: set[str]) -> list[str]:
+        pending = []
+        for sessions in runs.glob('*-sessions'):
+            if not sessions.is_dir():
+                continue
+            for target in sorted(sessions.iterdir()):
+                if target.name not in removed or not target.is_dir():
+                    continue
+                try:
+                    UUID(target.name)
+                except ValueError:
+                    continue
+                try:
+                    shutil.rmtree(target)
+                except OSError:
+                    pending.append(f'{sessions.name}/{target.name}')
+        return pending
+
     def list(self, project_id: UUID) -> dict:
-        directory = self.path(project_id)
-        file = child(child(directory, 'agent-runs'), 'conversation.json')
-        with self.projects.local.transaction():
-            current = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump()}
-            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
-            return {'activeId': current['conversationId'], 'items': [
-                {'id': item['conversationId'],
-                 'title': next((message['text'].strip().split('\n')[0][:48] or None
-                                for message in item['messages'] if message['role'] == 'user'),
-                               (item.get('draft') or '').strip().split('\n')[0][:48] or None),
-                 'messageCount': len(item['messages']),
-                 'hasDraft': bool((item.get('draft') or '').strip() or item.get('assets') or item.get('skills'))}
-                for item in [current, *current.get('archivedConversations', [])]]}
+        with self._conv_scope(project_id) as (directory, _):
+            return self.index(directory, project_id).listing()
+
+    def delete(self, project_id: UUID, conversation_id: UUID, session: str) -> dict:
+        with self._conv_scope(project_id) as (directory, _):
+            with self.projects.local.lease_db_read() as db:
+                self.projects._lease(db, project_id, directory, session, browser_only=True)
+            index = self.index(directory, project_id)
+            cid = index.get(conversation_id)['conversationId']
+            replacement = None
+            if len(index.data['items']) == 1:
+                replacement = {'messages': [], **Draft().model_dump(mode='json'), 'conversationId': str(uuid4())}
+            guard = self._lease_write_guard(project_id, directory, session)
+            index.save(replacement, remove=cid, publish_guard=guard)
+        pending = index.cleanup()
+        pending.extend(self._cleanup_sessions(index.root.parent, set(index.data['deletingIds'])))
+        return {**index.listing(), 'cleanupPending': pending}
+
+    def rename(self, project_id: UUID, conversation_id: UUID, title: str | None, session: str) -> dict:
+        with self._conv_scope(project_id) as (directory, _):
+            with self.projects.local.lease_db_read() as db:
+                self.projects._lease(db, project_id, directory, session, browser_only=True)
+            index = self.index(directory, project_id)
+            found = index.get(conversation_id)
+            if (title or '').strip():
+                found['title'] = title.strip()
+            else:
+                found.pop('title', None)
+            guard = self._lease_write_guard(project_id, directory, session)
+            index.save(found, publish_guard=guard)
+        return conversation_summary(found)
 
     def trace(self, project_id: UUID, conversation_id: UUID, running: UUID | None = None) -> dict:
         """Executed turns of one conversation, read-only: no lease, no activation, no log bodies.
@@ -463,16 +518,9 @@ class Conversations:
         it (``uuid5(user id, 'assistant')``), which is how a turn is persisted when it is accepted.
         A user message without that assistant record was never executed and is not a turn.
         """
-        directory = self.path(project_id)
-        file = child(child(directory, 'agent-runs'), 'conversation.json')
-        with self.projects.local.transaction():
-            current = read_json(file) if file.is_file() else {'messages': []}
-        current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
-        requested = str(conversation_id)
-        found = next((item for item in [current, *current.get('archivedConversations', [])]
-                      if item.get('conversationId') == requested or requested in reused_ids(item)), None)
-        if found is None:
-            raise ProjectError('对话不存在。', 404)
+        with self._conv_scope(project_id) as (directory, _):
+            index = self.index(directory, project_id)
+            found = index.get(conversation_id)
         replies = {message.get('id'): message for message in found.get('messages', [])
                    if message.get('role') == 'assistant'}
         turns = []
@@ -486,50 +534,42 @@ class Conversations:
             if reply is None:
                 continue
             status = reply.get('status') or 'complete'
-            if status == 'streaming' and (found is not current or running != UUID(message['id'])):
+            if status == 'streaming' and running != UUID(message['id']):
                 status = 'interrupted'
             turns.append({'id': message['id'], 'number': len(turns) + 1,
                           'text': (message.get('text') or '')[:200],
                           'runtime': reply.get('runtime') or message.get('runtime') or 'default',
+                          **({'traceEngine': 'pi'} if reply.get('traceEngine') == 'pi' else {}),
                           'model': reply.get('model') or message.get('model'),
                           'status': status,
                           'startedAt': _timestamp(reply.get('startedAt')),
                           'finishedAt': _timestamp(reply.get('finishedAt')),
                           'durationMs': _duration_ms(reply.get('durationMs'))})
-        return {'conversationId': found['conversationId'], 'active': found is current, 'turns': turns}
+        return {'conversationId': found['conversationId'], 'active': found['conversationId'] == index.active, 'turns': turns}
 
     def conversation_of(self, project_id: UUID, turn_id: UUID) -> str:
         """Id of the conversation that persisted this executed turn, current or archived."""
-        directory = self.path(project_id)
-        file = child(child(directory, 'agent-runs'), 'conversation.json')
-        with self.projects.local.transaction():
-            current = read_json(file) if file.is_file() else {}
-        current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
-        reply = str(uuid5(turn_id, 'assistant'))
-        for item in [current, *current.get('archivedConversations', [])]:
-            messages = item.get('messages', [])
-            if (any(m.get('role') == 'user' and m.get('id') == str(turn_id) for m in messages)
-                    and any(m.get('role') == 'assistant' and m.get('id') == reply for m in messages)):
-                return item['conversationId']
+        with self._conv_scope(project_id) as (directory, _):
+            index = self.index(directory, project_id)
+            cid = index.data['turnId'].get(str(turn_id))
+            if cid and index.data['turnId'].get(str(uuid5(turn_id, 'assistant'))) == cid:
+                return cid
         raise ProjectError('该轮用户消息不存在。', 404)
 
     def activate(self, project_id: UUID, conversation_id: UUID, session: str, *, create=False) -> dict:
-        with self.projects.local.transaction() as db:
-            self.projects._recover()
-            directory, _ = self.projects._find(db, project_id)
-            self.projects._lease(db, project_id, directory, session, browser_only=True)
-            folder = child(directory, 'agent-runs')
-            folder.mkdir(exist_ok=True)
-            file = child(folder, 'conversation.json')
-            current = read_json(file) if file.exists() else {'messages': [], **Draft().model_dump(mode='json')}
-            current['conversationId'] = current.get('conversationId') or str(uuid5(project_id, 'assistant'))
-            archives = current.pop('archivedConversations', [])
+        with self._conv_scope(project_id) as (directory, _):
+            with self.projects.local.lease_db_read() as db:
+                self.projects._lease(db, project_id, directory, session, browser_only=True)
+            index = self.index(directory, project_id)
+            current = index.get()
             requested = str(conversation_id)
-            if current['conversationId'] == requested or requested in reused_ids(current):
+            if requested in index.data['deletingIds']:
+                raise ProjectError('对话不存在。', 404)
+            if index.resolve(requested) == index.active:
                 return with_trace_sources(public_conversation(current), directory)
-            target = next((item for item in archives
-                           if item['conversationId'] == requested or requested in reused_ids(item)), None)
-            if target is None:
+            if index.resolve(requested) in index.data['items']:
+                target = index.get(requested)
+            else:
                 if not create:
                     raise ProjectError('对话不存在。', 404)
                 if conversation_is_empty(current):
@@ -537,20 +577,23 @@ class Conversations:
                     if requested not in aliases:
                         aliases.append(requested)
                     current['reusedCreateIds'] = aliases
-                    durable_json(file, {**current, 'archivedConversations': archives})
+                    guard = self._lease_write_guard(project_id, directory, session)
+                    index.save(current, publish_guard=guard)
                     return with_trace_sources(public_conversation(current), directory)
-                if len(archives) >= 99:
-                    raise ProjectError('项目对话已达 100 个，暂不能继续新建。', 409)
                 target = {'messages': [], **Draft().model_dump(mode='json'),
                           **{key: current[key] for key in ('runtime', 'runtimeModel', 'harnessModels', 'thinking', 'builtinModelThinking', 'modelSelections') if key in current},
                           'conversationId': requested}
-            archives = [item for item in archives if item['conversationId'] != target['conversationId']]
-            durable_json(file, {**target, 'archivedConversations': [current, *archives]})
+            guard = self._lease_write_guard(project_id, directory, session)
+            index.save(target, activate=True, publish_guard=guard)
         return with_trace_sources(public_conversation(target), directory)
 
 
 class ConversationCreate(BaseModel):
     id: UUID
+
+
+class ConversationTitle(BaseModel):
+    title: Annotated[str, Field(max_length=200)] = ''
 
 
 class RunEvents:
@@ -596,7 +639,7 @@ class RunEvents:
 class Chain:
     """One running turn and the messages queued behind it.
 
-    The chain owns the project slot rather than the turn: the moment between one
+    The chain owns the conversation slot rather than the turn: the moment between one
     turn ending and the next starting must stay closed, otherwise a second run
     could be admitted alongside the follow-up that is about to start. A chain
     lives until its queue is empty, so a supplementary message never races the
@@ -611,21 +654,45 @@ class Chain:
     conversation_id: UUID | None = None
     task: asyncio.Task | None = None
     stopped: bool = False
+    interruptible: bool = False
     last: dict | None = None
 
 
-def agent_routes(projects, generation, configs, provider=None, *, active=None) -> APIRouter:
+def agent_routes(projects, generation, configs, provider=None, *, active=None, event_hub=None) -> APIRouter:
     router = APIRouter(prefix='/api/creation/projects/{project_id}/assistant')
     conversations = Conversations(projects)
     runtimes = AgentRuntimes(projects, generation, configs, provider)
 
-    def running_turn(project_id: UUID) -> UUID | None:
-        running = active.get(project_id)
-        return running.turn if running is not None and running.task is not None and not running.task.done() else None
+    def running(project_id, cid):
+        return active.get(project_id, {}).get(cid)
+
+    def running_turn(project_id, cid):
+        chain = running(project_id, cid)
+        return chain.turn if chain and not chain.stopped and chain.task and not chain.task.done() else None
+
+    def publish_runs(project_id):
+        if event_hub:
+            items = [{'turnId': str(chain.turn), 'conversationId': str(cid)}
+                     for cid, chain in active.get(project_id, {}).items()]
+            event_hub.publish_assistant_runs(project_id, {'active': items})
+
+    def release_chain(chain):
+        pid = chain.project_id
+        if running(pid, chain.conversation_id) is chain:
+            del active[pid][chain.conversation_id]
+            if not active[pid]:
+                del active[pid]
+            publish_runs(pid)
+
+    def with_running(project_id, value):
+        turn = running_turn(project_id, UUID(value['conversationId']))
+        return {**value, 'activeTurnId': str(turn)} if turn else value
+
+    projects.decisions = DecisionStore(projects, is_running_turn=lambda pid, cid, tid: running_turn(pid, cid) == tid)
 
     @router.get('/conversations/{conversation_id}/trace')
     def conversation_trace(project_id: UUID, conversation_id: UUID):
-        return conversations.trace(project_id, conversation_id, running_turn(project_id))
+        return conversations.trace(project_id, conversation_id, running_turn(project_id, conversation_id))
 
     @router.get('/traces/{turn_id}/conversation')
     def trace_conversation(project_id: UUID, turn_id: UUID):
@@ -633,13 +700,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
 
     @router.get('/traces/{turn_id}/input')
     def trace_input(project_id: UUID, turn_id: UUID):
-        file = child(child(conversations.path(project_id), 'agent-runs'), 'conversation.json')
-        with projects.local.transaction():
-            conversation = read_json(file) if file.is_file() else {}
-        for item in [conversation, *conversation.get('archivedConversations', [])]:
-            for message in item.get('messages', []):
-                if message['role'] == 'user' and message['id'] == str(turn_id):
-                    return {'text': message['text']}
+        with conversations._conv_scope(project_id) as (directory, _):
+            index = conversations.index(directory, project_id)
+            cid = index.data['turnId'].get(str(turn_id))
+            if cid:
+                for message in index.get(cid)['messages']:
+                    if message['role'] == 'user' and message['id'] == str(turn_id):
+                        return {'text': message['text']}
         raise ProjectError('该轮用户消息不存在。', 404)
 
     @router.get('/traces/{turn_id}/{source}')
@@ -661,7 +728,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
 
         # Sample liveness before reading. If a turn finishes during this read,
         # the client will still check again and receive every final byte.
-        headers['X-Trace-Running'] = '1' if running_turn(project_id) == turn_id else '0'
+        headers['X-Trace-Running'] = '1' if any(chain.turn == turn_id for chain in active.get(project_id, {}).copy().values()) else '0'
         if not file.is_file():
             return Response(status_code=404, headers=headers)
         try:
@@ -697,16 +764,26 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     if active is None:
         active = {}
     admission: dict[UUID, asyncio.Lock] = {}
+    deleting: set[tuple[UUID, str]] = set()
+    stopping: dict[tuple[UUID, UUID], asyncio.Task] = {}
+    stop_timeout = 1.0
+
+    async def target_id(project_id: UUID, value: Turn):
+        target = value.conversationId or UUID((await asyncio.to_thread(conversations.list, project_id))['activeId'])
+        if (project_id, target) in stopping:
+            raise ProjectError('对话正在生成，请稍后重试。', 409)
+        if (project_id, str(target)) in deleting:
+            raise ProjectError('这条对话正在删除，请稍后重试。', 409)
+        return target
 
     @router.get('')
     async def conversation(project_id: UUID):
-        value = await asyncio.to_thread(conversations.update, project_id)
-        running = active.get(project_id)
-        # A streaming message without a chain was interrupted (for example by a
-        # restart); with one, the client can attach to the turn it is running.
-        if running is not None:
-            value = {**value, 'activeTurnId': str(running.turn)}
-        return value
+        return with_running(project_id, await asyncio.to_thread(conversations.update, project_id))
+
+    @router.get('/conversations/{conversation_id}')
+    async def read_conversation(project_id: UUID, conversation_id: UUID):
+        value = await asyncio.to_thread(conversations.update, project_id, conversation_id=conversation_id)
+        return with_running(project_id, value)
 
     @router.get('/conversations')
     async def list_conversations(project_id: UUID):
@@ -714,9 +791,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
 
     async def change_conversation(project_id: UUID, conversation_id: UUID, session: UUID, *, create=False):
         async with admission.setdefault(project_id, asyncio.Lock()):
-            if project_id in active:
-                raise ProjectError('请先停止或等待当前回复结束，再切换对话。', 409)
-            return await asyncio.to_thread(conversations.activate, project_id, conversation_id, str(session), create=create)
+            if (project_id, str(conversation_id)) in deleting:
+                raise ProjectError('这条对话正在删除，请稍后重试。', 409)
+            value = await asyncio.to_thread(conversations.activate, project_id, conversation_id, str(session), create=create)
+            return with_running(project_id, value)
 
     @router.post('/conversations')
     async def new_conversation(project_id: UUID, value: ConversationCreate, x_opendirector_session: UUID = Header()):
@@ -725,6 +803,40 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
     @router.post('/conversations/{conversation_id}/activate')
     async def activate_conversation(project_id: UUID, conversation_id: UUID, x_opendirector_session: UUID = Header()):
         return await change_conversation(project_id, conversation_id, x_opendirector_session)
+
+    @router.put('/conversations/{conversation_id}/title')
+    async def rename_conversation(project_id: UUID, conversation_id: UUID, value: ConversationTitle,
+                                  x_opendirector_session: UUID = Header()):
+        return await asyncio.to_thread(conversations.rename, project_id, conversation_id, value.title,
+                                       str(x_opendirector_session))
+
+    @router.delete('/conversations/{conversation_id}')
+    async def delete_conversation(project_id: UUID, conversation_id: UUID, x_opendirector_session: UUID = Header()):
+        session = str(x_opendirector_session)
+        await asyncio.to_thread(conversations.path, project_id, session)
+        async with admission.setdefault(project_id, asyncio.Lock()):
+            target = await asyncio.to_thread(conversations.update, project_id, conversation_id=conversation_id)
+            conversation_id = UUID(target['conversationId'])
+            gate = (project_id, str(conversation_id))
+            if gate in deleting:
+                raise ProjectError('这条对话正在删除，请稍后重试。', 409)
+            deleting.add(gate)
+        try:
+            chain = running(project_id, conversation_id)
+            if chain is not None:
+                chain.stopped = True
+                if chain.task is not None:
+                    if chain.interruptible and not chain.task.cancelling():
+                        chain.task.cancel()
+                    await asyncio.wait([chain.task], timeout=stop_timeout)
+                async with admission.setdefault(project_id, asyncio.Lock()):
+                    await asyncio.to_thread(conversations.cancel_queued, project_id, session, conversation_id)
+            async with admission.setdefault(project_id, asyncio.Lock()):
+                if running(project_id, conversation_id) is not None:
+                    raise ProjectError('对话正在生成，请稍后重试。', 409)
+                return await asyncio.to_thread(conversations.delete, project_id, conversation_id, session)
+        finally:
+            deleting.discard(gate)
 
     @router.put('/draft')
     async def draft(project_id: UUID, value: Draft, x_opendirector_session: UUID = Header()):
@@ -775,7 +887,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             return None
         def check() -> None:
             current = configs.resolve(str(plan.get('config_id')), 'agent')
-            generation.availability.require(current, _assistant_request(current), prepared)
+            generation.availability.require(current, _assistant_request(current, plan.get('thinking') or 'auto'), prepared)
         return check
 
     async def prepare(project_id: UUID, value: Turn, session: str, accept_language: str | None) -> dict:
@@ -798,7 +910,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         if config is not None:
             prepared = await asyncio.to_thread(generation.availability.prepare, config)
             current = await asyncio.to_thread(configs.resolve, str(value.modelId), 'agent')
-            generation.availability.require(current, _assistant_request(current), prepared)
+            generation.availability.require(current, _assistant_request(current, value.thinking), prepared)
             config = current
         available = await skills(projects.local.repository, directory) if spec.supportsSkills else []
         if set(value.skills) - {item['name'] for item in available}:
@@ -866,25 +978,47 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         sources: dict = {}
         previous_sources: dict = {}
         steps = None
+        reported_model = None
         run_session = plan['run_session']
         timing: dict = {}
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
+        stop_renewal = threading.Event()
+        in_flight_renewal: asyncio.Task[bool] | None = None
 
         async def renew_session() -> None:
             """Keep the project writable while a turn outlives the lease it started under."""
-            while True:
+            nonlocal in_flight_renewal
+            while not stop_renewal.is_set():
                 await asyncio.sleep(projects.local.LEASE_SECONDS / 3)
+                if stop_renewal.is_set():
+                    return
                 try:
-                    if not await asyncio.to_thread(projects.local.renew_agent_session, run_session):
+                    in_flight_renewal = asyncio.create_task(
+                        asyncio.to_thread(
+                            projects.renew_agent_turn_lease,
+                            project_id,
+                            run_session,
+                            plan['directory'],
+                            still_active=lambda: not stop_renewal.is_set(),
+                        )
+                    )
+                    if not await asyncio.shield(in_flight_renewal):
                         return
+                except asyncio.CancelledError:
+                    raise
                 except Exception:
                     logger.exception(f'agent.session.renew.failed project_id={project_id}')
+                finally:
+                    in_flight_renewal = None
 
         try:
             saved = plan['start']
             chain.conversation_id = UUID(saved['conversationId'])
             chain.events.put({'type': 'start', 'conversation': saved})
+            if chain.stopped:
+                raise asyncio.CancelledError
+            chain.interruptible = True
             renewal = asyncio.create_task(renew_session())
             active = active_messages(saved['messages'])
             # The history ends at this turn's own user message. Queued messages that
@@ -929,6 +1063,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     for ref in reply.get('turnReferences', [])))
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
+                    if event['type'] == 'model':
+                        reported_model = reported_model or event['model']
+                        continue
                     if event['type'] == 'delta':
                         text += event['text']
                         inherited = ([source for source in referenced_sources(text, previous_sources)
@@ -978,6 +1115,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     status=500, code='operation_rejected')
             logger.exception(f'agent.turn.failed project_id={project_id} turn_id={turn_id}')
         finally:
+            chain.interruptible = False
             for activity in activities:
                 if activity['status'] == 'running':
                     activity['status'] = 'interrupted'
@@ -985,6 +1123,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 saved = await asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'model': plan['model'], 'modelIsCliDefault': plan.get('model_is_cli_default', False),
+                    **({'reportedModel': reported_model}
+                       if reported_model and plan.get('model_is_cli_default') else {}),
                     'runtime': message['runtime'], 'thinking': plan['thinking'], 'tools': activities,
                     'sources': list(sources.values()),
                     **({'plan': steps} if steps is not None else {}),
@@ -995,10 +1135,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 logger.exception(f'agent.turn.unfinished project_id={project_id} turn_id={turn_id}')
                 saved = None
             finally:
+                stop_renewal.set()
+                pending_renewal = in_flight_renewal
                 if renewal is not None:
                     renewal.cancel()
                     with suppress(asyncio.CancelledError):
                         await renewal
+                if pending_renewal is not None:
+                    with suppress(Exception, asyncio.CancelledError):
+                        await pending_renewal
                 try:
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3))
@@ -1024,6 +1169,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         project_id = chain.project_id
         turn_id, saved, error, status = chain.turn, None, None, 'complete'
         run_session = plan['run_session']
+        stop_dispatch_renewal = threading.Event()
+        in_flight_dispatch_renewal: asyncio.Task[bool] | None = None
         try:
             while True:
                 saved, error, status = await produce_one(chain, plan)
@@ -1032,10 +1179,23 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                     break
                 next_session = str(uuid4())
                 async with admission.setdefault(project_id, asyncio.Lock()):
-                    # The queue was admitted by the browser. Authorize its
-                    # successor under the still-live project lease of this turn.
+                    if not chain.stopped and not stop_dispatch_renewal.is_set():
+                        in_flight_dispatch_renewal = asyncio.create_task(
+                            asyncio.to_thread(
+                                projects.renew_agent_turn_lease,
+                                project_id,
+                                run_session,
+                                plan['directory'],
+                                still_active=lambda: not chain.stopped and not stop_dispatch_renewal.is_set(),
+                            )
+                        )
+                        try:
+                            await asyncio.shield(in_flight_dispatch_renewal)
+                        finally:
+                            if in_flight_dispatch_renewal.done():
+                                in_flight_dispatch_renewal = None
                     dispatched = None if chain.stopped else await asyncio.to_thread(
-                        conversations.dispatch, project_id, run_session, next_session)
+                        conversations.dispatch, project_id, run_session, next_session, chain.conversation_id)
                     if dispatched is None:
                         # Keep admission closed until the empty chain releases
                         # its lease and synchronously leaves the active slot.
@@ -1045,9 +1205,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 previous_session, run_session = run_session, next_session
                 await release_session(previous_session)
                 chain.turn = UUID(dispatched['message']['id'])
+                publish_runs(project_id)
                 chain.events.put({'type': 'end', 'turnId': str(turn_id), 'nextTurnId': str(chain.turn),
                                   'conversation': dispatched['conversation'], 'error': None})
-                plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'], None)
+                if chain.stopped:
+                    message = dispatched['message']
+                    plan = {'message': message, 'directory': plan['directory'],
+                            'model': message.get('model'), 'thinking': message.get('thinking')}
+                else:
+                    plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'], None)
                 plan['start'] = dispatched['conversation']
                 plan['run_session'] = run_session
                 saved = None
@@ -1055,23 +1221,28 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
             status, error = 'stopped', None
             raise
         finally:
+            stop_dispatch_renewal.set()
+            pending_dispatch_renewal = in_flight_dispatch_renewal
+            if pending_dispatch_renewal is not None:
+                with suppress(Exception, asyncio.CancelledError):
+                    await pending_dispatch_renewal
             if run_session is not None:
                 await release_session(run_session)
             chain.events.put({'type': 'end', 'turnId': str(turn_id), 'nextTurnId': None,
                               'conversation': saved if saved is not None else chain.last, 'error': error})
-            if active.get(project_id) is chain:
-                active.pop(project_id, None)
+            release_chain(chain)
 
     def launch(project_id: UUID, plan: dict, conversation_id: UUID | None) -> StreamingResponse:
         chain = Chain(id=uuid4(), project_id=project_id, events=RunEvents(), session=plan['session'],
                       turn=UUID(plan['message']['id']), conversation_id=conversation_id)
-        active[project_id] = chain
+        active.setdefault(project_id, {})[conversation_id] = chain
+        publish_runs(project_id)
         chain.task = asyncio.create_task(run_chain(chain, plan))
         def release(completed: asyncio.Task) -> None:
             # The chain normally releases the slot itself; this covers a task
             # cancelled before it ever started.
-            if active.get(project_id) is chain and completed is chain.task:
-                active.pop(project_id, None)
+            if completed is chain.task:
+                release_chain(chain)
         chain.task.add_done_callback(release)
         # Closing this stream (switching projects, reloading) only detaches the
         # viewer; the run continues and can be attached again.
@@ -1091,36 +1262,53 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         return StreamingResponse(events.follow(), media_type='text/event-stream')
 
     @router.post('/turns/{turn_id}/stop')
-    async def stop(project_id: UUID, turn_id: UUID, x_opendirector_session: UUID = Header()):
+    async def stop(project_id: UUID, turn_id: UUID, x_opendirector_session: UUID = Header(), conversationId: UUID | None = None):
+        deadline = time.monotonic() + 0.85
         session = str(x_opendirector_session)
         await asyncio.to_thread(conversations.path, project_id, session)
-        chain = active.get(project_id)
-        if chain is not None and turn_id in (chain.turn, chain.id, chain.conversation_id):
-            chain.stopped = True
-            with CancelScope(shield=True):
-                if chain.task is not None and not chain.task.cancelling():
-                    chain.task.cancel()
-                if chain.task is not None:
-                    with suppress(asyncio.CancelledError):
-                        await chain.task
-            async with admission.setdefault(project_id, asyncio.Lock()):
-                await asyncio.to_thread(conversations.cancel_queued, project_id, session)
-        return {'ok': True}
+        chains = active.get(project_id, {})
+        chain = next((item for item in chains.values() if turn_id in (item.turn, item.id)), None)
+        if chain is None and conversationId is None:
+            chain = chains.get(turn_id)
+        if conversationId is not None and (chain is None or chain.conversation_id != conversationId):
+            raise ProjectError('这轮回复已结束，请重新读取对话。', 404)
+        if chain is None:
+            return {'ok': True}
+        gate = (project_id, chain.conversation_id)
+        if gate in stopping:
+            return {'ok': True, 'pending': True}
+        chain.stopped = True
+        if chain.task is not None and chain.interruptible and not chain.task.cancelling():
+            chain.task.cancel()
+
+        async def drain():
+            try:
+                async with admission.setdefault(project_id, asyncio.Lock()):
+                    if (project_id, str(chain.conversation_id)) not in deleting:
+                        await asyncio.to_thread(conversations.cancel_queued, project_id, session, chain.conversation_id)
+                if chain.task:
+                    await asyncio.wait([chain.task])
+            except Exception:
+                logger.exception('Could not drain stopped Agent turn')
+                raise
+            finally:
+                stopping.pop(gate, None)
+
+        pending = stopping[gate] = asyncio.create_task(drain())
+        pending.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+        await asyncio.wait([pending], timeout=max(0, deadline - time.monotonic()))
+        if pending.done():
+            pending.result()
+        return {'ok': True, 'pending': not pending.done()}
 
     @router.get('/turns/{turn_id}/events')
-    async def turn_events(project_id: UUID, turn_id: UUID, after: int = 0):
+    async def turn_events(project_id: UUID, turn_id: UUID, after: int = 0, conversationId: UUID | None = None):
         await asyncio.to_thread(conversations.path, project_id)
-        chain = active.get(project_id)
-        if chain is not None and turn_id not in (chain.turn, chain.id):
-            # A viewer that lost the stream between two turns remembers the turn
-            # it saw last, which is already over while its chain keeps running.
-            try:
-                settled = await asyncio.to_thread(conversations.conversation_of, project_id, turn_id)
-            except ProjectError:
-                settled = None
-            if settled is None or settled != str(chain.conversation_id):
-                chain = None
+        chain = next((item for item in active.get(project_id, {}).values() if turn_id in (item.turn, item.id)), None)
         if chain is None:
+            cid = await asyncio.to_thread(conversations.conversation_of, project_id, turn_id)
+            chain = running(project_id, UUID(cid))
+        if chain is None or conversationId is not None and chain.conversation_id != conversationId:
             raise ProjectError('这轮回复已结束，请重新读取对话。', 404)
         return StreamingResponse(chain.events.follow(after), media_type='text/event-stream')
 
@@ -1129,7 +1317,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                    accept_language: str | None = Header(default=None, alias='Accept-Language')):
         session = str(x_opendirector_session)
         async with admission.setdefault(project_id, asyncio.Lock()):
-            if project_id in active:
+            cid = await target_id(project_id, value)
+            if running(project_id, cid):
                 raise ProjectError('当前工程已有回复正在执行。', 409)
             plan = await prepare(project_id, value, session, accept_language)
             run_session = str(uuid4())
@@ -1156,8 +1345,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
         """
         session = str(x_opendirector_session)
         async with admission.setdefault(project_id, asyncio.Lock()):
+            cid = await target_id(project_id, value)
             plan = await prepare(project_id, value, session, accept_language)
-            chain = active.get(project_id)
+            chain = running(project_id, cid)
+            if chain is not None and chain.stopped:
+                raise ProjectError('对话正在生成，请稍后重试。', 409)
             if chain is not None:
                 if value.conversationId is not None and chain.conversation_id is not None \
                         and str(value.conversationId) != str(chain.conversation_id):
@@ -1172,7 +1364,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None) -
                 await asyncio.to_thread(check)
             await asyncio.to_thread(conversations.queue, project_id, session, plan['message'], value.conversationId)
             start_session = str(uuid4())
-            dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session)
+            dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session, cid)
             if dispatched is None:
                 raise ProjectError('这条消息未能开始执行，请重新发送。', 409)
             started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
