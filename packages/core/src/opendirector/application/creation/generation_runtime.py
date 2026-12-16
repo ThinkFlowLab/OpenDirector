@@ -321,8 +321,12 @@ class GenerationRuntime(ABC):
                 if details.stage == 'check':
                     task['technicalCheck'] = {'status': 'failed', 'facts': {}, 'message': details.message, 'humanReviewRequired': True}
             elif isinstance(failure, TimeoutError) and stage not in {'save', 'adopt'}:
-                details = transport_failure('poll' if task.get('externalTaskId') else stage, timeout=True).details
-                if task.get('externalTaskId'):
+                timed_out = 'poll' if stage == 'submit' and task.get('externalTaskId') else stage
+                details = transport_failure(timed_out, timeout=True).details
+                if timed_out == 'download':
+                    task['error'] = '生成结果下载失败。'
+                    details = details.model_copy(update={'message': task['error']})
+                elif task.get('externalTaskId'):
                     details = details.model_copy(update={'message': task['error']})
             else:
                 refused_input = stage not in {'save', 'adopt'} and getattr(failure, 'status', None) == 422

@@ -129,7 +129,7 @@ def test_known_video_requeries_same_id_after_exhausted_poll_retries(context, vid
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('failure', ['empty', 'truncated', 'faststart', 'short', 'partial', 'image'])
+@pytest.mark.parametrize('failure', ['empty', 'truncated', 'faststart', 'short', 'partial', 'image', 'timeout'])
 def test_invalid_video_stream_recovers_original_job_without_resubmission(context, video, failure, tmp_path):
     store, session, project, configs = context
     config = configs.save('video', 'https://ark.test', 'video', 'private')
@@ -151,6 +151,8 @@ def test_invalid_video_stream_recovers_original_job_without_resubmission(context
             return httpx.Response(200, json={'status': 'succeeded', 'content': {'video_url': url}})
         calls.append('download')
         if calls.count('download') == 1:
+            if failure == 'timeout':
+                raise TimeoutError
             if failure == 'short':
                 return httpx.Response(200, content=video, headers={'Content-Length': str(len(video) + 1)})
             if failure == 'partial':
@@ -174,6 +176,8 @@ def test_invalid_video_stream_recovers_original_job_without_resubmission(context
         snapshot = store.snapshot(project['id'])
         job, = snapshot.jobs
         assert job.recovery == 'remote' and job.resumeAllowed and job.errorDetails.stage == 'download'
+        if failure == 'timeout':
+            assert job.status == 'interrupted' and '下载' in job.errorDetails.message
         assert not snapshot.assets and not snapshot.results and url not in job.model_dump_json()
         restarted = CreationGeneration(store, configs, provider)
         await restarted.start()
