@@ -1,7 +1,7 @@
 import { saveChatDraft, type ChatDraft, type Conversation } from "./chat.ts";
 
 // Only unsaved UI drafts live here; the backend owns persisted conversation state.
-const latest = new Map<string, Conversation>();
+const latest = new Map<string, { value: Conversation; submitted: boolean }>();
 const pending = new Map<string, Promise<void>>();
 
 /**
@@ -27,18 +27,25 @@ export function draftOf(value: Conversation): ChatDraft {
 }
 
 export function rememberChat(projectId: string, value: Conversation) {
-  latest.set(projectId, value);
+  if (latest.get(projectId)?.value !== value)
+    latest.set(projectId, { value, submitted: false });
 }
 export function currentChat(projectId: string) {
-  return latest.get(projectId);
+  return latest.get(projectId)?.value;
 }
-export function flushChatDraft(projectId: string): Promise<void> {
-  const value = latest.get(projectId);
-  if (!value) return pending.get(projectId) ?? Promise.resolve();
+export function markDraftSubmitted(projectId: string, value: Conversation) {
+  const draft = latest.get(projectId);
+  if (draft?.value === value) draft.submitted = true;
+}
+export function flushChatDraft(projectId: string, { forSend = false } = {}): Promise<void> {
+  const draft = latest.get(projectId);
+  if (!draft) return pending.get(projectId) ?? Promise.resolve();
   const next = (pending.get(projectId) ?? Promise.resolve())
     .catch(() => {})
     .then(async () => {
-      await saveChatDraft(projectId, draftOf(value));
+      if (draft.submitted && !forSend) return;
+      await saveChatDraft(projectId, draftOf(draft.value));
+      if (forSend) draft.submitted = true;
     });
   pending.set(projectId, next);
   void next

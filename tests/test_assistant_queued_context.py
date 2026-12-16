@@ -208,8 +208,7 @@ def test_a_turn_submitted_after_stop_treats_the_stopped_reply_as_history(harness
     frames(turn('三'))
     third = seen[1]
     assert third[0] == '三'
-    # The stopped reply keeps its partial text; the cancelled message was never answered.
-    assert third[1] == [user('一'), ('assistant', '做到一半'), user('二'), user('三', True)]
+    assert third[1] == [user('一'), ('assistant', '做到一半'), user('三', True)]
     assert all(text != '(empty reply)' for _, text in third[1])
 
 

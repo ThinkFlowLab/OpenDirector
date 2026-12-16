@@ -103,6 +103,7 @@ def active_messages(messages):
     traceability, but neither may reach the next attempt's context. The reply id
     repeats the rule used when a turn is accepted.
     """
+    messages = [message for message in messages if message.get('status') != 'cancelled']
     gone = superseded_turn_ids(messages)
     reply_ids = {str(uuid5(UUID(turn_id), 'assistant')) for turn_id in gone}
     return [message for message in messages
