@@ -64,6 +64,10 @@ if scenario == 'timeout':
     sys.exit()
 
 item = {'type': 'imageGeneration', 'status': 'completed', **json.loads(Path(result_path).read_bytes())}
+if scenario == 'invalid-event':
+    print('[]', flush=True)
+if scenario == 'invalid-item':
+    item = None
 send(method='item/completed', params={'threadId': 'another-thread', 'item': {
     'type': 'imageGeneration', 'status': 'completed', 'result': '%%%'}})
 send(method='item/completed', params={'threadId': 'fixture-thread', 'item': item})
@@ -81,6 +85,8 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('base64', None),
     ('saved-jpeg', None),
     ('malformed', 'harness_generation_failed'),
+    ('invalid-event', 'harness_generation_failed'),
+    ('invalid-item', 'harness_generation_failed'),
     ('non-image', 'harness_generation_failed'),
     ('broken-pixels', 'harness_generation_failed'),
     ('oversize', 'harness_image_missing'),

@@ -1,6 +1,7 @@
 """Provider doubles exercise the real durable runtime, files and restart path."""
 import asyncio
 from base64 import b64decode
+from contextlib import asynccontextmanager
 from io import BytesIO
 from threading import Event
 from uuid import UUID, uuid4
@@ -170,6 +171,71 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         await runner.close()
 
 
+def verified_harness_request(project):
+    store, pid, _ = project
+    configs = ModelConfigs(store.local.repository)
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF)
+    target, spec = configure(project, configs.harness_sources()[0])
+    submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
+    return configs, submit
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('change', ['none', 'account', 'model', 'inputs', 'disabled', 'reverifying'])
+async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(project, monkeypatch, change):
+    from opendirector.agent import harness_generation
+    from opendirector.application.creation import generation_runtime
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project)
+    observed = {'harnessModelId': 'same-cli-model', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+    sent = []
+    slot = generation_runtime.provider_slot
+
+    @asynccontextmanager
+    async def acquire(*args, **kwargs):
+        async with slot(*args, **kwargs):
+            assert store.snapshot(pid).jobs[0].phase == 'queued'
+            if change == 'account':
+                observed['verificationFingerprint'] = 'b' * 64
+            elif change == 'model':
+                observed['harnessModelId'] = 'different-cli-model'
+            elif change == 'inputs':
+                observed['inputModalities'] = ['text', 'image']
+            elif change == 'disabled':
+                configs.save_harness_capabilities('codex', [])
+            elif change == 'reverifying':
+                configs.harness_for_verification('codex', 'agent', force=True)
+            yield
+
+    async def environment(runtime):
+        return observed.copy()
+
+    async def generate(source, prompt, **kwargs):
+        sent.append(observed['verificationFingerprint'])
+        return GeneratedArtifact('md', b'Original screenplay')
+
+    monkeypatch.setattr(generation_runtime, 'provider_slot', acquire)
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    try:
+        receipt = await runner.execute(submit, session=session)
+        assert receipt.status == 'accepted', receipt
+        job = await runner.wait_for_job(pid, receipt.jobIds[0])
+        if change == 'none':
+            assert sent == [HARNESS_PROOF] and job.status == 'succeeded' and job.adopted
+        else:
+            assert not sent and job.status == 'failed' and job.asset is None
+            assert job.errorDetails.providerCode == 'harness_settings_changed'
+    finally:
+        await runner.close()
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('cached_result', [False, True], ids=['queued', 'cached'])
 async def test_harness_recovery_never_generates_under_a_different_cli_account(project, monkeypatch, cached_result):
@@ -177,7 +243,7 @@ async def test_harness_recovery_never_generates_under_a_different_cli_account(pr
     from opendirector.ports.gateway import gateway
 
     store, pid, session = project
-    configs = ModelConfigs(store.local.repository)
+    configs, submit = verified_harness_request(project)
     original = HARNESS_PROOF
     current_fingerprint = original
     probes = []
@@ -193,13 +259,6 @@ async def test_harness_recovery_never_generates_under_a_different_cli_account(pr
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
-    configs.save_harness_capabilities('codex', ['agent'])
-    _, revision = configs.harness_for_verification('codex', 'agent')
-    configs.mark_harness_verified('codex', 'agent', revision, original)
-    target, spec = configure(project, configs.harness_sources()[0])
-    submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
-        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
-        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
     runner = CreationGeneration(store, configs)
     try:
         receipt = await asyncio.to_thread(runner.prepare, submit, session=session)

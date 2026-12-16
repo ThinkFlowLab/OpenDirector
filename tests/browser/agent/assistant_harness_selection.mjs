@@ -28,10 +28,8 @@ await api(path + "/commands", {
   projectId, commandId: crypto.randomUUID(), type: "project.create",
   payload: { name: `Harness selection ${projectId.slice(0, 8)}` },
 });
-const apiModel = await api("/api/model-configs", {
-  kind: "image", url: "http://127.0.0.1:9/v1", modelId: `fixture-image-${projectId.slice(0, 8)}`,
-  connectionType: "self_hosted", protocol: "openai", authMode: "none", apiKey: "", capabilityAutoCheck: false,
-});
+const apiModel = (await api("/api/model-configs")).find(model => model.modelId === "fixture-image");
+assert.ok(apiModel);
 const harnessModel = {
   ...apiModel, id: RULE_FACTS.codexImageConfigId, modelId: "codex-image", connectionType: "harness",
   protocol: "harness_cli", url: "harness://codex",

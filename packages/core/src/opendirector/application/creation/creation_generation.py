@@ -160,19 +160,22 @@ class CreationGeneration(GenerationRuntime):
             {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets}, enforce_http_budget=False)
         parameters = task['parameters']
         model = _INPUTS.get().inputSnapshot.model
-        config = {**config, 'harnessModelId': model.harnessModelId, 'inputModalities': model.inputModalities}
         expected = model.harnessVerificationFingerprint
         try:
             if expected is None:
                 raise ProjectError(_HARNESS_REVERIFY, 409)
-            await asyncio.to_thread(self._prepare_harness_model, {**config, 'verificationFingerprint': expected},
-                                    gateway().harness_generation_environment)
+            observed = await asyncio.to_thread(self._prepare_harness_model, {**config, 'verificationFingerprint': expected},
+                                               gateway().harness_generation_environment)
+            current = await asyncio.to_thread(self.configs.resolve, str(model.modelConfigId), model.kind)
+            if (current.get('verificationFingerprint') != expected or observed['harnessModelId'] != model.harnessModelId
+                    or tuple(observed['inputModalities']) != model.inputModalities):
+                raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
             raise GenerationError(GenerationFailure(category='input', stage='submit',
                 providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
                 suggestion='请在设置中重新验证 Harness，然后发起新的生成。'), 409) from error
         result = await gateway().generate_with_harness(
-            config, prompt, thinking=parameters.get('thinking', 'auto'), max_tokens=parameters.get('max_tokens', 8192))
+            {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'), max_tokens=parameters.get('max_tokens', 8192))
         return (result,)
 
     def get_job(self, project_id, job_id):

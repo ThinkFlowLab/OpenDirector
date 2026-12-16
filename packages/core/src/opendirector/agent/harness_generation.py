@@ -124,6 +124,8 @@ async def codex_image(parts, model):
         async def events():
             while line := await process.stdout.readline():
                 event = json.loads(line)
+                if not isinstance(event, dict):
+                    raise _generation_error('harness_generation_failed')
                 if 'method' in event and 'id' in event:
                     await send({'id': event['id'], 'error': {'code': -32601, 'message': 'Approval is disabled'}})
                 else:
@@ -158,10 +160,14 @@ async def codex_image(parts, model):
                 artifact = None
                 async for event in responses:
                     params = event.get('params') or {}
-                    if params.get('threadId') != thread:
+                    if not isinstance(params, dict) or params.get('threadId') != thread:
                         continue
-                    if event.get('method') == 'item/completed' and params['item'].get('type') == 'imageGeneration':
-                        artifact = await asyncio.to_thread(_image_bytes, params['item'], image_root)
+                    if event.get('method') == 'item/completed':
+                        item = params.get('item')
+                        if not isinstance(item, dict):
+                            raise _generation_error('harness_generation_failed')
+                        if item.get('type') == 'imageGeneration':
+                            artifact = await asyncio.to_thread(_image_bytes, item, image_root)
                     if event.get('method') == 'turn/completed':
                         if params['turn']['status'] == 'completed' and artifact:
                             return artifact
