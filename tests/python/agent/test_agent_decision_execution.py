@@ -667,6 +667,72 @@ async def test_inspection_replay_after_gateway_recreation(project, tmp_path, mod
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
+@pytest.mark.parametrize('motion_first', [False, True])
+async def test_cli_write_identity_survives_gateway_recreation(project, tmp_path, mode, motion_first):
+    projects, pid, session = project
+    store = DecisionStore(projects)
+    tid = uuid4()
+    store.begin_task(pid, uuid5(pid, 'assistant'), tid, mode=mode, runtime='codex', referenced_asset_ids=[])
+    store.save_plan(pid, tid, UpdatePlanInput(summary='Create', steps=[{'content': 'Write', 'kind': 'write'}]))
+    turn = claim_execution(store, pid, tid, session) if mode == 'ask' else tid
+    task = store.get_task(pid, tid)
+    operation = step_operation_id(task, task['plan']['steps'][0])
+
+    async def write(motion):
+        business = AgentTools(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+        gateway = ToolGateway(business, RunContext(
+            runtime='codex', project_id=pid, turn_id=turn, session=session, directory=tmp_path,
+            config=None, messages=[], selected_skills=[], mode=mode, task_id=tid, task_stage=task['stage'],
+        ))
+        try:
+            if motion:
+                return await gateway.call(f'cli:{operation}', 'motion_edit', {
+                    'action': 'save_files', 'html': '<div>Scene</div>', 'operationId': str(operation),
+                })
+            return await gateway.call(f'cli:{operation}', 'execute_command', {
+                'type': 'asset.writeText', 'payload': {'name': 'scene.md', 'text': 'Scene'},
+            })
+        finally:
+            await gateway.close()
+
+    first = await write(motion_first)
+    assert first.error is None and first.value['status'] == 'applied'
+    accepted = store.get_task(pid, tid)
+    conflict = await write(not motion_first)
+    assert conflict.error and conflict.value['code'] == 'command_conflict'
+    assert (await write(motion_first)).value == first.value
+    reopened = CreationProjects(LocalProjects(tmp_path))
+    assert DecisionStore(reopened).get_task(pid, tid) == accepted
+    snapshot = reopened.snapshot(pid)
+    assert (len(snapshot.assets), len(snapshot.editorDocuments)) == ((0, 1) if motion_first else (1, 0))
+
+
+@pytest.mark.parametrize('retryable', [False, True])
+def test_cli_write_binding_before_acceptance(draft_plan, retryable):
+    projects, tools, pid, tid, session = draft_plan()
+    store = tools.decisions
+    turn = claim_execution(store, pid, tid, session)
+    call_id = f'cli:{uuid4()}'
+    command = {'commandId': str(uuid4()), 'type': 'asset.writeText'}
+    store.record_pending_write(pid, turn, call_id, command, 'original')
+    if retryable:
+        store.record_pre_write_failure(pid, turn, call_id, command, 'original', 'unavailable')
+    before = store.get_task(pid, tid)
+    reopened = DecisionStore(CreationProjects(LocalProjects(projects.local.repository)))
+    with pytest.raises(ProjectError) as conflict:
+        reopened.record_pending_write(pid, turn, call_id, {**command, 'commandId': str(uuid4())}, 'original')
+    assert conflict.value.code == 'command_conflict'
+    assert reopened.get_task(pid, tid) == before
+    if retryable:
+        assert reopened.record_pending_write(pid, turn, call_id, command, 'original') is None
+    else:
+        with pytest.raises(ProjectError) as uncertain:
+            reopened.record_pending_write(pid, turn, call_id, command, 'original')
+        assert uncertain.value.code == 'continuation_status_unknown'
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('runtime', ['codex', 'antigravity'])
 @pytest.mark.parametrize('use_step_id', [False, True], ids=['unmapped-write', 'step-write'])
 async def test_auto_plan_tracks_progress_without_confirmation(project, tmp_path, runtime, use_step_id):

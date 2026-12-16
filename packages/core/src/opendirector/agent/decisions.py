@@ -1165,22 +1165,26 @@ class DecisionStore:
                     with self.projects.local.lease_db_read() as db:
                         self.projects._lease(db, project_id, directory, session)
                 _require_write_allowed(task, turn_id)
-                for existing in task.get('acceptedReceipts', []):
-                    if existing.get('commandId') == command_id and not existing.get('receipt', {}).get('stepId'):
-                        if existing.get('inputFingerprint') and existing['inputFingerprint'] != input_fingerprint:
+                for key in ('acceptedReceipts', 'pendingWrites'):
+                    for existing in task.get(key, []):
+                        if existing.get('receipt', {}).get('stepId'):
+                            continue
+                        same_command = existing.get('commandId') == command_id
+                        same_cli_call = call_id.startswith('cli:') and existing.get('callId') == call_id
+                        if not same_command and not same_cli_call:
+                            continue
+                        if not same_command or existing.get('type') != command_dict['type'] or (
+                            existing.get('inputFingerprint') and existing['inputFingerprint'] != input_fingerprint
+                        ):
                             raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
+                        if key == 'pendingWrites':
+                            raise ProjectError('原操作状态待核对，未重新派发。', 409, code='continuation_status_unknown')
                         if not existing.get('retryable') and existing.get('receipt'):
                             return existing['receipt']
                 if task['stage'] == 'running' and _write_step(task, call_id) is None:
                     return None
 
-                pending = task.setdefault('pendingWrites', [])
-                existing = next((item for item in pending if item.get('commandId') == command_id), None)
-                if existing is not None:
-                    if existing['inputFingerprint'] != input_fingerprint:
-                        raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
-                    raise ProjectError('原操作状态待核对，未重新派发。', 409, code='continuation_status_unknown')
-                pending.append({
+                task.setdefault('pendingWrites', []).append({
                     'commandId': command_id,
                     'callId': call_id,
                     'turnId': str(turn_id),
