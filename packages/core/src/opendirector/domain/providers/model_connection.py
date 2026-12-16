@@ -1,4 +1,6 @@
 """Connection fields for a model service, independent of stored configuration."""
+import hashlib
+import json
 from urllib.parse import urlsplit
 
 from opendirector.domain.projects import ProjectError
@@ -49,3 +51,16 @@ def connection_key(url: str, api_key: str, auth_mode: str, existing: dict | None
     if not existing or existing['url'] != url or (require_key and not existing['apiKey']):
         raise ProjectError('请填写该服务的 API Key；新地址不能复用原地址的密钥。', code='model_key_required')
     return existing['apiKey']
+
+
+def _identity(*parts) -> str:
+    return hashlib.sha256(json.dumps(parts, separators=(',', ':')).encode()).hexdigest()
+
+
+def configured_identity(config) -> str:
+    return _identity(config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto'))
+
+
+def accepted_identity(job) -> str:
+    model = job.inputSnapshot.model
+    return _identity(model.url, model.modelId, model.protocol, model.videoAdapter)
