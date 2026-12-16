@@ -352,8 +352,73 @@ try {
     "the retry attaches again and re-reads the conversation",
   );
   assert.equal(eventReads, 3, "each retry makes one attach request");
+  await page.unroute(assistant, stalePreflight);
+  await page.unroute(events, failFirstAttach);
+
+  const send = panel.getByRole("button", { name: "发送消息", exact: true });
+  const ordinary = [];
+  const openHistory = async () => {
+    await panel.getByRole("button", { name: "历史会话", exact: true }).click();
+    await panel.locator(".cw-assistant-session-row").first().waitFor();
+    await page.keyboard.press("Escape");
+  };
+  page.on("request", (request) => {
+    if (request.method() === "POST" && turns.test(request.url())) ordinary.push(request.postDataJSON());
+  });
+  await editor.fill("Result card: timeline");
+  await page.route(turns, commitWithoutResponse, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  await openHistory();
+  assert.equal((await api(path)).draft, "", "history must not restore an already submitted draft");
+  await send.click();
+  await panel.getByText("Timeline created.", { exact: true }).first().waitFor();
+  await send.waitFor();
+  assert.equal(ordinary.length, 1, "retrying a committed ordinary turn must not post again");
+  const project = await api(`/creation/projects/${projectId}`);
+  assert.equal(project.canvasItems.filter(item => item.kind === "timeline").length, 1);
+  assert.equal(await editorText(), "");
+  await editor.fill("Result card: timeline");
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("opendirector.chat.send.")) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  await page.route(turns, failTurns, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  assert.notEqual(ordinary[1].id, ordinary[0].id, "a deliberate repeat starts a new turn");
+  await send.click();
+  await panel.getByText("Timeline created.", { exact: true }).nth(1).waitFor();
+  assert.equal(ordinary[2].id, ordinary[1].id, "an uncommitted retry keeps the original ID");
+
+  await editor.fill("First draft");
+  await page.route(turns, commitWithoutResponse, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  await editor.fill("Changed draft");
+  await send.click();
+  await until(() => api(path), (value) => value.messages.some((item) => item.text === "Changed draft"),
+    "the edited request must reach the server");
+  assert.notEqual(ordinary[4].id, ordinary[3].id);
+  await send.waitFor();
+  await editor.fill("Restore after reload");
+  await page.route(turns, commitWithoutResponse, { times: 1 });
+  await send.click();
+  await panel.getByRole("alert").waitFor();
+  await openHistory();
+  await page.reload();
+  await page.locator('[data-testid="canvas-workspace"][aria-busy="false"]').waitFor();
+  if (await openChat.isVisible()) await openChat.click();
+  await panel.getByText("Restore after reload", { exact: true }).first().waitFor();
+  assert.equal(await editorText(), "", "reload recovers the saved turn without restoring its submitted text");
+  await editor.fill("A new unsent draft");
+  await openHistory();
+  assert.equal((await api(path)).draft, "A new unsent draft");
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
-  console.log(JSON.stringify({ passed: true, checks: 23 }));
+  console.log(JSON.stringify({ passed: true, checks: 31 }));
 } finally {
   await browser.close();
 }

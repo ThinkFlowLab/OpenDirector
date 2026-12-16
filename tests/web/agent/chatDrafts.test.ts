@@ -76,6 +76,26 @@ test("draftOf strips revision, activeTurnId, and messages for strict draft endpo
   ]);
 });
 
+test("queued saves skip a submitted snapshot and still save the next draft", async (t) => {
+  const drafts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    drafts.push(JSON.parse(String(init?.body)).draft);
+    return drafts.length === 1
+      ? Response.json({ detail: "Rejected" }, { status: 422 })
+      : Response.json({});
+  });
+  const value = conversation({ draft: "initial" });
+  rememberChat("retry", value);
+  await assert.rejects(flushChatDraft("retry", { forSend: true }));
+  await flushChatDraft("retry");
+  await Promise.all([flushChatDraft("retry", { forSend: true }), flushChatDraft("retry")]);
+  rememberChat("retry", value);
+  await flushChatDraft("retry");
+  rememberChat("retry", { ...value, draft: "new" });
+  await flushChatDraft("retry");
+  assert.deepEqual(drafts, ["initial", "initial", "initial", "new"]);
+});
+
 test("a busy draft is retried with the same serialized input", async (t) => {
   const bodies: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
