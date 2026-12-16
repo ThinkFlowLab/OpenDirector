@@ -385,7 +385,7 @@ try {
       sameNameDistinctFingerprints: true,
       turnReferencesUseSelectedAsset: true,
       canvasTimelineJobsUnchanged: true,
-      corruptBilingualRejected: true,
+      corruptLocalizedRejected: true,
       nestedOverrideRejected: true,
       rejectedUploadsLeaveNoAsset: true,
       utf16Readable: true,
