@@ -9,6 +9,7 @@ import {
   agentNodeSettings,
   agentGenerationBlocker,
   applyTextGenerationResult,
+  resolveTextSource,
 } from "../../../apps/web/src/features/canvas/textGeneration.ts";
 import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
 import {
@@ -39,6 +40,16 @@ const agent: ModelConfig = {
     videoModes: [],
   },
 };
+
+test("text generation preserves an explicit source and falls back to a single enabled Harness", () => {
+  const codex = { ...agent, id: "codex", connectionType: "harness", protocol: "harness_cli" } as const;
+  const claude = { ...codex, id: "claude" };
+  assert.equal(resolveTextSource([codex]), codex);
+  assert.equal(resolveTextSource([codex, claude]), undefined);
+  assert.equal(resolveTextSource([codex, agent]), agent);
+  assert.equal(resolveTextSource([agent, codex], codex.id), codex);
+  assert.equal(resolveTextSource([agent, claude], codex.id), undefined);
+});
 
 test("Agent settings and references validate before submitting text generation", () => {
   const node = createNode("text", undefined, { prompt: "write a story" });

@@ -22,6 +22,42 @@ from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector.installation import builtin_skills
 from opendirector_api.main import create_app
+from test_creation_canvas_service import media, project
+
+
+@pytest.mark.merge
+def test_enabled_harness_rewrites_video_prompt_without_an_api_language_model(project, monkeypatch):
+    store, project_id, session = project
+    item, _ = media(project, kind='video')
+    configs = ModelConfigs(store.local.repository)
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision)
+
+    async def rewrite(runtime, model, thinking, messages):
+        assert (runtime, model, thinking) == ('codex', None, 'auto')
+        assert 'A quiet story' in messages[1]['content']
+        return 'A quiet story in two shots.'
+
+    monkeypatch.setattr(prompt_rewrite, 'rewrite', rewrite)
+    with TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}) as client:
+        url = f'/api/creation/projects/{project_id}/items/{item.id}/optimize-prompt'
+        draft = {'prompt': 'A quiet story', 'assistantModel': {'runtime': 'codex'}}
+        builtin = client.post(url, json={**draft, 'assistantModel': {'runtime': 'default'}})
+        assert builtin.json()['code'] == 'prompt_optimization_model'
+        response = client.post(url, json=draft)
+        assert response.status_code == 200, response.text
+        assert response.json()['prompt'] == 'A quiet story in two shots.'
+        assert not store.snapshot(project_id).jobs
+
+        async def timeout(*_):
+            raise TimeoutError()
+
+        monkeypatch.setattr(prompt_rewrite, 'rewrite', timeout)
+        before = store.snapshot(project_id)
+        response = client.post(url, json=draft)
+        assert response.status_code == 504 and response.json()['code'] == 'prompt_optimization_cli_timeout'
+        assert store.snapshot(project_id) == before
 
 
 @pytest.mark.merge

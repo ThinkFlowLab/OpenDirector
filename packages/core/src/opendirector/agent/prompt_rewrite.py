@@ -3,10 +3,13 @@
 import asyncio
 from base64 import b64decode
 import json
+from io import BytesIO
 import os
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
+
+from PIL import Image
 
 from opendirector.agent import native
 from opendirector.agent.process import terminate
@@ -21,9 +24,8 @@ async def resolve_model(runtime, model):
     """
     if runtime != 'codex' or model:
         return model
-    from opendirector.agent.catalog import model_choices
-    choices = await model_choices('codex')
-    return next((item['id'] for item in choices if item.get('isDefault')), None)
+    from opendirector.agent.catalog import codex_default_choice
+    return (await codex_default_choice()).get('id')
 
 
 def cli_args(runtime):
@@ -62,6 +64,22 @@ def cli_args(runtime):
     raise ProjectError('提示词优化需要可直接运行的 Agent CLI，请检查安装。', 503, code='prompt_optimization_cli')
 
 
+def stage_codex_image(work: Path, number: int, url: str) -> Path:
+    header, encoded = url.split(',', 1)
+    data = b64decode(encoded, validate=True)
+    if header == 'data:image/jpeg;base64':
+        path = work / f'reference-{number}.jpg'
+    else:
+        path = work / f'reference-{number}.png'
+        if header != 'data:image/png;base64':
+            with Image.open(BytesIO(data)) as image:
+                image.thumbnail((2048, 2048))
+                image.convert('RGBA').save(path, 'PNG')
+            return path
+    path.write_bytes(data)
+    return path
+
+
 def codex_input(args, work, parts):
     text = []
     images = 0
@@ -70,8 +88,7 @@ def codex_input(args, work, parts):
             text.append(part['text'])
             continue
         images += 1
-        file = work / f'reference-{images}.jpg'
-        file.write_bytes(b64decode(part['image_url']['url'].split(',', 1)[1], validate=True))
+        file = stage_codex_image(work, images, part['image_url']['url'])
         args += ['--image', str(file)]
         text.append(f'[Attached image {images}]')
     return '\n\n'.join(text)

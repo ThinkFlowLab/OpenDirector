@@ -1467,7 +1467,7 @@ export function NodeComposer({
                     ]
                       .filter(Boolean)
                       .join(" · ") || undefined,
-                  group: providerLabel(item),
+                  group: item.connectionType === "harness" ? t("models.harness.tab") : providerLabel(item),
                 })),
               ]}
             />

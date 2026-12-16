@@ -321,7 +321,8 @@ export function useAssistantChat(
       const selections = { ...previous.modelSelections };
       let changed = false;
       for (const kind of ["agent", "image", "video", "audio"] as const) {
-        const options = catalog.models.filter(
+        const models = kind === "agent" ? catalog.models : catalog.generationModels;
+        const options = models.filter(
           (model) => model.kind === kind && isGenerationModel(model),
         );
         const preferred = kind === "agent" ? undefined
@@ -332,7 +333,7 @@ export function useAssistantChat(
           // before the assistant conversation has loaded. Loading the picker
           // must not silently change that choice to the API's first row.
           const resolution = kind === "agent" ? null
-            : resolveGenerationModel({}, kind, catalog.models);
+            : resolveGenerationModel({}, kind, models);
           next = kind === "agent" ? options[0]?.id ?? null
             : resolution?.status === "default" ? resolution.modelConfigId : null;
         }
@@ -343,7 +344,7 @@ export function useAssistantChat(
       }
       return changed ? { ...previous, modelSelections: selections } : previous;
     });
-  }, [projectId, loaded, catalog.connected, catalog.models, sending]);
+  }, [projectId, loaded, catalog.connected, catalog.models, catalog.generationModels, sending]);
 
   const agent = catalog.models.find(
     (model) =>

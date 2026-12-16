@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
 import { useLocalModels } from "./localModels.ts";
+import { chatRuntimeStatus, type AgentRuntime, type RuntimeInfo } from "./chat.ts";
 import type {
   ModelConfig,
+  ServiceModelConfig,
   ModelKind,
   VideoAdapter,
   VideoCapabilities,
@@ -59,7 +61,7 @@ export interface ModelConfigInput {
   modelId: string;
   apiKey: string;
   connectionType: "api" | "self_hosted";
-  protocol: NonNullable<ModelConfig["protocol"]>;
+  protocol: Exclude<ModelConfig["protocol"], null | "harness_cli">;
   authMode: "none" | "bearer";
   proxyMode?: "system" | "direct";
   inputModalities?: ModelConfig["inputModalities"];
@@ -146,6 +148,21 @@ export interface GeneralSettings {
   removeWatermark: boolean;
 }
 
+export type HarnessRuntime = Exclude<AgentRuntime, "default">;
+export type HarnessCapability = "agent" | "image" | "video" | "audio";
+export interface HarnessCapabilitiesInput {
+  runtime: HarnessRuntime;
+  capabilities: HarnessCapability[];
+}
+export interface HarnessConnection extends HarnessCapabilitiesInput {
+  verified: HarnessCapability[];
+}
+interface HarnessGenerationCatalog {
+  adapters: Record<HarnessRuntime, HarnessCapability[]>;
+  connections: HarnessConnection[];
+  models: ModelConfig[];
+}
+
 export function checkDraftAvailability(
   value: ModelConfigInput,
   configId?: string,
@@ -157,9 +174,9 @@ export function checkDraftAvailability(
 }
 
 /** Saved configurations remain distinct from disposable capability observations. */
-export function useBackendModels() {
-  const [models, setModels] = useState<ModelConfig[]>([]);
-  const modelsRef = useRef<ModelConfig[]>([]);
+export function useBackendModels(projectId: string) {
+  const [models, setModels] = useState<ServiceModelConfig[]>([]);
+  const modelsRef = useRef<ServiceModelConfig[]>([]);
   const epoch = useRef(0);
   const latestRefresh = useRef(0);
   const querySequence = useRef(0);
@@ -174,7 +191,71 @@ export function useBackendModels() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
-  const storeModels = useCallback((next: ModelConfig[]) => {
+  const [harnessCatalog, setHarnessCatalog] = useState<HarnessGenerationCatalog | null>(null);
+  const [harnessError, setHarnessError] = useState("");
+  const harnessSequence = useRef(0);
+  const [assistantRuntime, setAssistantRuntime] = useState<{ projectId: string; runtime: AgentRuntime } | null>(null);
+  const reportAssistantRuntime = useCallback((id: string, runtime: AgentRuntime | null) => {
+    setAssistantRuntime(current => {
+      if (!runtime) return current?.projectId === id ? null : current;
+      return current?.projectId === id && current.runtime === runtime ? current : { projectId: id, runtime };
+    });
+  }, []);
+  const runtime = assistantRuntime?.projectId === projectId ? assistantRuntime.runtime : null;
+  const activeHarness = runtime && runtime !== "default" ? runtime : null;
+  const [harnessCheck, setHarnessCheck] = useState<{
+    projectId: string; runtime: HarnessRuntime; attempt: number; status: RuntimeInfo["status"];
+  } | null>(null);
+  const [harnessAttempt, setHarnessAttempt] = useState(0);
+  const refreshActiveHarness = () => setHarnessAttempt(attempt => attempt + 1);
+  useEffect(() => {
+    if (!activeHarness) return;
+    const abort = new AbortController();
+    const record = (status: RuntimeInfo["status"]) => {
+      if (!abort.signal.aborted) setHarnessCheck({ projectId, runtime: activeHarness, attempt: harnessAttempt, status });
+    };
+    void chatRuntimeStatus(projectId, activeHarness, abort.signal, true)
+      .then(status => record(status.available ? status.status : "not_installed"))
+      .catch(() => record("unknown"));
+    return () => abort.abort();
+  }, [activeHarness, projectId, harnessAttempt]);
+  const activeHarnessStatus = !activeHarness ? null :
+    harnessCheck?.projectId === projectId && harnessCheck.runtime === activeHarness && harnessCheck.attempt === harnessAttempt
+      ? harnessCheck.status : "checking";
+  const generationModels = useMemo(() => {
+    const sources = activeHarnessStatus === "ready"
+      ? harnessCatalog?.models.filter(model => model.url === `harness://${activeHarness}`) ?? []
+      : [];
+    return [...models, ...sources];
+  }, [models, harnessCatalog, activeHarness, activeHarnessStatus]);
+  const refreshHarness = useCallback(async () => {
+    const sequence = ++harnessSequence.current;
+    try {
+      const query = activeHarnessStatus === "ready" && activeHarness === "codex" ? "?runtime=codex" : "";
+      const result = await request<HarnessGenerationCatalog>(`/harness-generation${query}`);
+      if (alive.current && sequence === harnessSequence.current) {
+        setHarnessCatalog(result);
+        setHarnessError("");
+      }
+    } catch (failure) {
+      if (alive.current && sequence === harnessSequence.current) setHarnessError(errorMessage(failure));
+    }
+  }, [activeHarness, activeHarnessStatus]);
+  const updateHarness = useCallback(async (path: string, init: RequestInit) => {
+    const sequence = ++harnessSequence.current;
+    const result = await request<HarnessGenerationCatalog>(`/harness-generation${path}`, init);
+    if (alive.current && sequence === harnessSequence.current) {
+      setHarnessCatalog(result);
+      setHarnessError("");
+    }
+  }, []);
+  const saveHarnessCapabilities = (value: HarnessCapabilitiesInput) => updateHarness("", json("PUT", value));
+  const verifyHarnessCapability = (runtime: HarnessRuntime, kind: HarnessCapability) =>
+    updateHarness("/verify", json("POST", { runtime, kind }));
+  useEffect(() => {
+    if (connected) void refreshHarness();
+  }, [connected, activeHarness, refreshHarness]);
+  const storeModels = useCallback((next: ServiceModelConfig[]) => {
     if (!alive.current) return;
     modelsRef.current = next;
     setModels(next);
@@ -193,7 +274,7 @@ export function useBackendModels() {
     setLoading(true);
     try {
       const [list, general] = await Promise.all([
-        request<ModelConfig[]>("/model-configs").then((list) => {
+        request<ServiceModelConfig[]>("/model-configs").then((list) => {
           list.forEach((model) => {
             if (model.availability) receiveAvailability(model.availability);
           });
@@ -340,7 +421,7 @@ export function useBackendModels() {
   };
   const save = async (value: ModelConfigInput, id?: string) => {
     epoch.current += 1;
-    const saved = await request<ModelConfig>(
+    const saved = await request<ServiceModelConfig>(
       `/model-configs${id ? `/${id}` : ""}`,
       json(id ? "PATCH" : "POST", value),
     );
@@ -355,7 +436,7 @@ export function useBackendModels() {
     appendOnly = false,
   ) => {
     epoch.current += 1;
-    const saved = await request<ModelConfig[]>(
+    const saved = await request<ServiceModelConfig[]>(
       "/model-configs/batch",
       json("POST", { ...value, modelIds, modelOptions, configId: id, storage, appendOnly }),
     );
@@ -405,6 +486,16 @@ export function useBackendModels() {
   return {
     localModels,
     models,
+    generationModels,
+    harnessCatalog,
+    harnessError,
+    refreshHarness,
+    activeHarness,
+    activeHarnessStatus,
+    reportAssistantRuntime,
+    refreshActiveHarness,
+    saveHarnessCapabilities,
+    verifyHarnessCapability,
     settings,
     error,
     connected,

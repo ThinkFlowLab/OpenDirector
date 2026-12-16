@@ -19,6 +19,7 @@ from opendirector.application.creation.creation_canvas import resolve_reference
 from opendirector.domain.agent_runtime import RuntimeId
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.creation.harness_sources import HARNESS_TURN_TIMEOUT_SECONDS
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, TEXT_REFERENCE_BYTES
 from opendirector.installation import builtin_skills
 from opendirector.integrations.chat_completions import chat_audio_input, chat_payload
@@ -174,7 +175,8 @@ class PromptOptimization:
             config = self.configs.resolve(chosen['id'], 'agent')
             inputs = config['inputModalities']
         accepts_video, accepts_audio = 'video' in inputs, 'audio' in inputs
-        generation = next((r for r in catalog if spec and r['id'] == str(spec.modelConfigId)), {})
+        generation = next((r for r in (*catalog, *self.configs.harness_sources())
+                           if spec and r['id'] == str(spec.modelConfigId)), {})
         mode = spec.parameters.videoMode if spec and spec.kind == 'video' else None
         profile = (generation.get('inputRules') or {}).get('profile')
         skill = SKILLS.get(profile) if item.kind == 'video' else None
@@ -248,13 +250,16 @@ class PromptOptimization:
             self._prepare, project_id, item_id, draft, inline, model_id, native)
         thinking = assistant_model.thinking if assistant_model else 'auto'
         try:
-            async with asyncio.timeout(110):
+            async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS if native else 110):
                 if native:
                     result = await self.cli_rewrite(assistant_model.runtime, assistant_model.runtimeModel,
                                                     thinking, messages)
                 else:
                     result = await self._configured_reply(config, messages, thinking)
-        except (GenerationError, TimeoutError):
+        except (GenerationError, TimeoutError) as failure:
+            if native and isinstance(failure, TimeoutError):
+                raise ProjectError('Harness 提示词优化超时，原提示词已保留。',
+                                   504, code='prompt_optimization_cli_timeout') from None
             raise ProjectError('文本模型优化失败，原提示词已保留。请检查文本模型配置后重试。',
                                502, code='prompt_optimization_provider') from None
         except (OSError, ValueError, KeyError, TypeError):

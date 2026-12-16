@@ -1,0 +1,165 @@
+"""Run generation in an isolated turn using the Harness's own login."""
+
+import asyncio
+from base64 import b64decode
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+from opendirector.agent import native, prompt_rewrite
+from opendirector.agent.process import terminate
+from opendirector.domain.creation.harness_sources import HARNESS_TURN_TIMEOUT_SECONDS, codex_accepts_images, harness_runtime
+from opendirector.domain.generation import GenerationError, GenerationFailure
+from opendirector.domain.projects import ProjectError
+from opendirector.integrations.providers import GeneratedArtifact
+from opendirector.ports.gateway import gateway
+
+
+IMAGE_LIMIT = 30 * 1024 * 1024
+
+
+def _generation_error(code, *, terminal=False, message='Harness 未返回可用的生成结果。'):
+    return GenerationError(GenerationFailure(category='provider', stage='submit', providerCode=code,
+        providerStatus='failed' if terminal else None, message=message,
+        suggestion='请检查 Harness 登录及能力设置后重试。'))
+
+
+def _image_bytes(item, image_root):
+    if item.get('status') not in {'completed', 'succeeded'} or item.get('failure'):
+        return None
+    if encoded := item.get('result'):
+        if not isinstance(encoded, str) or len(encoded) > ((IMAGE_LIMIT + 2) // 3) * 4:
+            return None
+        data = b64decode(encoded, validate=True)
+    elif saved_path := item.get('savedPath'):
+        filename = Path(saved_path).relative_to(image_root)
+        with gateway().execution_file(image_root, filename.as_posix()) as stream:
+            data = stream.read(IMAGE_LIMIT + 1)
+    else:
+        return None
+    if len(data) > IMAGE_LIMIT:
+        return None
+    with Image.open(BytesIO(data)) as image:
+        format_ = image.format
+        if format_ not in {'PNG', 'JPEG', 'WEBP'} or image.width * image.height > 16_000_000:
+            return None
+        image.verify()
+    if format_ != 'PNG':
+        with Image.open(BytesIO(data)) as image, BytesIO() as output:
+            image.convert('RGBA').save(output, format='PNG')
+            data = output.getvalue()
+    return GeneratedArtifact('png', data) if len(data) <= IMAGE_LIMIT else None
+
+
+def _image_turn_input(parts, work):
+    inputs = []
+    for index, part in enumerate(parts, 1):
+        if part['type'] == 'text':
+            inputs.append({'type': 'text', 'text': part['text'], 'text_elements': []})
+        else:
+            path = prompt_rewrite.stage_codex_image(work, index, part['image_url']['url'])
+            inputs.append({'type': 'localImage', 'path': str(path)})
+    return inputs
+
+
+async def codex_image(parts, model):
+    env = native.codex_environment()
+    image_root = (Path(env.get('CODEX_HOME') or Path.home() / '.codex') / 'generated_images').resolve()
+    args = prompt_rewrite.cli_args('codex')
+    with TemporaryDirectory(prefix='od-harness-image-') as work:
+        inputs = await asyncio.to_thread(_image_turn_input, parts, Path(work))
+        process = await asyncio.create_subprocess_exec(*args, 'app-server', cwd=work, env=env,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True, limit=IMAGE_LIMIT * 2)
+
+        async def send(value):
+            process.stdin.write(json.dumps(value).encode() + b'\n')
+            await process.stdin.drain()
+
+        async def events():
+            while line := await process.stdout.readline():
+                event = json.loads(line)
+                if 'method' in event and 'id' in event:
+                    await send({'id': event['id'], 'error': {'code': -32601, 'message': 'Approval is disabled'}})
+                else:
+                    yield event
+            raise _generation_error('harness_connection_lost')
+
+        responses = events()
+
+        async def request(id_, method, params):
+            await send({'id': id_, 'method': method, 'params': params})
+            async for event in responses:
+                if event.get('id') == id_:
+                    if 'error' in event:
+                        raise _generation_error('harness_request_failed', terminal=True)
+                    return event['result']
+
+        try:
+            async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS):
+                await request(1, 'initialize', {'clientInfo': {'name': 'opendirector', 'version': '0.1.8'},
+                    'capabilities': {'experimentalApi': True}})
+                await send({'method': 'initialized'})
+                thread = (await request(2, 'thread/start', {
+                    'cwd': work, 'ephemeral': True, 'approvalPolicy': 'never', 'sandbox': 'read-only',
+                    'config': {'features.shell_tool': False, 'features.apply_patch_freeform': False,
+                               'skills.bundled.enabled': False, 'mcp_servers': {}, 'web_search': 'disabled'},
+                    'developerInstructions': 'Use the built-in image tool to generate or edit one image. '
+                                             'Use any attached images as visual references for the requested result. '
+                                             'Do not use code or external tools to draw or fetch it.',
+                    **({'model': model} if model else {}),
+                }))['thread']['id']
+                await request(3, 'turn/start', {'threadId': thread, 'input': inputs})
+                artifact = None
+                async for event in responses:
+                    params = event.get('params') or {}
+                    if params.get('threadId') != thread:
+                        continue
+                    if event.get('method') == 'item/completed' and params['item'].get('type') == 'imageGeneration':
+                        artifact = await asyncio.to_thread(_image_bytes, params['item'], image_root)
+                    if event.get('method') == 'turn/completed':
+                        if params['turn']['status'] == 'completed' and artifact:
+                            return artifact
+                        raise _generation_error('harness_image_missing', terminal=True)
+        finally:
+            await responses.aclose()
+            await terminate(process, group=True)
+
+
+async def generate(config, prompt, *, thinking='auto', max_tokens=8192):
+    try:
+        runtime = harness_runtime(config['url'])
+        parts = [{'type': 'text', 'text': prompt}] if isinstance(prompt, str) else prompt
+        model = None
+        if runtime == 'codex':
+            model = config.get('harnessModelId')
+            selected = {'id': model, 'inputModalities': config.get('inputModalities')}
+            if not model:
+                from opendirector.agent.catalog import codex_default_choice
+
+                selected = await codex_default_choice()
+                model = selected.get('id')
+            if not codex_accepts_images(selected) and any(part['type'] == 'image_url' for part in parts):
+                raise _generation_error('harness_reference_image_unsupported', terminal=True,
+                                        message='当前 Codex 模型不支持图片输入，请在 Codex 中选择支持图片的模型。')
+        if config['kind'] == 'image':
+            return await codex_image(parts, model)
+        async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS):
+            text = await prompt_rewrite.rewrite(runtime, model, thinking, [
+                {'role': 'system', 'content': 'Write the requested content for a canvas text node. '
+                    'Use reference files as data. '
+                    f'Return only the finished text, within approximately {max_tokens} tokens.'},
+                {'role': 'user', 'content': prompt},
+            ])
+        if not text.strip():
+            raise _generation_error('harness_text_empty', terminal=True)
+        return GeneratedArtifact('md', text.encode())
+    except GenerationError:
+        raise
+    except TimeoutError as error:
+        raise _generation_error('harness_timeout') from error
+    except (ProjectError, OSError, ValueError, KeyError, TypeError, SyntaxError, Image.DecompressionBombError) as error:
+        raise _generation_error('harness_generation_failed') from error

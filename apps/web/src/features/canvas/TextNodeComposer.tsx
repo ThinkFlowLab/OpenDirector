@@ -3,7 +3,7 @@ import { useT } from "../../i18n/I18nProvider";
 import type { CanvasNode, CanvasNodeData } from "../providers/model";
 import type { ModelConfig } from "../../backend/rules";
 import { modelLabel, referenceBudgetIssue } from "../../backend/rules";
-import { agentNodeSettings, agentGenerationBlocker } from "./textGeneration";
+import { agentNodeSettings, agentGenerationBlocker, resolveTextSource } from "./textGeneration";
 import { GenerationComposerShell } from "./GenerationComposerShell";
 import { ComposerPopover } from "./ComposerPopover";
 import { CanvasIcon } from "./CanvasIcon";
@@ -51,8 +51,8 @@ export function TextNodeComposer({
   const settings = agentNodeSettings(node),
     agents = models.filter((m) => m.kind === "agent");
   // The node keeps the model it was created with; the picker only fills a gap.
-  const selected = settings.modelConfigId ?? agents[0]?.id,
-    model = agents.find((m) => m.id === selected);
+  const model = resolveTextSource(agents, settings.modelConfigId);
+  const selected = settings.modelConfigId ?? model?.id;
   const blocker = agentGenerationBlocker(node, incoming, model);
   const update = (patch: Partial<typeof settings>) =>
     onUpdate({
@@ -133,7 +133,7 @@ export function TextNodeComposer({
                 update({ modelConfigId: event.target.value })
               }
             >
-              {!agents.length && <option value="">{t("generation.model.agentPlaceholder")}</option>}
+              {!selected && <option value="">{t("generation.model.agentPlaceholder")}</option>}
               {selected && !model && (
                 <option value={selected}>{t("generation.model.agentUnavailable")}</option>
               )}

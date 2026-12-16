@@ -148,9 +148,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const readOnly = editingState?.mode === "preview";
   const editHandoffPending = editSession.working && !readOnly;
   const assistantModel = useRef<{ projectId: string; selection: AssistantModelSelection | null }>(null);
+  const reportAssistantRuntime = rt.backendCatalog.reportAssistantRuntime;
   const onAgentModel = useCallback((projectId: string, selection: AssistantModelSelection | null) => {
     assistantModel.current = { projectId, selection };
-  }, []);
+    reportAssistantRuntime(projectId, selection?.runtime ?? null);
+  }, [reportAssistantRuntime]);
   const timelineOutput = useTimelineOutput(rt.doc.id, rt.doc.nodes);
   const runLayoutPending = useRef(false);
   const {
@@ -2245,7 +2247,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 node={composerNode}
                 incoming={composerIncoming}
                 referenceControls={generationReferenceControls(composerNode)}
-                models={backendCatalog.models}
+                models={backendCatalog.generationModels}
                 onCheckModels={backendCatalog.refreshAvailability}
                 onUpdate={(patch) =>
                   command({
@@ -2347,7 +2349,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     },
                   );
                 }}
-                backendModels={backendCatalog.models}
+                backendModels={backendCatalog.generationModels}
                 onCheckModels={backendCatalog.refreshAvailability}
                 removeWatermark={backendCatalog.settings?.removeWatermark}
                 modelSetupFor={modelSetupFor}

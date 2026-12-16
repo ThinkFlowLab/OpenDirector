@@ -8828,7 +8828,7 @@
           },
           "size": {
             "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -10872,10 +10872,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -10899,7 +10900,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11070,10 +11072,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -11097,7 +11100,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11255,10 +11259,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -11282,7 +11287,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11423,6 +11429,21 @@
             "title": "Modelid",
             "type": "string"
           },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Native Harness model resolved for this generation job.",
+            "title": "Harnessmodelid"
+          },
           "url": {
             "description": "Provider API base URL.",
             "maxLength": 2048,
@@ -11449,16 +11470,18 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -30279,7 +30302,7 @@
           },
           "size": {
             "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -32399,10 +32422,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -32426,7 +32450,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -32588,10 +32613,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -32615,7 +32641,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -32779,10 +32806,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -32806,7 +32834,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -32951,6 +32980,21 @@
             "title": "Modelid",
             "type": "string"
           },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Native Harness model resolved for this generation job.",
+            "title": "Harnessmodelid"
+          },
           "url": {
             "description": "Provider API base URL.",
             "maxLength": 2048,
@@ -32977,16 +33021,18 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"

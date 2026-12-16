@@ -1041,7 +1041,7 @@ export function AssistantPanel({
             />
             <ModelPicker
               includeAgent={false}
-              models={catalog.models}
+              models={catalog.generationModels}
               selections={value.modelSelections}
               onStartLocal={catalog.localModels.start}
               disabled={readOnly || !chat.loaded || !catalog.connected}

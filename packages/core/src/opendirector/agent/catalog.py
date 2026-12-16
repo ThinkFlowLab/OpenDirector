@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from opendirector.agent.native import codex_environment, executable
 from opendirector.agent.process import terminate
+from opendirector.domain.creation.harness_sources import codex_accepts_images
 from opendirector.domain.projects import ProjectError
 
 
@@ -19,6 +20,7 @@ class ModelChoice(BaseModel):
     label: str
     efforts: list[str] = Field(default_factory=list)
     isDefault: bool = Field(default=False, exclude_if=lambda value: not value)
+    inputModalities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 async def opencode_fallback(binary: str, configured_providers: list[str]) -> str | None:
@@ -155,8 +157,9 @@ async def model_choices(runtime: str) -> list[dict]:
                         break
                 choices = [ModelChoice(id=item['model'], label=item['displayName'],
                     efforts=[effort['reasoningEffort'] for effort in item.get('supportedReasoningEfforts', [])],
+                    inputModalities=item.get('inputModalities'),
                     isDefault=item['model'] == configured if configured else item.get('isDefault', False))
-                    for item in rows if not item.get('hidden', False)]
+                    for item in rows if not item.get('hidden', False) or item['model'] == configured]
                 if configured and not any(item.id == configured for item in choices):
                     choices.insert(0, ModelChoice(id=configured, label=configured, isDefault=True))
                 return [item.model_dump() for item in choices]
@@ -169,3 +172,15 @@ async def model_choices(runtime: str) -> list[dict]:
         raise ProjectError('读取 CLI 模型列表失败，请重试或检查 CLI 配置。', 503) from error
     finally:
         await terminate(process, group=True)
+
+
+async def codex_default_choice() -> dict:
+    return next((item for item in await model_choices('codex') if item.get('isDefault')), {})
+
+
+async def refresh_codex_image_input(configs) -> None:
+    try:
+        choice = await codex_default_choice()
+    except ProjectError:
+        choice = {}
+    configs.codex_image_input = codex_accepts_images(choice)

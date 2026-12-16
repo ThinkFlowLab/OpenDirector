@@ -3,7 +3,7 @@ import { ModelLogo } from "../providers/ModelLogo";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { CanvasIcon as Icon } from "../canvas/CanvasIcon";
 import type { ModelConfig, ModelKind } from "../../backend/rules";
-import { isGenerationModel } from "../../backend/rules";
+import { isGenerationModel, modelLabel } from "../../backend/rules";
 import type { ModelSelections } from "../../backend/chat";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
@@ -28,11 +28,12 @@ function modelOptions(models: ModelConfig[], kind: ModelKind) {
     const duplicate = options.some(
       (item) => item.id !== model.id && item.modelId === model.modelId,
     );
+    const label = model.connectionType === "harness" ? modelLabel(model) : model.modelId;
     return {
       id: model.id,
       modelId: model.modelId,
       localDeployment: model.localDeployment,
-      label: duplicate ? `${model.modelId} · ${host}` : model.modelId,
+      label: duplicate ? `${label} · ${host}` : label,
       description: [modelDescription(model), host].filter(Boolean).join(" · "),
     };
   });

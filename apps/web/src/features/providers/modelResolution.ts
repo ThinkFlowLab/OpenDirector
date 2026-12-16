@@ -37,7 +37,8 @@ function candidates(mode: GenerationKind, models: readonly ModelConfig[]) {
   return models
     .filter((model) => model.kind === mode && isGenerationModel(model))
     .sort(
-      (a, b) => a.modelId.localeCompare(b.modelId) || a.id.localeCompare(b.id),
+      (a, b) => Number(a.connectionType === "harness") - Number(b.connectionType === "harness")
+        || a.modelId.localeCompare(b.modelId) || a.id.localeCompare(b.id),
     );
 }
 
