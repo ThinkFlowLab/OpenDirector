@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from filelock import Timeout
+from filelock import FileLock, Timeout
 
 from opendirector.agent.conversations import ConversationIndex
 from opendirector.agent.decision_models import (
@@ -1144,6 +1144,25 @@ class DecisionStore:
         if task is not None:
             _require_write_allowed(task, turn_id)
 
+    def _guard_read_operation(self, project_id: UUID, call_id: str, preflight: ExitStack | None = None) -> None:
+        if not call_id.startswith('cli:'):
+            return
+        try:
+            operation_id = UUID(call_id[4:])
+        except ValueError:
+            return
+        path = child(child(self.projects.state_dir, 'locks'), f'read-{project_id}-{operation_id}.lock')
+        if preflight is None and not path.exists():
+            return
+        lock = FileLock(path, timeout=0, thread_local=False)
+        try:
+            if preflight is None:
+                with lock:
+                    return
+            preflight.enter_context(lock)
+        except Timeout:
+            raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict') from None
+
     def record_pending_write(
         self,
         project_id: UUID,
@@ -1186,6 +1205,8 @@ class DecisionStore:
                             raise ProjectError('原操作状态待核对，未重新派发。', 409, code='continuation_status_unknown')
                         if not existing.get('retryable') and existing.get('receipt'):
                             return existing['receipt']
+                if step is None:
+                    self._guard_read_operation(project_id, call_id)
                 if task['stage'] == 'running' and step is None:
                     return None
 
@@ -1331,8 +1352,12 @@ class DecisionStore:
         summary: str,
         *,
         step_id: str | None = None,
+        input_fingerprint: str | None = None,
+        preflight: ExitStack | None = None,
+        read_step_id: str | None = None,
+        file_receipt: dict | None = None,
     ) -> dict | None:
-        """Record verifiable completion of a read or inspection step during plan execution."""
+        """Check a read before dispatch or record a verified read or inspection."""
         try:
             with self._open_store(project_id) as (_, directory, _, data):
                 task = self._find_task(data, turn_id)
@@ -1340,10 +1365,9 @@ class DecisionStore:
                     if step_id is not None:
                         raise ProjectError('找不到当前对话任务上下文。', 404, code='missing_object')
                     return None
-                if not write_allowed(task, turn_id):
-                    if step_id is not None:
-                        raise ProjectError('当前计划尚未确认，不能标记执行步骤完成。', 409, code='plan_confirmation_required')
-                    return None
+                allowed = write_allowed(task, turn_id)
+                if step_id is not None and not allowed:
+                    raise ProjectError('当前计划尚未确认，不能标记执行步骤完成。', 409, code='plan_confirmation_required')
                 steps = (task.get('plan') or {}).get('steps', [])
                 by_call = {f"cli:{step_operation_id(task, step)}": step for step in steps}
                 by_id = {step['id']: step for step in steps}
@@ -1361,13 +1385,15 @@ class DecisionStore:
                         )
                     ):
                         raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
+                    if call_id != expected_call:
+                        self._guard_read_operation(project_id, call_id)
                     if call_id != expected_call and task['stage'] != 'running':
                         raise ProjectError('步骤标识与操作 ID 不一致。', 409)
                     effective_call = expected_call
                 else:
                     if not call_id.startswith('cli:'):
                         return None
-                    target = by_call.get(call_id)
+                    target = by_call.get(call_id) if allowed else None
                     effective_call = call_id
 
                 kind = 'inspection' if step_id is not None else 'read'
@@ -1384,18 +1410,30 @@ class DecisionStore:
                 if existing is not None and (
                     not existing.get('receipt', {}).get('stepId') or existing.get('type') != tool_name
                     or existing['receipt'].get('summary') != summary
+                    or existing.get('inputFingerprint') != input_fingerprint
                 ):
                     raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
-                if target is None:
+                if preflight is not None:
+                    if existing is not None:
+                        return existing['receipt']
+                    self._guard_read_operation(project_id, call_id, preflight if target is not None else None)
+                    return {'status': 'pending', 'stepId': target['id']} if target is not None else None
+                if target is None and read_step_id is None:
                     return None
                 if existing is None:
-                    command_id = str(step_operation_id(task, target))
-                    receipt = {'status': 'verified', 'stepId': target['id'], 'tool': tool_name, 'summary': summary}
+                    command_id = effective_call.removeprefix('cli:')
+                    receipt = {'status': 'verified', 'stepId': read_step_id or target['id'], 'tool': tool_name, 'summary': summary}
+                    if file_receipt is not None:
+                        receipt['result'] = file_receipt
                     task['acceptedReceipts'].append(
-                        self._receipt_entry(command_id, effective_call, turn_id, tool_name, receipt)
+                        self._receipt_entry(command_id, effective_call, turn_id, tool_name, receipt,
+                                            input_fingerprint=input_fingerprint)
                     )
-                target['status'] = 'completed'
+                if target is not None:
+                    target['status'] = 'completed'
                 self._write_raw(directory, data)
+                if target is None:
+                    return None
                 return {
                     'status': 'completed',
                     'stepId': target['id'],

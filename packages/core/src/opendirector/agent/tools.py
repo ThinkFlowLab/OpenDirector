@@ -1,6 +1,6 @@
 """Business commands shared by every agent runtime."""
 import asyncio
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from copy import deepcopy
 import difflib
 import hashlib
@@ -513,6 +513,46 @@ class AgentTools:
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto',
                       motion_inspect_session=None, stop_event=None) -> JsonValue:
+        args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
+                execution_directory, motion_inspect_session, stop_event)
+        task_read = name in TASK_TOOLS and arguments.get('action') == 'get'
+        if not call_id.startswith('cli:') or not (task_read or name in {
+            'read_project', 'query', 'read', 'local_models', 'model_availability', 'voice_list', 'timeline_package_export',
+            'asset_download', 'motion_skills', 'motion_skill_read', 'motion_scene', 'motion_inspect',
+        }):
+            return await self._dispatch(*args, runtime_model=runtime_model, thinking=thinking)
+
+        fingerprint = sha256(json.dumps(arguments, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        step = (project_id, turn_id, call_id, name, 'completed')
+        with ExitStack() as stack:
+            try:
+                prior = await asyncio.to_thread(
+                    self.decisions.record_step_completion, *step, input_fingerprint=fingerprint, preflight=stack,
+                )
+            except ProjectError as err:
+                if err.code == 'command_conflict':
+                    err._invalid_tool_input = True
+                raise
+            if prior and 'result' in prior:
+                return prior['result']
+            result = await self._dispatch(*args)
+            if prior is None or prior['status'] != 'pending':
+                return result
+            if isinstance(result, dict) and (result.get('error') or result.get('status') == 'rejected' or result.get('ok') is False):
+                return result
+            file_receipt = None
+            if name in {'asset_download', 'timeline_package_export'}:
+                file_receipt = result
+            elif name == 'motion_inspect' and arguments.get('outputDir'):
+                file_receipt = {k: result[k] for k in ('ok', 'filmstripPath', 'mobileFilmstripPath') if k in result}
+            await asyncio.to_thread(
+                self.decisions.record_step_completion, *step, input_fingerprint=fingerprint,
+                read_step_id=prior['stepId'], file_receipt=file_receipt,
+            )
+            return result
+
+    async def _dispatch(self, project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
+                        execution_directory, motion_inspect_session, stop_event, *, runtime_model=None, thinking='auto'):
         if name in {'audio_transcribe', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
                     'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             try:
@@ -572,10 +612,6 @@ class AgentTools:
                 if task['tool'] != tool:
                     raise ProjectError(refusal, 422, code='invalid_input')
                 if action == 'get':
-                    if call_id.startswith('cli:'):
-                        await asyncio.to_thread(
-                            self.decisions.record_step_completion, project_id, turn_id, call_id, name, 'completed',
-                        )
                     return task
             payload = {'taskId': task_id, 'action': action, 'tool': tool}
             if action == 'submit':
@@ -630,16 +666,7 @@ class AgentTools:
         args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
                 execution_directory, motion_inspect_session, stop_event)
         if name not in {'timeline_package_import', 'voice_create', 'voice_delete'}:
-            result = await self._execute(*args)
-            failed = isinstance(result, dict) and (result.get('error') or result.get('status') == 'rejected' or result.get('ok') is False)
-            if call_id.startswith('cli:') and not failed and name in {
-                'read_project', 'query', 'read', 'local_models', 'model_availability', 'voice_list', 'timeline_package_export', 'asset_download',
-                'motion_skills', 'motion_skill_read', 'motion_scene', 'motion_inspect',
-            }:
-                await asyncio.to_thread(
-                    self.decisions.record_step_completion, project_id, turn_id, call_id, name, 'completed',
-                )
-            return result
+            return await self._execute(*args)
         import_request = _tool_input(TimelinePackageImportFile, arguments) if name == 'timeline_package_import' else None
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
         command = {'commandId': str(command_id), 'type': name, 'payload': arguments}

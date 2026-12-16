@@ -714,6 +714,117 @@ async def test_step_operation_kind_survives_gateway_recreation(project, tmp_path
         assert store.get_task(pid, tid) == revised and not projects.snapshot(pid).assets
 
 
+def read_step_gateway(project, tmp_path, mode):
+    from test_creation_assets import import_asset
+
+    projects, pid, session = project
+    asset, _, _ = import_asset(project)
+    store = DecisionStore(projects)
+    tid = uuid4()
+    store.begin_task(pid, uuid5(pid, 'assistant'), tid, mode=mode, runtime='codex', referenced_asset_ids=[])
+    store.save_plan(pid, tid, UpdatePlanInput(summary='Review', steps=[{'content': 'Review', 'kind': 'read'}]))
+    turn = claim_execution(store, pid, tid, session) if mode == 'ask' else tid
+    task = store.get_task(pid, tid)
+    step, = task['plan']['steps']
+
+    async def call(name, arguments):
+        tools = AgentTools(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+        gateway = ToolGateway(tools, RunContext(
+            runtime='codex', project_id=pid, turn_id=turn, session=session, directory=tmp_path,
+            config=None, messages=[], selected_skills=[], mode=mode, task_id=tid, task_stage=task['stage'],
+        ))
+        gateway.execution_directory = tmp_path
+        try:
+            return await gateway.call(f"cli:{step['operationId']}", name, arguments)
+        finally:
+            await gateway.close()
+
+    download = {'assetId': str(asset.id), 'revision': asset.revision, 'path': 'a.png'}
+    return call, download, lambda: store.get_task(pid, tid)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
+@pytest.mark.parametrize('change', ['view', 'tool', 'path'])
+async def test_cli_read_identity_survives_gateway_recreation(project, tmp_path, mode, change):
+    call, download, get_task = read_step_gateway(project, tmp_path, mode)
+    if change == 'path':
+        invalid = await call('asset_download', {**download, 'revision': 0})
+        assert invalid.error and not (tmp_path / 'a.png').exists()
+        original = ('asset_download', download)
+    else:
+        original = ('read_project', {'view': 'summary'})
+    first = await call(*original)
+    assert first.error is None
+    verified = get_task()
+    if change == 'path':
+        (tmp_path / 'a.png').unlink()
+    if change == 'view':
+        conflict = await call('read_project', {'view': 'full'})
+    else:
+        conflict = await call('asset_download', {**download, 'path': 'b.png'})
+    assert conflict.error and conflict.value['code'] == 'command_conflict'
+    assert not (tmp_path / 'b.png').exists()
+    assert (await call(*original)).value == first.value
+    assert not (tmp_path / 'a.png').exists()
+    assert get_task() == verified
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
+async def test_concurrent_gateways_cannot_redirect_read_step_download(project, tmp_path, monkeypatch, mode):
+    from threading import Event
+    from opendirector.application.library import creation_assets
+    from test_creation_assets import png
+
+    projects, pid, session = project
+    call, download, get_task = read_step_gateway(project, tmp_path, mode)
+    task = get_task()
+    original, = task['plan']['steps']
+    started, release = Event(), Event()
+    copy = creation_assets.copy_verified_asset
+
+    def pause_first_copy(*args, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(10)
+        return copy(*args, **kwargs)
+
+    async def reject_redirect(path):
+        conflict = await asyncio.wait_for(call('asset_download', {**download, 'path': path}), 5)
+        assert conflict.error and conflict.value['code'] == 'command_conflict'
+        assert not (tmp_path / path).exists()
+
+    monkeypatch.setattr(creation_assets, 'copy_verified_asset', pause_first_copy)
+    pending = asyncio.create_task(call('asset_download', download))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        await reject_redirect('b.png')
+        DecisionStore(projects).adjust_plan(pid, session, task['taskId'], PlanAdjustInput(
+            planRevision=1, retainStepIds=[], steps=['New'],
+        ))
+        await reject_redirect('c.png')
+        if mode == 'auto':
+            write = await asyncio.wait_for(call('execute_command', {
+                'type': 'asset.writeText', 'payload': {'name': 'other.md', 'text': 'Unexpected'},
+            }), 5)
+            assert write.error and write.value['code'] == 'command_conflict'
+            assert len(projects.snapshot(pid).assets) == 1
+    finally:
+        release.set()
+        first = await asyncio.wait_for(pending, 5)
+    assert first.error is None and first.value['path'] == 'a.png'
+    assert (tmp_path / 'a.png').read_bytes() == png()
+    await reject_redirect('d.png')
+    revised = get_task()
+    receipt, = revised['acceptedReceipts']
+    assert receipt['status'] == 'verified' and receipt['receipt']['stepId'] == original['id']
+    assert receipt['callId'] == f"cli:{original['operationId']}"
+    replacement, = revised['plan']['steps']
+    assert replacement['status'] == 'pending'
+    assert step_operation_id(revised, replacement) != step_operation_id(task, original)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('mode', ['ask', 'auto'])
 @pytest.mark.parametrize('motion_first', [False, True])
