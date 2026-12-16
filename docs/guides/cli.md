@@ -71,7 +71,13 @@ Pass `--operation-id UUID` before a write subcommand for idempotent retries. Rep
 
 读取类查询 `job.get`、`object.get`、`canvas.status`、`job.status` 与 `receipt.get` 不占用本轮执行锁，因此等待任务或查询回执不会阻塞同轮其他工具调用。`job.status` 是 `job wait` 使用的批量查询：一次快照读取回答整组任务，并按需等待终态。
 
-普通终端写入申请独立编辑租约，完成后释放。浏览器窗口打开工程后会一直保留编辑权，关闭标签页也不会释放，此时 CLI 写入会返回占用错误，并提示可改用 `--take-over`。在子命令前加 `--take-over` 会把编辑权从该窗口移到本次命令：原窗口立即转为预览，未完成的保存会被拒绝，之后可用“在此编辑”收回。Agent 使用 `--take-over` 前须先征得用户同意。本次命令持有的编辑权与普通 CLI 写入一样为 60 秒且不自动续期，进程被强行终止也不会长期占用；单条命令（例如上传大文件）超过 60 秒时，写入可能因会话过期被拒，原窗口此时已转为预览，需要重新执行或在窗口中收回。使用 `--session UUID` 时，接管的编辑权留在该会话、命令结束后不释放，仍在 60 秒后过期，除非该会话自行续期。
+普通 CLI 写入申请独立的 60 秒租约，可与正在编辑同一工程的浏览器协作。命令结束时默认释放租约。使用 `--session UUID` 可保留该命令行会话，租约到期后需重新打开。若明确指定本工程正在编辑的浏览器会话，命令沿用该会话，退出时不会关闭它。文件锁、节点锁和版本检查仍然生效。画布顶栏会提示外部工具或 AI 助手的修改，撤销或重做前可查看操作来源。互不影响的画布改动会自动合并。同一节点发生冲突时，其他改动可先保存，请逐个选择要保留的版本。删除与编辑相遇时，先核对所选操作是删除还是保留节点。确认期间选项暂时锁定，刷新失败后可以修改选择并重试。并发移动导致分组循环或缺少父分组时，画布保留本地草稿。请调整分组，或先导出副本再重新加载。
+
+如需独占浏览器编辑权，在子命令前加 `--take-over`。原窗口转为预览，未完成的保存可能被拒绝，可通过“在此编辑”收回。Agent 接管前须征得用户同意。接管租约同样是 60 秒，长时间操作可能需要重新执行。
+
+CLI writes use an independent 60-second lease alongside an editing browser. Commands normally release the lease on exit. Use `--session UUID` to keep a CLI session until expiry. Supplying the active browser session ID for this project reuses its editing session and leaves it open on exit. Locks and version checks still apply. The canvas identifies external and assistant changes in the toolbar and undo or redo labels. Independent changes merge automatically and can save while you resolve conflicts. For each conflict, choose a version and check whether that choice keeps or deletes the node. Choices are locked during confirmation. If the refresh fails, you can change your selection and retry. If concurrent moves create a cycle or leave a group without its parent, the canvas keeps your local draft. Adjust the grouping or export a copy before reloading.
+
+Use `--take-over` before a subcommand only when you need the browser's editing rights. The former editor enters preview and pending saves may fail. Use **Edit here** to reclaim editing. Agents need the user's agreement before takeover. The takeover lease also expires after 60 seconds, so longer operations may require a retry.
 
 Agent 的 Shell 通过 PATH 使用同一个 `opendirector`。宿主提供受令牌保护的本轮连接、工程范围、编辑会话和执行目录，文件登记限制在本轮执行目录。每次调用产生业务活动及回执，供聊天与轨迹页展示。
 
@@ -211,6 +217,28 @@ Use **Expand editor** for a viewport-filling source/preview window. Both views e
 
 通过「展开编辑」打开铺满应用视口的源码／预览窗口。两个界面编辑同一节点，切换视图和返回画布时保留源码选区、光标及滚动位置。「完成」、关闭和 Escape 与行内编辑一致，结束当前编辑界面但不丢弃草稿；撤销可还原完成的编辑。保存失败时保留本地草稿以便修正、重试。链接使用与助手回复相同的确认卡片。
 
+### Screenplay view / 剧本视图
+
+Select a text card and open the assistant. **Adapt to script** adds the saved node reference and a request to the chat draft. Edit the request before sending. The bundled `screenplay` skill is included when available and supported, unless a skill is already selected. The request asks the Agent to publish a new version of the same node. **Review script** asks for feedback in chat and is the only script action on a locked node. If the referenced text has changed, confirm the update to use the latest saved version or cancel to keep the draft as it is. Check the actual result after the run. No media generation is requested.
+
+The same Markdown works when written by hand or via CLI. Use a numbered heading such as `## Scene 1 INT. STATION – NIGHT`, then `Cast: Lan, Jo`, `△ Lan unfolds the ticket.` and `Jo (quietly): Are you leaving?` on separate lines. In **Expand editor → Script**, choose a character to filter scenes and highlight their lines. Choose that character again to clear the filter. **Edit scene** selects its source. **Add scene** appends an editable template. Dialogue time estimates use 3.5 Chinese characters or 2.5 English words per second. They exclude pauses and action.
+
+选中有正文的文本卡片，打开 AI 助手，点击「改成剧本」。助手会把已保存的节点引用和改写要求放进草稿，你可以补充时长、风格和必须保留的台词，再发送。运行环境支持且已发现内置 `screenplay` 技能时，草稿会带上该技能，已有技能选择会保留。改写要求 Agent 将新版本写回同一节点。「审稿」要求在对话里给建议，锁定的节点仅提供此操作。如果引用的正文已修改，确认更新即可使用最新保存的版本，取消则保留原草稿。这些任务都只处理文字，实际结果以运行回执和画布为准。
+
+也可以手写或通过 CLI 写入同样的 Markdown。每行写一项，例如
+
+```markdown
+# 末班车
+## 场1 夜 内 候车厅
+出场：林夏、陈舟
+△ 林夏摊开车票。
+陈舟（轻声）：你要走了吗？
+```
+
+「展开编辑」会自动识别带编号的中英文场头，切换界面语言不会改动正文。进入「剧本」后，点角色筛选场次并高亮其对白，再点一次取消筛选。「编辑本场」会选中对应源码，「添加一场」会在末尾追加可编辑模板。对白时长按每秒 3.5 个汉字或 2.5 个英文单词估算，不含停顿和动作。
+
+### Text commands / 文本命令
+
 ```bash
 opendirector --project PROJECT_UUID canvas text --help
 opendirector --project PROJECT_UUID --operation-id OPERATION_UUID canvas text create \
@@ -267,9 +295,9 @@ Use `project show` to get the asset ID and revision. `asset download` copies the
 
 ## Speech transcription / 语音转录
 
-Use `audio transcribe` with one registered audio or video asset. `--model` selects a speech recognition configuration; when omitted, the first matching model is used. It shares the UI's transcription service and saves a text transcript plus JSON containing timestamped speaker segments. The task ID is the stable operation ID: query it, cancel it, or explicitly publish successful outputs to the canvas. Agents use `audio_transcribe` and `transcription_task` with the same project scope and validation.
+Use `audio transcribe` with one registered audio or video asset. `--model` selects a speech recognition configuration; if omitted, OpenDirector prefers a ready model and skips stopped deployments. An explicit selection never falls back to another model. Qwen3-ASR-0.6B saves a text transcript. MOSS-Transcribe-Diarize also saves timestamped speaker segments as JSON. The task ID is the stable operation ID: query it, cancel it, or explicitly publish successful outputs to the canvas. Agents use `audio_transcribe` and `transcription_task` with the same project scope and validation.
 
-用 `audio transcribe` 转录一段已登记的音频或视频。`--model` 指定语音识别模型配置；省略时使用第一个匹配模型。它和界面共用转录服务，保存文本及包含时间戳、说话人分段的 JSON。固定的操作 ID 同时是任务 ID，可用来查询、取消，或明确发布成功结果到画布。Agent 使用 `audio_transcribe` 和 `transcription_task`，遵守相同的工程范围和校验规则。
+用 `audio transcribe` 转录一段已登记的音频或视频。`--model` 指定语音识别模型配置；省略时优先使用就绪模型，跳过已停止的部署。明确指定的模型不可用时不会自动换模。Qwen3-ASR-0.6B 仅保存转录文本。MOSS-Transcribe-Diarize 还会保存包含时间戳和说话人分段的 JSON。固定的操作 ID 同时是任务 ID，可用来查询、取消，或明确发布成功结果到画布。Agent 使用 `audio_transcribe` 和 `transcription_task`，遵守相同的工程范围和校验规则。
 
 ```sh
 opendirector audio transcribe --asset-id ASSET_ID --operation-id TASK_ID --model ASR_MODEL_CONFIG_ID
@@ -277,9 +305,9 @@ opendirector audio transcription-task TASK_ID
 opendirector audio transcription-task TASK_ID --action publish
 ```
 
-MOSS-Transcribe-Diarize performs recognition rather than speech generation, so it is not listed in the audio generation picker. A missing optional capability declaration stays `unknown` and does not disable the configured transcription adapter; a running process alone does not prove a successful transcription.
+The audio generation picker excludes speech recognition models. A missing optional capability declaration stays `unknown` and does not disable the configured transcription adapter; a running process alone does not prove a successful transcription.
 
-MOSS-Transcribe-Diarize 用于识别语音，因此不列入音频生成选择器。服务未提供可选能力声明时保持 `unknown`，不会因此禁用已配置的转录适配器；进程运行也不代表转录任务已成功。
+音频生成选择器不列出语音识别模型。服务未提供可选能力声明时保持 `unknown`，不会因此禁用已配置的转录适配器；进程运行也不代表转录任务已成功。
 
 ## Video compression / 视频压缩
 

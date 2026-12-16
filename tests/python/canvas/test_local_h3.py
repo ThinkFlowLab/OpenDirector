@@ -3,16 +3,18 @@ import json
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import httpx
 import pytest
 
-pytestmark = pytest.mark.cpu
-
-from opendirector.local_h3 import modelscope
+from opendirector import local_hardware
+from opendirector.local_h3 import hardware, modelscope, supervisor
 from opendirector.local_h3.client import ComfyUIClient, video_outputs
 from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.workflow import align_frames, build_h3_workflow
+
+pytestmark = pytest.mark.cpu
 
 PAYLOAD = bytes(range(256)) * 4096
 
@@ -261,16 +263,17 @@ def test_requirements_keep_torchsde():
     assert 'torch\n' not in filtered and 'torchvision' not in filtered and 'torchaudio' not in filtered
 
 
-def test_memory_policy_for_small_machines(monkeypatch):
-    from opendirector.local_h3 import supervisor
-
-    monkeypatch.setattr(supervisor, '_total_ram_bytes', lambda: 32 * 1024 ** 3)
-    monkeypatch.setattr(supervisor, '_total_vram_mb', lambda: 8151)
-    assert '--cache-none' in supervisor.low_memory_args()
-    assert '--disable-dynamic-vram' in supervisor.low_vram_args()
-    monkeypatch.setattr(supervisor, '_total_ram_bytes', lambda: 64 * 1024 ** 3)
-    monkeypatch.setattr(supervisor, '_total_vram_mb', lambda: 24576)
-    assert supervisor.low_memory_args() == [] and supervisor.low_vram_args() == []
+@pytest.mark.parametrize('ram_gib,vram_mb,has_low_ram,has_low_vram', [
+    (32, 8151, True, True), (64, 24576, False, False), (32, 24576, True, False),
+])
+def test_memory_policy_for_small_machines(monkeypatch: pytest.MonkeyPatch, ram_gib: int, vram_mb: int,
+                                          has_low_ram: bool, has_low_vram: bool) -> None:
+    host = local_hardware.Host(system='Windows', arch='AMD64', memory_bytes=ram_gib << 30)
+    card = local_hardware.NvidiaGpu(uuid='GPU-A', name='RTX', vram_mb=vram_mb, driver='580')
+    monkeypatch.setattr(local_hardware, 'host', lambda: host)
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (card,))
+    assert ('--cache-none' in supervisor.low_memory_args()) is has_low_ram
+    assert ('--disable-dynamic-vram' in supervisor.low_vram_args()) is has_low_vram
 
 
 def test_runtime_state_accepts_bom(tmp_path, monkeypatch):
@@ -298,15 +301,12 @@ def test_capability_artifact_sets():
     assert catalog.catalog()['models'][0]['capabilities'][3]['id'] == 'r2v'
 
 
-def test_hardware_checks_pass_on_this_machine(monkeypatch, tmp_path):
-    import types
-
-    from opendirector.local_h3 import hardware
-
-    monkeypatch.setattr(hardware, 'sys', types.SimpleNamespace(platform='win32'))
-    monkeypatch.setattr(hardware, 'gpu', lambda: hardware.Gpu('NVIDIA GeForce RTX 5060', 8151, '616.56'))
-    monkeypatch.setattr(hardware, 'total_ram_bytes', lambda: 32 * 1024 ** 3)
-    monkeypatch.setattr(hardware, 'disk_free_bytes', lambda root: 100 * 1024 ** 3)
+def test_hardware_checks_pass_on_windows_x64(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    card = local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA GeForce RTX 5060', vram_mb=8151, driver='616.56')
+    host = local_hardware.Host(system='Windows', arch='AMD64', memory_bytes=32 << 30)
+    monkeypatch.setattr(local_hardware, 'host', lambda: host)
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: (card,))
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda root: 100 << 30)
     value = hardware.checks(['t2v', 'i2v', 'flf2v', 'r2v'], tmp_path)
     rows = {row['id']: row for row in value['checks']}
     assert rows['vram']['ok'] is True
@@ -435,7 +435,7 @@ def test_stop_all_clears_state_and_stops_orphans(tmp_path, monkeypatch):
     supervisor = module.Supervisor(installer)
     monkeypatch.setattr(supervisor, 'healthy', lambda port, timeout=2: False)
     killed = []
-    monkeypatch.setattr(supervisor, '_root_pids', lambda: [4242])
+    monkeypatch.setattr(supervisor, 'runtime_pids', lambda: [4242])
     monkeypatch.setattr(module, '_terminate', lambda pid: killed.append(pid))
     assert supervisor.stop_all() == 1
     assert killed == [4242]
@@ -541,3 +541,9 @@ def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
         rejected = client.post('/api/local-h3/install', json={'acceptLicense': False})
         assert rejected.status_code == 409
         assert rejected.json()['code'] == 'local_h3_license'
+
+
+
+@pytest.fixture(autouse=True)
+def isolated_h3_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))

@@ -29,6 +29,12 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenDirector-<tag>-win-x64-unsigne
 Start-Process -FilePath .\OpenDirector-<tag>-win-x64-unsigned.exe -ArgumentList "/S" -Wait
 ```
 
+## Install the Desktop terminal command
+
+Open **Manage terminal command** from the OpenDirector app menu on macOS or Linux, or the workbench’s **More** menu on macOS or Windows. Choose **Install**, then open a new terminal and run `opendirector --help`.
+
+The guide shows the Desktop command location, the executable found on PATH, and the launcher's target. If the command directory is missing from PATH or another installation comes first, follow the instructions in the guide. Check the launcher target. Choose **Repair** to update the entry or **Remove** to delete it. Desktop can recognize previous installation paths on macOS and Windows only. If it cannot identify the entry, the guide offers only **Close**.
+
 ## Upgrade from an earlier Desktop release
 
 Desktop, the terminal command installed from Desktop, and pip installations share `~/.opendirector/` by default. Projects are in `~/.opendirector/projects/`.
@@ -172,5 +178,7 @@ Open <http://127.0.0.1:8000>. Press `Ctrl+C` to stop; run `opendirector serve` a
 In a new terminal, enter the checkout and reactivate the virtual environment: run `source .venv/bin/activate` on macOS/Linux or `.\.venv\Scripts\Activate.ps1` in Windows PowerShell, then run `opendirector serve`. You do not need to recreate the environment each time.
 
 Source and wheel installs use `~/.opendirector/` by default. Set `OPENDIRECTOR_ROOT` to choose a different data directory, such as a checkout that already contains source-install projects. Application resources are read from the installation.
+
+Frame extraction decodes video in software by default. For source and wheel installs on Apple Silicon Macs, you can try hardware decoding by starting `opendirector serve` with `OPENDIRECTOR_HWACCEL=auto`; unset it or set `off` to return to software. This currently applies to sources with a single H.264 video stream in limited-range 8-bit 4:2:0 (`yuv420p`) without rotation or other stream side data, when the FFmpeg on `PATH` lists `videotoolbox` in `ffmpeg -hwaccels`; other platforms, formats and builds keep software decoding. In the verified samples (B-frames, variable frame rate) with FFmpeg 6.1 and 9.1, extracted frames matched the software result pixel for pixel; rotated sources stay on software decoding. If VideoToolbox is unavailable, FFmpeg's own fallback keeps the operation working; if the hardware run reports errors or its decoded format changes mid-stream, a single software retry within the same time limit replaces its output. The server log records the FFmpeg path and version, the requested decoder and the backend actually confirmed (`videotoolbox`, `software` or `unknown`) with any fallback reason.
 
 After updating source, run `python -m pip install -e .` again before starting. Python source edits take effect directly. For web edits, use `opendirector dev` or reinstall to rebuild the application served by `serve`. See the [validation guide](../development/validation.md) for development checks.

@@ -10,10 +10,14 @@ import { Background, BackgroundVariant, MiniMap, SelectionMode, ViewportPortal }
 
 import "@xyflow/react/dist/style.css";
 import { resolveComposite, videoOrigins, videoSelection, type CompositeBinding } from "../../media-tools/videoSelection";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import type { NodeConflictResolution } from "../../../backend/canvasRebase.ts";
+import { checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
+import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
 import type { AssistantModelSelection } from "../../../backend/chat.ts";
 import { createNode, type CanvasNode } from "../../providers/model.ts";
 import { NodeVersionHistory } from "../NodeVersionHistory";
+import { videoDraftSize } from "../videoDraftSize";
 
 import openDirectorLogoAnimation from "../../../assets/open_director_logo_anim.gif";
 import { request as apiRequest, errorMessage, json as apiJson } from "../../../backend/api.ts";
@@ -117,7 +121,7 @@ import { TextNodeComposer } from "../TextNodeComposer";
 import "../themes.css";
 import { TimelineEditor } from "../../timeline/TimelineEditor";
 import { TimelineOutputShortcut, useTimelineOutput } from "../../timeline/TimelineOutput";
-import { CANVAS_TOOLS, createCanvasToolTask, initialToolParameters } from "../../media-tools/toolCatalog";
+import { CANVAS_TOOLS, createCanvasToolTask, initialToolParameters, transcriptionSelection } from "../../media-tools/toolCatalog";
 import { imagePresetsFromFields } from "../../assistant/promptSkill.ts";
 
 import { translateToolText } from "../../media-tools/toolText.ts";
@@ -373,6 +377,53 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   } = rt;
 
   const canvasEntry = useRef<((ready: boolean) => void) | null>(null);
+  const historyLabel = (action: "undo" | "redo", source?: string) =>
+    source === "external" || source === "agent"
+      ? t(`canvas.workspace.toolbar.${action}.${source}`)
+      : t(`canvas.workspace.toolbar.${action}`);
+  const [collabSource, setCollabSource] = useState<"external" | "agent" | null>(null);
+  useEffect(() => {
+    setCollabSource(null);
+    if (!ready) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = creationClient(doc.id).listenExternalActivity((source) => {
+      setCollabSource(source);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setCollabSource(null), 8000);
+    });
+    return () => {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+    };
+  }, [doc.id, ready]);
+  const pendingRebase = useSyncExternalStore(
+    subscribePendingRebase,
+    getPendingRebase,
+    getPendingRebase,
+  );
+  const handleApplyRebaseConflicts = useCallback(
+    async (choices: Record<string, NodeConflictResolution>) => {
+      if (!pendingRebase || pendingRebase.projectId !== doc.id) return;
+      await saveQueue.current!.wait();
+      const current = () => getPendingRebase() === pendingRebase && historyRef.current.present.id === doc.id;
+      if (!current()) return;
+      const projection = workspaceProjection(doc.id);
+      const latest = await projection.client.refresh();
+      const remote = await projection.read(latest);
+      const checked = await checkConflictChoices(pendingRebase, choices, remote);
+      if (!current()) return;
+      if (projection.client.snapshot !== latest) {
+        throw new Error(t("errors.backend.saveConflict"));
+      }
+      projection.baseline = remote;
+      projection.basis = latest;
+      setPendingRebase(checked.conflicts.length ? { projectId: doc.id, rebased: checked } : null);
+      setHistory((history) => ({ ...history, present: {
+        ...checked.merged, viewport: history.present.viewport, settings: history.present.settings,
+      } }));
+    },
+    [pendingRebase, doc.id, historyRef, saveQueue, setHistory, t],
+  );
   const origins = useMemo(() => videoOrigins(jobs), [jobs]);
   const videoContext = useMemo(() => videoSelection(
     single ? [single] : selectedNodes, doc.nodes, origins,
@@ -393,6 +444,35 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     toolModelSetup(toolCatalog.modelSetup, requirement, backendCatalog, openModelSettings,
       backendCatalog.error || toolCatalog.error);
   const actionSetup = activeAction ? modelSetupFor(actionCapability) : undefined;
+
+  const transcriptionQuery = useRef<symbol | null>(null);
+  useEffect(() => () => {
+    transcriptionQuery.current = null;
+  }, [doc.id, single?.id, activeAction?.token, editing, readOnly, settingsOpen]);
+
+  async function transcribe() {
+    if (!single || transcriptionQuery.current || switchPending.current) return;
+    const origin = rt.sourceFor(single);
+    const query = Symbol();
+    transcriptionQuery.current = query;
+    const tools = await toolCatalog.refresh();
+    if (transcriptionQuery.current !== query) return;
+    transcriptionQuery.current = null;
+    if (switchPending.current || historyRef.current.present.id !== origin.documentId ||
+        selectedRef.current.length !== 1 || selectedRef.current[0] !== single.id) return;
+    const entry = tools?.find((item) => item.id === "audio-transcribe");
+    if (!entry) {
+      notify(t("canvas.workspace.toast.toolUnavailable"));
+      return;
+    }
+    const selection = transcriptionSelection(entry);
+    if (selection.mode === "direct") {
+      const task = createCanvasToolTask(entry.id, [single.id], { transcriptionModelConfigId: selection.modelId });
+      void runToolTask(origin, task, entry);
+    } else {
+      openNodeAction(entry.id, single);
+    }
+  }
 
   function resolveCanvasEntry(ready: boolean) {
     canvasEntry.current?.(ready);
@@ -876,6 +956,13 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             <i className={saveStatus.state === "saved" ? "saved" : ""} />
             {desktop && desktopSidebarOpen ? saveStatusText : switchingStatus || saveStatusText}
           </span>}
+          {collabSource && (
+            <span className="cw-collaboration" role="status">
+              {collabSource === "agent"
+                ? t("canvas.workspace.collab.agent")
+                : t("canvas.workspace.collab.external")}
+            </span>
+          )}
           {saveStatus.state === "failed" && (
             <div className="cw-save-conflict-actions">
               <button onClick={() => void exportDocument()}>
@@ -1308,6 +1395,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                           })
                     }
                     data-reference-source={port.nodeId}
+                    data-node-kind={single?.id === port.nodeId ? single.type : undefined}
                     data-side={port.side}
                     data-direction={referencePortDirection(
                       doc.nodes.find((node) => node.id === port.nodeId),
@@ -1481,7 +1569,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         <div className="cw-undo-controls">
           <IconButton
             name="undo"
-            label={t("canvas.workspace.toolbar.undo")}
+            label={historyLabel("undo", businessHistory.undoSource)}
             shortcut={shortcutKeys("undo")}
             ariaKeyshortcuts={shortcutAriaKeys("undo")}
             tooltipDelay={0}
@@ -1490,7 +1578,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           />
           <IconButton
             name="redo"
-            label={t("canvas.workspace.toolbar.redo")}
+            label={historyLabel("redo", businessHistory.redoSource)}
             shortcut={shortcutKeys("redo")}
             ariaKeyshortcuts={shortcutAriaKeys("redo")}
             tooltipDelay={0}
@@ -1730,6 +1818,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               : videoContext?.apply ? "apply" : undefined}
             onTool={(tool) => {
               if (tool === "video-mask-composite" && videoContext?.apply) applyMask(videoContext.apply);
+              else if (tool === "audio-transcribe") void transcribe();
               else openNodeAction(tool);
             }}
             videoToolStatus={(id) => {
@@ -2003,6 +2092,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               />
             ) : (
               <NodeTaskPanel
+                onTranscriptionSettings={() => openModelSettings("audio")}
                 modelSetup={actionSetup}
                 key={activeAction.token}
                 node={actionNode}
@@ -2050,6 +2140,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <div
             ref={composerElement}
             className="cw-composer-dock"
+            data-node-kind={composerNode.type}
             data-preview-controls={readOnly}
             data-expandable="true"
             data-expanded={composerExpanded}
@@ -2176,6 +2267,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               <NodeComposer
                 key={`${composerNode.id}:${toolRevision}`}
                 selectedNode={composerNode}
+                previewSpace={composerExpanded ? undefined : selectionPresentation.previewSpace}
                 incomingNodes={composerIncoming}
                 imagePresets={imagePresetsFromFields(
                   toolCatalog.capabilities["image-presets"]?.fields,
@@ -2194,11 +2286,16 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     })
                   : undefined}
                 referenceControls={generationReferenceControls(composerNode)}
-                onUpdate={(patch) =>
+                onUpdate={(patch, previewRatio) =>
                   command({
                     type: "update-node",
                     id: composerNode.id,
-                    patch: { data: patch },
+                    patch: {
+                      data: patch,
+                      ...(previewRatio && videoDraftSize(
+                        composerNode, previewRatio, creationClient(doc.id).snapshot,
+                      )),
+                    },
                   })
                 }
                 onRun={() => prepareGeneration(composerNode.id)}
@@ -2587,6 +2684,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               key={doc.id}
               jobs={jobs}
               authoritative={true}
+              readOnly={readOnly}
               onRestoreConfiguration={readOnly ? undefined : async (entry, referencePolicy) => {
                 try {
                   if (!(await persist(historyRef.current.present))) return;
@@ -2641,6 +2739,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                   ? async (job, action) => {
                       if (!job.taskId) return;
                       try {
+                        if (action === "finalize") {
+                          if (readOnly || !(await persist(historyRef.current.present))) return;
+                          const receipt = await creationClient(doc.id).finalizeDraft(job.taskId);
+                          if (receipt.status === "accepted") notify(t("canvas.workspace.toast.generationSubmitted"));
+                          return;
+                        }
                         if (job.tool) {
                           if (action === "cancel")
                             await cancelToolTask(doc.id, job.taskId);
@@ -2823,6 +2927,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           collapsible={workspaceMode === "canvas"}
           layout={assistantLayout}
           selectionRequest={assistantSelectionRequest}
+          lockedIds={lockedIds}
           onCreateProjectTimeline={async () => {
             const node = createNode("timeline", center());
             await commitCanvasCommand({
@@ -2895,7 +3000,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           key={textWindowNode.id}
           node={textWindowNode}
           locked={lockedIds.has(textWindowNode.id)}
-          readOnly={viewingPublishedPlan}
+          readOnly={viewingPublishedPlan || readOnly}
           selections={actions.textSelections}
           onUpdate={(text) =>
             command({
@@ -2904,9 +3009,16 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               patch: { data: { text } },
             })
           }
+          onAssistant={() => {
+            setTextWindowId(null);
+            setTextEditingId(null);
+            setSelected([textWindowNode.id]);
+            void persist(historyRef.current.present);
+            showAssistant();
+          }}
           onClose={() => {
             setTextWindowId(null);
-            if (viewingPublishedPlan) {
+            if (viewingPublishedPlan || readOnly) {
               root.current?.focus({ preventScroll: true });
               return;
             }
@@ -3454,6 +3566,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }}
           onImportCanvas={importCanvasSource}
           onInsert={insertLibraryItems}
+        />
+      )}
+      {pendingRebase && pendingRebase.projectId === doc.id && (
+        <NodeConflictOverlay
+          conflicts={pendingRebase.rebased.conflicts}
+          onApply={handleApplyRebaseConflicts}
         />
       )}
       {!ready && (

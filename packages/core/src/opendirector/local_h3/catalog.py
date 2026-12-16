@@ -9,17 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from opendirector.domain.providers.local_catalog import Recipe
+
 COMFYUI_VERSION = '0.47.0'
 COMFYUI_COMMIT = '8624999ebff41d7977b60bdb40a8726f36f24aab'
-COMFYUI_MIRRORS = (
-    'https://gitcode.com/gh_mirrors/co/ComfyUI.git',
-    'https://gitee.com/mirrors/ComfyUI.git',
-    'https://github.com/comfyanonymous/ComfyUI.git',
-)
-
 MODELSCOPE_REPO = 'Comfy-Org/minimax-H3'
 MODELSCOPE_REVISION = 'master'
-MODELSCOPE_ENDPOINT = 'https://modelscope.cn'
 
 
 @dataclass(frozen=True)
@@ -109,16 +104,34 @@ def install_bytes(capabilities=None) -> int:
     return artifact_bytes(artifacts_for(capabilities)) + EXTRA_BYTES
 
 
+MODEL_ID = 'minimax-h3-lite'
+LICENSE = 'GPL-3.0 (ComfyUI) + MiniMax H3 Community License'
+
+
+def supported_host(system: str, arch: str) -> bool:
+    return system == 'Windows' and arch.lower() in ('amd64', 'x86_64', 'x64')
+
+
+def library_recipe(*, system: str, arch: str) -> Recipe:
+    return Recipe(id='comfyui-h3-lite', model_id=MODEL_ID, name='MiniMax H3 Lite', kind='video',
+                  engine='comfyui', backend='cuda', capabilities=CAPABILITY_IDS,
+                  actions=('deploy', 'start', 'stop', 'restart', 'remove'),
+                  setup='h3', requirement='Windows x64 · NVIDIA CUDA',
+                  platform_supported=supported_host(system, arch),
+                  download_bytes=artifact_bytes(artifacts_for(CAPABILITY_IDS)),
+                  license=LICENSE)
+
+
 def catalog() -> dict:
     """Descriptor consumed by the settings UI."""
     common = artifact_bytes(COMMON_ARTIFACTS)
     return {
         'models': [{
-            'id': 'minimax-h3-lite',
+            'id': MODEL_ID,
             'tier': 'lite',
             'kind': 'video',
             'version': COMFYUI_VERSION,
-            'license': 'GPL-3.0 (ComfyUI) + MiniMax H3 Community License',
+            'license': LICENSE,
             'capabilities': [{
                 'id': capability.id,
                 'bytes': artifact_bytes(capability.artifacts),

@@ -2,7 +2,7 @@ import { memo, useContext, type MouseEvent } from "react";
 import { NodeResizeControl, type Node, type NodeProps } from "@xyflow/react";
 import { TEXT_NODE_MIN_SIZE } from "../providers/model";
 import { TextNodeEditor } from "./TextNodeEditor";
-import { TextMarkdown } from "./TextMarkdown";
+import { TextCardBody } from "./ScreenplayView";
 import { NodeFrame } from "./NodeFrame";
 import type { CanvasNodeData, CanvasNodeKind, CanvasResource } from "../providers/model";
 import { ResourcePreview } from "../media-tools/EditorModal";
@@ -135,7 +135,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
             aria-label={t("canvasNodes.text.content", { title: data.title })}
           >
             {data.text ? (
-              <TextMarkdown text={data.text} />
+              <TextCardBody text={data.text} />
             ) : (
               <span className="cw-text-placeholder">
                 {t("canvasNodes.text.editHint")}
@@ -371,7 +371,7 @@ export const CanvasNodeView = memo(
 
 function CanvasVideoCover({ source, title }: { source: string; title: string }) {
   const t = useI18n().t;
-  const poster = useAssetMedia(source, undefined, "thumbnail");
+  const poster = useAssetMedia(source, undefined, "canvas-thumbnail");
   return poster.src ? (
     <img src={poster.src} alt={title} draggable={false} />
   ) : (

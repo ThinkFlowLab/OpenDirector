@@ -92,7 +92,7 @@ def gated(tmp_path, monkeypatch):
         contexts.append(text)
         gates.setdefault(text, threading.Event())
         yield {'type': 'delta', 'text': '收到：' + text}
-        await asyncio.to_thread(gates[text].wait, 10)
+        assert await asyncio.to_thread(gates[text].wait, 10), text
         yield {'type': 'delta', 'text': '｜完'}
 
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
@@ -123,6 +123,7 @@ def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistan
         running = pool.submit(client.post, path + '/turns', json={
             'id': first, 'runtime': 'default', 'conversationId': cid, 'text': '先做这个'})
         assert gate['started'].wait(5)
+        assert client.put(path + '/draft', json={'conversationId': cid, 'draft': '再补一句'}).status_code == 200
         sent = client.post(path + '/messages', json={
             'id': second, 'runtime': 'default', 'conversationId': cid, 'text': '再补一句'})
         assert sent.status_code == 202, sent.text
@@ -132,6 +133,7 @@ def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistan
         waiting = client.get(path).json()
         assert [item['status'] for item in waiting['messages']] == ['complete', 'streaming', 'queued']
         assert waiting['activeTurnId'] == first
+        assert waiting['draft'] == ''
         # The ordering counter stays server-side: a view echoes the read model
         # back as a draft, and Draft forbids members it does not declare.
         assert 'queueSeq' not in waiting
@@ -264,7 +266,7 @@ def test_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assist
     assert duplicate.status_code == 409
 
 
-def test_a_viewer_that_lost_the_stream_resumes_through_the_turn_it_remembers(gated):
+def test_a_viewer_that_lost_the_stream_resumes_through_the_turn_it_remembers(gated, monkeypatch):
     """Reconnecting between two turns still finds the chain.
 
     The viewer knows the turn it was watching, not the one that started while it
@@ -285,11 +287,23 @@ def test_a_viewer_that_lost_the_stream_resumes_through_the_turn_it_remembers(gat
         # A turn from somewhere else is still refused: only this chain's own
         # finished turn is enough to find this chain.
         assert client.get(path + f'/turns/{uuid4()}/events').status_code == 404
-        with client.stream('GET', path + f'/turns/{first}/events') as response:
-            assert response.status_code == 200
+        attached = threading.Event()
+        follow = agent.RunEvents.follow
+
+        async def observe(events, after=0):
+            async for chunk in follow(events, after):
+                yield chunk
+                attached.set()
+
+        monkeypatch.setattr(agent.RunEvents, 'follow', observe)
+        reconnect = pool.submit(client.get, path + f'/turns/{first}/events')
+        try:
+            assert attached.wait(3), 'No replay while the second turn was active'
+        finally:
             gates['再补一句'].set()
-            lines = [line for line in response.iter_lines() if line.startswith('data: ')]
-        resumed = [json.loads(line[6:]) for line in lines]
+        response = reconnect.result(timeout=10)
+        assert response.status_code == 200
+        resumed = frames(response)
         whole = frames(running.result(timeout=10))
 
     assert resumed == whole
@@ -417,3 +431,28 @@ def test_stop_and_interruption_of_a_dispatched_turn_keep_its_duration(gated, man
     last = replies(client, path)[-1]
     assert last['status'] == 'interrupted' and last['durationMs'] == 250
     assert trace_of(client, path)[failed]['durationMs'] == 250
+
+
+def test_background_dispatch_preserves_draft_saved_after_queueing(gated):
+    client, path, contexts, gates = gated
+    cid = client.get(path).json()['conversationId']
+    other, first, second = (str(uuid4()) for _ in range(3))
+    draft = dict(conversationId=cid, draft='Keep this draft', draftContent=[{'type': 'text', 'text': 'Keep this draft'}],
+                 skills=['screenplay'], assets=[{'id': str(uuid4()), 'name': 'notes.txt'}])
+    with ThreadPoolExecutor() as pool:
+        pending = start_chain(pool, client, path, cid, first, second, gates, contexts)
+        try:
+            assert client.put(path + '/draft', json=draft).status_code == 200
+            assert client.post(path + '/conversations', json={'id': other}).status_code == 200
+            gates['a'].set()
+            assert wait_until(lambda: 'b' in gates)
+            saved = client.get(path + '/conversations/' + cid).json()
+            assert saved['activeTurnId'] == second
+            assert {key: saved[key] for key in draft} == draft
+        finally:
+            for gate in gates.values():
+                gate.set()
+        assert frames(pending.result(timeout=5))[-1]['error'] is None
+    assert client.get(path).json()['conversationId'] == other
+    reopened = client.post(path + '/conversations/' + cid + '/activate').json()
+    assert {key: reopened[key] for key in draft} == draft

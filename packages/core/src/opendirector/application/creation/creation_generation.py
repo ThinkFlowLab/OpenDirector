@@ -5,8 +5,8 @@ GenerationRuntime; every business write publishes a creation commit.
 """
 import asyncio
 from contextvars import ContextVar
-from datetime import datetime, timezone
-import hashlib
+from datetime import datetime, timedelta, timezone
+import hmac
 import re
 import secrets
 from uuid import uuid4, uuid5
@@ -17,7 +17,7 @@ from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, visible_item_ids
 from opendirector.application.library.voice_library import VoiceLibrary
 from opendirector.application.providers.model_availability import ModelAvailability, generation_request
-from opendirector.application.creation.generation_runtime import GenerationRuntime, _self_hosted_video
+from opendirector.application.creation.generation_runtime import GenerationRuntime, SubmissionCancelled
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem, VideoCanvasItem, AudioCanvasItem
 from opendirector.domain.creation.base import ObjectVersion
@@ -32,6 +32,7 @@ from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
+from opendirector.domain.providers.runninghub_models import runninghub_parameters
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import duration_matches
 from opendirector.domain.media.video_output import apply_video_resolution
@@ -47,6 +48,16 @@ from opendirector.media.filenames import with_extension
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
+
+
+def runninghub_connection(config):
+    scope = f"runninghub:{config['id']}".encode()
+    return hmac.digest(config['apiKey'].encode(), scope, 'sha256').hex()
+
+
+def runninghub_matches(config, job):
+    saved = job.adapterParameters.get('connectionId')
+    return isinstance(saved, str) and saved.isascii() and hmac.compare_digest(saved, runninghub_connection(config))
 
 
 def version(kind, obj):
@@ -123,6 +134,8 @@ class CreationGeneration(GenerationRuntime):
     def __init__(self, projects, configs, provider=None, *, availability=None):
         super().__init__()
         self.projects, self.configs = projects, configs
+        self.live_phases = projects.execution.phases
+        self.local_engines = None
         self.assets = CreationAssets(projects)
         self.store = ProviderMedia(self)
         self.settings = gateway().settings(projects.local.repository)
@@ -177,6 +190,8 @@ class CreationGeneration(GenerationRuntime):
             if content is not None:
                 content.insert(0, dict(type='text', text=prefix + ('\n\n' if content else '')))
         adapter_content = {}
+        if job.runningHubSucceededAt:
+            adapter_content['runningHubSucceededAt'] = job.runningHubSucceededAt.isoformat()
         if model.protocol in {'kling_video', 'happywan_video'}:
             prefix = 'kling' if model.protocol == 'kling_video' else 'happywan'
             adapter_content = {
@@ -217,6 +232,10 @@ class CreationGeneration(GenerationRuntime):
         if spec.kind == 'video' and config['protocol'] == 'happywan_video':
             from opendirector.domain.providers.happywan import parameters
             return parameters(config, intent, watermark=not self.settings.get()['removeWatermark'])
+        if spec.kind == 'video' and config['protocol'] == 'runninghub':
+            has_images = any(records[key]['kind'] == 'image' for key in node['referenceIds'])
+            return {**runninghub_parameters(config, intent, has_images),
+                    'watermark': not self.settings.get()['removeWatermark'], 'connectionId': runninghub_connection(config)}
         if spec.kind == 'video' and config['protocol'] == 'kling_video':
             from opendirector.domain.providers.kling_models import kling_parameters
             return kling_parameters(config, intent, any(records[key]['kind'] == 'image' for key in node['referenceIds']))
@@ -225,8 +244,16 @@ class CreationGeneration(GenerationRuntime):
         if spec.kind == 'image':
             from opendirector.domain.media.image_output import resolve_image_output
             params['size'] = resolve_image_output(config, input_rules(config), intent)
+            if config['protocol'] == 'comfyui':
+                from opendirector.integrations.comfyui import moss_sampling
+                params = dict(size=params['size'], seed=new_seed(), **moss_sampling(config))
             if input_rules(config)['profile'] == 'vllm-omni-moss-image':
-                params.update(num_inference_steps=50, guidance_scale=3.0, flow_shift=5.0)
+                if adapter := config.get('imageAdapter'):
+                    params.update(adapter['sampling'], imageAdapterId=adapter['id'])
+                elif config['modelId'] == 'moss-image-sft-8step':
+                    params.update(num_inference_steps=8, guidance_scale=1.0, flow_shift=5.0)
+                else:
+                    params.update(num_inference_steps=50, guidance_scale=3.0, flow_shift=5.0)
             if input_rules(config)['profile'] == 'openai-gpt-image' and spec.parameters.quality != 'auto':
                 params['quality'] = spec.parameters.quality
             if (input_rules(config)['profile'] == 'vllm-omni-image'
@@ -401,22 +428,12 @@ class CreationGeneration(GenerationRuntime):
         folder = gateway().directory(gateway().child(self.projects.state_dir, 'creation-job-locks'))
         folder.mkdir(exist_ok=True)
         claim = FileLock(gateway().child(folder, f"{task['projectId']}-{task['id']}.lock"), timeout=0, thread_local=False)
-        remote = None
         try:
             claim.acquire()
         except Timeout:
             return
         token = None
         try:
-            if _self_hosted_video(task):
-                endpoint = hashlib.sha256(task['baseURL'].rstrip('/').encode()).hexdigest()
-                remote = FileLock(gateway().child(folder, f'service-{endpoint}.lock'), timeout=0, thread_local=False)
-                while True:
-                    try:
-                        remote.acquire()
-                        break
-                    except Timeout:
-                        await asyncio.sleep(.1)  # Outside worker capacity and execution timeout.
             latest = self.get_job(task['projectId'], task['id'])
             if latest is None or latest.status == 'succeeded':
                 return
@@ -426,13 +443,13 @@ class CreationGeneration(GenerationRuntime):
                 return
             if mode in {'submit', 'remote'} and config is None:
                 config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
+            if config is None:
+                config = {**latest.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
             token = _INPUTS.set(latest)
             await super()._run(task, pinned, config, mode)
         finally:
             if token is not None:
                 _INPUTS.reset(token)
-            if remote is not None:
-                remote.release()
             claim.release()
 
     def _validate_spec_submission(
@@ -501,6 +518,7 @@ class CreationGeneration(GenerationRuntime):
             spec=effective_spec.model_copy(update={'purpose': 'generation', 'currentResultId': None}),
             model=ModelSnapshot(
                 modelConfigId=public.id,
+                **(self.local_engines.job_metadata(config) if self.local_engines else {}),
                 inputRules=public.inputRules,
                 **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
             ),
@@ -718,6 +736,36 @@ class CreationGeneration(GenerationRuntime):
             'items': items,
         }
 
+    def _finalize_draft(self, snapshot, command, agent_origin):
+        payload = command.payload
+        draft = next((job for job in snapshot.jobs if job.id == payload.sourceDraftJobId), None)
+        if (not draft or draft.status != 'succeeded' or draft.inputSnapshot.spec.id != payload.specId
+                or draft.inputSnapshot.model.protocol != 'runninghub' or draft.execution.resolution != '480P'
+                or not draft.externalTaskId or not draft.runningHubSucceededAt):
+            raise ContractError('runninghub_draft', '请选择该节点已成功生成的 RunningHub 480P 样片。', payload.sourceDraftJobId)
+        now = datetime.now(timezone.utc)
+        if not timedelta() <= now - draft.runningHubSucceededAt < timedelta(days=14):
+            raise ContractError('runninghub_expired', '样片转正仅在生成成功后的 14 天内有效。', draft.id)
+        model = draft.inputSnapshot.model
+        try:
+            config = self.configs.resolve(str(model.modelConfigId), 'video', require_running=True)
+        except ProjectError:
+            config = None
+        if (not config or config['protocol'] != model.protocol or config['modelId'] != model.modelId
+                or config['url'] != model.url or not runninghub_matches(config, draft)):
+            raise ContractError('runninghub_account', '请恢复生成样片时的 RunningHub 服务和 API Key。', draft.id)
+        self.provider.validate('video', config)
+        spec = draft.inputSnapshot.spec
+        final_spec = spec.model_copy(update={'parameters': spec.parameters.model_copy(update={'resolution': '1080P'})})
+        inputs = draft.inputSnapshot.model_copy(update={'spec': final_spec, 'sourceDraftJobId': draft.id})
+        parameters = {**draft.adapterParameters, 'operation': 'draft', 'sourceTaskId': draft.externalTaskId,
+                      'resolution': '1080P', 'watermark': not self.settings.get()['removeWatermark']}
+        return Job(id=uuid5(command.commandId, 'job'), projectId=snapshot.project.id, createdAt=now,
+                   inputSnapshot=inputs, inputFingerprint=inputs.fingerprint(), adapterParameters=parameters,
+                   execution=self._execution('video', parameters, config), adoptionPolicy='candidate_only',
+                   originItemId=payload.originItemId, previousJobId=payload.previousJobId,
+                   **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
+
     def prepare(self, command, *, session=None, source='ui', agent_origin=None):
         replay = self.projects.replay(command)
         if replay is not None:
@@ -729,7 +777,7 @@ class CreationGeneration(GenerationRuntime):
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
         capability_identity = None
         capability_failure = None
-        if voice_spec is not None and voice_spec.modelConfigId:
+        if not command.payload.sourceDraftJobId and voice_spec is not None and voice_spec.modelConfigId:
             try:
                 capability_config = self.configs.resolve(str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind, require_running=True)
                 capability_identity = self.availability.prepare(capability_config)
@@ -755,6 +803,15 @@ class CreationGeneration(GenerationRuntime):
                 if previous is None or previous.inputSnapshot.spec.id != command.payload.specId:
                     raise ContractError('invalid_input', '新尝试必须关联同一生成配置的原任务。', command.payload.previousJobId)
             origin = command.payload.originItemId
+            if command.payload.sourceDraftJobId:
+                owners = {item.id for item in before.canvasItems if item.binding.role == 'generation'
+                          and item.binding.objectRef.id == command.payload.specId}
+                if origin and origin not in owners:
+                    raise ContractError('runninghub_draft', '请选择该节点已成功生成的 RunningHub 480P 样片。', origin)
+                for owner_id in owners:
+                    CreationCanvas._editable(data, owner_id)
+                job = self._finalize_draft(before, command, agent_origin)
+                return ProjectSnapshot.model_validate({**data, 'jobs': [*data['jobs'], job]})
             material = None
             if origin:
                 item = CreationCanvas._editable(data, origin)
@@ -871,7 +928,11 @@ class CreationGeneration(GenerationRuntime):
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
             return
-        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
+        submitting = task['status'] == 'running' and task['phase'] in {'queued', 'submit'} and not task.get('externalTaskId')
+        initial = _INPUTS.get()
+        if submitting and job.cancelRequested and not (initial and initial.cancelRequested):
+            raise SubmissionCancelled(job.phase)
+        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'runningHubSucceededAt', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
         changes['adopted'] = task.get('adopted', job.adopted)
         if changes['status'] == 'cancelled' and job.cancelRequested:
             changes['remoteCancellation'] = ('unknown' if task.get('errorDetails') else 'requested') if task.get('externalTaskId') else 'not_requested'
@@ -890,6 +951,10 @@ class CreationGeneration(GenerationRuntime):
         if receipt.status == 'rejected':
             code = 'revision_conflict' if receipt.issues and all(
                 issue.code == 'revision_conflict' for issue in receipt.issues) else None
+            if submitting and code == 'revision_conflict':
+                current = self.get_job(project_id, job.id)
+                if current and current.cancelRequested:
+                    raise SubmissionCancelled(current.phase)
             raise ProjectError('任务状态发生并发修改，请重新读取原任务。', 409, code=code)
 
     def _result_asset(self, task, directory):
@@ -925,7 +990,8 @@ class CreationGeneration(GenerationRuntime):
         # the provider request or reusing an obsolete adoption decision.
         for attempt in range(16):
             try:
-                return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
+                with self.projects.execution.registration((str(job.projectId), str(job.inputSnapshot.spec.id))):
+                    return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
             except ProjectError as error:
                 if error.code != 'revision_conflict' or attempt == 15:
                     raise
@@ -1071,6 +1137,14 @@ class CreationGeneration(GenerationRuntime):
             try:
                 config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
                 valid = (config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto')) == (task['baseURL'], task['model'], task['protocol'], job.inputSnapshot.model.videoAdapter)
+                if valid and config['protocol'] == 'runninghub':
+                    valid = runninghub_matches(config, job)
+                if valid and job.inputSnapshot.spec.kind == 'image':
+                    if config['protocol'] == 'comfyui':
+                        from opendirector.integrations.comfyui import moss_sampling_matches
+                        valid = moss_sampling_matches(config, job.adapterParameters)
+                    else:
+                        valid = config.get('imageAdapter', {}).get('id') == job.adapterParameters.get('imageAdapterId')
                 if valid and job.inputSnapshot.spec.kind == 'audio' and job.inputSnapshot.spec.parameters.voiceSelection is not None:
                     from opendirector.domain.voices import voice_library_capabilities
                     capabilities = voice_library_capabilities(config)
@@ -1137,3 +1211,4 @@ class CreationGeneration(GenerationRuntime):
             if not any(key in self.committing and value is worker for key, value in self.jobs.items()):
                 worker.future.cancel()
         await asyncio.gather(*(w.future for w in workers), return_exceptions=True)
+        await self.downloads.close()

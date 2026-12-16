@@ -7,6 +7,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 
 from opendirector.domain.library.assets import MAX_ASSET_BYTES
@@ -18,6 +19,7 @@ from opendirector.integrations.reference_inputs import generation_references, re
 from opendirector.integrations.volcengine import VolcengineGeneration, bounded, endpoint
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.minimax_video import MinimaxVideoGeneration
+from opendirector.integrations.runninghub import RunningHubGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.happywan_video import HappyWanVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
@@ -25,7 +27,7 @@ from opendirector.integrations.opendev_magi import OpenDevMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts, reference_upload
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
-from opendirector.integrations.comfyui import ComfyLocalGeneration
+from opendirector.integrations.comfyui import ComfyLocalGeneration, ComfyMossGeneration
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
 from opendirector.integrations.model_adapters import (BigModelImages, MinimaxH3Images, MinimaxSpeech, MossImages, MossSpeech, OpenAISpeech,
                                                     VllmOmniMusic, VllmOmniScore, ZhipuSpeech, image_parts)
@@ -36,7 +38,7 @@ from opendirector.media.probe import require_ffprobe
 class GeneratedArtifact(NamedTuple):
 
     suffix: str
-    data: bytes
+    data: bytes | PendingDownload | None
     role: str = 'primary'
     variant: str | None = None
     track: str | None = None
@@ -59,30 +61,34 @@ class GenerationProviders(VolcengineGeneration):
         self.minimax_video = MinimaxVideoGeneration(store, transport, poll_interval, retry_delays)
         self.bigmodel_video = BigModelVideoGeneration(store, transport, poll_interval, retry_delays)
         self.happywan_video = HappyWanVideoGeneration(store, transport, retry_delays=retry_delays)
+        self.runninghub = RunningHubGeneration(store, transport, poll_interval, retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
         self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
         self.opendev_magi = OpenDevMagiGeneration(store, transport, 5, (5, 5))
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval, retry_delays)
         self.comfyui = ComfyLocalGeneration(store, transport, poll_interval)
+        self.comfy_moss = ComfyMossGeneration(store, poll_interval)
         self.vllm_omni_image = VllmOmniImageGeneration(store, transport, poll_interval)
         self.minimax_image = MinimaxH3Images(transport, poll_interval)
         self.moss_image = MossImages(transport, poll_interval)
         self.bigmodel_image = BigModelImages(transport, poll_interval)
         self.moss_speech = MossSpeech(transport, poll_interval)
-        self.minimax_speech = MinimaxSpeech(transport, poll_interval)
+        self.minimax_speech = MinimaxSpeech(transport, poll_interval, retry_delays)
         self.zhipu_speech = ZhipuSpeech(transport, poll_interval)
 
     def _profile_adapter(self, config):
         if config and config.get('protocol') == 'opendev_magi':
             return self.opendev_magi
         if config and config.get('protocol') == 'comfyui':
-            return self.comfyui
+            return self.comfy_moss if config['kind'] == 'image' else self.comfyui
         if config and config.get('protocol') == 'happywan_video':
             return self.happywan_video
         if config and config.get('protocol') == 'higgsfield_open':
             return self.higgsfield_open
         if config and config.get('protocol') == 'bigmodel_video':
             return self.bigmodel_video
+        if config and config.get('protocol') == 'runninghub':
+            return self.runninghub
         if config and config.get('protocol') == 'kling_video':
             return self.kling_video
         if config and config.get('protocol') == 'minimax_video_v2':
@@ -155,7 +161,7 @@ class GenerationProviders(VolcengineGeneration):
         try:
             base, target = urlsplit(config['url']), urlsplit(url)
             same_origin = (base.scheme, base.netloc) == (target.scheme, target.netloc)
-            async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15)) as client:
+            async with download_client(pinned=not same_origin, event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15)) as client:
                 if not same_origin:
                     return suffix, await self._download(client, url, secrets=(config.get('apiKey', ''),), public_only=True)
                 async with client.stream('GET', url, headers=auth_headers(config), follow_redirects=False) as response:
@@ -275,7 +281,9 @@ class GenerationProviders(VolcengineGeneration):
                             stage = 'download'
                             content_url = task_url + '/content'
                             if result_ready:
-                                await result_ready('mp4', content_url)
+                                pending = await result_ready('mp4', content_url)
+                                if isinstance(pending, PendingDownload):
+                                    return 'mp4', pending
                             return await self.resume_result(config, 'mp4', content_url)
                         if value.get('status') in {'failed', 'cancelled', 'expired'}:
                             if value.get('status') == 'failed' and task.get('videoMode') == 'continuation' and _missing_latents(value):
@@ -286,9 +294,9 @@ class GenerationProviders(VolcengineGeneration):
                         await asyncio.sleep(self.poll_interval)
                 if kind == 'audio' and task['parameters'].get('creation_type') == 'music':
                     params = task['parameters']
-                    score = ''
-                    if params.get('score_model'):
-                        score = await self._score(task, params)
+                    score = task.get('preparedScore', '')
+                    if params.get('score_model') and 'preparedScore' not in task:
+                        score = await self.prepare_score(task, params)
                     result = await VllmOmniMusic(self.transport).music(config, MusicRequest(
                         task['prompt'], params.get('lyrics', ''), params['duration'], score=score,
                         score_mode=params.get('score_mode', 'melody'), seed=params.get('seed')))
@@ -339,7 +347,7 @@ class GenerationProviders(VolcengineGeneration):
         except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
-    async def _score(self, task, params):
+    async def prepare_score(self, task, params):
         """Transcribe the job's one reference recording with the transcription model it froze."""
         config = await asyncio.to_thread(self.store.frozen_model, params['score_model'])
         loaded = await asyncio.to_thread(lambda: list(references(self.store, task['projectId'], task['referenceIds'])))

@@ -138,9 +138,7 @@ class PipelineExecutor:
                 raise
 
     def _check_lease(self, project_id, session):
-        with self.projects.local.transaction() as db:
-            path, _ = self.projects._find(db, project_id)
-            self.projects._lease(db, project_id, path, str(session) if session is not None else None)
+        self.projects.verify_session(project_id, str(session) if session is not None else None)
 
     def _executions(self, project_id):
         records = [
@@ -471,7 +469,7 @@ class PipelineExecutor:
                     if latest.errorDetails is not None:
                         raise ProjectError(latest.errorDetails.message, 409, code=latest.errorDetails.category)
                 raise ProjectError('生成任务异常中止。', 409, code='pipeline_job_failed')
-            await asyncio.sleep(0.05)
+            await worker.finished.wait()
 
     async def _replay_or_check_cancelled(self, record, command):
         receipt = await asyncio.to_thread(self.projects.replay, command)

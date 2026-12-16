@@ -29,6 +29,12 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenDirector-<tag>-win-x64-unsigne
 Start-Process -FilePath .\OpenDirector-<tag>-win-x64-unsigned.exe -ArgumentList "/S" -Wait
 ```
 
+## 安装桌面端终端命令
+
+在 macOS 或 Linux 的 OpenDirector 应用菜单中选择「管理终端命令」，也可在 macOS 或 Windows 的工作台「更多」菜单中打开。点击「安装」，打开新终端，运行 `opendirector --help`。
+
+引导会显示桌面端命令的位置、PATH 中找到的命令以及启动器目标。如果 PATH 缺少命令目录，或另一套安装优先，请按引导中的提示操作。确认启动器目标后，选择「修复」更新入口，或选择「移除」删除入口。应用仅支持识别 macOS 和 Windows 的旧安装路径。如果无法识别入口，引导只提供「关闭」。
+
 ## 从旧版桌面应用升级
 
 桌面版、从桌面版安装的终端命令和 pip 安装版默认共用 `~/.opendirector/`。工程保存在 `~/.opendirector/projects/`。
@@ -171,5 +177,7 @@ Windows 示例使用 Python 3.12；如果安装了其他受支持版本，请将
 新开终端后，先进入仓库目录并重新激活虚拟环境：macOS/Linux 执行 `source .venv/bin/activate`，Windows PowerShell 执行 `.\.venv\Scripts\Activate.ps1`，然后运行 `opendirector serve`。已有虚拟环境无需每次重新创建。
 
 源码安装和 wheel 安装默认使用 `~/.opendirector/`。可通过 `OPENDIRECTOR_ROOT` 指定其他数据目录，例如已保存源码版工程的检出目录。应用资源仍从安装位置读取。
+
+抽帧默认使用软件解码。通过源码或 wheel 安装时，在 Apple Silicon Mac 上可以用 `OPENDIRECTOR_HWACCEL=auto` 启动 `opendirector serve` 来试用硬件解码；不设置或设为 `off` 即恢复软件解码。目前仅适用于只含一条视频流、格式为有限范围 8-bit 4:2:0（`yuv420p`）H.264、且不带旋转等流附加数据的素材，且要求 `PATH` 中的 FFmpeg 在 `ffmpeg -hwaccels` 里列出 `videotoolbox`；其他平台、格式和构建仍走软件解码。在已验证的样片（B 帧、变帧率）中，FFmpeg 6.1 和 9.1 抽出的帧都与软件结果逐像素一致；带旋转的素材仍走软件解码。VideoToolbox 不可用时，由 FFmpeg 自身回退，操作照常完成；硬解报错或解码格式在中途变化时，在原时限内用软件重试一次并替换其结果。服务日志会记录 FFmpeg 路径和版本、请求的解码器、实际确认的后端（`videotoolbox`、`software` 或 `unknown`）以及回退原因。
 
 更新源码后重新运行 `python -m pip install -e .`，再启动服务。修改 Python 源码即时生效；修改前端时使用 `opendirector dev`，或重新安装以构建供 `serve` 使用的产物。开发检查见[验证指南](../development/validation.md)。

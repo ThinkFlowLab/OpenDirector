@@ -108,7 +108,7 @@ export function CanvasVideoPreview({
   const [manualPlay, setManualPlay] = useState(false);
   const [hoverReady, setHoverReady] = useState(false);
   const resolved = useAssetMedia(props.src, !posterFirst || requested);
-  const poster = useAssetMedia(posterFirst ? props.src : undefined, undefined, "thumbnail");
+  const poster = useAssetMedia(posterFirst ? props.src : undefined, undefined, "canvas-thumbnail");
   const subtitle = useAssetText(subtitleSrc);
   const cues = useMemo(
     () => (subtitle.text ? parseSrt(subtitle.text) : []),

@@ -1,5 +1,6 @@
 import { type Connection, type Edge, type NodeChange, type OnConnectEnd } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { creationClient } from "../../../backend/creationClient.ts";
 import { errorMessage } from "../../../backend/api.ts";
 
 import { CanvasContextMenu } from "../CanvasContextMenu";
@@ -645,6 +646,9 @@ export function useWorkspaceInteraction(
       pointerGesture.current.moved ||
       !selectionControls,
     controlsKey: `${assistantOpen}:${assistantLayout.width}:${hasComposer}:${hasToolbar}:${composerExpanded}:${activeAction?.token ?? ""}:${activeAction?.tool === "outpaint" ? JSON.stringify(presentationBounds) : ""}`,
+    previewSize: single?.type === "video" && !single.data.src
+      ? `${single.width}x${single.height}`
+      : undefined,
     preserveViewportKey: `${workspaceMode}:${canvasVisible}:${assistantOpen}:${assistantLayout.floating}:${assistantLayout.preferredWidth}:${assistantLayout.side}`,
     workspaceSize: assistantLayout.surface,
   });
@@ -734,6 +738,11 @@ export function useWorkspaceInteraction(
       activeAction?.nodeId,
     ],
   );
+  const client = creationClient(doc.id);
+  const referenceStates = useSyncExternalStore(
+    useCallback((update: () => void) => client.listen(update), [client]),
+    () => client.referenceStates,
+  );
   const flowEdges: Edge[] = useMemo(() => {
     const draft = actionNode?.data.taskDraft;
     const maskId =
@@ -777,7 +786,7 @@ export function useWorkspaceInteraction(
                 state: "pending",
                 description: t("tools.videoEditor.composite.mask"),
               }
-            : referencePresentation(doc, e)),
+            : referencePresentation(doc, e, referenceStates.get(e.id))),
           sourceBounds: (() => {
             const n = doc.nodes.find((n) => n.id === e.source)!;
             return {
@@ -808,6 +817,7 @@ export function useWorkspaceInteraction(
     doc.edges,
     doc.nodes,
     jobs,
+    referenceStates,
     selectedEdges,
     showEdges,
     t,
