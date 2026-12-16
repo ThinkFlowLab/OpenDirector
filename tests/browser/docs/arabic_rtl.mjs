@@ -334,6 +334,102 @@ try {
     Math.abs(after.center - anchor.center) <= 3,
     `pointer zoom keeps the anchor clip in place (${anchor.center} -> ${after.center})`,
   );
+  const settleZoom = (previousWidth) =>
+    viewport.evaluate(
+      (element, previous) =>
+        new Promise((resolve, reject) => {
+          const deadline = Date.now() + 10000;
+          let stable = 0;
+          let lastLeft = element.scrollLeft;
+          let lastWidth = element.scrollWidth;
+          const check = () => {
+            if (element.scrollWidth !== previous) {
+              stable =
+                element.scrollLeft === lastLeft &&
+                element.scrollWidth === lastWidth
+                  ? stable + 1
+                  : 0;
+              lastLeft = element.scrollLeft;
+              lastWidth = element.scrollWidth;
+              if (stable >= 3) {
+                resolve({
+                  scrollWidth: element.scrollWidth,
+                  scrollLeft: element.scrollLeft,
+                });
+                return;
+              }
+            }
+            if (Date.now() > deadline)
+              reject(new Error("zoom did not settle"));
+            else requestAnimationFrame(check);
+          };
+          check();
+        }),
+      previousWidth,
+    );
+  const fireWheel = (deltaY, clientX) =>
+    viewport.evaluate(
+      (element, args) => {
+        element.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: args.deltaY,
+            ctrlKey: true,
+            clientX: args.clientX,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      },
+      { deltaY, clientX },
+    );
+  await fireWheel(-10000, after.center);
+  const atCap = await settleZoom(after.scrollWidth);
+  const capAnchor = await viewport.evaluate((element, index) => {
+    const clip = element.querySelectorAll(".cw-timeline-clip")[index];
+    const clipRect = clip.getBoundingClientRect();
+    return { center: clipRect.left + clipRect.width / 2 };
+  }, anchor.index);
+  await viewport.evaluate((element, clientX) => {
+    const fire = (deltaY) =>
+      element.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY,
+          ctrlKey: true,
+          clientX,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    fire(69.31);
+    fire(-10000);
+  }, capAnchor.center);
+  await viewport.evaluate(
+    (element) =>
+      new Promise((resolve) => {
+        let frames = 0;
+        const step = () =>
+          ++frames >= 10 ? resolve() : requestAnimationFrame(step);
+        requestAnimationFrame(step);
+      }),
+  );
+  const reversed = await viewport.evaluate((element, index) => {
+    const clip = element.querySelectorAll(".cw-timeline-clip")[index];
+    const clipRect = clip.getBoundingClientRect();
+    return {
+      center: clipRect.left + clipRect.width / 2,
+      scrollWidth: element.scrollWidth,
+      scrollLeft: element.scrollLeft,
+    };
+  }, anchor.index);
+  assert.equal(
+    reversed.scrollWidth,
+    atCap.scrollWidth,
+    "same-tick reverse zoom returns to the committed scale",
+  );
+  assert.ok(
+    Math.abs(reversed.center - capAnchor.center) <= 3,
+    `same-tick reverse zoom keeps the anchor clip in place (${capAnchor.center} -> ${reversed.center})`,
+  );
   await dialog.getByRole("button", { name: "إغلاق المحرر", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
 
