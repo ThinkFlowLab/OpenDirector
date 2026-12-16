@@ -29,7 +29,7 @@ COMPACTION_MAX_TOKENS = 4096
 MAX_JSON_USAGE_BYTES = 2 * 1024 * 1024
 
 
-_DATA_URI = re.compile(r"data:([A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+|);base64,([A-Za-z0-9+/]+={0,2})", re.IGNORECASE)
+_DATA_URI = re.compile(r"data:([A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+|);base64,([A-Za-z0-9+/]+={0,2})", re.IGNORECASE | re.ASCII)
 
 
 def _media_summary(match: re.Match[str]) -> str:
