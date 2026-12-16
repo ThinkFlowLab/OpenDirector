@@ -28,7 +28,7 @@ from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
                                                      reference_music_seconds, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
-from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, codex_accepts_images, harness_runtime
+from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, harness_runtime
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.media.image_presets import preset_prompt
@@ -437,21 +437,13 @@ class CreationGeneration(GenerationRuntime):
             raise ProjectError('参照音乐需要先把参照扒成乐谱，请在“模型接入”中添加扒谱模型（vLLM-Omni 扒谱接口）。', 409)
         return config
 
-    @staticmethod
-    def _read_codex_model():
-        try:
-            return gateway().codex_generation_model()
-        except ProjectError:
-            return {}
-
-    def _prepare_harness_model(self, config, read_codex_model):
-        if config['protocol'] != HARNESS_PROTOCOL or harness_runtime(config['url']) != 'codex':
+    def _prepare_harness_model(self, config, read_environment):
+        if config['protocol'] != HARNESS_PROTOCOL:
             return None
-        choice = read_codex_model()
-        if not choice.get('id'):
-            raise ProjectError('无法确认当前 Codex 模型，请检查登录和模型配置。', 409, code='harness_model_unavailable')
-        modalities = ['text', 'image'] if codex_accepts_images(choice) else ['text']
-        return {'id': config['id'], 'harnessModelId': choice['id'], 'inputModalities': modalities}
+        environment = read_environment(harness_runtime(config['url']))
+        if config['verificationFingerprint'] != environment['verificationFingerprint']:
+            raise ProjectError('Harness 环境已变化，请在设置中重新验证。', 409, code='harness_settings_changed')
+        return {'id': config['id'], **environment}
 
     async def _run(self, task, pinned, config, mode='submit'):
         # A durable job can be discovered by more than one API process. OS locks
@@ -509,13 +501,14 @@ class CreationGeneration(GenerationRuntime):
     ):
         if resolved_inputs is None:
             config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
-            if harness_model is not None and config['id'] != harness_model['id']:
+            if harness_model is not None and (config['id'] != harness_model['id']
+                    or config.get('verificationFingerprint') != harness_model['verificationFingerprint']):
                 raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
             if config['protocol'] == HARNESS_PROTOCOL and capability_failure is not None:
                 raise ContractError.from_error(capability_failure, spec.id) from capability_failure
             if harness_model is not None:
                 config = {**config, **harness_model}
-            elif config['protocol'] == HARNESS_PROTOCOL and harness_runtime(config['url']) == 'codex':
+            elif config['protocol'] == HARNESS_PROTOCOL:
                 raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
             public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
             effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules)
@@ -604,7 +597,7 @@ class CreationGeneration(GenerationRuntime):
         assets_by_id = {asset.id: asset for asset in snapshot.assets}
         records = {str(asset.id): media_record(asset) for asset in snapshot.assets}
         presentation = snapshot.model_dump(mode='json')
-        read_codex_model = cache(self._read_codex_model)
+        read_environment = cache(gateway().harness_generation_environment)
 
         items = []
         by_kind: dict[str, int] = {}
@@ -659,7 +652,7 @@ class CreationGeneration(GenerationRuntime):
             else:
                 try:
                     config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
-                    harness_model = self._prepare_harness_model(config, read_codex_model)
+                    harness_model = self._prepare_harness_model(config, read_environment)
                     if harness_model is not None:
                         config = {**config, **harness_model}
                     rules_dict = self.availability.effective_input_rules(config)
@@ -828,7 +821,7 @@ class CreationGeneration(GenerationRuntime):
         if not command.payload.sourceDraftJobId and voice_spec is not None and voice_spec.modelConfigId:
             try:
                 capability_config = self.configs.resolve(str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind, require_running=True)
-                harness_model = self._prepare_harness_model(capability_config, self._read_codex_model)
+                harness_model = self._prepare_harness_model(capability_config, gateway().harness_generation_environment)
                 if capability_config['protocol'] != HARNESS_PROTOCOL:
                     capability_identity = self.availability.prepare(capability_config)
             except ProjectError as error:

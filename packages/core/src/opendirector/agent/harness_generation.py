@@ -2,6 +2,7 @@
 
 import asyncio
 from base64 import b64decode
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
@@ -19,6 +20,43 @@ from opendirector.ports.gateway import gateway
 
 
 IMAGE_LIMIT = 30 * 1024 * 1024
+
+
+async def generation_environment(runtime: str) -> dict:
+    from opendirector.agent.catalog import codex_default_choice, model_choices
+    from opendirector.agent.runtime import runtime_readiness
+
+    if await runtime_readiness(runtime) != 'ready':
+        raise ProjectError('请先安装并登录所选 Harness。', 409, code='harness_not_ready')
+    if runtime == 'codex':
+        choice = await codex_default_choice()
+    else:
+        choice = next((row for row in await model_choices(runtime) if row.get('isDefault')), {})
+    if not choice.get('id'):
+        raise ProjectError('无法确认当前 Harness 模型，请检查登录和模型配置。', 409, code='harness_model_unavailable')
+    model = choice['id'] if choice['id'] != 'default' else None
+    modalities = ['text', 'image'] if runtime == 'codex' and codex_accepts_images(choice) else ['text']
+    launcher = prompt_rewrite.cli_args(runtime)
+    try:
+        executable = []
+        for candidate in launcher:
+            path = Path(candidate).resolve(strict=True)
+            stat = path.stat()
+            executable.append((str(path), stat.st_size, stat.st_mtime_ns))
+    except OSError as error:
+        raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready') from error
+    # Only non-secret CLI identity and model metadata contribute to the digest.
+    identity = (runtime, 'generation-adapter-v1', executable, choice['id'],
+                choice.get('label') if model is None else None, modalities)
+    return {'verificationFingerprint': sha256(json.dumps(identity).encode()).hexdigest(),
+            'harnessModelId': model, 'inputModalities': modalities}
+
+
+async def observed_generation_environment(runtime: str) -> dict:
+    try:
+        return await generation_environment(runtime)
+    except ProjectError:
+        return {}
 
 
 def _generation_error(code, *, terminal=False, message='Harness 未返回可用的生成结果。'):
@@ -133,9 +171,8 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192):
     try:
         runtime = harness_runtime(config['url'])
         parts = [{'type': 'text', 'text': prompt}] if isinstance(prompt, str) else prompt
-        model = None
+        model = config.get('harnessModelId')
         if runtime == 'codex':
-            model = config.get('harnessModelId')
             selected = {'id': model, 'inputModalities': config.get('inputModalities')}
             if not model:
                 from opendirector.agent.catalog import codex_default_choice

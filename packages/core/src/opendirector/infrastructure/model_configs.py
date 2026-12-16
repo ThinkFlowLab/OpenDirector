@@ -87,7 +87,7 @@ class ModelConfigs:
         if os.name == "posix":
             self.directory.chmod(0o700)
         self.path = child(self.directory, "models.json")
-        self.harness_path = child(self.directory, 'harness-generation.json')
+        self.harness_path = self.directory / 'harness-generation.json'
         self.codex_image_input = False
         self.lock = FileLock(self.directory / "models.lock", timeout=15)
         self.local_deployment = lambda config_id: None
@@ -161,9 +161,9 @@ class ModelConfigs:
                 'inputRules': input_rules(item)}
 
     def _harness_connections(self):
-        if not self.harness_path.exists() and not self.harness_path.is_symlink():
-            return {}
         try:
+            if not self.harness_path.exists() and not self.harness_path.is_symlink():
+                return {}
             saved = read_json(self.harness_path)
             if not isinstance(saved, dict):
                 raise ValueError()
@@ -178,7 +178,7 @@ class ModelConfigs:
                 if isinstance(value, dict) and set(value) == {'capabilities', 'verified', 'executable'}:
                     value = saved[runtime] = {'capabilities': value['capabilities'],
                                               'verified': [] if value['executable'] else value['verified']}
-                if (not isinstance(value, dict) or set(value) - {'capabilities', 'verified', 'revisions'}
+                if (not isinstance(value, dict) or set(value) - {'capabilities', 'verified', 'revisions', 'fingerprints'}
                         or not isinstance(value.get('capabilities'), list) or not isinstance(value.get('verified'), list)
                         or any(kind not in HARNESS_REQUESTABLE for kind in value['capabilities'])
                         or any(kind not in HARNESS_CAPABILITIES[runtime] or kind not in value['capabilities']
@@ -188,28 +188,51 @@ class ModelConfigs:
                 if not isinstance(revisions, dict) or any(kind not in value['capabilities'] or not isinstance(revision, str)
                         or not revision for kind, revision in revisions.items()):
                     raise ValueError()
+                fingerprints = value.setdefault('fingerprints', {})
+                if not isinstance(fingerprints, dict) or any(
+                        kind not in value['verified'] or not isinstance(fingerprint, str) or not fingerprint
+                        for kind, fingerprint in fingerprints.items()):
+                    raise ValueError()
             return saved
-        except (ValueError, TypeError, ProjectError):
+        except (OSError, ValueError, TypeError, ProjectError):
             raise ProjectError('无法读取 Harness 能力设置。', 409, code='harness_settings') from None
 
     def _verified_harness_configs(self, connections):
-        return [harness_config(runtime, kind, codex_images=self.codex_image_input) for runtime, value in connections.items()
-                for kind in value['verified']]
+        return [{**harness_config(runtime, kind, codex_images=self.codex_image_input),
+                 'verificationFingerprint': fingerprint} for runtime, value in connections.items()
+                for kind, fingerprint in value['fingerprints'].items()]
 
     def _harness_configs(self):
         return self._verified_harness_configs(self._harness_connections())
 
-    def harness_sources(self, *, runtime=None):
+    def harness_sources(self, *, runtime=None, fingerprint=None):
+        # Catalog consumers can still use regular models when optional settings
+        # are unreadable. Settings and generation resolve the connection strictly.
+        if runtime is not None and not HARNESS_CAPABILITIES.get(runtime):
+            return []
         with self.lock:
-            return [self._public(item) for item in self._harness_configs()
-                    if runtime is None or item['url'] == f'harness://{runtime}']
+            try:
+                sources = self._harness_configs()
+            except ProjectError as error:
+                if error.code != 'harness_settings':
+                    raise
+                return []
+            return [self._public(item) for item in sources
+                    if (runtime is None or item['url'] == f'harness://{runtime}')
+                    and (fingerprint is None or item['verificationFingerprint'] == fingerprint)]
 
-    def harness_catalog(self):
+    def harness_catalog(self, *, runtime=None, environment=None):
         with self.lock:
             connections = self._harness_connections()
+            if runtime in connections:
+                value = connections[runtime]
+                expected = (environment or {}).get('verificationFingerprint')
+                value['fingerprints'] = {kind: fingerprint for kind, fingerprint in value['fingerprints'].items()
+                                         if fingerprint == expected}
             return {'adapters': HARNESS_CAPABILITIES,
-                    'connections': [{'runtime': runtime, 'capabilities': value['capabilities'], 'verified': value['verified']}
-                                    for runtime, value in connections.items()],
+                    'connections': [{'runtime': name, 'capabilities': value['capabilities'],
+                                     'verified': list(value['fingerprints'])}
+                                    for name, value in connections.items()],
                     'models': [self._public(item) for item in self._verified_harness_configs(connections)]}
 
     def save_harness_capabilities(self, runtime, capabilities):
@@ -220,10 +243,12 @@ class ModelConfigs:
             selected = [kind for kind in HARNESS_REQUESTABLE if kind in capabilities]
             connections[runtime] = {'capabilities': selected,
                                     'verified': [kind for kind in previous.get('verified', ()) if kind in selected],
+                                    'fingerprints': {kind: fingerprint for kind, fingerprint in previous.get('fingerprints', {}).items()
+                                                     if kind in selected},
                                     'revisions': {kind: revisions.get(kind) or uuid4().hex for kind in selected}}
             write_json(self.harness_path, connections)
 
-    def harness_for_verification(self, runtime, kind, *, expected_revision=None):
+    def harness_for_verification(self, runtime, kind, *, expected_revision=None, fingerprint=None):
         with self.lock:
             connections = self._harness_connections()
             connection = connections.get(runtime)
@@ -232,14 +257,14 @@ class ModelConfigs:
                 raise ProjectError('Harness 配置已变化，请重新验证。', 409, code='harness_settings_changed')
             if not connection or kind not in connection['capabilities']:
                 raise ProjectError('请先保存这项 Harness 能力。', 409, code='harness_save_first')
-            if kind in connection['verified']:
+            if fingerprint is not None and connection['fingerprints'].get(kind) == fingerprint:
                 return None
             if revision is None:
                 revision = connection['revisions'][kind] = uuid4().hex
                 write_json(self.harness_path, connections)
             return harness_config(runtime, kind), revision
 
-    def mark_harness_verified(self, runtime, kind, revision: str):
+    def mark_harness_verified(self, runtime, kind, revision: str, fingerprint: str):
         with self.lock:
             connections = self._harness_connections()
             connection = connections.get(runtime)
@@ -247,14 +272,12 @@ class ModelConfigs:
                 raise ProjectError('Harness 配置已变化，请重新验证。', 409, code='harness_settings_changed')
             if kind not in connection['verified']:
                 connection['verified'].append(kind)
-                write_json(self.harness_path, connections)
+            connection['fingerprints'][kind] = fingerprint
+            write_json(self.harness_path, connections)
 
-    def list(self, *, include_harness=False) -> list[dict]:
+    def list(self) -> list[dict]:
         with self.lock:
-            models = list(map(self._configured, self._read()))
-            if include_harness:
-                models.extend(self._harness_configs())
-            return [self._public(item) for item in models]
+            return [self._public(self._configured(item)) for item in self._read()]
 
     def catalog_snapshot(self) -> list[tuple[dict, dict]]:
         """Public rows and their private identities from one locked read.

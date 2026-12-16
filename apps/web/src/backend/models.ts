@@ -231,7 +231,7 @@ export function useBackendModels(projectId: string) {
   const refreshHarness = useCallback(async () => {
     const sequence = ++harnessSequence.current;
     try {
-      const query = activeHarnessStatus === "ready" && activeHarness === "codex" ? "?runtime=codex" : "";
+      const query = activeHarnessStatus === "ready" && activeHarness ? `?runtime=${activeHarness}` : "";
       const result = await request<HarnessGenerationCatalog>(`/harness-generation${query}`);
       if (alive.current && sequence === harnessSequence.current) {
         setHarnessCatalog(result);

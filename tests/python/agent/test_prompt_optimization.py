@@ -32,7 +32,7 @@ def test_enabled_harness_rewrites_video_prompt_without_an_api_language_model(pro
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', ['agent'])
     _, revision = configs.harness_for_verification('codex', 'agent')
-    configs.mark_harness_verified('codex', 'agent', revision)
+    configs.mark_harness_verified('codex', 'agent', revision, 'codex-fixture-proof')
 
     async def rewrite(runtime, model, thinking, messages):
         assert (runtime, model, thinking) == ('codex', None, 'auto')

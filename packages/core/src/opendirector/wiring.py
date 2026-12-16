@@ -73,10 +73,10 @@ class InfrastructureGateway:
     def settings(self, repository: Path):
         return AppSettings(repository)
 
-    def codex_generation_model(self):
-        from opendirector.agent.catalog import codex_default_choice
+    def harness_generation_environment(self, runtime: str):
+        from opendirector.agent.harness_generation import generation_environment
 
-        return asyncio.run(codex_default_choice())
+        return asyncio.run(generation_environment(runtime))
 
     async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int):
         from opendirector.agent.harness_generation import generate

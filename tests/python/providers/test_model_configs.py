@@ -969,17 +969,19 @@ def test_batch_validation_does_not_resolve_voice_accounts_before_commit(tmp_path
     assert second['id'] == first['id']
     assert second['inputRules']['voiceLibrary']['connectionId'] != first['inputRules']['voiceLibrary']['connectionId']
     assert 'test-account' not in json.dumps([first, second])
+
+
 def test_harness_capabilities_are_saved_and_verified_per_runtime(api, monkeypatch):
-    from opendirector.agent import harness_generation, runtime
+    from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
 
     client, store = api
     endpoint = '/api/harness-generation'
     calls = []
 
-    async def ready(name):
+    async def environment(name):
         assert name == 'codex'
-        return 'ready'
+        return {'harnessModelId': 'codex-fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'proof'}
 
     async def generate(source, prompt, **kwargs):
         calls.append(source['kind'])
@@ -987,7 +989,7 @@ def test_harness_capabilities_are_saved_and_verified_per_runtime(api, monkeypatc
             raise ProjectError('No image was returned.')
         return GeneratedArtifact('md', b'The sky is blue.')
 
-    monkeypatch.setattr(runtime, 'runtime_readiness', ready)
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
     assert client.get(endpoint).json()['connections'] == []
     connection = {'runtime': 'codex', 'capabilities': []}
@@ -1016,7 +1018,7 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    from opendirector.agent import harness_generation, runtime
+    from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
 
     client, store = api
@@ -1025,8 +1027,8 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
     release = Event()
     calls = []
 
-    async def ready(name):
-        return 'ready'
+    async def environment(name):
+        return {'harnessModelId': 'codex-fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'proof'}
 
     async def generate(source, prompt, **kwargs):
         calls.append(source['kind'])
@@ -1040,7 +1042,7 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
     def verify():
         return client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'image'})
 
-    monkeypatch.setattr(runtime, 'runtime_readiness', ready)
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
     save(['image'])
     with ThreadPoolExecutor(max_workers=1) as requests:
@@ -1067,39 +1069,87 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
     assert calls == (['image', 'image'] if disable_and_reenable else ['image'])
 
 
-def test_existing_harness_sources_keep_their_model_ids(api):
-    from opendirector.domain.creation.harness_sources import harness_config
-
+def test_unbound_harness_settings_keep_choices_but_require_reverification(api):
     client, store = api
     config_store = ModelConfigs(store.repository)
     config_store.harness_path.write_text(json.dumps({'codex': ['agent', 'image'], 'claude': []}))
     result = client.get('/api/harness-generation').json()
     assert [connection['runtime'] for connection in result['connections']] == ['codex']
-    assert result['connections'][0]['verified'] == ['agent', 'image']
-    assert [model['id'] for model in result['models']] == [harness_config('codex', kind)['id'] for kind in ('agent', 'image')]
+    assert result['connections'][0]['capabilities'] == ['agent', 'image']
+    assert result['connections'][0]['verified'] == []
+    assert result['models'] == []
 
 
-def test_codex_model_declaration_controls_both_harness_image_inputs(api, monkeypatch):
-    from opendirector.agent import catalog
+def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monkeypatch):
+    from opendirector.agent import catalog, harness_generation, prompt_rewrite, runtime
+    from opendirector.integrations.providers import GeneratedArtifact
 
     client, store = api
-    configs = ModelConfigs(store.repository)
-    configs.save_harness_capabilities('codex', ['agent', 'image'])
-    for kind in ('agent', 'image'):
-        _, revision = configs.harness_for_verification('codex', kind)
-        configs.mark_harness_verified('codex', kind, revision)
-    choice = {'id': 'fixture-model'}
+    environment = {'status': 'ready', 'model': 'fixture-vision', 'modalities': ['text', 'image']}
+    executable = store.repository / 'fixture-cli'
+    executable.write_text('first install', encoding='utf-8')
+    dispatched = []
 
-    async def default_choice():
-        return choice
+    async def readiness(name):
+        assert name == 'codex'
+        return environment['status']
 
-    monkeypatch.setattr(catalog, 'codex_default_choice', default_choice)
-    endpoint = '/api/harness-generation?runtime=codex'
-    for reported, allowed in ((['text'], ['text']), (['text', 'image'], ['text', 'image']), (None, ['text'])):
-        if reported is None:
-            choice.pop('inputModalities')
-        else:
-            choice['inputModalities'] = reported
-        rows = client.get(endpoint).json()['models']
-        assert {row['kind'] for row in rows} == {'agent', 'image'}
-        assert all(row['inputRules']['allowedKinds'] == allowed for row in rows)
+    async def model():
+        return {'id': environment['model'], 'inputModalities': environment['modalities']}
+
+    async def generate(config, prompt, **_kwargs):
+        dispatched.append(config['harnessModelId'])
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(runtime, 'runtime_readiness', readiness)
+    monkeypatch.setattr(catalog, 'codex_default_choice', model)
+    monkeypatch.setattr(prompt_rewrite, 'cli_args', lambda _runtime: [str(executable)])
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    endpoint = '/api/harness-generation'
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent']}).is_success
+    request = {'runtime': 'codex', 'kind': 'agent'}
+
+    original = client.post(endpoint + '/verify', json=request).raise_for_status().json()
+    assert original['connections'][0]['verified'] == ['agent']
+    assert original['models'][0]['inputRules']['allowedKinds'] == ['text', 'image']
+    assert client.post(endpoint + '/verify', json=request).raise_for_status().json() == original
+
+    environment.update(model='fixture-text', modalities=['text'])
+    changed = client.get(endpoint + '?runtime=codex').raise_for_status().json()
+    assert changed['connections'][0]['verified'] == [] and changed['models'] == []
+    renewed = client.post(endpoint + '/verify', json=request).raise_for_status().json()
+    assert renewed['connections'][0]['verified'] == ['agent']
+    assert renewed['models'][0]['id'] == original['models'][0]['id']
+    assert renewed['models'][0]['inputRules']['allowedKinds'] == ['text']
+
+    executable.write_text('second install with different metadata', encoding='utf-8')
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    environment['status'] = 'needs_login'
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    assert client.post(endpoint + '/verify', json=request).json()['code'] == 'harness_not_ready'
+    assert dispatched == ['fixture-vision', 'fixture-text']
+
+
+def test_verification_cannot_record_an_environment_that_changed_during_the_test(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, _ = api
+    current = 'first-model'
+
+    async def environment(_runtime):
+        return {'harnessModelId': current, 'inputModalities': ['text'], 'verificationFingerprint': current}
+
+    async def generate(source, _prompt, **_kwargs):
+        nonlocal current
+        assert source['harnessModelId'] == current
+        current = 'replacement-model'
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    endpoint = '/api/harness-generation'
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent']}).is_success
+    rejected = client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'})
+    assert rejected.status_code == 409 and rejected.json()['code'] == 'harness_settings_changed'
+    assert client.get(endpoint + '?runtime=codex').json()['connections'][0]['verified'] == []

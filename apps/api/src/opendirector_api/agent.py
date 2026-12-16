@@ -871,7 +871,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         return [{key: item[key] for key in ('name', 'description', 'source')} for item in found]
 
     def preferences_for(model_selections: dict) -> dict:
-        names = {row['id']: row['modelId'] for row in configs.list(include_harness=True)}
+        names = {row['id']: row['modelId'] for row in configs.list()}
+        if any(model_id and model_id not in names for model_id in model_selections.values()):
+            names.update((row['id'], row['modelId']) for row in configs.harness_sources())
         return {kind: {'modelConfigId': model_id, 'modelName': names.get(model_id)}
                 for kind, model_id in model_selections.items() if model_id}
 

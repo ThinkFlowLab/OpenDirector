@@ -66,13 +66,13 @@ def configure(project, config):
 async def test_enabled_harness_source_runs_in_the_durable_generation_job(
     project, monkeypatch, tmp_path, kind, capability, with_reference,
 ):
-    from opendirector.agent import catalog, harness_generation, prompt_rewrite
+    from opendirector.agent import harness_generation, prompt_rewrite
 
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', [capability])
     _, revision = configs.harness_for_verification('codex', capability)
-    configs.mark_harness_verified('codex', capability, revision)
+    configs.mark_harness_verified('codex', capability, revision, 'codex-vision-proof')
     config, = configs.harness_sources()
     assert configs.list() == []
     target, spec = media(project, kind=kind)
@@ -98,8 +98,10 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
 
     current_model = {'id': 'fixture-vision', 'inputModalities': ['text', 'image']}
 
-    async def default_model():
-        return dict(current_model)
+    async def environment(runtime):
+        assert runtime == 'codex'
+        return {'harnessModelId': current_model['id'], 'inputModalities': current_model['inputModalities'],
+                'verificationFingerprint': 'codex-vision-proof'}
 
     async def rewrite(source, model, thinking, messages):
         assert (source, model) == ('codex', 'fixture-vision')
@@ -123,7 +125,7 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
                 assert attachment.getpixel((8, 8)) == (0, 0, 255)
         return expected
 
-    monkeypatch.setattr(catalog, 'codex_default_choice', default_model)
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(prompt_rewrite, 'rewrite', rewrite)
     monkeypatch.setattr(harness_generation, 'codex_image', codex_image)
     try:
@@ -169,14 +171,14 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
 
 
 @pytest.mark.anyio
-async def test_codex_submission_rejects_references_after_default_model_changes(project, monkeypatch):
-    from opendirector.agent import catalog
+async def test_codex_submission_requires_reverification_after_default_model_changes(project, monkeypatch):
+    from opendirector.agent import harness_generation
 
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', ['agent'])
     _, revision = configs.harness_for_verification('codex', 'agent')
-    configs.mark_harness_verified('codex', 'agent', revision)
+    configs.mark_harness_verified('codex', 'agent', revision, 'codex-previous-proof')
     config, = configs.harness_sources()
     target, spec = configure(project, config)
     _, reference = image_material(project, 'Codex image reference')
@@ -189,10 +191,12 @@ async def test_codex_submission_rejects_references_after_default_model_changes(p
     spec = next(item for item in snapshot.generationSpecs if item.id == spec.id)
     configs.codex_image_input = True
 
-    async def current_model():
-        return {'id': 'fixture-text-only', 'inputModalities': ['text']}
+    async def environment(runtime):
+        assert runtime == 'codex'
+        return {'harnessModelId': 'fixture-text-only', 'inputModalities': ['text'],
+                'verificationFingerprint': 'codex-current-proof'}
 
-    monkeypatch.setattr(catalog, 'codex_default_choice', current_model)
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     runner = CreationGeneration(store, configs)
     try:
         submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
@@ -200,6 +204,7 @@ async def test_codex_submission_rejects_references_after_default_model_changes(p
             payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
         receipt = await runner.execute(submit, session=session)
         assert receipt.status == 'rejected'
+        assert '重新验证' in receipt.issues[0].message
         checked = await asyncio.to_thread(runner.precheck, store.snapshot(pid), (spec.id,))
         assert checked['blockedSpecs'] == 1
         assert not store.snapshot(pid).jobs
@@ -270,13 +275,13 @@ async def test_cancel_wins_over_an_in_flight_running_checkpoint(project, monkeyp
 async def test_claude_cli_text_is_adopted_without_api_model(project, monkeypatch):
     import sys
 
-    from opendirector.agent import prompt_rewrite
+    from opendirector.agent import harness_generation, prompt_rewrite
 
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('claude', ['agent'])
     _, revision = configs.harness_for_verification('claude', 'agent')
-    configs.mark_harness_verified('claude', 'agent', revision)
+    configs.mark_harness_verified('claude', 'agent', revision, 'claude-proof')
     config, = configs.harness_sources()
     target, spec = configure(project, config)
     assert configs.list() == []
@@ -289,6 +294,11 @@ message = json.loads(sys.stdin.readline())['message']
 assert message['content'] == [{'type': 'text', 'text': 'Use the source'}]
 print(json.dumps({'type': 'result', 'subtype': 'success', 'result': 'Text from the simulated Claude CLI'}))
 """
+    async def environment(runtime):
+        assert runtime == 'claude'
+        return {'harnessModelId': None, 'inputModalities': ['text'], 'verificationFingerprint': 'claude-proof'}
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(prompt_rewrite, 'cli_args', lambda runtime: [sys.executable, '-c', script])
     runner = CreationGeneration(store, configs)
     try:

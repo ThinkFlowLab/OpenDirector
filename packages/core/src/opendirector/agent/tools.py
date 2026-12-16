@@ -981,11 +981,14 @@ class AgentTools:
             )
             project_value = projected.model_dump(mode='json') if hasattr(projected, 'model_dump') else to_jsonable_python(projected)
             harness_sources = self.configs.harness_sources(runtime=native_runtime or 'default')
-            if native_runtime == 'codex' and harness_sources:
-                from opendirector.agent.catalog import refresh_codex_image_input
+            if harness_sources:
+                from opendirector.agent.harness_generation import observed_generation_environment
 
-                await refresh_codex_image_input(self.configs)
-                harness_sources = self.configs.harness_sources(runtime=native_runtime)
+                environment = await observed_generation_environment(native_runtime)
+                if native_runtime == 'codex':
+                    self.configs.codex_image_input = 'image' in environment.get('inputModalities', ())
+                harness_sources = self.configs.harness_sources(
+                    runtime=native_runtime, fingerprint=environment.get('verificationFingerprint', ''))
             return {'project': project_value, 'models': [*self.availability.catalog(), *harness_sources], 'commands': list(COMMANDS),
                 'commandMetadata': {kind: {'description': model.__doc__} for kind, model in COMMANDS.items()}}
         if name in {'local_models', 'local_model_control'}:
@@ -1094,7 +1097,9 @@ class AgentTools:
             schema['required'] = [key for key in schema['required'] if key not in {'commandId', 'projectId'}]
             if 'modelConfigId' in arguments:
                 config_id = _model_config_id(arguments)
-                config = next((value for value in self.configs.list(include_harness=True) if value['id'] == config_id), None)
+                config = next((value for value in self.configs.list() if value['id'] == config_id), None)
+                if config is None:
+                    config = next((value for value in self.configs.harness_sources() if value['id'] == config_id), None)
                 if config is None:
                     raise ProjectError('所选模型不可用。')
                 media_kind = 'text' if config['kind'] == 'agent' else config['kind']

@@ -751,6 +751,29 @@ async def test_voice_delete_retries_invalid_identity_before_provider_lookup(gate
 
 
 @pytest.mark.anyio
+async def test_unreadable_harness_settings_keep_regular_models_visible_to_agent_tools(gateway):
+    projects, run, configs = gateway.business.projects, gateway.run, gateway.business.configs
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Model catalog'})))
+    standard = configs.save('agent', 'http://models.test/v1', 'ordinary-text', '', auth_mode='none')
+    configs.harness_path.mkdir()
+
+    project = await gateway.call('project', 'read_project', {})
+    assert project.error is None, project.value
+    assert [(model['id'], model['modelId']) for model in project.value['models']] == [
+        (standard['id'], 'ordinary-text'),
+    ]
+    schema = await gateway.call('schema', 'command_schema', {
+        'type': 'generationSpec.update', 'modelConfigId': standard['id'],
+    })
+    assert schema.error is None, schema.value
+    with pytest.raises(ProjectError) as failure:
+        configs.harness_catalog()
+    assert failure.value.code == 'harness_settings'
+    await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_command_schema_validates_present_model_id_before_config_lookup(gateway, monkeypatch):
     from unittest.mock import Mock
 

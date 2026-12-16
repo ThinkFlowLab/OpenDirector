@@ -115,6 +115,50 @@ def gated(tmp_path, monkeypatch):
             for waiting in gates.values():
                 waiting.set()
 
+
+@pytest.mark.parametrize('damage_before', ['send', 'queued_reply'])
+def test_regular_model_turns_survive_unreadable_harness_settings(assistant, tmp_path, damage_before):
+    from opendirector.domain.creation.harness_sources import harness_config
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    client, path, contexts, gate = assistant
+    configs = ModelConfigs(tmp_path)
+    standard = configs.save('agent', 'http://models.test/v1', 'ordinary-text', '', auth_mode='none')
+    harness_id = harness_config('codex', 'image')['id']
+    cid = client.get(path).json()['conversationId']
+    first = {'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': 'First',
+             'modelId': standard['id'], 'modelSelections': {'agent': standard['id']}}
+    second = {**first, 'id': str(uuid4()), 'text': 'Second',
+              'modelSelections': {'agent': standard['id'], 'image': harness_id}}
+
+    if damage_before == 'send':
+        configs.harness_path.write_text('{', encoding='utf-8')
+
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json=first)
+        try:
+            assert gate['started'].wait(3), running.result(timeout=3).text
+            queued = client.post(path + '/messages', json=second)
+            assert queued.status_code == 202, queued.text
+            configs.harness_path.write_text('{', encoding='utf-8')
+            response = client.get('/api/harness-generation')
+            assert response.status_code == 409 and response.json()['code'] == 'harness_settings'
+        finally:
+            gate['release'].set()
+        events = frames(running.result(timeout=10))
+
+    assert [(event['turnId'], event['error']) for event in events if event['type'] == 'end'] == [
+        (first['id'], None), (second['id'], None),
+    ]
+    assert len(contexts) == 2
+    for context in contexts:
+        _, _, preferences = context[-1]['content'].partition('User model preferences for this turn: ')
+        assert json.loads(preferences.splitlines()[0])['agent'] == {
+            'modelConfigId': standard['id'], 'modelName': 'ordinary-text',
+        }
+    assert configs.harness_path.read_text(encoding='utf-8') == '{'
+
+
 def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant):
     client, path, contexts, gate = assistant
     cid = client.get(path).json()['conversationId']

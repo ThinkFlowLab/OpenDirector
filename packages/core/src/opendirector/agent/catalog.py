@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from opendirector.agent.native import codex_environment, executable
 from opendirector.agent.process import terminate
-from opendirector.domain.creation.harness_sources import codex_accepts_images
 from opendirector.domain.projects import ProjectError
 
 
@@ -176,11 +175,3 @@ async def model_choices(runtime: str) -> list[dict]:
 
 async def codex_default_choice() -> dict:
     return next((item for item in await model_choices('codex') if item.get('isDefault')), {})
-
-
-async def refresh_codex_image_input(configs) -> None:
-    try:
-        choice = await codex_default_choice()
-    except ProjectError:
-        choice = {}
-    configs.codex_image_input = codex_accepts_images(choice)

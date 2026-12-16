@@ -24,6 +24,8 @@ export function HarnessGenerationSettings({ catalog }: { catalog: BackendModels 
         <h3>{t("models.harness.current")}</h3>
         {runtime && <p>{RUNTIMES[runtime]}</p>}
       </div>
+      {runtime && status === "ready" && <button type="button" className="cw-settings-button"
+        onClick={() => void catalog.refreshHarness()}>{t("models.reload")}</button>}
     </header>
     {!runtime && <p>{t("models.harness.empty")}</p>}
     {runtime && status === "checking" && <p role="status">{t("models.harness.checking")}</p>}

@@ -50,8 +50,8 @@ class InfrastructurePorts(Protocol):
     def settings(self, repository: Path):
         """Application preference store for one data directory."""
 
-    def codex_generation_model(self):
-        """Read the default Codex model for synchronous generation admission."""
+    def harness_generation_environment(self, runtime: str):
+        """Read the active CLI and model for synchronous generation admission."""
 
     async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int):
         """Run one generation through a configured native Harness."""
