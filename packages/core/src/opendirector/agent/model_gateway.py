@@ -218,27 +218,17 @@ class ModelGateway:
         task.add_done_callback(self.active.discard)
 
     def _ceiling(self) -> int | None:
-        """The declared maximum, or the admitted budget after this endpoint refused more."""
         if self.refused_budgets is not None and self.budget_key in self.refused_budgets:
             return CHAT_MAX_TOKENS
         return self.ceiling
 
     def _wait_seconds(self) -> float:
-        """Time allowed for one request. It follows the output budget asked for."""
         return gateway_wait_seconds(self.config, self.thinking, self._ceiling())
 
     @asynccontextmanager
     async def _upstream(
         self, client: httpx.AsyncClient, url: str, payload: dict, request_id: str
     ):
-        """Relay one upstream response, retrying a refused output budget once.
-
-        An endpoint that declares no limit can still refuse a budget above the
-        admitted one as an invalid request. Send the same request with the
-        admitted budget rather than fail the turn, and remember the endpoint
-        only when that retry is accepted: a refusal that persists at the
-        admitted budget was never about the budget.
-        """
         field = token_limit_field(self.config)
         _, admitted = gateway_output_limit(self.config, self.thinking)
         headers = auth_headers(self.config)

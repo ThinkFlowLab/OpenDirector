@@ -209,14 +209,6 @@ def structured_output_max_tokens(config: dict, thinking: str | None = None) -> i
 
 
 def gateway_max_tokens(config: dict, thinking: str | None = None, ceiling: int | None = None) -> int:
-    """Output budget requested for one gateway request.
-
-    Hosts with provider-specific handling keep their budget. Any other
-    endpoint, which is where self-hosted reasoning models answer, gets
-    GATEWAY_MAX_TOKENS. `ceiling` narrows it to what the selected route
-    declares it accepts, and the result never drops below the budget that
-    admission already checked.
-    """
     hostname = (urlsplit(str(config.get("url") or "")).hostname or "").lower()
     model_id = str(config.get("modelId") or "").lower()
     thinking_level = (thinking or "auto").strip().lower()
@@ -231,7 +223,6 @@ def gateway_max_tokens(config: dict, thinking: str | None = None, ceiling: int |
 
 
 def admission_max_tokens(config: dict, thinking: str | None = None) -> int:
-    """Output budget that admission compares with a route's declared limits."""
     return gateway_max_tokens(config, thinking, CHAT_MAX_TOKENS)
 
 
@@ -239,13 +230,6 @@ GATEWAY_WAIT_SECONDS = 180
 
 
 def gateway_wait_seconds(config: dict, thinking: str | None = None, ceiling: int | None = None) -> float:
-    """How long the gateway waits for one request.
-
-    The wait grows with the output budget beyond the admitted one, at the
-    rate the original wait implied for CHAT_MAX_TOKENS. A budget raised for
-    reasoning tokens is then not cut off by a wait sized for the smaller
-    budget. Hosts with provider-specific handling keep the original wait.
-    """
     asked = gateway_max_tokens(config, thinking, ceiling)
     extra = max(0, asked - admission_max_tokens(config, thinking))
     return GATEWAY_WAIT_SECONDS * (1 + extra / CHAT_MAX_TOKENS)

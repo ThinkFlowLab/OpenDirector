@@ -235,7 +235,6 @@ class ModelAvailability:
         return route.request
 
     def declared_output_limit(self, config) -> int | None:
-        """Largest output budget the declared chat route accepts; None when it declares none."""
         request = next((value for value in requests_for(config) if value.operation == 'chat'), None)
         contract = self.request_constraints(config, request)
         if contract is None:

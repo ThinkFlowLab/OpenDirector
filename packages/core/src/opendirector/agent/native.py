@@ -361,13 +361,6 @@ async def _close_process(process, pump, stderr_task, pending, primary=None):
 
 
 def opencode_events(raw: dict, state: dict) -> list[dict]:
-    """OpenCode text deltas, or a failure for a step that ended at `length` unseen.
-
-    Reasoning tokens share the output budget, so a reasoning model can spend
-    all of it before emitting any text or tool call. OpenCode reports that
-    step as a normal `length` finish and ends the turn, which would otherwise
-    be saved as a reply with no content.
-    """
     kind = raw.get('type')
     part = raw.get('part') if isinstance(raw.get('part'), dict) else {}
     if kind == 'step_start':
@@ -387,7 +380,6 @@ class NativeRuntime:
         self.refused_budgets: set[tuple[str, str]] = set()
 
     def output_ceiling(self, config) -> int | None:
-        """Largest output budget the selected route declares it accepts; None when undeclared."""
         if self.availability is None or not config:
             return None
         return self.availability.declared_output_limit(config)
