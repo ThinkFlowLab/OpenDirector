@@ -76,6 +76,7 @@ export interface GenerationSettings {
   referenceMediaUrls?: readonly VideoReferenceUrl[];
   firstFrameNodeId?: string;
   lastFrameNodeId?: string;
+  continuationNodeId?: string;
   frameSlotsInitialized?: boolean;
   pinnedFrames?: { nodeId: string; seconds: number }[];
   audioCreationType?: "audio" | "music";
@@ -324,6 +325,7 @@ export interface CanvasDocument {
   settings: GenerationSettings;
 }
 
+export const PINNED_SOURCE = "pinned-asset:";
 export const MIN_ZOOM = 0.08;
 export const MAX_ZOOM = 8;
 export const LOCAL_DEMO_MODEL = "本地交互演示";
@@ -954,7 +956,7 @@ function applyCanvasCommand(
     for (const node of document.nodes.filter(locked)) {
       protectedIds.add(node.id);
       for (const id of node.data.stack?.nodeIds ?? []) protectedIds.add(id);
-      for (const key of ["firstFrameNodeId", "lastFrameNodeId"] as const) {
+      for (const key of ["firstFrameNodeId", "lastFrameNodeId", "continuationNodeId"] as const) {
         const id = node.data.settings?.[key];
         if (id) protectedIds.add(id);
       }
@@ -1174,7 +1176,8 @@ function applyCanvasCommand(
       locked(target) &&
       edge.intent !== "post_edit_result" &&
       (target.data.settings?.firstFrameNodeId === edge.source ||
-        target.data.settings?.lastFrameNodeId === edge.source)
+        target.data.settings?.lastFrameNodeId === edge.source ||
+        target.data.settings?.continuationNodeId === edge.source)
     )
       removed.delete(edge.id);
   }
@@ -1247,9 +1250,9 @@ export function mapSettingsNodeReferences(
   resolve: (id: string) => string | undefined,
 ): GenerationSettings {
   let next = settings;
-  for (const key of ["firstFrameNodeId", "lastFrameNodeId"] as const) {
+  for (const key of ["firstFrameNodeId", "lastFrameNodeId", "continuationNodeId"] as const) {
     const before = settings[key];
-    if (before === undefined) continue;
+    if (before === undefined || before.startsWith(PINNED_SOURCE)) continue;
     const after = resolve(before);
     if (after === before) continue;
     if (next === settings) next = { ...settings };

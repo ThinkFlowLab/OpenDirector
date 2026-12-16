@@ -121,6 +121,7 @@ export const errors = {
   "errors.rules.controlSource": "结构控制需要且只能连接一个控制视频（例如人物深度视频）",
   "errors.rules.controlAudio": "结构控制模式不接受音频参考",
   "errors.rules.controlDuration": "控制视频需要 {low}–{high} 秒",
+  "errors.rules.continuationChoose": "请在“接续来源”中选择上一段视频。",
   "errors.rules.continuationSource":
     "接续需要连接一段由当前 H3 服务生成的视频作为上一段。",
   "errors.rules.keyframeUnsupported": "当前模型不支持指定帧，请清除图片上的时间或更换模型。",
@@ -156,6 +157,7 @@ export const errors = {
   "errors.storage.edge": "连线格式无效或引用了不存在的节点。",
   "errors.storage.duplicateEdge": "连线 ID 重复：{id}",
   "errors.storage.frameReference": "视频首尾帧必须引用已连接的节点。",
+  "errors.storage.continuationSource": "视频接续来源必须引用已连接的节点。",
   "errors.storage.toolDraft": "工具草稿引用了不存在的节点。",
   "errors.storage.projectFrames": "项目设置引用了不存在的首尾帧。",
   "errors.storage.transientBlob":

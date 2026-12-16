@@ -16,6 +16,7 @@ import { promptWithPreset } from "../assistant/promptSkill.ts";
 import type { ResultSource } from "./linkedResults.ts";
 import {
   createNode,
+  PINNED_SOURCE,
   type CanvasCommand,
   type CanvasDocument,
   type CanvasNode,
@@ -295,7 +296,7 @@ export function pinnedPrecheckNodes(input: {
         ...(kind === "text"
           ? { text: part.name || " " }
           : {
-              src: `pinned-asset:${part.assetId}`,
+              src: `${PINNED_SOURCE}${part.assetId}`,
               assetState: "ready" as const,
             }),
         ...(typeof asset.size === "number" ? { byteSize: asset.size } : {}),

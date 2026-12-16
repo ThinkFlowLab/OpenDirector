@@ -13,6 +13,7 @@ from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.fasth3 import generation_fields, video_parameters
 from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.reference_inputs import generation_references
 
 
 pytestmark = pytest.mark.cpu
@@ -61,6 +62,13 @@ def run(store, task, handle):
 
 
 SOURCE_JOB = {'kind': 'video', 'status': 'succeeded', 'externalTaskId': 'video_gen_1', 'baseURL': CONFIG['url'], 'model': CONFIG['modelId']}
+
+
+def test_an_explicit_reference_video_is_not_taken_as_the_source():
+    store, task = fixture(SOURCE_JOB)
+    roles = [{'assetId': key, 'role': 'reference'} for key in task['referenceIds']]
+    with pytest.raises(ProjectError, match='不支持视频参考'):
+        generation_references(store, {**task, 'referenceRoles': roles}, CONFIG)
 
 
 def test_the_wire_carries_the_job_id_and_not_the_source_video():

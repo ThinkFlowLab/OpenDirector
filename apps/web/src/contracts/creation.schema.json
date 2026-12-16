@@ -9916,6 +9916,13 @@
             "title": "Maxkeyframes",
             "type": "integer"
           },
+          "maxContinuationVideos": {
+            "default": 0,
+            "description": "Maximum reference videos uploaded beside a cached continuation source; omitted when unsupported.",
+            "minimum": 0,
+            "title": "Maxcontinuationvideos",
+            "type": "integer"
+          },
           "imageBytes": {
             "description": "Maximum bytes per reference image.",
             "minimum": 0,
@@ -10195,6 +10202,12 @@
             },
             "title": "Samplerates",
             "type": "array"
+          },
+          "workshopVideo": {
+            "default": false,
+            "description": "Character Workshop can generate its shots with this video model.",
+            "title": "Workshopvideo",
+            "type": "boolean"
           },
           "generateAudioOptions": {
             "anyOf": [
@@ -33596,6 +33609,13 @@
             "title": "Maxkeyframes",
             "type": "integer"
           },
+          "maxContinuationVideos": {
+            "default": 0,
+            "description": "Maximum reference videos uploaded beside a cached continuation source; omitted when unsupported.",
+            "minimum": 0,
+            "title": "Maxcontinuationvideos",
+            "type": "integer"
+          },
           "imageBytes": {
             "description": "Maximum bytes per reference image.",
             "minimum": 0,
@@ -33875,6 +33895,12 @@
             },
             "title": "Samplerates",
             "type": "array"
+          },
+          "workshopVideo": {
+            "default": false,
+            "description": "Character Workshop can generate its shots with this video model.",
+            "title": "Workshopvideo",
+            "type": "boolean"
           },
           "generateAudioOptions": {
             "anyOf": [

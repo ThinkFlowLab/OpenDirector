@@ -67,8 +67,7 @@ def multipart(request):
 def test_h3_profile_follows_the_served_model_on_any_host():
     rules = input_rules(H3)
     assert rules['profile'] == 'vllm-omni-h3' and rules['videoModes'] == ['first_frame', 'reference', 'continuation']
-    # The continuation source is cached server-side, never uploaded: no video references.
-    assert rules['maxVideos'] == 0 and 'video' in rules['allowedKinds']
+    assert rules['maxVideos'] == rules['maxContinuationVideos'] == 3 and 'video' in rules['allowedKinds']
     assert input_rules({**H3, 'url': 'https://example.test/omni/v1', 'modelId': 'MiniMax-H3'})['profile'] == 'vllm-omni-h3'
     assert input_rules({**H3, 'modelId': 'MiniMaxAI/MiniMax-H3-Turbo'})['profile'] == 'standard-video'
     assert input_rules({**H3, 'protocol': 'volcengine'})['profile'] == 'compatible'
@@ -87,8 +86,9 @@ def test_seconds_convert_to_requested_frames(seconds, frames):
     assert video_frame_parameters(seconds) == {'fps': 24, 'num_frames': frames}
 
 
-def prepared(images=(), audios=(), continue_from=None, size=None):
-    return {'prompt': '画面', 'images': list(images), 'audios': list(audios), 'continueFrom': continue_from, 'continueSize': size}
+def prepared(images=(), audios=(), continue_from=None, size=None, videos=()):
+    return {'prompt': '画面', 'images': list(images), 'audios': list(audios), 'videos': list(videos),
+            'continueFrom': continue_from, 'continueSize': size}
 
 
 @pytest.mark.parametrize('mode,refs,extra,files', [
@@ -98,6 +98,8 @@ def prepared(images=(), audios=(), continue_from=None, size=None):
      [('input_references', 'image_1.png', 'image/png'), ('input_references', 'audio_1.mp3', 'audio/mpeg')]),
     ('continuation', prepared([data_uri(png(), 'image/png')], continue_from='video_gen_a', size=(1344, 768)),
      {'task': 'ref2va', 'continue_from': 'video_gen_a'}, [('input_references', 'image_1.png', 'image/png')]),
+    ('continuation', prepared(videos=[data_uri(b'mp4', 'video/mp4')], continue_from='video_gen_a', size=(1344, 768)),
+     {'task': 'ref2va', 'continue_from': 'video_gen_a'}, [('input_references', 'video_1.mp4', 'video/mp4')]),
 ])
 def test_request_form_per_mode(mode, refs, extra, files):
     task = {'videoMode': mode, 'parameters': {'duration': 5, 'ratio': '9:16'}}
@@ -230,6 +232,62 @@ def test_canvas_continues_a_previous_h3_clip_by_its_job_id(project, tmp_path):
         asyncio.run(run())
     finally:
         probe.close()
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='media fixtures require ffmpeg')
+def test_native_h3_uploads_reference_videos_while_the_continuation_source_stays_latent(project, tmp_path):
+    store, value, session, canvas = project
+    clip, motion_clip, short_clip, voice = (tmp_path / name for name in ('clip.mp4', 'motion.mp4', 'short.mp4', 'voice.wav'))
+    for path, seconds in ((clip, 0.5), (motion_clip, 2), (short_clip, 1)):
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=blue:s=64x48:d={seconds}', '-f', 'lavfi',
+                        '-i', f'sine=d={seconds}', '-shortest', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(path)], check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=d=2.5', str(voice)], check=True)
+    server = FakeOmni(clip.read_bytes())
+    configs = ModelConfigs(store.local.repository)
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', connection_type='self_hosted', protocol='vllm_omni', auth_mode='bearer')
+
+    async def generate(prompt, mode, references=(), roles=None):
+        task, pinned, private = prepare_command(manager, (store, value['id'], session), config, prompt=prompt,
+            parameters={'videoMode': mode}, references=references, roles=roles)
+        manager._launch(task, pinned, private)
+        await asyncio.gather(*(job.future for job in manager.jobs.values()))
+        done = tasks(manager, value['id'])[-1]
+        assert done['status'] == 'succeeded', (done['error'], done['errorDetails'])
+        return done
+
+    async def run():
+        nonlocal manager
+        manager = CreationGeneration(store, configs)
+        manager.provider = GenerationProviders(manager.store, httpx.MockTransport(server), poll_interval=0)
+        first = await generate('灯塔在黄昏亮起', 'first_frame')
+        motion = canvas.import_file(value['id'], str(uuid4()), 'motion.mp4', motion_clip.read_bytes(), session)
+        speech = canvas.import_file(value['id'], str(uuid4()), 'voice.wav', voice.read_bytes(), session)
+        short = canvas.import_file(value['id'], str(uuid4()), 'short.mp4', short_clip.read_bytes(), session)
+
+        await generate('沿视频 1 的路线走向灯塔', 'reference', [speech['id'], motion['id']])
+        fields, files = server.posts[1]
+        assert json.loads(fields['extra_params']) == {'task': 'ref2va'}
+        assert files == [('input_references', 'audio_1.wav', 'audio/wav'), ('input_references', 'video_1.mp4', 'video/mp4')]
+        assert '<Audio 2>' in fields['prompt'] and '<Audio 1>' not in fields['prompt'] and '<Video 1>' in fields['prompt']
+        with pytest.raises(ProjectError, match='每段须为 2–15 秒'):
+            await generate('沿视频 1 的路线走向灯塔', 'reference', [short['id']])
+
+        await generate('沿视频 1 的路线登上灯塔', 'continuation', [first['assetId'], motion['id']], {1: 'reference'})
+        fields, files = server.posts[2]
+        assert json.loads(fields['extra_params']) == {'task': 'ref2va', 'continue_from': 'video_gen_1'}
+        assert files == [('input_references', 'video_1.mp4', 'video/mp4')] and '<Video 1>' in fields['prompt']
+        assert fields['size'] == '64x48'
+        references = store.snapshot(value['id']).jobs[-1].inputSnapshot.references
+        assert [(str(ref.asset.assetId), ref.role, ref.transmission) for ref in references] == [
+            (first['assetId'], 'continuation', 'latent'), (motion['id'], 'reference', 'content')]
+
+        with pytest.raises(ProjectError, match='视频续写'):
+            await generate('两段都当作上一段', 'continuation', [first['assetId'], motion['id']])
+        assert len(server.posts) == 3
+        await manager.close()
+
+    manager = None
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize('size,error_code', [

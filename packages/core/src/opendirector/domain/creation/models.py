@@ -81,6 +81,8 @@ class InputRules(Contract):
     maxAudios: Count = Field(description='Maximum reference audio count.')
     maxKeyframes: Count = Field(default=0, exclude_if=lambda value: not value,
         description='Maximum pictures that can be pinned at chosen moments of a generated video; omitted when unsupported.')
+    maxContinuationVideos: Count = Field(default=0, exclude_if=lambda value: not value,
+        description='Maximum reference videos uploaded beside a cached continuation source; omitted when unsupported.')
     imageBytes: Count = Field(description='Maximum bytes per reference image.')
     videoBytes: Count = Field(description='Maximum bytes per reference video.')
     audioBytes: Count | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -119,6 +121,9 @@ class InputRules(Contract):
     sampleRates: tuple[int, ...] = Field(
         default=(), exclude_if=lambda value: not value,
         description='Accepted audio sample rates in unified mode.')
+
+    workshopVideo: bool = Field(default=False, exclude_if=lambda value: not value,
+        description='Character Workshop can generate its shots with this video model.')
 
     generateAudioOptions: tuple[Annotated[bool, Field(strict=True)], ...] | None = Field(
         default=None, min_length=1, max_length=2, exclude_if=lambda value: value is None,
