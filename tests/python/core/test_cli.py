@@ -1360,6 +1360,34 @@ def test_agent_reads_forward_operation_id(monkeypatch):
         {'editorId': str(item_id), 'includeImage': False, 'mobilePreview': False}, identity=op_id)
 
 
+@pytest.mark.parametrize('command', ['receipt', 'generation'])
+def test_dedicated_query_forwards_step_id(monkeypatch, command):
+    client = _mock_live_client(monkeypatch)
+    client.query.return_value = {'allReady': True}
+    step_id, target = uuid4(), str(uuid4())
+    args = ['receipt', 'show', target] if command == 'receipt' else ['generation', 'precheck', '--spec-id', target]
+    result = CliRunner().invoke(cli.app, ['--operation-id', str(step_id), *args])
+    assert result.exit_code == 0
+    if command == 'receipt':
+        client.query.assert_called_once_with('receipt.get', identity=step_id, objectId=target)
+    else:
+        client.query.assert_called_once_with('generation.precheck', identity=step_id, specIds=[target])
+
+
+def test_motion_inspect_retry_preserves_relative_output_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    client = _mock_live_client(monkeypatch)
+    client.call.return_value = {'ok': True}
+    args = ['--operation-id', str(uuid4()), 'motion', 'inspect', '--editor-id', str(uuid4()), '--output-dir', 'sheets']
+    runner = CliRunner()
+    assert runner.invoke(cli.app, args).exit_code == 0
+    first = client.call.call_args
+    assert first.args[1]['outputDir'] == 'sheets'
+    (tmp_path / 'sheets').mkdir()
+    assert runner.invoke(cli.app, args).exit_code == 0
+    assert client.call.call_args == first
+
+
 @pytest.mark.parametrize('case', ['model_missing', 'wrong_kind', 'content_failure'])
 def test_unsuccessful_composite_read_never_binds_operation_id(monkeypatch, case):
     client = _mock_live_client(monkeypatch)

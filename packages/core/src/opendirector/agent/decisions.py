@@ -5,7 +5,7 @@ from collections import Counter
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from filelock import FileLock, Timeout
 
@@ -34,8 +34,10 @@ from opendirector.agent.decision_models import (
     related_versions_valid,
     strip_recommended_marker,
 )
+from opendirector.application.creation.creation_media_publication import replay_motion_publication
 from opendirector.application.timeline.creation_timeline_packages import CreationTimelinePackages
 from opendirector.domain.creation.base import agent_command_id
+from opendirector.domain.creation.commands import parse_command
 from opendirector.application.media_tools.tool_task_lifecycle import cancel_has_no_effect
 from opendirector.application.media_tools.tool_tasks import matches_tool_task_submission, reconcile_tool_task_publication
 from opendirector.domain.creation.timeline_packages import TimelinePackageImportFile
@@ -589,7 +591,7 @@ class DecisionStore:
         write_calls = {
             entry.get('callId') for entry in accepted_receipts if entry.get('status') in {'applied', 'accepted', 'noop'}
         }
-        execution_calls = pending_calls | write_calls | {
+        execution_calls = pending_calls | set(task.get('pendingReads', {})) | write_calls | {
             entry.get('callId') for entry in accepted_receipts if entry.get('status') == 'verified'
         }
 
@@ -1151,9 +1153,11 @@ class DecisionStore:
                 entry.get('callId') == call_id for entry in (*task['acceptedReceipts'], *task['pendingWrites'])
             ):
                 raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
-            self._guard_read_operation(project_id, call_id)
+            self._guard_read_operation(project_id, task, call_id)
 
-    def _guard_read_operation(self, project_id: UUID, call_id: str, preflight: ExitStack | None = None) -> None:
+    def _guard_read_operation(self, project_id: UUID, task: dict, call_id: str, preflight: ExitStack | None = None) -> None:
+        if preflight is None and call_id in task.get('pendingReads', {}):
+            raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
         if not call_id.startswith('cli:'):
             return
         try:
@@ -1215,7 +1219,7 @@ class DecisionStore:
                         if not existing.get('retryable') and existing.get('receipt'):
                             return existing['receipt']
                 if step is None:
-                    self._guard_read_operation(project_id, call_id)
+                    self._guard_read_operation(project_id, task, call_id)
                 if task['stage'] == 'running' and step is None:
                     return None
 
@@ -1352,6 +1356,24 @@ class DecisionStore:
                 return False
             raise
 
+    def release_read_output(self, project_id: UUID, turn_id: UUID, call_id: str, result_id: str) -> None:
+        with self._open_store(project_id) as (_, directory, _, data):
+            task = self._find_task(data, turn_id)
+            if task and task.get('pendingReads', {}).get(call_id, {}).get('resultId') == result_id:
+                del task['pendingReads'][call_id]
+                if not task['pendingReads']:
+                    del task['pendingReads']
+                self._write_raw(directory, data)
+
+    def _read_output_path(self, directory: Path, result_id: str) -> Path:
+        return child(self._file(directory).parent, f'read-{UUID(result_id)}.json')
+
+    def _load_read_output(self, directory: Path, result_id: str) -> dict:
+        try:
+            return read_json(self._read_output_path(directory, result_id))
+        except FileNotFoundError:
+            raise ProjectError('原操作状态待核对，未重新派发。', 409, code='continuation_status_unknown') from None
+
     def record_step_completion(
         self,
         project_id: UUID,
@@ -1364,6 +1386,7 @@ class DecisionStore:
         input_fingerprint: str | None = None,
         preflight: ExitStack | None = None,
         read_step_id: str | None = None,
+        file_output: bool = False,
         file_receipt: dict | None = None,
     ) -> dict | None:
         """Check a read before dispatch or record a verified read or inspection."""
@@ -1395,7 +1418,7 @@ class DecisionStore:
                     ):
                         raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
                     if call_id != expected_call:
-                        self._guard_read_operation(project_id, call_id)
+                        self._guard_read_operation(project_id, task, call_id)
                     if call_id != expected_call and task['stage'] != 'running':
                         raise ProjectError('步骤标识与操作 ID 不一致。', 409)
                     effective_call = expected_call
@@ -1422,18 +1445,44 @@ class DecisionStore:
                     or existing.get('inputFingerprint') != input_fingerprint
                 ):
                     raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
+                pending = task.get('pendingReads', {}).get(effective_call)
+                if pending and (pending['type'] != tool_name or pending['inputFingerprint'] != input_fingerprint):
+                    raise ProjectError('工具调用标识被用于不同输入。', 409, code='command_conflict')
                 if preflight is not None:
                     if existing is not None:
-                        return existing['receipt']
-                    self._guard_read_operation(project_id, call_id, preflight if target is not None else None)
-                    return {'status': 'pending', 'stepId': target['id']} if target is not None else None
+                        receipt = existing['receipt']
+                        if tool_name == 'motion_inspect' and 'resultId' in receipt:
+                            return {**receipt, 'result': self._load_read_output(directory, receipt['resultId'])}
+                        return receipt
+                    self._guard_read_operation(project_id, task, call_id, preflight if target is not None else None)
+                    if target is None:
+                        return None
+                    if pending:
+                        file_receipt = self._load_read_output(directory, pending['resultId'])
+                    else:
+                        prior = {'status': 'pending', 'stepId': target['id']}
+                        if file_output:
+                            prior['resultId'] = str(uuid4())
+                            task.setdefault('pendingReads', {})[call_id] = dict(
+                                resultId=prior['resultId'], type=tool_name, inputFingerprint=input_fingerprint,
+                            )
+                            self._write_raw(directory, data)
+                        return prior
                 if target is None and read_step_id is None:
                     return None
                 if existing is None:
                     command_id = effective_call.removeprefix('cli:')
                     receipt = {'status': 'verified', 'stepId': read_step_id or target['id'], 'tool': tool_name, 'summary': summary}
-                    if file_receipt is not None:
-                        receipt['result'] = file_receipt
+                    if pending:
+                        if preflight is None:
+                            durable_json(self._read_output_path(directory, pending['resultId']), file_receipt)
+                        receipt['resultId'] = pending['resultId']
+                        receipt['result'] = {
+                            k: file_receipt[k] for k in ('ok', 'filmstripPath', 'mobileFilmstripPath') if k in file_receipt
+                        } if tool_name == 'motion_inspect' else file_receipt
+                        del task['pendingReads'][effective_call]
+                        if not task['pendingReads']:
+                            del task['pendingReads']
                     task['acceptedReceipts'].append(
                         self._receipt_entry(command_id, effective_call, turn_id, tool_name, receipt,
                                             input_fingerprint=input_fingerprint)
@@ -1441,6 +1490,8 @@ class DecisionStore:
                 if target is not None:
                     target['status'] = 'completed'
                 self._write_raw(directory, data)
+                if preflight is not None:
+                    return {'status': 'verified', 'result': file_receipt}
                 if target is None:
                     return None
                 return {
@@ -1510,16 +1561,34 @@ class DecisionStore:
                                 uncertain = False
                                 if state == 'placed':
                                     committed = tool_task_receipt(action, request['taskId'], result)
+                elif pending['type'] in {'voice_create', 'voice_delete'}:
+                    uncertain = pending.get('dispatchState') != 'reserved'
                 else:
                     try:
-                        if pending['type'] in {'voice_create', 'voice_delete'}:
-                            uncertain = pending.get('dispatchState') != 'reserved'
+                        if pending['type'] == 'motion_publication':
+                            payload = pending['command']['payload']
+                            publication = replay_motion_publication(
+                                self.projects, project_id, command_id=cmd_uuid, item_id=UUID(payload['publishItemId']),
+                                editor_id=UUID(payload['editorId']) if 'editorId' in payload else None,
+                                title=str(payload['title']) if payload.get('title') is not None else None,
+                            )
+                            receipt = publication[0] if publication else None
                         else:
-                            committed = self.projects.receipt(project_id, cmd_uuid).model_dump(mode='json')
+                            command = parse_command(pending['command'])
+                            if command.projectId != project_id or command.commandId != cmd_uuid or command.type != pending['type']:
+                                remaining_pending.append(pending)
+                                continue
+                            receipt = self.projects.replay(command)
                     except ProjectError as err:
-                        if err.status != 404:
+                        if err.code != 'command_conflict':
                             raise
-                        if pending['type'] == 'motion_publication' and pending.get('dispatchState') != 'reserved':
+                        uncertain = True
+                    except (ValueError, KeyError):
+                        uncertain = True
+                    else:
+                        if receipt is not None:
+                            committed = receipt.model_dump(mode='json')
+                        elif pending['type'] == 'motion_publication' and pending.get('dispatchState') != 'reserved':
                             try:
                                 imported = self.projects.receipt(project_id, uuid5(cmd_uuid, 'motion-import'))
                             except ProjectError as missing_import:

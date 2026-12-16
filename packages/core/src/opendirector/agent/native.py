@@ -624,10 +624,7 @@ class NativeRuntime:
                             raise ProjectError(f'{runtime} 未返回可识别的输出，请检查 CLI 登录和配置。'
                                                f'{cli_detail(plain, config, token)}', 502,
                                                code='agent_cli_output_invalid')
-                        if reported_session and saw_completion_event and not terminated_for_waiting:
-                            run.save_native_session(reported_session, selection,
-                                engine_directory=native_work,
-                                work_turn_id=UUID(native_work.parent.name))
+                        return reported_session if saw_completion_event and not terminated_for_waiting else None
                     except ProjectError:
                         if runtime == 'deepseek' and process.returncode and not terminated_for_waiting:
                             await record_exit()
@@ -658,9 +655,13 @@ class NativeRuntime:
                             if runtime == 'antigravity':
                                 antigravity.note_bridge(event, antigravity_state)
                             yield event
-                    await pump
+                    completed_session = await pump
                     if runtime == 'pi':
                         pi.finish(pi_state)
+                    if completed_session:
+                        run.save_native_session(completed_session, selection,
+                            engine_directory=native_work,
+                            work_turn_id=UUID(native_work.parent.name))
             finally:
                 if waiting_guard is not None:
                     waiting_guard.cancel()

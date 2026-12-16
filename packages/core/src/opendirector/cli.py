@@ -801,7 +801,7 @@ def motion_inspect(
         if seam_at is not None:
             args["seamAt"] = seam_at
         if output_dir is not None:
-            args["outputDir"] = _live_exec_path_arg(output_dir)
+            args["outputDir"] = str(output_dir)
         emit(_call_with_identity(client.call, "motion_inspect", args, identity=getattr(client, "operation_id", None)), compact=True)
         return
 
@@ -1578,7 +1578,8 @@ def project_show(ctx: typer.Context,
 def generation_precheck(ctx: typer.Context,
                         spec_id: Annotated[list[UUID], typer.Option(help="Target generation spec UUID. Repeat for batch precheck.")]):
     ctx.obj.command = ctx.command_path
-    result = ctx.obj.query("generation.precheck", specIds=[str(item) for item in spec_id])
+    result = _call_with_identity(ctx.obj.query, "generation.precheck", identity=getattr(ctx.obj, "operation_id", None),
+                                 specIds=[str(item) for item in spec_id])
     emit(result)
     if not result.get("allReady", False):
         raise typer.Exit(1)
@@ -2180,7 +2181,8 @@ def receipt_show(ctx: typer.Context,
                  operation_id: Annotated[UUID, typer.Argument(help="Command ID or operation ID from an earlier attempt.")]):
     client = ctx.obj
     client.command = ctx.command_path
-    emit(client.query("receipt.get", objectId=str(operation_id)) if client.live
+    emit(_call_with_identity(client.query, "receipt.get", identity=getattr(client, "operation_id", None),
+                             objectId=str(operation_id)) if client.live
          else client.request("GET", client.path(f"/receipts/{operation_id}")))
 
 

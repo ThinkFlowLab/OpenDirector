@@ -783,6 +783,117 @@ async def test_cli_read_identity_survives_gateway_recreation(project, tmp_path, 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('mode', ['ask', 'auto'])
+@pytest.mark.parametrize('tool', ['asset_download', 'timeline_package_export'])
+async def test_read_output_survives_interrupted_receipt_save(project, tmp_path, monkeypatch, mode, tool):
+    projects, pid, session = project
+    call, request, get_task = read_step_gateway(project, tmp_path, mode)
+    if tool == 'timeline_package_export':
+        document = dict(id=uuid4(), projectId=pid, kind='timeline', data=dict(
+            width=640, height=360, fps=24, tracks=[dict(id='visual', kind='visual', title='Visual')],
+        ))
+        assert send(projects, pid, 'editor.create', session=session, document=document).status == 'applied'
+        request = dict(editorId=str(document['id']), revision=1, path='a.timeline.zip')
+    output = tmp_path / request['path']
+    save = DecisionStore._write_raw
+
+    def interrupt(self, directory, data, **kwargs):
+        if output.exists() and any(task['acceptedReceipts'] for task in data['tasks'].values()):
+            raise OSError('interrupted receipt save')
+        return save(self, directory, data, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(DecisionStore, '_write_raw', interrupt)
+        assert (await call(tool, request)).error
+    original = get_task()
+    assert output.stat().st_size and not original['acceptedReceipts']
+    if mode == 'auto':
+        revised = DecisionStore(projects).adjust_plan(pid, session, original['taskId'], PlanAdjustInput(
+            planRevision=1, retainStepIds=['step-1'], steps=['New', dict(content='Review', kind='read')],
+        ))
+        assert revised['plan']['steps'][1]['operationId'] == original['plan']['steps'][0]['operationId']
+    other = 'b' + output.name[1:]
+    conflict = await call(tool, {**request, 'path': other})
+    assert conflict.value.get('code') == 'command_conflict' and not (tmp_path / other).exists()
+    assert (await call('read_project', {'view': 'summary'})).value.get('code') == 'command_conflict'
+    replay = await call(tool, request)
+    assert replay.error is None and replay.value['path'] == output.name
+    task = get_task()
+    receipt, = task['acceptedReceipts']
+    assert receipt['receipt']['stepId'] == task['plan']['steps'][-1]['id']
+    assert task['plan']['steps'][-1]['status'] == 'completed'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
+async def test_unconfirmed_read_output_cannot_be_dispatched_again(project, tmp_path, monkeypatch, mode):
+    from opendirector.agent import decisions
+
+    call, request, get_task = read_step_gateway(project, tmp_path, mode)
+    output = tmp_path / request['path']
+    save = decisions.durable_json
+
+    def interrupt(path, data, **kwargs):
+        if output.exists():
+            raise OSError('interrupted result save')
+        return save(path, data, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(decisions, 'durable_json', interrupt)
+        assert (await call('asset_download', request)).error
+    assert output.stat().st_size
+    output.unlink()
+    retry = await call('asset_download', request)
+    assert retry.value['code'] == 'continuation_status_unknown' and not output.exists()
+    changed = await call('asset_download', {**request, 'path': 'b.png'})
+    assert changed.value['code'] == 'command_conflict' and not (tmp_path / 'b.png').exists()
+    assert not get_task()['acceptedReceipts']
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
+@pytest.mark.parametrize('image', [True, False])
+async def test_motion_read_replays_full_inspection_once(project, tmp_path, monkeypatch, mode, image):
+    from base64 import b64encode
+    from unittest.mock import Mock
+    from test_creation_assets import png
+
+    projects, pid, session = project
+    tools = AgentTools(projects, None, ModelConfigs(tmp_path))
+    edit = await tools.execute(pid, uuid4(), session, 'edit', 'motion_edit',
+                               dict(action='save_files', x=0, y=0, html='<div>Title</div>'), [], None,
+                               execution_directory=tmp_path)
+    call, _, get_task = read_step_gateway(project, tmp_path, mode)
+    render = Mock(return_value=dict(ok=True, mode='filmstrip', frames=[{'time': 0}], legibility={},
+                                    diagnostics=[{'code': 'overlap'}],
+                                    filmstripDataUrl='data:image/png;base64,' + b64encode(png()).decode()))
+    monkeypatch.setattr('opendirector.application.motion.motion_web_render.inspect_web_motion_frames', render)
+    request = dict(editorId=edit['editorId'], outputDir='sheets', includeImage=image)
+    first = await call('motion_inspect', request)
+    assert first.error is None and first.value['frames'] and first.value['diagnostics']
+    assert ('filmstripDataUrl' in first.value) == image
+    assert (await call('motion_inspect', request)).value == first.value
+    render.assert_called_once()
+    assert len(list((tmp_path / 'sheets').iterdir())) == 1
+    assert 'base64' not in json.dumps(get_task())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
+async def test_blocked_precheck_keeps_read_pending(tmp_path, mode):
+    from test_agent_observability_and_queries import _seed_multi_shot_project
+
+    ctx = _seed_multi_shot_project(tmp_path)
+    projects, pid, session = ctx['projects'], ctx['project_id'], str(uuid4())
+    projects.open(pid, session)
+    call, _, get_task = read_step_gateway((projects, pid, session), tmp_path, mode)
+    result = await call('query', {'type': 'generation.precheck', 'specIds': [str(ctx['missing_model_spec_id'])]})
+    assert result.error is None and result.value['allReady'] is False
+    task = get_task()
+    assert not task['acceptedReceipts'] and task['plan']['steps'][0]['status'] == 'pending'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mode', ['ask', 'auto'])
 async def test_concurrent_gateways_cannot_redirect_read_step_download(project, tmp_path, monkeypatch, mode):
     from threading import Event
     from opendirector.application.library import creation_assets
@@ -1016,6 +1127,31 @@ async def test_revoked_execution_cannot_change_motion(draft_plan, mutation):
     updated = await tools.execute(project_id, turn, session, 'current-motion', 'motion_edit', edit, [], None, 'codex')
     assert updated['status'] == 'applied'
     assert len(projects.snapshot(project_id).editorDocuments) == 1
+
+
+@pytest.mark.anyio
+async def test_motion_edit_conflict_stays_unresolved_after_reopen(draft_plan):
+    projects, tools, project_id, task_id, session = draft_plan(('Create Motion document',))
+    store = tools.decisions
+    turn = claim_execution(store, project_id, task_id, session)
+    task = store.get_task(project_id, task_id)
+    step_id = step_operation_id(task, task['plan']['steps'][0])
+    arguments = {'action': 'save_files', 'html': '<div>Old scene</div>', 'operationId': str(uuid4())}
+    original = await tools.execute(project_id, uuid4(), session, 'original', 'motion_edit', arguments, [], None, 'codex')
+    assert original['status'] == 'applied'
+    changed = {**arguments, 'html': '<div>New scene</div>'}
+    with pytest.raises(ProjectError) as conflict:
+        await tools.execute(project_id, turn, session, f'cli:{step_id}', 'motion_edit', changed, [], None, 'codex')
+    assert conflict.value.code == 'command_conflict'
+
+    reopened = CreationProjects(LocalProjects(projects.local.repository))
+    restored = DecisionStore(reopened).public_state(project_id, uuid5(project_id, 'assistant'))['tasks'][0]
+    assert (restored['stage'], restored['plan']['steps'][0]['status']) == ('status_unknown', 'pending')
+    assert not restored['acceptedReceipts']
+    pending, = restored['pendingWrites']
+    assert pending['commandId'] == arguments['operationId'] and pending['callId'] == f'cli:{step_id}'
+    snapshot = reopened.snapshot(project_id).model_dump_json()
+    assert 'Old scene' in snapshot and 'New scene' not in snapshot
 
 
 @pytest.mark.anyio

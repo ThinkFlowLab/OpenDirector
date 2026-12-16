@@ -529,11 +529,15 @@ class AgentTools:
             return await self._dispatch(*args, runtime_model=runtime_model, thinking=thinking)
 
         fingerprint = sha256(json.dumps(arguments, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        file_output = name in {'asset_download', 'timeline_package_export'} or (
+            name == 'motion_inspect' and bool(arguments.get('outputDir'))
+        )
         step = (project_id, turn_id, call_id, name, 'completed')
         with ExitStack() as stack:
             try:
                 prior = await asyncio.to_thread(
-                    self.decisions.record_step_completion, *step, input_fingerprint=fingerprint, preflight=stack,
+                    self.decisions.record_step_completion, *step, input_fingerprint=fingerprint,
+                    preflight=stack, file_output=file_output,
                 )
             except ProjectError as err:
                 if err.code == 'command_conflict':
@@ -541,19 +545,24 @@ class AgentTools:
                 raise
             if prior and 'result' in prior:
                 return prior['result']
-            result = await self._dispatch(*args)
+            try:
+                result = await self._dispatch(*args)
+            except (ProjectError, ValueError, KeyError, OSError) as err:
+                if prior and 'resultId' in prior and getattr(err, '_invalid_tool_input', False):
+                    await asyncio.to_thread(self.decisions.release_read_output, project_id, turn_id, call_id, prior['resultId'])
+                raise
             if prior is None or prior['status'] != 'pending':
                 return result
-            if isinstance(result, dict) and (result.get('error') or result.get('status') == 'rejected' or result.get('ok') is False):
+            if isinstance(result, dict) and (
+                result.get('error') or result.get('status') == 'rejected' or result.get('ok') is False
+                or (name == 'query' and arguments.get('type') == 'generation.precheck' and not result.get('allReady'))
+            ):
+                if 'resultId' in prior:
+                    await asyncio.to_thread(self.decisions.release_read_output, project_id, turn_id, call_id, prior['resultId'])
                 return result
-            file_receipt = None
-            if name in {'asset_download', 'timeline_package_export'}:
-                file_receipt = result
-            elif name == 'motion_inspect' and arguments.get('outputDir'):
-                file_receipt = {k: result[k] for k in ('ok', 'filmstripPath', 'mobileFilmstripPath') if k in result}
             await asyncio.to_thread(
                 self.decisions.record_step_completion, *step, input_fingerprint=fingerprint,
-                read_step_id=prior['stepId'], file_receipt=file_receipt,
+                read_step_id=prior['stepId'], file_receipt=result if file_output else None,
             )
             return result
 
