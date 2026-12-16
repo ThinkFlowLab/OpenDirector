@@ -7,10 +7,13 @@ import {
   type ComponentProps,
   type ElementType,
 } from "react";
+import type {} from "../../desktop.ts";
 import { parseAssetSource } from "../../backend/assetSource.ts";
 import { creationClient, MEDIA_PRIORITY } from "../../backend/creationClient.ts";
 
 export type AssetMediaState = "loading" | "ready" | "failed";
+type Rendition = "original" | "canvas-thumbnail" | "playback";
+const LARGE_VIDEO_BYTES = 64 * 1024 * 1024;
 
 /** False for media inside a canvas node that is away from the viewport. */
 export const AssetMediaActive = createContext(true);
@@ -52,17 +55,19 @@ export function useInViewport<T extends Element>() {
 export function useAssetMedia(
   source: string | null | undefined,
   active?: boolean,
-  rendition: "original" | "canvas-thumbnail" = "original",
-): { src?: string; state: AssetMediaState; retry: () => void } {
+  rendition: Rendition = "original",
+): { src?: string; state: AssetMediaState; retry: (useWholeFile?: boolean) => void; streaming?: boolean } {
   const inherited = useContext(AssetMediaActive);
   const enabled = inherited && (active ?? true);
   const asset = parseAssetSource(source);
   const [loaded, setLoaded] = useState<{
     source: string;
-    rendition: "original" | "canvas-thumbnail";
+    rendition: Rendition;
     src?: string;
+    streaming?: boolean;
   }>();
   const [attempt, setAttempt] = useState(0);
+  const [wholeFileSource, setWholeFileSource] = useState<string>();
   const projectId = asset?.projectId;
   const assetId = asset?.assetId;
   useEffect(() => {
@@ -70,27 +75,43 @@ export function useAssetMedia(
     const controller = new AbortController();
     const client = creationClient(projectId);
     const signal = controller.signal;
-    const read = rendition === "canvas-thumbnail"
-      ? client.thumbnailUrl(assetId, signal, "canvas")
-      : client.mediaUrl(assetId, { signal, priority: MEDIA_PRIORITY.visible });
-    void read.then((src) => {
-        if (!controller.signal.aborted) setLoaded({ source: source!, rendition, src });
+    const desktop = window.opendirectorDesktop;
+    const stream = desktop?.videoPlayback;
+    const current = rendition === "playback" && stream && wholeFileSource !== source
+      ? client.snapshot?.assets.find((value) => value.id === assetId) : undefined;
+    const pinned = stream && current && current.kind === "video" &&
+      current.metadata.size >= LARGE_VIDEO_BYTES &&
+      ["video/mp4", "video/webm"].includes(current.metadata.mimeType) ? current : undefined;
+    const read = async () => {
+      if (pinned && stream) {
+        const src = await stream(projectId, assetId, pinned.revision).catch(() => undefined);
+        signal.throwIfAborted();
+        if (src) return { src, streaming: true };
+      }
+      const src = rendition === "canvas-thumbnail"
+        ? await client.thumbnailUrl(assetId, signal, "canvas")
+        : await client.mediaUrl(assetId, { signal, priority: MEDIA_PRIORITY.visible });
+      return { src, streaming: false };
+    };
+    void read().then((value) => {
+        if (!signal.aborted) setLoaded({ source: source!, rendition, ...value });
       })
       .catch((error) => {
         if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError"))
           setLoaded({ source: source!, rendition });
       });
     return () => controller.abort();
-  }, [source, projectId, assetId, enabled, attempt, rendition]);
-  const retry = useCallback(() => {
+  }, [source, projectId, assetId, enabled, attempt, rendition, wholeFileSource]);
+  const retry = useCallback((useWholeFile = false) => {
+    if (useWholeFile && source) setWholeFileSource(source);
     setLoaded(undefined);
     setAttempt((value) => value + 1);
-  }, []);
+  }, [source]);
   if (!asset)
     return { src: source ?? undefined, state: "ready", retry };
   if (!loaded || loaded.source !== source || loaded.rendition !== rendition) return { state: "loading", retry };
   return loaded.src
-    ? { src: loaded.src, state: "ready", retry }
+    ? { src: loaded.src, state: "ready", retry, streaming: loaded.streaming }
     : { state: "failed", retry };
 }
 
