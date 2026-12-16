@@ -21,6 +21,7 @@ class ModelChoice(BaseModel):
     efforts: list[str] = Field(default_factory=list)
     isDefault: bool = Field(default=False, exclude_if=lambda value: not value)
     inputModalities: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    resolvedModel: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 async def opencode_fallback(binary: str, configured_providers: list[str]) -> str | None:
@@ -204,9 +205,17 @@ async def model_choices(runtime: str, *, verification_context: dict | None = Non
                 return [ModelChoice(id=item['id'], label=(item.get('name') or item['id'])
                         + (f" ({item['id']})" if names[item.get('name') or item['id']] > 1 else '')).model_dump()
                         for item in result['models']]
-            return [ModelChoice(id=item['value'], label=(item.get('resolvedModel') if item['value'] == 'default' else None) or item.get('displayName') or item['value'],
-                efforts=item.get('supportedEffortLevels', []), isDefault=item['value'] == 'default' or item.get('isDefault', False)).model_dump()
-                for item in result['models'] if not item.get('disabled', False)]
+            choices = []
+            for item in result['models']:
+                if item.get('disabled', False):
+                    continue
+                model_id = item['value']
+                resolved = item.get('resolvedModel') if model_id == 'default' else None
+                choices.append(ModelChoice(id=model_id,
+                    label=resolved or item.get('displayName') or model_id,
+                    resolvedModel=resolved or None, efforts=item.get('supportedEffortLevels', []),
+                    isDefault=model_id == 'default' or item.get('isDefault', False)))
+            return [item.model_dump() for item in choices]
     except (TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
         raise ProjectError('读取 CLI 模型列表失败，请重试或检查 CLI 配置。', 503) from error
     finally:

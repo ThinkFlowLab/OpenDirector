@@ -91,14 +91,16 @@ async def installation_cached(name: str) -> str | None:
     hit = _install_cache.get(key)
     if hit and now - hit[0] < _INSTALL_TTL:
         return hit[1]
-    flight = _install_flights.get(key)
-    if flight is None or flight.done():
+    flight_key = (asyncio.get_running_loop(), key)
+    flight = _install_flights.get(flight_key)
+    if flight is None:
         async def compute() -> str | None:
             value = await asyncio.to_thread(installation, name)
             _install_cache[key] = (time.monotonic(), value)
             return value
         flight = asyncio.create_task(compute())
-        _install_flights[key] = flight
+        _install_flights[flight_key] = flight
+        flight.add_done_callback(lambda _: _install_flights.pop(flight_key, None))
     if hit:
         return hit[1]
     try:

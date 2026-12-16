@@ -42,6 +42,7 @@ ENGLISH_BY_CODE = {
     'harness_model_unavailable': 'Could not resolve the current Harness model. Check its sign-in and model settings.',
     'harness_save_first': 'Save this Harness capability before verifying it.',
     'harness_settings_changed': 'The Harness settings or runtime changed. Run the check again.',
+    'harness_image_selection_changed': 'The Assistant has selected Codex image generation. Use that source or choose another image model in the Assistant.',
     'harness_text_test': 'The Harness returned no usable test text. Check its sign-in and model.',
     'harness_image_test': 'The Harness returned no importable test image. Check its image generation capability.',
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',

@@ -28,7 +28,7 @@ from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
                                                      reference_music_seconds, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
-from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, harness_runtime
+from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, harness_config_id, harness_runtime
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.generation import GenerationError, GenerationFailure
@@ -833,7 +833,7 @@ class CreationGeneration(GenerationRuntime):
                    originItemId=payload.originItemId, previousJobId=payload.previousJobId,
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
-    def prepare(self, command, *, session=None, source='ui', agent_origin=None):
+    def prepare(self, command, *, session=None, source='ui', agent_origin=None, preferred_image_model=None):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -842,6 +842,10 @@ class CreationGeneration(GenerationRuntime):
         # again under commit so a slow/offline provider cannot freeze editing.
         initial = self.projects.snapshot(command.projectId)
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
+        if (preferred_image_model and preferred_image_model == harness_config_id('codex', 'image') and voice_spec is not None
+                and voice_spec.kind == 'image' and str(voice_spec.modelConfigId) != preferred_image_model):
+            raise ProjectError('助手已选择 Codex 生图。请使用该生图来源，或在助手中重新选择图片模型。', 409,
+                               code='harness_image_selection_changed')
         capability_identity = None
         capability_failure = None
         harness_model = None
@@ -929,7 +933,7 @@ class CreationGeneration(GenerationRuntime):
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)
 
-    async def execute(self, command, *, session=None, source='ui', agent_origin=None):
+    async def execute(self, command, *, session=None, source='ui', agent_origin=None, preferred_image_model=None):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -957,7 +961,8 @@ class CreationGeneration(GenerationRuntime):
                                   pipelineExecutionId=execution['executionId'])
         if command.type == 'generation.submit':
             pending = asyncio.create_task(retry_storage_lock(
-                self.prepare, command, session=session, source=source, agent_origin=agent_origin))
+                self.prepare, command, session=session, source=source, agent_origin=agent_origin,
+                **({'preferred_image_model': preferred_image_model} if preferred_image_model else {})))
             async def finish():
                 try:
                     receipt = await pending

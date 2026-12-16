@@ -51,6 +51,7 @@ export function ModelPicker({
   onConfigure,
   disabled,
   includeAgent = true,
+  harnessChecking = false,
   onStartLocal,
 }: {
   models: ModelConfig[];
@@ -59,6 +60,7 @@ export function ModelPicker({
   onConfigure: (kind: AssistantKind) => void;
   disabled: boolean;
   includeAgent?: boolean;
+  harnessChecking?: boolean;
   onStartLocal?: (deploymentId: string) => Promise<void>;
 }) {
   const t = useT();
@@ -76,6 +78,8 @@ export function ModelPicker({
   const id = useId();
   const category = kinds.find((item) => item.id === kind)!;
   const options = modelOptions(models, kind);
+  const selectedMissing = kind !== "agent" && Boolean(selections[kind]) &&
+    !options.some(option => option.id === selections[kind]);
   const agent = modelOptions(models, "agent").find(
     (item) => item.id === selections.agent,
   );
@@ -261,6 +265,11 @@ export function ModelPicker({
             {localError && (
               <p role="alert" className="cw-model-feedback">
                 {localError}
+              </p>
+            )}
+            {selectedMissing && (
+              <p role="status" className="cw-model-feedback">
+                {t(harnessChecking ? "models.harness.checking" : "assistant.modelPicker.reselect")}
               </p>
             )}
             {options.length === 0 ? (

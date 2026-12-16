@@ -79,6 +79,7 @@ for line in sys.stdin:
     defaults = [item for item in rows if item.get('isDefault')]
     assert len(defaults) == 1
     assert defaults[0]['label'] == ('Configured' if engine == 'codex' else 'configured-model')
+    assert defaults[0].get('resolvedModel') == ('configured-model' if engine == 'claude' else None)
 
 
 def test_codex_verification_observes_the_account_and_paginated_image_tool_state(tmp_path, monkeypatch):

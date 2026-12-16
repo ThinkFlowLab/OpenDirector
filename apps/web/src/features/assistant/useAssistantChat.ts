@@ -1,6 +1,6 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
+import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection, savedMediaModel } from "./agentPreferences";
 import { creationClient } from "../../backend/creationClient";
 import { fingerprint } from "../../backend/generation";
 import { errorMessage } from "../../backend/api";
@@ -339,17 +339,16 @@ export function useAssistantChat(
         const options = models.filter(
           (model) => model.kind === kind && isGenerationModel(model),
         );
-        const preferred = kind === "agent" ? undefined
-          : preferredMediaModel(projectId, previous.conversationId, kind, options);
-        let next = preferred ?? selections[kind];
-        if (!options.some((model) => model.id === next)) {
-          // Canvas creation uses the same deterministic generation fallback
-          // before the assistant conversation has loaded. Loading the picker
-          // must not silently change that choice to the API's first row.
-          const resolution = kind === "agent" ? null
-            : resolveGenerationModel({}, kind, models);
-          next = kind === "agent" ? options[0]?.id ?? null
-            : resolution?.status === "default" ? resolution.modelConfigId : null;
+        let next = selections[kind];
+        if (kind === "agent") {
+          if (!options.some(model => model.id === next)) next = options[0]?.id ?? null;
+        } else {
+          next = savedMediaModel(projectId, previous.conversationId, kind, next)
+            ?? preferredMediaModel(projectId, undefined, kind, options);
+          if (!next) {
+            const resolution = resolveGenerationModel({}, kind, models);
+            next = resolution.status === "default" ? resolution.modelConfigId : null;
+          }
         }
         if (selections[kind] !== next) {
           selections[kind] = next;

@@ -450,40 +450,56 @@ async def test_cancel_wins_over_an_in_flight_running_checkpoint(project, monkeyp
 
 
 @pytest.mark.anyio
-async def test_claude_cli_text_is_adopted_without_api_model(project, monkeypatch):
+@pytest.mark.parametrize('resolved_model', ['claude-pinned', None])
+async def test_claude_cli_text_is_adopted_without_api_model(project, monkeypatch, tmp_path, resolved_model):
     import sys
 
-    from opendirector.agent import harness_generation, prompt_rewrite
+    from opendirector.agent import catalog, harness_generation, prompt_rewrite, runtime
 
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('claude', ['agent'])
-    _, revision = configs.harness_for_verification('claude', 'agent')
-    configs.mark_harness_verified('claude', 'agent', revision, HARNESS_PROOF)
-    config, = configs.harness_sources()
-    target, spec = configure(project, config)
-    assert configs.list() == []
-    script = """
+    script = tmp_path / 'claude_fixture.py'
+    script.write_text(f"""
 import json
 import sys
 
+expected = {resolved_model!r}
+if expected is None:
+    assert '--model' not in sys.argv
+else:
+    assert sys.argv[sys.argv.index('--model') + 1] == expected
 assert '--no-session-persistence' in sys.argv
 assert sys.argv[sys.argv.index('--setting-sources') + 1] == 'user'
 assert json.loads(sys.argv[sys.argv.index('--settings') + 1])['disableAllHooks'] is True
 assert '--disable-slash-commands' in sys.argv
 assert sys.argv[sys.argv.index('--tools') + 1] == ''
 assert '--strict-mcp-config' in sys.argv
-assert json.loads(sys.argv[sys.argv.index('--mcp-config') + 1]) == {'mcpServers': {}}
+assert json.loads(sys.argv[sys.argv.index('--mcp-config') + 1]) == {{'mcpServers': {{}}}}
 message = json.loads(sys.stdin.readline())['message']
-assert message['content'] == [{'type': 'text', 'text': 'Use the source'}]
-print(json.dumps({'type': 'result', 'subtype': 'success', 'result': 'Text from the simulated Claude CLI'}))
-"""
-    async def environment(runtime):
-        assert runtime == 'claude'
-        return {'harnessModelId': None, 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+assert message['content'] == [{{'type': 'text', 'text': 'Use the source'}}]
+print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Text from the simulated Claude CLI'}}))
+""", encoding='utf-8')
 
-    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
-    monkeypatch.setattr(prompt_rewrite, 'cli_args', lambda runtime: [sys.executable, '-c', script])
+    async def readiness(engine, *, account_identity):
+        assert engine == 'claude'
+        account_identity['account'] = 'fixture'
+        return 'ready'
+
+    async def choices(engine):
+        assert engine == 'claude'
+        return [{'id': 'default', 'label': resolved_model or 'Claude default', 'isDefault': True,
+                 'resolvedModel': resolved_model}]
+
+    monkeypatch.setattr(runtime, 'runtime_readiness', readiness)
+    monkeypatch.setattr(catalog, 'model_choices', choices)
+    monkeypatch.setattr(prompt_rewrite, 'cli_args', lambda _runtime: [sys.executable, str(script)])
+    env = await harness_generation.generation_environment('claude')
+    _, revision = configs.harness_for_verification('claude', 'agent')
+    configs.mark_harness_verified('claude', 'agent', revision, env['verificationFingerprint'])
+    config, = configs.harness_sources()
+    target, spec = configure(project, config)
+    assert configs.list() == []
     runner = CreationGeneration(store, configs)
     try:
         submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
@@ -495,12 +511,65 @@ print(json.dumps({'type': 'result', 'subtype': 'success', 'result': 'Text from t
         job, = store.snapshot(pid).jobs
         assert job.status == 'succeeded', job.errorDetails
         assert job.adopted and job.inputSnapshot.model.url == 'harness://claude'
+        assert job.inputSnapshot.model.harnessModelId == resolved_model
+        assert job.inputSnapshot.model.inputModalities == ('text',)
         stream, asset = runner.assets.open_media(pid, job.asset.assetId)
         with stream:
             assert stream.read() == b'Text from the simulated Claude CLI'
         assert asset.provenance.jobId == job.id
     finally:
         await runner.close()
+
+
+@pytest.mark.anyio
+async def test_assistant_cannot_replace_a_selected_codex_image_source(project, tmp_path):
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.creation.harness_sources import harness_config_id
+
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    api = configs.save('image', 'http://127.0.0.1:9/v1', 'configured-image', '',
+                       connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
+    target, spec = configure(project, api, kind='image')
+    arguments = dict(type='generation.submit',
+        expectedVersions=[{'objectType': type_, 'id': str(entity.id), 'revision': entity.revision}
+                          for type_, entity in [('canvas_item', target), ('generation_spec', spec)]],
+        payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision))
+    output = BytesIO()
+    Image.new('RGB', (64, 64)).save(output, 'PNG')
+    calls = []
+
+    class ImageProvider(Provider):
+        async def generate(self, config, task, submitted):
+            calls.append(config['id'])
+            return 'png', output.getvalue()
+
+    runner = CreationGeneration(store, configs, ImageProvider())
+    tools = AgentTools(store, runner, configs)
+    harness_id = harness_config_id('codex', 'image')
+    try:
+        for selected in (harness_id, api['id']):
+            run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+                directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': selected})
+            gateway = ToolGateway(tools, run)
+            try:
+                response = await gateway.call('image', 'execute_command', arguments)
+            finally:
+                await gateway.close()
+            if selected == harness_id:
+                assert response.value['code'] == 'harness_image_selection_changed'
+                assert calls == [] and not store.snapshot(pid).jobs
+            else:
+                assert not response.error, response.value
+                assert response.value['status'] == 'accepted'
+        await asyncio.gather(*(job.future for job in runner.jobs.values()))
+        assert calls == [api['id']]
+        assert store.snapshot(pid).jobs[0].status == 'succeeded'
+    finally:
+        await runner.close()
+
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('preset_key, with_reference, face_emphasis, user_prompt, steps', [

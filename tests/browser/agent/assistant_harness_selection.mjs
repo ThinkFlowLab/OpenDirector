@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { launchBrowser } from "../engine.mjs";
+
+const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
+const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
+const projectId = crypto.randomUUID();
+const path = `/api/creation/projects/${projectId}`;
+
+async function api(url, body) {
+  const response = await fetch(base + url, {
+    headers, method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+  });
+  assert.ok(response.ok, await response.clone().text());
+  return response.json();
+}
+
+async function expectSaved(id) {
+  for (let retry = 0; retry < 80; retry++) {
+    if ((await api(path + "/assistant")).modelSelections.image === id) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.fail(`No saved image selection for ${id}`);
+}
+
+assert.ok((await api("/api/creation-test-health")).isolated);
+await api(path + "/commands", {
+  projectId, commandId: crypto.randomUUID(), type: "project.create",
+  payload: { name: `Harness selection ${projectId.slice(0, 8)}` },
+});
+const apiModel = await api("/api/model-configs", {
+  kind: "image", url: "http://127.0.0.1:9/v1", modelId: `fixture-image-${projectId.slice(0, 8)}`,
+  connectionType: "self_hosted", protocol: "openai", authMode: "none", apiKey: "", capabilityAutoCheck: false,
+});
+const harnessModel = {
+  ...apiModel, id: crypto.randomUUID(), modelId: "codex-image", connectionType: "harness",
+  protocol: "harness_cli", url: "harness://codex",
+};
+const codex = {
+  id: "codex", label: "Codex", group: "harness", modelSource: "cli", modelOverride: true,
+  available: true, status: "ready",
+};
+const readinessPath = "/assistant/runtimes/codex/status";
+const catalogPath = "/api/harness-generation?runtime=codex";
+
+const browser = await launchBrowser();
+let statusPause, catalogPause;
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  page.setDefaultTimeout(15000);
+  await page.addInitScript(() => {
+    localStorage.setItem("opendirector.locale.v1", "en-US");
+    localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+  });
+  const defaultRuntime = { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false };
+  await page.route(/\/assistant\/runtimes\?probe=false$/, route => route.fulfill({ json: [defaultRuntime, codex] }));
+  await page.route("**/assistant/runtimes/default/status", route => route.fulfill({ json: defaultRuntime }));
+  await page.route("**/assistant/runtimes/codex/status", async route => {
+    if (statusPause) await statusPause.promise;
+    await route.fulfill({ json: codex });
+  });
+  await page.route("**/assistant/runtimes/codex/models", route => route.fulfill({ json: [] }));
+  let verified = true;
+  await page.route(/\/api\/harness-generation(?:\?runtime=codex)?$/, async route => {
+    const scoped = new URL(route.request().url()).searchParams.get("runtime") === "codex";
+    if (scoped && catalogPause) await catalogPause.promise;
+    const available = !scoped || verified;
+    await route.fulfill({ json: {
+      adapters: { codex: ["image"] },
+      connections: [{ runtime: "codex", capabilities: ["image"], verified: available ? ["image"] : [] }],
+      models: available ? [harnessModel] : [],
+    } });
+  });
+
+  await page.goto(`${base}/projects/${projectId}`);
+  const chatToggle = page.getByRole("button", { name: "Chat with AI", exact: true });
+  if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
+  await page.getByRole("button", { name: /^Agent: / }).click();
+  await page.getByRole("menuitemradio").filter({ hasText: "Codex" }).click();
+
+  const picker = page.getByRole("button", { name: "Model settings: Multimodal", exact: true });
+  const codexOption = page.getByRole("option", { name: "Codex · Image generation", exact: true });
+  const apiOption = page.getByRole("option", { name: apiModel.modelId, exact: true });
+  await picker.click();
+  await codexOption.click();
+  await expectSaved(harnessModel.id);
+
+  for (const afterRefresh of [true, false]) {
+    verified = afterRefresh;
+    statusPause = Promise.withResolvers();
+    catalogPause = Promise.withResolvers();
+    const pendingStatus = page.waitForRequest(request => request.url().endsWith(readinessPath));
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await pendingStatus;
+    await picker.click();
+    await apiOption.waitFor();
+    assert.equal(await apiOption.getAttribute("aria-selected"), "false");
+    assert.equal(await codexOption.count(), 0);
+    assert.equal((await api(path + "/assistant")).modelSelections.image, harnessModel.id);
+
+    const pendingCatalog = page.waitForRequest(request => request.url().endsWith(catalogPath));
+    statusPause.resolve();
+    await pendingCatalog;
+    assert.equal(await codexOption.count(), 0, "The pending scoped catalog cannot expose a stale Codex choice");
+    assert.equal(await apiOption.getAttribute("aria-selected"), "false");
+    catalogPause.resolve();
+
+    if (verified) {
+      await page.getByRole("option", { name: "Codex · Image generation", selected: true }).waitFor();
+    } else {
+      await page.getByText("The selected model is unavailable. Choose a model again or check model connections.").waitFor();
+      assert.equal(await codexOption.count(), 0);
+      assert.equal(await apiOption.getAttribute("aria-selected"), "false");
+    }
+    assert.equal((await api(path + "/assistant")).modelSelections.image, harnessModel.id);
+  }
+
+  await apiOption.click();
+  await expectSaved(apiModel.id);
+  console.log("Assistant kept its Codex selection through readiness, scoped refresh and verification expiry");
+} finally {
+  statusPause?.resolve();
+  catalogPause?.resolve();
+  await browser.close();
+}

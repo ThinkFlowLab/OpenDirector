@@ -191,8 +191,6 @@ export function useBackendModels(projectId: string) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
-  const [harnessCatalog, setHarnessCatalog] = useState<HarnessGenerationCatalog | null>(null);
-  const [harnessError, setHarnessError] = useState("");
   const harnessSequence = useRef(0);
   const [harnessVerification, setHarnessVerification] = useState<{
     runtime: HarnessRuntime; kind: HarnessCapability;
@@ -225,39 +223,50 @@ export function useBackendModels(projectId: string) {
   const activeHarnessStatus = !activeHarness ? null :
     harnessCheck?.projectId === projectId && harnessCheck.runtime === activeHarness && harnessCheck.attempt === harnessAttempt
       ? harnessCheck.status : "checking";
+  const harnessScope = useMemo(() => activeHarness && activeHarnessStatus === "ready"
+    ? { projectId, runtime: activeHarness, attempt: harnessAttempt } : null,
+  [projectId, activeHarness, activeHarnessStatus, harnessAttempt]);
+  const currentHarnessScope = useRef(harnessScope);
+  const [harnessState, setHarnessState] = useState<{
+    scope: NonNullable<typeof harnessScope>; catalog?: HarnessGenerationCatalog; error?: string;
+  } | null>(null);
+  const matchingHarness = harnessState?.scope === harnessScope ? harnessState : null;
+  const harnessCatalog = matchingHarness?.catalog ?? null;
+  const harnessError = matchingHarness?.error ?? "";
+  const harnessChecking = activeHarnessStatus === "checking" || Boolean(harnessScope && !matchingHarness);
   const generationModels = useMemo(() => {
-    const sources = activeHarnessStatus === "ready"
-      ? harnessCatalog?.models.filter(model => model.url === `harness://${activeHarness}`) ?? []
-      : [];
+    const sources = harnessCatalog?.models.filter(model => model.url === `harness://${activeHarness}`) ?? [];
     return [...models, ...sources];
-  }, [models, harnessCatalog, activeHarness, activeHarnessStatus]);
+  }, [models, harnessCatalog, activeHarness]);
   const refreshHarness = useCallback(async () => {
+    if (!harnessScope || currentHarnessScope.current !== harnessScope) return;
     const sequence = ++harnessSequence.current;
+    setHarnessState(null);
     try {
-      const query = activeHarnessStatus === "ready" && activeHarness ? `?runtime=${activeHarness}` : "";
-      const result = await request<HarnessGenerationCatalog>(`/harness-generation${query}`);
+      const catalog = await request<HarnessGenerationCatalog>(`/harness-generation?runtime=${harnessScope.runtime}`);
       if (alive.current && sequence === harnessSequence.current) {
-        setHarnessCatalog(result);
-        setHarnessError("");
+        setHarnessState({ scope: harnessScope, catalog });
       }
     } catch (failure) {
-      if (alive.current && sequence === harnessSequence.current) setHarnessError(errorMessage(failure));
+      if (alive.current && sequence === harnessSequence.current) {
+        setHarnessState({ scope: harnessScope, error: errorMessage(failure) });
+      }
     }
-  }, [activeHarness, activeHarnessStatus]);
-  const updateHarness = useCallback(async (path: string, init: RequestInit) => {
+  }, [harnessScope]);
+  const updateHarness = useCallback(async (runtime: HarnessRuntime, path: string, init: RequestInit) => {
+    if (!harnessScope || harnessScope.runtime !== runtime || currentHarnessScope.current !== harnessScope) return;
     const sequence = ++harnessSequence.current;
-    const result = await request<HarnessGenerationCatalog>(`/harness-generation${path}`, init);
+    const catalog = await request<HarnessGenerationCatalog>(`/harness-generation${path}`, init);
     if (alive.current && sequence === harnessSequence.current) {
-      setHarnessCatalog(result);
-      setHarnessError("");
+      setHarnessState({ scope: harnessScope, catalog });
     }
-  }, []);
-  const saveHarnessCapabilities = (value: HarnessCapabilitiesInput) => updateHarness("", json("PUT", value));
+  }, [harnessScope]);
+  const saveHarnessCapabilities = (value: HarnessCapabilitiesInput) => updateHarness(value.runtime, "", json("PUT", value));
   const verifyHarnessCapability = async (runtime: HarnessRuntime, kind: HarnessCapability, force: boolean) => {
     const verification = { runtime, kind };
     setHarnessVerification(verification);
     try {
-      await updateHarness("/verify", json("POST", { runtime, kind, force }));
+      await updateHarness(runtime, "/verify", json("POST", { runtime, kind, force }));
     } catch (failure) {
       await refreshHarness();
       throw failure;
@@ -266,8 +275,10 @@ export function useBackendModels(projectId: string) {
     }
   };
   useEffect(() => {
+    currentHarnessScope.current = harnessScope;
+    harnessSequence.current += 1;
     if (connected) void refreshHarness();
-  }, [connected, activeHarness, refreshHarness]);
+  }, [connected, harnessScope, refreshHarness]);
   const storeModels = useCallback((next: ServiceModelConfig[]) => {
     if (!alive.current) return;
     modelsRef.current = next;
@@ -501,6 +512,7 @@ export function useBackendModels(projectId: string) {
     models,
     generationModels,
     harnessCatalog,
+    harnessChecking,
     harnessError,
     refreshHarness,
     activeHarness,

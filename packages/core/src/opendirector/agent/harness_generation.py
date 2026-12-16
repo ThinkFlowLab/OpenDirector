@@ -37,7 +37,7 @@ async def generation_environment(runtime: str) -> dict:
         choice = next((row for row in await model_choices(runtime) if row.get('isDefault')), {})
     if not choice.get('id'):
         raise ProjectError('无法确认当前 Harness 模型，请检查登录和模型配置。', 409, code='harness_model_unavailable')
-    model = choice['id'] if choice['id'] != 'default' else None
+    model = choice.get('resolvedModel') if choice['id'] == 'default' else choice['id']
     modalities = ['text', 'image'] if runtime == 'codex' and codex_accepts_images(choice) else ['text']
     launcher = prompt_rewrite.cli_args(runtime)
     try:
@@ -49,7 +49,8 @@ async def generation_environment(runtime: str) -> dict:
     except OSError as error:
         raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready') from error
     identity = (runtime, 'generation-adapter-v3', executable, choice['id'],
-                choice.get('label') if model is None else None, modalities, verification_context)
+                (model or choice.get('label')) if choice['id'] == 'default' else None,
+                modalities, verification_context)
     return {'verificationFingerprint': sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest(),
             'harnessModelId': model, 'inputModalities': modalities}
 

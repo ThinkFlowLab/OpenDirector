@@ -103,15 +103,8 @@ export function newNodeGenerationSettings(
   models: readonly ModelConfig[],
   preferred?: PreferredModels,
 ): GenerationSettings {
-  const settings = applyModelResolution(
-    generationDefaults(mode),
-    resolveGenerationModel(
-      { modelConfigId: undefined },
-      mode,
-      models,
-      preferred,
-    ),
-  );
+  const defaults = { ...generationDefaults(mode), modelConfigId: preferred?.[mode] ?? undefined };
+  const settings = applyModelResolution(defaults, resolveGenerationModel(defaults, mode, models));
   const config = backendModel(settings, [...models]);
   if (config?.protocol === "higgsfield_open" && config.inputRules.videoCapabilities)
     settings.durationSeconds = config.inputRules.videoCapabilities.defaultDuration;

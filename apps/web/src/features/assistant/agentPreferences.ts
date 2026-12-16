@@ -36,6 +36,19 @@ export function preferredMediaModel(
   }
 }
 
+export function savedMediaModel(
+  projectId: string, conversationId: string | undefined, kind: GenerationKind,
+  saved: string | null | undefined, storage?: Storage,
+) {
+  try {
+    const scoped = conversationId
+      ? (storage ?? window.localStorage).getItem(mediaScope(projectId, conversationId, kind)) : null;
+    return scoped ?? saved;
+  } catch {
+    return saved;
+  }
+}
+
 function parse(value: string | null): Selection | null {
   if (!value) return null;
   const data: unknown = JSON.parse(value);
