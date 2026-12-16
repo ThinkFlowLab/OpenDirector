@@ -50,7 +50,24 @@ async def opencode_fallback(binary: str, configured_providers: list[str]) -> str
         await terminate(process, group=True)
 
 
-async def model_choices(runtime: str, *, account_identity: dict | None = None) -> list[dict]:
+async def codex_image_tool_enabled(request) -> bool | None:
+    cursor = None
+    try:
+        async with asyncio.timeout(3):
+            while True:
+                result = await request({'id': 5, 'method': 'experimentalFeature/list',
+                                        'params': {'limit': 100, 'cursor': cursor}}, 5)
+                for feature in result.get('data', []):
+                    if feature.get('name') == 'image_generation' and isinstance(feature.get('enabled'), bool):
+                        return feature['enabled']
+                cursor = result.get('nextCursor')
+                if not cursor:
+                    return None
+    except (ProjectError, TimeoutError):
+        return None
+
+
+async def model_choices(runtime: str, *, verification_context: dict | None = None) -> list[dict]:
     if runtime == 'deepseek':
         from opendirector.agent.deepseek import model_choices as deepseek_models
         return await deepseek_models()
@@ -145,11 +162,11 @@ async def model_choices(runtime: str, *, account_identity: dict | None = None) -
                     configuration = await request({'id': 3, 'method': 'config/read', 'params': {'includeLayers': False}}, 3)
                     config = configuration.get('config', {})
                     configured = config.get('model')
-                    if account_identity is not None and isinstance(config.get('model_provider'), str):
-                        account_identity['modelProvider'] = config['model_provider']
+                    if verification_context is not None and isinstance(config.get('model_provider'), str):
+                        verification_context['modelProvider'] = config['model_provider']
                 except ProjectError:
                     configured = None
-                if account_identity is not None:
+                if verification_context is not None:
                     try:
                         result = await request({'id': 4, 'method': 'account/read', 'params': {'refreshToken': False}}, 4)
                     except ProjectError:
@@ -157,9 +174,12 @@ async def model_choices(runtime: str, *, account_identity: dict | None = None) -
                     account = result.get('account') or {}
                     user_id = result.get('userId') or account.get('email')
                     if isinstance(user_id, str) and user_id:
-                        account_identity['user'] = user_id
-                    account_identity.update({key: account[key] for key in ('type', 'workspaceName', 'planType')
-                                             if isinstance(account.get(key), str) and account[key]})
+                        verification_context['user'] = user_id
+                    verification_context.update({key: account[key] for key in ('type', 'workspaceName', 'planType')
+                                                 if isinstance(account.get(key), str) and account[key]})
+                    enabled = await codex_image_tool_enabled(request)
+                    if enabled is not None:
+                        verification_context['imageGeneration'] = enabled
                 rows, cursor = [], None
                 while True:
                     result = await request({'id': 2, 'method': 'model/list',
@@ -187,7 +207,7 @@ async def model_choices(runtime: str, *, account_identity: dict | None = None) -
         await terminate(process, group=True)
 
 
-async def codex_default_choice(*, account_identity: dict | None = None) -> dict:
-    choices = (await model_choices('codex') if account_identity is None
-               else await model_choices('codex', account_identity=account_identity))
+async def codex_default_choice(*, verification_context: dict | None = None) -> dict:
+    choices = (await model_choices('codex') if verification_context is None
+               else await model_choices('codex', verification_context=verification_context))
     return next((item for item in choices if item.get('isDefault')), {})

@@ -1125,7 +1125,7 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
 
     client, store = api
     environment = {'status': 'ready', 'model': 'fixture-vision', 'modalities': ['text', 'image'],
-                   'account': 'first-fixture-account'}
+                   'account': 'first-fixture-account', 'image_tool': True}
     executable = store.repository / 'fixture-cli'
     executable.write_text('first install', encoding='utf-8')
     dispatched = []
@@ -1134,8 +1134,9 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
         assert name == 'codex'
         return environment['status']
 
-    async def model(*, account_identity):
-        account_identity['user'] = environment['account']
+    async def model(*, verification_context):
+        verification_context['user'] = environment['account']
+        verification_context['imageGeneration'] = environment['image_tool']
         return {'id': environment['model'], 'inputModalities': environment['modalities']}
 
     async def generate(config, prompt, **_kwargs):
@@ -1169,12 +1170,16 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
     stored = ModelConfigs(store.repository).harness_path.read_text(encoding='utf-8')
     assert 'fixture-account' not in stored
 
+    environment['image_tool'] = False
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    assert client.post(endpoint + '/verify', json=request).raise_for_status().json()['connections'][0]['verified'] == ['agent']
+
     executable.write_text('second install with different metadata', encoding='utf-8')
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
     environment['status'] = 'needs_login'
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
     assert client.post(endpoint + '/verify', json=request).json()['code'] == 'harness_not_ready'
-    assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text']
+    assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text', 'fixture-text']
 
 
 def test_verification_cannot_record_an_environment_that_changed_during_the_test(api, monkeypatch):

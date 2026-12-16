@@ -81,6 +81,41 @@ for line in sys.stdin:
     assert defaults[0]['label'] == ('Configured' if engine == 'codex' else 'configured-model')
 
 
+def test_codex_verification_observes_the_account_and_paginated_image_tool_state(tmp_path, monkeypatch):
+    script = python_cli(tmp_path / 'cli', f'''#!{sys.executable}
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request['method']
+    if method == 'initialized':
+        continue
+    if method == 'initialize':
+        result = {{}}
+    elif method == 'config/read':
+        result = {{'config': {{'model': 'configured', 'model_provider': 'fixture', 'other': 'ignored'}}}}
+    elif method == 'account/read':
+        assert request['params'] == {{'refreshToken': False}}
+        result = {{'userId': 'fixture-user', 'account': {{'type': 'chatgpt', 'email': 'ignored'}}}}
+    elif method == 'experimentalFeature/list':
+        if request['params']['cursor'] is None:
+            result = {{'data': [{{'name': 'view_image', 'enabled': True}}], 'nextCursor': 'next'}}
+        else:
+            assert request['params']['cursor'] == 'next'
+            result = {{'data': [{{'name': 'image_generation', 'enabled': False}}]}}
+    elif method == 'model/list':
+        result = {{'data': [{{'model': 'configured', 'displayName': 'Configured', 'inputModalities': ['text', 'image']}}]}}
+    else:
+        raise AssertionError(method)
+    print(json.dumps({{'id': request['id'], 'result': result}}), flush=True)
+''')
+    script.chmod(0o755)
+    monkeypatch.setattr(catalog, 'executable', lambda _: str(script))
+    context = {}
+    default = asyncio.run(catalog.codex_default_choice(verification_context=context))
+    assert default['id'] == 'configured' and default['inputModalities'] == ['text', 'image']
+    assert context == {'modelProvider': 'fixture', 'user': 'fixture-user', 'type': 'chatgpt', 'imageGeneration': False}
+
+
 def test_opencode_default_prefers_config_over_recent(tmp_path, monkeypatch):
     script = tmp_path / 'cli'
     script = python_cli(script, f'''#!{sys.executable}
