@@ -1945,6 +1945,8 @@ def test_context_budget_returns_a_diagnosable_error(assistant, monkeypatch, tmp_
     assert reply['errorCode'] == 'context_budget_exceeded'
     assert '上下文' in reply['error']
     assert '精简当前消息' in reply['error']
+    assert '新建对话' in reply['error']
+    assert '清理已归档对话' in reply['error']
     assert contexts == []
     timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
     budget = timing['summary']['contextBudget']
@@ -1962,6 +1964,8 @@ def test_context_budget_error_is_localized_in_english(assistant, monkeypatch):
     assert reply['errorCode'] == 'context_budget_exceeded'
     assert 'request budget' in reply['error']
     assert 'Shorten the current message' in reply['error']
+    assert 'start a new conversation' in reply['error']
+    assert 'clear archived conversations' in reply['error']
     assert contexts == []
 
 

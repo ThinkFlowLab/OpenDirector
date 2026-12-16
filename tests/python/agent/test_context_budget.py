@@ -86,6 +86,19 @@ def test_fit_context_rejects_a_last_message_that_cannot_fit():
     assert isinstance(failure.value, ProjectError)
     assert failure.value.stats['limit'] == 1000
     assert failure.value.stats['bytes'] > 1000
+    assert '新建对话' in str(failure.value)
+    assert '清理已归档对话' in str(failure.value)
+
+
+def test_fit_context_reports_only_the_last_message_when_it_cannot_fit():
+    messages = [*turn('a' * 2000, 'b' * 2000), {'role': 'user', 'content': 'x' * 3000}]
+    last = estimate_context(messages[-1:])
+    with pytest.raises(ContextBudgetError) as failure:
+        fit_context(messages, budget=1000)
+    assert failure.value.stats == {
+        'bytes': last.bytes, 'tokensEstimate': last.tokens,
+        'omittedTurns': 1, 'reserve': 0, 'limit': 1000,
+    }
 
 
 def test_context_budget_reads_the_environment(monkeypatch):

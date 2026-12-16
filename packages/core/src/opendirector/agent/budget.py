@@ -5,11 +5,11 @@ from dataclasses import dataclass
 import json
 import os
 
+from opendirector.agent.model_gateway import GATEWAY_REQUEST_LIMIT_BYTES
 from opendirector.domain.projects import ProjectError
 
 DEFAULT_CONTEXT_BUDGET_BYTES = 8 * 1024 * 1024
 OUTPUT_RESERVE_BYTES = 64 * 1024
-GATEWAY_REQUEST_LIMIT_BYTES = 48 * 1024 * 1024
 BUDGET_ENV = 'OPENDIRECTOR_CONTEXT_BUDGET_BYTES'
 
 
@@ -119,11 +119,13 @@ def fit_context(messages: list[dict], *, budget: int | None = None,
                 selected, estimate = bare, bare_estimate
                 break
         if omitted == len(boundaries) - 1:
+            bare = _selected_messages(messages, boundaries[omitted], 0)
+            estimate = estimate_context(bare)
             stats = {'bytes': estimate.bytes, 'tokensEstimate': estimate.tokens,
                      'omittedTurns': omitted, 'reserve': reserved, 'limit': limit}
             raise ContextBudgetError(
                 f'本轮上下文约 {_format_bytes(estimate.bytes)}，超过请求预算 {_format_bytes(limit)}。'
-                '请先精简当前消息，或移除部分附件或引用后重试。', stats)
+                '请先精简当前消息，或移除部分附件或引用；也可新建对话或清理已归档对话后重试。', stats)
         omitted += 1
     stats = {'bytes': estimate.bytes, 'tokensEstimate': estimate.tokens,
              'omittedTurns': omitted, 'reserve': reserved, 'limit': limit}

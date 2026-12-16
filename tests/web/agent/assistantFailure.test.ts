@@ -28,7 +28,11 @@ test("translates the context budget failure in the language shown now", () => {
   assert.equal(english, inLocale("en-US", () => tNow("assistant.failure.budget")));
   assert.match(english, /request budget/);
   assert.match(english, /Shorten the current message/);
+  assert.match(english, /start a new conversation/);
+  assert.match(english, /clear archived conversations/);
   assert.match(chinese, /精简当前消息/);
+  assert.match(chinese, /新建对话/);
+  assert.match(chinese, /清理已归档对话/);
   assert.notEqual(chinese, english);
 });
 
