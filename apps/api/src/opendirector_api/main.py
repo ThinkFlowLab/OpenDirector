@@ -344,9 +344,9 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
 
     @app.put('/api/harness-generation')
-    def save_harness_capabilities(value: HarnessCapabilitiesSave):
-        model_configs.save_harness_capabilities(value.runtime, value.capabilities)
-        return model_configs.harness_catalog()
+    async def save_harness_capabilities(value: HarnessCapabilitiesSave):
+        await asyncio.to_thread(model_configs.save_harness_capabilities, value.runtime, value.capabilities)
+        return await harness_sources(value.runtime)
 
     @app.post('/api/harness-generation/verify')
     async def verify_harness_capability(value: HarnessCapabilityCheck):

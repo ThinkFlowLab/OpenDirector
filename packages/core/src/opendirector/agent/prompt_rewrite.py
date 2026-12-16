@@ -123,7 +123,8 @@ async def rewrite(runtime, model, thinking, messages):
         else:
             args += ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
                     '--no-session-persistence', '--tools', '', '--strict-mcp-config',
-                    '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--system-prompt', rules]
+                    '--mcp-config', '{"mcpServers":{}}', '--setting-sources', 'user',
+                    '--settings', '{"disableAllHooks":true}', '--disable-slash-commands', '--system-prompt', rules]
             if thinking != 'auto':
                 args += ['--effort', thinking]
             if model:

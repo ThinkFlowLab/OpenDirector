@@ -46,7 +46,8 @@ async def generation_environment(runtime: str) -> dict:
     except OSError as error:
         raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready') from error
     # Only non-secret CLI identity and model metadata contribute to the digest.
-    identity = (runtime, 'generation-adapter-v1', executable, choice['id'],
+    adapter_version = 2 if runtime == 'claude' else 1
+    identity = (runtime, f'generation-adapter-v{adapter_version}', executable, choice['id'],
                 choice.get('label') if model is None else None, modalities)
     return {'verificationFingerprint': sha256(json.dumps(identity).encode()).hexdigest(),
             'harnessModelId': model, 'inputModalities': modalities}

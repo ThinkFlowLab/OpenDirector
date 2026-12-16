@@ -290,6 +290,12 @@ import json
 import sys
 
 assert '--no-session-persistence' in sys.argv
+assert sys.argv[sys.argv.index('--setting-sources') + 1] == 'user'
+assert json.loads(sys.argv[sys.argv.index('--settings') + 1])['disableAllHooks'] is True
+assert '--disable-slash-commands' in sys.argv
+assert sys.argv[sys.argv.index('--tools') + 1] == ''
+assert '--strict-mcp-config' in sys.argv
+assert json.loads(sys.argv[sys.argv.index('--mcp-config') + 1]) == {'mcpServers': {}}
 message = json.loads(sys.stdin.readline())['message']
 assert message['content'] == [{'type': 'text', 'text': 'Use the source'}]
 print(json.dumps({'type': 'result', 'subtype': 'success', 'result': 'Text from the simulated Claude CLI'}))

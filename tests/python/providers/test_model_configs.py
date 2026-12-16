@@ -980,8 +980,7 @@ def test_harness_capabilities_are_saved_and_verified_per_runtime(api, monkeypatc
     calls = []
 
     async def environment(name):
-        assert name == 'codex'
-        return {'harnessModelId': 'codex-fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'proof'}
+        return {'harnessModelId': f'{name}-fixture', 'inputModalities': ['text'], 'verificationFingerprint': f'{name}-proof'}
 
     async def generate(source, prompt, **kwargs):
         calls.append(source['kind'])
@@ -1153,3 +1152,32 @@ def test_verification_cannot_record_an_environment_that_changed_during_the_test(
     rejected = client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'})
     assert rejected.status_code == 409 and rejected.json()['code'] == 'harness_settings_changed'
     assert client.get(endpoint + '?runtime=codex').json()['connections'][0]['verified'] == []
+
+
+def test_save_response_does_not_restore_stale_harness_verification(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, _ = api
+    endpoint = '/api/harness-generation'
+    effective_model = 'model-a'
+
+    async def environment(runtime):
+        assert runtime == 'codex'
+        return {'harnessModelId': effective_model, 'inputModalities': ['text', 'image'],
+                'verificationFingerprint': effective_model}
+
+    async def generate(config, prompt, **kw):
+        return GeneratedArtifact('md', b'An isolated test response.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent']}).raise_for_status()
+    verified = client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'}).raise_for_status().json()
+    assert verified['connections'][0]['verified'] == ['agent']
+    effective_model = 'model-b'
+    refreshed = client.get(endpoint + '?runtime=codex').raise_for_status().json()
+    assert refreshed['connections'][0]['verified'] == [] and refreshed['models'] == []
+    save_result = client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).raise_for_status().json()
+    assert save_result['connections'][0]['verified'] == []
+    assert save_result['models'] == []
