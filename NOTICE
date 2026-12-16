@@ -10,6 +10,7 @@ Third-party components distributed with this application:
   @xyflow/react             MIT
   react, react-dom          MIT
   three                     MIT
+  animejs                   MIT
   Lobe Icons 1.102.0        MIT       https://github.com/lobehub/lobe-icons
 
 The MPL-2.0 components are consumed unmodified from npm; this repository does
@@ -19,8 +20,8 @@ A copy of the MPL-2.0 text is available at https://mozilla.org/MPL/2.0/.
 
 Web distributions include THIRD_PARTY_LICENSES.txt with the license texts
 and attribution notices for bundled JavaScript dependencies and icons. Font licenses
-are shipped under fonts/. The standalone Three.js bundle also includes its
-license in assets/motion-templates/.
+are shipped under fonts/. The standalone Three.js and Anime.js bundles also
+include their licenses in assets/motion-templates/.
 
 The OpenDirector logo, header artwork and text badge implementation are
 contributed under Apache-2.0. The badges use plain letters to distinguish

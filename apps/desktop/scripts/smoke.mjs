@@ -18,6 +18,7 @@ try {
  const { python } = JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8'));
  const pythonBinary = join(runtime, python);
  await access(join(runtime, 'bin/LICENSE.three.txt'));
+ await access(join(runtime, 'bin/LICENSE.animejs.txt'));
  execFileSync(pythonBinary, ['-I', '-B', '-X', 'utf8', '-c', [
   'import sys',
   'from pathlib import Path',
@@ -26,7 +27,8 @@ try {
   'assert (BUNDLED / "pi/dist/bundle/cli.js").is_file()',
   'assert not any((BUNDLED / "bin" / name).exists() for name in ("opencode", "opencode.exe"))',
   'w = web_root() / "assets/motion-templates"',
-  'assert (w / "three.min.js").is_file() and "three.js authors" in (w / "LICENSE").read_text(encoding="utf-8")',
+  'lic = (w / "LICENSE").read_text(encoding="utf-8")',
+  'assert (w / "three.min.js").is_file() and (w / "anime.min.js").is_file() and "three.js authors" in lic and "Julian Garnier" in lic',
   'configs = ModelConfigs(Path(sys.argv[1]))',
   'for kind in ("agent", "image"):',
   '    configs.save(kind, "http://127.0.0.1:1/v1", f"desktop-smoke-{kind}", "",',

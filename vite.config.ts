@@ -11,15 +11,41 @@ const REPO_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.join(REPO_ROOT, "apps", "web");
 
 const MOTION_THREE_ASSET_PATH = "assets/motion-templates/three.min.js";
+const MOTION_ANIME_ASSET_PATH = "assets/motion-templates/anime.min.js";
 const MOTION_THREE_LICENSE_PATH = "assets/motion-templates/LICENSE";
 let cachedThreeBundle: Promise<Uint8Array> | null = null;
+let cachedAnimeBundle: Uint8Array | null = null;
 
 function readMotionThreeLicense(): Buffer {
-  const bytes = readFileSync(new URL("./node_modules/three/LICENSE", import.meta.url));
-  if (bytes.byteLength === 0) {
+  const threeBytes = readFileSync(new URL("./node_modules/three/LICENSE", import.meta.url));
+  if (threeBytes.byteLength === 0) {
     throw new Error("Upstream Three.js LICENSE file is empty");
   }
-  return bytes;
+  const animeBytes = readFileSync(new URL("./node_modules/animejs/LICENSE.md", import.meta.url));
+  if (animeBytes.byteLength === 0) {
+    throw new Error("Upstream animejs LICENSE.md file is empty");
+  }
+  return Buffer.concat([
+    Buffer.from("=== three (MIT) ===\n"),
+    threeBytes,
+    Buffer.from("\n\n=== animejs (MIT) ===\n"),
+    animeBytes,
+    Buffer.from("\n"),
+  ]);
+}
+
+function readMotionAnimeBundle(): Uint8Array {
+  if (!cachedAnimeBundle) {
+    const raw = readFileSync(
+      new URL("./node_modules/animejs/dist/bundles/anime.umd.min.js", import.meta.url),
+    );
+    if (raw.byteLength === 0) {
+      throw new Error("Upstream anime.umd.min.js file is empty");
+    }
+    const banner = Buffer.from("/*! For license information please see LICENSE */\n");
+    cachedAnimeBundle = new Uint8Array(Buffer.concat([banner, raw]));
+  }
+  return cachedAnimeBundle;
 }
 
 function buildMotionThreeBundle(): Promise<Uint8Array> {
@@ -63,6 +89,18 @@ function motionThreeBundlePlugin(): Plugin {
         res.setHeader("Content-Type", "text/plain; charset=utf-8");
         res.setHeader("Cache-Control", "public, max-age=3600");
         res.end(licenseBytes);
+      } catch (err) {
+        next(err);
+      }
+      return;
+    }
+    if (pathname === `/${MOTION_ANIME_ASSET_PATH}`) {
+      try {
+        const animeBytes = readMotionAnimeBundle();
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.end(Buffer.from(animeBytes));
       } catch (err) {
         next(err);
       }
@@ -119,14 +157,20 @@ function motionThreeBundlePlugin(): Plugin {
       server.middlewares.use(serveBundle);
     },
     async generateBundle() {
-      const [bytes, licenseBytes] = await Promise.all([
+      const [bytes, animeBytes, licenseBytes] = await Promise.all([
         buildMotionThreeBundle(),
+        Promise.resolve(readMotionAnimeBundle()),
         Promise.resolve(readMotionThreeLicense()),
       ]);
       this.emitFile({
         type: "asset",
         fileName: MOTION_THREE_ASSET_PATH,
         source: bytes,
+      });
+      this.emitFile({
+        type: "asset",
+        fileName: MOTION_ANIME_ASSET_PATH,
+        source: animeBytes,
       });
       this.emitFile({
         type: "asset",

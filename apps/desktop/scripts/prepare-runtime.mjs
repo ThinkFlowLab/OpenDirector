@@ -71,12 +71,14 @@ for (const name of ['ffmpeg', 'ffprobe']) {
   run(join(runtime, 'bin', executable), ['-version']);
 }
 copyFileSync(join(root, 'node_modules/three/LICENSE'), join(runtime, 'bin/LICENSE.three.txt'));
+copyFileSync(join(root, 'node_modules/animejs/LICENSE.md'), join(runtime, 'bin/LICENSE.animejs.txt'));
 run(python, ['-I', '-B', '-X', 'utf8', '-c',
   [
     'from opendirector.installation import BUNDLED, web_root',
     'assert all((web_root() / name).stat().st_size for name in ("NOTICE", "LICENSE", "THIRD_PARTY_LICENSES.txt"))',
     'w = web_root() / "assets/motion-templates"',
-    'assert (w / "three.min.js").is_file() and "three.js authors" in (w / "LICENSE").read_text(encoding="utf-8")',
+    'lic = (w / "LICENSE").read_text(encoding="utf-8")',
+    'assert (w / "three.min.js").is_file() and (w / "anime.min.js").is_file() and "three.js authors" in lic and "Julian Garnier" in lic',
     'assert not (BUNDLED / "bin").exists()',
     'assert (BUNDLED / "pi/dist/bundle/cli.js").is_file()',
     'assert (BUNDLED / "pi/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm").is_file()',
