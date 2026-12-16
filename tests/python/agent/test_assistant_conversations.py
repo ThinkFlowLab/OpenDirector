@@ -2300,6 +2300,37 @@ def test_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(a
     assert auto_events and auto_events[-1]['injected'] is True
 
 
+def test_memory_auto_does_not_schedule_injected_event_when_context_budget_fails(
+        assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Auto Budget {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    _seed_preference(directory, pid)
+    cid = client.get(path).json()['conversationId']
+    recorded = []
+    arrived = threading.Event()
+
+    def record(self, project_id, event):
+        recorded.append(event)
+        arrived.set()
+
+    monkeypatch.setattr(agent.Conversations, 'record_memory_event', record)
+    last = 'budget failure turn'
+    bare = estimate_context([{'role': 'user', 'content': last}]).bytes
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', str(bare))
+    turn_id = str(uuid4())
+    response = _memory_turn(client, path, cid, last, turn_id=turn_id)
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'context_budget_exceeded'
+    assert contexts == []
+    arrived.wait(0.5)
+    assert not [event for event in recorded
+                if event.get('type') == 'auto_envelope' and event.get('turnId') == turn_id]
+
+
 def test_memory_config_change_downgrades_active_record_on_next_extraction(assistant, monkeypatch, tmp_path):
     client, _, contexts = assistant
     monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')

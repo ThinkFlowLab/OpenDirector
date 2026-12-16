@@ -1292,6 +1292,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             memory_prefix = ''
             memory_reserve = 0
             memory_version_candidate = None
+            memory_event = None
             if memory_mode_value != 'off':
                 memory_store = None
                 try:
@@ -1307,8 +1308,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 except Exception:
                     logger.exception(f'agent.memory.context.failed project_id={project_id} turn_id={turn_id}')
                     memory_context = agent_memory.MemoryContext('', 0, None, {})
-                if memory_context.event:
-                    schedule_memory_event(project_id, memory_context.event)
+                memory_event = memory_context.event
+                if memory_event and memory_event.get('type') == 'shadow_envelope':
+                    schedule_memory_event(project_id, memory_event)
+                    memory_event = None
                 memory_prefix = memory_context.prefix
                 memory_reserve = memory_context.reserve
                 memory_version_candidate = memory_context.version
@@ -1320,6 +1323,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
+            if memory_event:
+                schedule_memory_event(project_id, memory_event)
             run = RunContext(runtime=message['runtime'], project_id=project_id, turn_id=turn_id,
                 session=run_session, directory=plan['directory'], runtime_root=projects.local.state_dir / 'agent-work',
                 config=plan['config'], messages=context,
