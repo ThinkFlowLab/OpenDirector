@@ -20,6 +20,77 @@ const message = (calls, text = prefix) => ({
 try {
   await page.goto(base + "/tests/browser/assistant_activity.html");
   await page.evaluate(async () => {
+    const { mountQuestions } = await import("/tests/browser/assistant_activity_fixture.tsx");
+    mountQuestions(document.getElementById("activity-test"));
+  });
+  const option = (id) => page.locator(`[data-question-option="${id}"]`);
+  const focusedOption = () => page.evaluate(() => document.activeElement?.dataset.questionOption);
+  await option("pace1").focus();
+  await page.keyboard.down("1");
+  await page.keyboard.down("1");
+  await page.keyboard.up("1");
+  assert.equal(await focusedOption(), "duration1");
+  await page.keyboard.down("ArrowDown");
+  await page.keyboard.down("ArrowDown");
+  await page.keyboard.up("ArrowDown");
+  assert.equal(await focusedOption(), "duration3");
+  const customAnswer = page.locator("[data-question-answer-panel] textarea");
+  await customAnswer.focus();
+  await page.keyboard.down("1");
+  await page.keyboard.down("1");
+  await page.keyboard.up("1");
+  assert.equal(await customAnswer.inputValue(), "11");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  assert.equal(await customAnswer.inputValue(), "11\n\n");
+  await option("duration1").focus();
+  await page.keyboard.press("1");
+  await option("shots3").hover();
+  assert.equal(await focusedOption(), "shots1");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.down("Space");
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  assert.equal(await option("shots2").getAttribute("aria-checked"), "true");
+  await option("shots1").hover();
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focusedOption(), "shots1");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focusedOption(), "shots3");
+  await page.keyboard.press("Enter");
+  assert.equal(await option("shots3").getAttribute("aria-checked"), "true");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focusedOption(), "shots1");
+
+  await page.locator("[data-question-defer-button]").focus();
+  await option("shots2").hover();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focusedOption(), "shots3");
+
+  await page.locator(".cw-question-submit-button").focus();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  const submitted = page.locator("[data-question-submitted]");
+  assert.equal(await submitted.count(), 0);
+  assert.equal(await focusedOption(), "color1");
+  assert.equal(await option("color1").getAttribute("aria-checked"), "false");
+  for (const shortcut of ["Alt+1", "Control+1", "Meta+1", "Shift+1", "Control+Alt+1"]) {
+    await page.keyboard.press(shortcut);
+    assert.equal(await submitted.count(), 0, shortcut);
+    assert.equal(await focusedOption(), "color1", shortcut);
+    assert.equal(await option("color1").getAttribute("aria-checked"), "false", shortcut);
+  }
+  await option("color1").dispatchEvent("keydown", { key: "1", isComposing: true });
+  assert.equal(await submitted.count(), 0);
+  assert.equal(await focusedOption(), "color1");
+  assert.equal(await option("color1").getAttribute("aria-checked"), "false");
+  await page.keyboard.press("2");
+  await submitted.waitFor({ state: "attached" });
+
+  await page.reload();
+  await page.evaluate(async () => {
     const { mountReply } = await import("/tests/browser/assistant_activity_fixture.tsx");
     window.replyFixture = mountReply(document.getElementById("activity-test"));
   });
@@ -468,7 +539,7 @@ try {
   await page.locator('.cw-chat-message-actions').click();
   await modal.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, checks: ["single history fold", "running segment peek", "1000 collapsed calls", "lazy pagination", "stable disclosure state", "auto-collapse on finish", "muted failure with expandable details", "start segment, live narration segment and reply tail once", "call icons (shell running opendirector stays terminal, animated logo in progress line)", "live timer", "320px one-line rows, readable short count and keyboard focus", "public messages", "plan, thinking and no history without calls", "four citation groups", "copy and reopen", "partial streaming citation", "bilingual missing sources", "card border and top-right close", "dark and light long URLs", "keyboard and focus restoration", "copy errors and opening links", "stored failure reason", "failure contrast on both sheets"] }));
+  console.log(JSON.stringify({ passed: true, checks: ["question keyboard navigation with hover", "single history fold", "running segment peek", "1000 collapsed calls", "lazy pagination", "stable disclosure state", "auto-collapse on finish", "muted failure with expandable details", "start segment, live narration segment and reply tail once", "call icons (shell running opendirector stays terminal, animated logo in progress line)", "live timer", "320px one-line rows, readable short count and keyboard focus", "public messages", "plan, thinking and no history without calls", "four citation groups", "copy and reopen", "partial streaming citation", "bilingual missing sources", "card border and top-right close", "dark and light long URLs", "keyboard and focus restoration", "copy errors and opening links", "stored failure reason", "failure contrast on both sheets"] }));
 } finally {
   await page.evaluate(() => window.replyFixture?.unmount()).catch(() => {});
   await browser.close();
