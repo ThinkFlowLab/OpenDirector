@@ -233,11 +233,14 @@ export function useBackendModels(projectId: string) {
   const matchingHarness = harnessState?.scope === harnessScope ? harnessState : null;
   const harnessCatalog = matchingHarness?.catalog ?? null;
   const harnessError = matchingHarness?.error ?? "";
-  const harnessChecking = activeHarnessStatus === "checking" || Boolean(harnessScope && !matchingHarness);
+  const verifyingKind = harnessVerification?.runtime === activeHarness ? harnessVerification.kind : null;
+  const harnessChecking = activeHarnessStatus === "checking" || Boolean(harnessScope && !matchingHarness) ||
+    verifyingKind === "image";
   const generationModels = useMemo(() => {
-    const sources = harnessCatalog?.models.filter(model => model.url === `harness://${activeHarness}`) ?? [];
+    const sources = harnessCatalog?.models.filter(model =>
+      model.url === `harness://${activeHarness}` && model.kind !== verifyingKind) ?? [];
     return [...models, ...sources];
-  }, [models, harnessCatalog, activeHarness]);
+  }, [models, harnessCatalog, activeHarness, verifyingKind]);
   const refreshHarness = useCallback(async () => {
     if (!harnessScope || currentHarnessScope.current !== harnessScope) return;
     const sequence = ++harnessSequence.current;

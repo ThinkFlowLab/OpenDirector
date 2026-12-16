@@ -42,6 +42,7 @@ const readinessPath = "/assistant/runtimes/codex/status";
 const catalogPath = "/api/harness-generation?runtime=codex";
 
 const browser = await launchBrowser();
+const verification = Promise.withResolvers();
 let statusPause, catalogPause;
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -59,7 +60,8 @@ try {
   });
   await page.route("**/assistant/runtimes/codex/models", route => route.fulfill({ json: [] }));
   let verified = true;
-  await page.route(/\/api\/harness-generation(?:\?runtime=codex)?$/, async route => {
+  await page.route(/\/api\/harness-generation(?:\?runtime=codex|\/verify)?$/, async route => {
+    if (route.request().url().endsWith("/verify")) await verification.promise;
     const scoped = new URL(route.request().url()).searchParams.get("runtime") === "codex";
     if (scoped && catalogPause) await catalogPause.promise;
     const available = !scoped || verified;
@@ -82,6 +84,23 @@ try {
   await picker.click();
   await codexOption.click();
   await expectSaved(harnessModel.id);
+
+  const settings = page.locator("#settings-dialog");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Model connections", exact: true }).click();
+  await settings.getByRole("tab", { name: "External Harness" }).click();
+  const pendingVerification = page.waitForRequest(request => request.url().endsWith("/verify"));
+  await settings.getByRole("button", { name: "Verify Image generation again" }).click();
+  assert.equal((await pendingVerification).postDataJSON().force, true);
+  await settings.locator(".cw-settings-close").click();
+  await picker.click();
+  await apiOption.waitFor();
+  assert.equal(await codexOption.count(), 0, "Do not offer Codex while re-verifying image generation");
+  assert.equal(await apiOption.getAttribute("aria-selected"), "false");
+  await page.getByText("Checking…", { exact: true }).waitFor();
+  assert.equal((await api(path + "/assistant")).modelSelections.image, harnessModel.id);
+  verification.resolve();
+  await page.getByRole("option", { name: "Codex · Image generation", selected: true }).waitFor();
 
   for (const afterRefresh of [true, false]) {
     verified = afterRefresh;
@@ -117,6 +136,7 @@ try {
   await expectSaved(apiModel.id);
   console.log("Assistant kept its Codex selection through readiness, scoped refresh and verification expiry");
 } finally {
+  verification.resolve();
   statusPause?.resolve();
   catalogPause?.resolve();
   await browser.close();

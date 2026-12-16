@@ -269,7 +269,7 @@ export function ModelPicker({
             )}
             {selectedMissing && (
               <p role="status" className="cw-model-feedback">
-                {t(harnessChecking ? "models.harness.checking" : "assistant.modelPicker.reselect")}
+                {t(kind === "image" && harnessChecking ? "models.harness.checking" : "assistant.modelPicker.reselect")}
               </p>
             )}
             {options.length === 0 ? (
