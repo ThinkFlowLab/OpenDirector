@@ -1,6 +1,7 @@
-import type { ChatMessage } from "../../backend/chat";
+import type { ChatMessage, RuntimeInfo } from "../../backend/chat";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
+import { storedCodexFailure } from "../../i18n/messages/zh-CN/assistant.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 
 const BY_CODE: Record<string, MessageKey> = {
@@ -10,11 +11,37 @@ const BY_CODE: Record<string, MessageKey> = {
   agent_cli_output_invalid: "assistant.failure.output",
 };
 
+type Failure = Pick<ChatMessage, "runtime" | "error" | "errorCode">;
+
+export function codexFailure(message?: Failure): MessageKey | undefined {
+  if (message?.runtime !== "codex") return;
+  if ((!message.errorCode || message.errorCode === "operation_rejected") &&
+      message.error === storedCodexFailure) return "assistant.codex.failed";
+  switch (message.errorCode) {
+    case "agent_cli_login": return "assistant.codex.login";
+    case "agent_cli_configuration": return "assistant.codex.configuration";
+    case "agent_cli_model": return "assistant.codex.model";
+    case "agent_cli_turn_failed": return "assistant.codex.failed";
+    case "agent_cli_exit": return "assistant.codex.exit";
+    case "agent_cli_output_invalid": return "assistant.codex.output";
+  }
+}
+
+export function codexSetupHint(status: RuntimeInfo["status"]): MessageKey | undefined {
+  switch (status) {
+    case "needs_login": return "assistant.codex.login";
+    case "needs_configuration": return "assistant.codex.configuration";
+    case "unknown": return "assistant.codex.unknown";
+    case "not_installed": return "assistant.codex.install";
+    case "unsupported_version": return "assistant.agent.status.unsupportedVersion";
+  }
+}
+
 export function assistantFailureText(
-  message: Pick<ChatMessage, "error" | "errorCode">,
+  message: Failure,
   t: Translate = defaultTranslate,
 ): string {
-  const key = message.errorCode ? BY_CODE[message.errorCode] : undefined;
+  const key = codexFailure(message) ?? (message.errorCode ? BY_CODE[message.errorCode] : undefined);
   if (key) return t(key);
   return message.error ?? "";
 }

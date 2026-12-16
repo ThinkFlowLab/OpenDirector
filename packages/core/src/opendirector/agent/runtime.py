@@ -10,6 +10,7 @@ from opendirector.agent.context import AgentEvent, RunContext, RuntimeId
 from opendirector.agent.gateway import ToolGateway
 import opendirector.agent.native as native
 import opendirector.agent.jiuwenswarm as jiuwenswarm
+from opendirector.agent import codex_failures
 from opendirector.agent.tools import AgentTools
 from opendirector.agent.process import terminate
 from opendirector.domain.projects import ProjectError
@@ -106,10 +107,27 @@ async def runtime_readiness(engine: str) -> str:
     try:
         process = await asyncio.create_subprocess_exec(
             *args, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+            stderr=asyncio.subprocess.STDOUT if engine == 'codex' else asyncio.subprocess.DEVNULL,
+            start_new_session=True)
     except OSError:
         return 'unknown'
     try:
+        if engine == 'codex':
+            async with asyncio.timeout(5):
+                prefix, tail = bytearray(), bytearray()
+                while chunk := await process.stdout.read(4096):
+                    prefix.extend(chunk[:8192 - len(prefix)])
+                    tail.extend(chunk)
+                    del tail[:-8192]
+                if await process.wait() == 0:
+                    return 'ready'
+            diagnostics = {part.decode('utf-8', 'replace').strip() for part in (prefix, tail)}
+            codes = {codex_failures.classify(detail) for detail in diagnostics}
+            if 'agent_cli_configuration' in codes:
+                return 'needs_configuration'
+            if 'agent_cli_login' in codes or (not any(diagnostics) and process.returncode == 1):
+                return 'needs_login'
+            return 'unknown'
         output, _ = await asyncio.wait_for(process.communicate(), 5)
         if engine == 'default':
             return 'ready' if process.returncode == 0 and output.strip() else 'unknown'
@@ -119,7 +137,7 @@ async def runtime_readiness(engine: str) -> str:
             except (ValueError, KeyError, TypeError):
                 return 'unknown'
             return 'ready' if logged_in is True else 'needs_login'
-        return 'ready' if process.returncode == 0 else 'needs_login'
+        return 'unknown'
     except TimeoutError:
         return 'unknown'
     finally:

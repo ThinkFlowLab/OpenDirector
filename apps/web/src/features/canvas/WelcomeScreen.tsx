@@ -15,6 +15,7 @@ import welcomeCanvasEn from "../../assets/welcome/canvas-en-US.webp";
 import { rememberAgentSelection, restoreAgentSelection } from "../assistant/agentPreferences";
 import { CanvasIcon } from "./CanvasIcon";
 import { HarnessLogo } from "../assistant/HarnessLogo";
+import { codexSetupHint } from "../assistant/assistantFailure";
 import { firstRunCapabilities, firstRunModelIssue, firstRunModelKind, hasFirstCanvasModel, type FirstRunCapability, type FirstRunMedia, type FirstRunSelection } from "../providers/firstRunModels";
 import { ModelServiceForm } from "../providers/ModelServiceForm";
 import { exampleFailureText, examplePercent } from "./workspace/example/exampleFailure";
@@ -534,11 +535,12 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
                     if (item.id === "default") return null;
                     const agent = item.modelSource === "settings" ? agents[0] : undefined;
                     const needsModel = item.status === "ready" && agents.length > 0 && !languagePicked;
+                    const hint = item.id === "codex" ? codexSetupHint(item.status) : undefined;
                     return <button key={item.id} className="cw-welcome-option"
                       disabled={saving || !canUseCatalog || !item.available || item.status !== "ready"}
                       onClick={() => needsModel ? chooseHarness(item) : void connect(item.label, item.id, agent)}>
                       <HarnessLogo harness={item.id} />
-                      <span><strong>{item.label}</strong><small key={item.status} className="cw-welcome-runtime-status">{t(needsModel ? "firstRun.harnessNeedsModel" : runtimeStatusKeys[item.status])}</small></span>
+                      <span><strong>{item.label}</strong><small key={item.status} className="cw-welcome-runtime-status">{t(hint ?? (needsModel ? "firstRun.harnessNeedsModel" : runtimeStatusKeys[item.status]))}</small></span>
                     </button>;
                   })}
                 </div>
