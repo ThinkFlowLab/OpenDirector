@@ -90,7 +90,9 @@ def test_agent_turns_use_the_runtime_work_root(assistant, monkeypatch, tmp_path)
     assert seen['root'] == root
     assert seen['work'] == root / project_id / str(seen['turn']) / 'work'
     assert not list(tmp_path.glob('projects/*/agent-runs/*/work'))
-    assert list(tmp_path.glob('projects/*/agent-runs/conversation.json'))
+    conversations = next(tmp_path.glob('projects/*/agent-runs/conversations'))
+    assert (conversations / 'index.json').is_file()
+    assert (conversations / f'{cid}.json').is_file()
 
 
 def test_agent_turns_prune_old_runtime_work(assistant, monkeypatch, tmp_path):
