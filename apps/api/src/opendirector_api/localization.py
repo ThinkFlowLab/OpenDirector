@@ -120,12 +120,12 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_model': 'Choose an available chat model in the Agent panel.',
     'prompt_optimization_vision': 'The selected chat model cannot use these visual references. Choose an Agent model with image or video input.',
     'prompt_optimization_cli': 'The selected Agent CLI could not optimize the prompt. Check its installation, login, and model.',
-    'prompt_optimization_cli_timeout': 'The Harness did not finish optimizing in time. Your original prompt was kept.',
     'prompt_optimization_cli_unsupported': 'The selected Agent CLI does not support standalone prompt optimization. Switch the Agent or model in the Agent panel.',
     'prompt_optimization_media': 'The video reference duration is invalid.',
     'prompt_optimization_too_large': 'The references are too large for prompt optimization. Reduce their size or number and try again.',
     'prompt_optimization_result': 'The model did not return a usable prompt. Your original text was kept.',
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
+    'prompt_optimization_timeout': 'Prompt optimization timed out. Your original prompt was kept. Try again later.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
     'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',
@@ -476,6 +476,9 @@ def localized_error_for_language(
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
 ) -> str:
+    if code == 'agent_dependency_unavailable' and 'git' in chinese.lower():
+        return (chinese if not wants_english_language(language) else
+                'Bundled Agent requires Git. Install Git and ensure git is on PATH, then restart the service.')
     specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)
                 or contract_message(code, language, chinese))
     if specific is not None:
