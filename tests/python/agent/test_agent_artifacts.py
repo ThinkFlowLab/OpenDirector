@@ -3,19 +3,25 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from unittest.mock import patch
 from uuid import UUID, uuid4, uuid5
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
+from docx_fixture import docx_bytes
+from xlsx_fixture import xlsx
 from opendirector.application.creation.creation_artifacts import publish_artifact
 from opendirector.application.creation.creation_canvas import asset_ref
+from opendirector.media.docx import read_docx
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.agent.context import RunContext
 from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.tools import AgentTools
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.contract_messages import contract_message
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -173,6 +179,217 @@ def test_agent_text_read_keeps_64_kib_budget_and_bom_decoding(publication):
     with pytest.raises(ProjectError, match='64 KB'):
         asyncio.run(business.execute(run.project_id, run.turn_id, run.session, str(uuid4()),
             'read', {'path': str(source)}, roots=[work], config=None))
+
+
+def docx(path, body, **options):
+    path.write_bytes(docx_bytes(body, **options))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('body,expected', [
+    ('<w:p><w:r><w:t>第二场</w:t></w:r></w:p><w:p><w:r><w:t>老林推门。</w:t></w:r></w:p>'
+     '<w:p><w:r><w:t>爸，</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Wait!</w:t></w:r></w:p>',
+     {'text': '第二场\n老林推门。\n爸，Wait!', 'skippedTables': 0}),
+    ('<w:p><w:r><w:t>Intro</w:t><w:br/><w:t>At dawn</w:t></w:r></w:p>'
+     '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Omitted</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+     '<w:p><w:r><w:t>End</w:t></w:r></w:p>',
+     {'text': 'Intro\nAt dawn\nEnd', 'skippedTables': 1}),
+])
+async def test_read_docx_body(publication, body, expected):
+    business, run, work = publication
+    docx(work / 'script.DOCX', body)
+    asset = publish(publication, 'script.DOCX')['asset']
+    before = business.projects.snapshot(run.project_id)
+    gateway = ToolGateway(business, run)
+    result = await gateway.call('script', 'read', {'path': f"asset:{asset['id']}"})
+    assert not result.error, result
+    assert result.value == expected
+    assert asset['kind'] == 'file'
+    assert business.projects.snapshot(run.project_id) == before
+    await gateway.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('options', [{'encoding': 'utf-16'}, {'cp437_extra_without_utf8_flag': True}])
+async def test_read_docx_encodings(publication, options):
+    business, run, work = publication
+    docx(work / 'script.docx', '<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>', **options)
+    asset = publish(publication, 'script.docx')['asset']
+    gateway = ToolGateway(business, run)
+    try:
+        result = await gateway.call('script', 'read', {'path': f"asset:{asset['id']}"})
+        assert not result.error, result
+        assert result.value == {'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
+    finally:
+        await gateway.close()
+
+
+def test_nested_docx_override_is_rejected_at_publish(publication):
+    business, run, work = publication
+    docx(work / 'nested.docx', '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', nested=True)
+    with pytest.raises(ProjectError) as error:
+        publish(publication, 'nested.docx')
+    assert error.value.code == 'docx_invalid'
+    assert business.projects.snapshot(run.project_id).assets == ()
+
+
+@pytest.mark.anyio
+async def test_same_name_docx_chat_references_keep_versions_and_bodies_distinct(publication):
+    from opendirector.agent.references import resolve_turn_references
+    business, run, work = publication
+    (work / 'first').mkdir()
+    (work / 'second').mkdir()
+    docx(work / 'first' / 'script.docx', '<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>')
+    docx(work / 'second' / 'script.docx', '<w:p><w:r><w:t>第二场 老林：灯还亮着。</w:t></w:r></w:p>')
+    first = publish(publication, 'first/script.docx', identity='first', name='留灯.docx')['asset']
+    second = publish(publication, 'second/script.docx', identity='second', name='留灯.docx')['asset']
+    assert first['name'] == second['name'] == '留灯.docx'
+    assert first['kind'] == second['kind'] == 'file'
+    assert first['id'] != second['id']
+    assert first['fingerprint'] != second['fingerprint']
+
+    snapshot = business.projects.snapshot(run.project_id)
+    references = resolve_turn_references(snapshot, run.turn_id, [
+        {'type': 'reference', 'assetId': first['id'], 'name': first['name'], 'fingerprint': first['fingerprint']},
+    ], [second['id']])
+    assert [str(ref.asset.assetId) for ref in references] == [first['id'], second['id']]
+    assert [ref.asset.fingerprint for ref in references] == [first['fingerprint'], second['fingerprint']]
+
+    gateway = ToolGateway(business, run)
+    try:
+        read_first = await gateway.call('first', 'read', {'path': f"asset:{first['id']}"})
+        read_second = await gateway.call('second', 'read', {'path': f"asset:{second['id']}"})
+        assert read_first.value == {'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
+        assert read_second.value == {'text': '第二场 老林：灯还亮着。', 'skippedTables': 0}
+    finally:
+        await gateway.close()
+    after = business.projects.snapshot(run.project_id)
+    assert after.canvasItems == snapshot.canvasItems
+    assert after.editorDocuments == snapshot.editorDocuments
+    assert after.jobs == snapshot.jobs
+    assert {str(asset.id) for asset in after.assets} == {first['id'], second['id']}
+
+
+def test_read_docx_failures(tmp_path):
+    script = tmp_path / 'script.docx'
+
+    def rejected(code):
+        with script.open('rb') as stream, pytest.raises(ProjectError) as error:
+            read_docx(stream, script.stat().st_size)
+        assert error.value.code == code
+
+    script.write_bytes(b'not a document')
+    rejected('docx_invalid')
+    with ZipFile(script, 'w') as package:
+        package.writestr('word/document.xml', '<document/>')
+    rejected('docx_invalid')
+    docx(script, '<w:p>')
+    rejected('docx_invalid')
+    docx(script, '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', nested=True)
+    rejected('docx_invalid')
+    docx(script, '<w:p><w:r><w:drawing/></w:r></w:p>')
+    rejected('docx_empty')
+    docx(script, '<w:p><w:r><w:t>&test;</w:t></w:r></w:p>', prefix='<!DOCTYPE foo [<!ENTITY test "hi">]>')
+    rejected('docx_invalid')
+    docx(script, '<w:p><w:r><w:t>' + '汉' * 21846 + '</w:t></w:r></w:p>')
+    rejected('docx_text_limit')
+    docx(script, ' ' * (4 * 1024 * 1024))
+    rejected('docx_size_limit')
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('chart', [False, True])
+async def test_read_xlsx_by_sheet_and_original_coordinate(publication, chart):
+    business, run, work = publication
+    xlsx(work / 'shots.XLSX',
+         '<row r="12"><c r="B12" t="s"><v>0</v></c><c r="D12" t="inlineStr"><is><t>日</t></is></c>'
+         '<c r="H12"><v>4</v></c></row><row r="16"><c r="B16" t="str"><v>07</v></c></row>'
+         '<row r="17"><c r="B17" t="str"><v>12</v></c><c r="C17"><f>1+1</f><v>2</v></c></row>'
+         '<row r="1048576"><c r="XFD1048576"><f>1/0</f></c></row>',
+         merges='<mergeCells><mergeCell ref="D12:E12"/></mergeCells>', chart=chart)
+    asset = publish(publication, 'shots.XLSX')['asset']
+    before = business.projects.snapshot(run.project_id)
+    gateway = ToolGateway(business, run)
+    try:
+        result = await gateway.call('shots', 'read', {'path': f"asset:{asset['id']}"})
+        assert not result.error, result
+        assert result.value == {'sheets': [
+            {'name': '分镜', 'cells': {'B12': '07', 'D12': '日', 'H12': 4, 'B16': '07', 'B17': '12',
+                                      'C17': {'cached': 2}, 'XFD1048576': {'cached': None}}, 'merges': ['D12:E12']},
+            {'name': '道具', 'cells': {'B12': '钥匙'}, 'merges': []},
+            {'name': '内部', 'hidden': True},
+        ]}
+        assert business.projects.snapshot(run.project_id) == before
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_xlsx_read_failures_preserve_project(publication):
+    business, run, work = publication
+    file = work / 'shots.xlsx'
+    gateway = ToolGateway(business, run)
+
+    async def rejected(code):
+        before = business.projects.snapshot(run.project_id)
+        with pytest.raises(ProjectError) as admission:
+            publish(publication, file.name)
+        assert admission.value.code == code
+        assert business.projects.snapshot(run.project_id) == before
+
+        with patch('opendirector.infrastructure.creation_uploads.read_xlsx'):
+            previously_registered = publish(publication, file.name)['asset']
+        before = business.projects.snapshot(run.project_id)
+        result = await gateway.call(str(uuid4()), 'read', {'path': f"asset:{previously_registered['id']}"})
+        assert result.error and result.value['code'] == code, result
+        assert '请' in contract_message(code, 'zh-CN', result.error)
+        assert contract_message(code, 'en-US', result.error) == result.error
+        assert business.projects.snapshot(run.project_id) == before
+
+    try:
+        file.write_bytes(b'not a workbook')
+        await rejected('xlsx_invalid')
+        file.write_bytes(docx_bytes('<w:p/>'))
+        await rejected('xlsx_invalid')
+        xlsx(file, '')
+        await rejected('xlsx_empty')
+        row = '<row r="1"><c r="A1" t="str"><v>data</v></c></row>'
+        xlsx(file, row)
+        encrypted = bytearray(file.read_bytes())
+        encrypted[encrypted.index(b'PK\x01\x02') + 8] |= 1
+        file.write_bytes(encrypted)
+        await rejected('xlsx_invalid')
+        xlsx(file, row, chart=True, target='worksheets/missing.xml')
+        await rejected('xlsx_invalid')
+        xlsx(file, row, chart=True, target='sharedStrings.xml')
+        await rejected('xlsx_invalid')
+        xlsx(file, row, chart=True, prefix='<broken>')
+        await rejected('xlsx_invalid')
+        xlsx(file, row, prefix='<!DOCTYPE worksheet>')
+        await rejected('xlsx_invalid')
+        xlsx(file, row, target='https://example.org/worksheet')
+        await rejected('xlsx_invalid')
+        xlsx(file, row.replace('data', '字' * 22000))
+        await rejected('xlsx_limit')
+        xlsx(file, row)
+        with ZipFile(file, 'a') as package:
+            package.writestr('oversize.xml', b' ' * (8 * 1024 * 1024), compress_type=ZIP_DEFLATED)
+        await rejected('xlsx_limit')
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_read_text_rejects_non_docx_file(publication):
+    business, run, work = publication
+    gateway = ToolGateway(business, run)
+    (work / 'other.bin').write_bytes(b'\x00\xff')
+    asset = publish(publication, 'other.bin')['asset']
+    before = business.projects.snapshot(run.project_id)
+    result = await gateway.call(str(uuid4()), 'read', {'path': f"asset:{asset['id']}"})
+    assert result.error and result.value['code'] == 'invalid_input', result
+    assert business.projects.snapshot(run.project_id) == before
+    await gateway.close()
 
 
 def test_file_scope_links_empty_and_other_turn_are_rejected(publication, tmp_path):

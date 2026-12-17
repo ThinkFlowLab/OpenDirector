@@ -7,6 +7,8 @@ export const firstRun = {
   "firstRun.modeHint.agent": "从一个想法开始，无需视频创作经验。图片、视频和音频模型可以在对话过程中按需配置。",
   "firstRun.modeHint.canvas": "适合有视频创作经验的用户。选择开始方式，首次进入需配置图片或视频模型。",
   "firstRun.enterCanvas": "进入画布",
+  "firstRun.startInChat": "改用对话创作",
+  "firstRun.backToChat": "回到对话",
   "firstRun.welcomeStart": "开始设置",
   "firstRun.welcomeCanvasAlt": "OpenDirector 画布截图：六个分镜和下方的剪辑时间线",
   "firstRun.steps": "首次设置步骤",

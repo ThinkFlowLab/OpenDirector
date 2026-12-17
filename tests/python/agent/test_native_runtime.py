@@ -36,6 +36,8 @@ pytestmark = [pytest.mark.cpu, pytest.mark.merge]
 FAKE = '''import json, os, subprocess, sys
 from pathlib import Path
 prompt = sys.stdin.read()
+if os.environ.get('TEST_RUNTIME') == 'workbuddy':
+ prompt = json.loads(prompt)['message']['content'][0]['text']
 assert '3 to 5 distinct suggestions' in prompt, 'missing suggested reply count'
 assert 'at most 80 characters per suggestion' in prompt, 'missing suggested reply length limit'
 assert '[opendirector-replies]: #' in prompt.splitlines(), 'missing suggested reply marker'
@@ -45,7 +47,8 @@ assert 'opendirector --help' not in prompt, 'per-command help discovery contradi
 if 'Continue plan' in prompt:
  assert ('Save a plan' in prompt) == (os.environ.get('TEST_MISSING_ROLLOUT') == '1')
  runtime = os.environ['TEST_RUNTIME']
- resume_args = {'codex': ['resume', 'test-native', '-'], 'claude': ['--resume', 'test-native']}
+ resume_args = {'codex': ['resume', 'test-native', '-'], 'claude': ['--resume', 'test-native'],
+                'workbuddy': ['--resume', 'test-native']}
  assert sys.argv[2:] == ([] if os.environ.get('TEST_MISSING_ROLLOUT') == '1' else resume_args.get(runtime, ['--session', 'test-native']))
 workspace_marker = Path('.continuation-test')
 if 'Continue plan' in prompt:
@@ -72,11 +75,17 @@ runtime = os.environ['TEST_RUNTIME']
 if runtime == 'codex':
  print(json.dumps({'type':'thread.started','thread_id':'test-native'}))
  print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'Native saved.'}}))
-elif runtime == 'claude':
+elif runtime in {'claude', 'workbuddy'}:
  print(json.dumps({'type':'assistant','session_id':'test-native','message':{'content':[{'type':'text','text':'Native saved.'}]}}))
 else:
  print(json.dumps({'type':'text','sessionID':'test-native','part':{'text':'Native saved.'}}))
 '''
+
+
+@pytest.fixture(autouse=True)
+def isolated_xdg(tmp_path, monkeypatch):
+    for name in ('XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME'):
+        monkeypatch.setenv(name, str(tmp_path / name))
 
 
 @pytest.fixture(autouse=True)
@@ -129,6 +138,7 @@ def test_cli_bridge_preserves_utf8_with_legacy_stdio_encoding():
         pytest.param('codex', False, id='False-codex'),
         pytest.param('codex', True, id='True-codex'),
         pytest.param('claude', False, id='False-claude'),
+        pytest.param('workbuddy', False, id='False-workbuddy'),
     ],
 )
 def test_native_events_real_cli_and_shared_write(tmp_path, monkeypatch, runtime, missing_rollout):
@@ -187,7 +197,7 @@ def test_native_events_real_cli_and_shared_write(tmp_path, monkeypatch, runtime,
             saved = json.loads(saved_session.read_text())
             assert saved['sessionId'] == 'test-native' and saved['directory'] == str(work)
         workspaces = list(local.root.rglob('agent-runs/*/work'))
-        assert len(workspaces) == (1 if runtime in {'codex', 'claude'} else 2)
+        assert len(workspaces) == (1 if runtime in {'codex', 'claude', 'workbuddy'} else 2)
         assert all((directory / 'environment-check.txt').read_text() == 'native execution works' for directory in workspaces)
 
 
@@ -359,6 +369,55 @@ def test_an_event_matches_its_runtime_contract():
     assert not native.event_like('pi', {'type': 'message_end'})
     assert native.event_like('antigravity', {'event': 'result', 'result': {}})
     assert not native.event_like('antigravity', {'event': 'heartbeat'})
+
+
+@pytest.mark.parametrize('runtime,mode,events', [
+    ('pi', mode, [
+        dict(type='session', id='new'),
+        dict(type='agent_end', messages=[dict(role='assistant', stopReason='length', content=[])]),
+    ]) for mode in ('ask', 'auto')
+] + [
+    ('codex', 'auto', [
+        dict(type='thread.started', thread_id='new'),
+        dict(type='item.completed', item=dict(type='agent_message', text='partial')),
+        dict(type='turn.failed'),
+    ]),
+    ('claude', 'auto', [
+        dict(type='assistant', session_id='new', message=dict(content=[dict(type='text', text='partial')])),
+        dict(type='result', is_error=True),
+    ]),
+    ('opencode', 'auto', [
+        dict(type='text', sessionID='new', part=dict(text='partial')),
+        dict(type='error', error=dict(message='failed')),
+    ]),
+])
+def test_failed_turn_does_not_save_native_session(tmp_path, monkeypatch, runtime, mode, events):
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    run = RunContext(runtime=runtime, project_id=uuid4(), turn_id=uuid4(),
+        session=str(uuid4()), conversation_id=uuid4(), runtime_model='test-model',
+        directory=tmp_path, config=None, selected_skills=[], mode=mode,
+        task_stage='planning' if mode == 'ask' else 'running',
+        messages=[{'role': 'user', 'content': 'first'}])
+    source = 'print(' + repr('\n'.join(map(json.dumps, events))) + ')'
+    monkeypatch.setattr(native, 'command', lambda *args, **kwargs:
+        ([sys.executable, '-c', source], dict(os.environ)))
+    instance = AgentRuntimes(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
+
+    async def consume():
+        deltas = []
+        with pytest.raises(ProjectError) as error:
+            async for event in instance.stream(run):
+                if event['type'] == 'delta':
+                    deltas.append(event['text'])
+                    await asyncio.sleep(0.2)
+        if runtime == 'pi':
+            assert error.value.code == 'pi_context_limit'
+        else:
+            assert deltas == ['partial']
+            assert '运行失败' in str(error.value)
+
+    asyncio.run(consume())
+    assert not (run.native_session_path() / 'session.json').exists()
 
 
 @pytest.mark.parametrize('identities', [['unexpected'], ['original', 'unexpected']])

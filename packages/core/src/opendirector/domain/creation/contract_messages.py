@@ -3,6 +3,34 @@ import re
 from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
+    'xlsx_invalid': (
+        '无法读取此工作簿。请检查文件是否损坏，另存为未加密的工作簿副本后重试。',
+        'Cannot read this workbook. Check for damage, save an unencrypted copy and try again.',
+    ),
+    'xlsx_empty': (
+        '可见工作表中没有可读单元格。请检查内容或取消隐藏所需工作表。',
+        'No readable cells in visible sheets. Check the contents or unhide the required sheet.',
+    ),
+    'xlsx_limit': (
+        '工作簿超出读取限制。请拆分工作表或缩小数据范围后重试。',
+        'Workbook exceeds the read limit. Split the sheets or reduce the data range and try again.',
+    ),
+    'docx_invalid': (
+        '无法解析此文件。请用文字处理软件打开文档，另存为未加密的副本后重试。',
+        'Cannot parse this file. Open it in Word and save it as an unencrypted DOCX.',
+    ),
+    'docx_empty': (
+        '未找到可读的正文段落。请将图片或表格中的文字转为正文。',
+        'No readable DOCX body paragraphs. Convert text in images or tables to body paragraphs.',
+    ),
+    'docx_size_limit': (
+        '文档或其内部数据超出读取限制。请压缩图片或拆分文档。',
+        'The DOCX file or its internal XML exceeds the read limit. Compress images or split the document.',
+    ),
+    'docx_text_limit': (
+        '文档正文超过 65,536 字节。请按场次拆分后重试。',
+        'DOCX body text exceeds 64 KiB. Split the script by scene and try again.',
+    ),
     'session_expired': (
         '工程已关闭或会话已过期，请重新打开工程后再试。',
         'The project was closed or the session expired. Reopen the project and try again.',

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventSchema, proxyRequest } from '../src/host.mjs';
+import { eventSchema, proxyRequest, videoPlayback } from '../src/host.mjs';
 import { messages } from '../src/locale.mjs';
 import { migrationMessages } from '../src/migration-locale.mjs';
 import { registerCommand } from '../src/command.mjs';
@@ -129,4 +129,60 @@ test('session release survives renderer teardown without disabling other request
       return new Response('{}');
     });
   }
+});
+
+test('Desktop video playback signs one revision and preserves its Range response', async () => {
+  const project = '11111111-1111-4111-8111-111111111111';
+  const asset = '22222222-2222-4222-8222-222222222222';
+  const playback = videoPlayback();
+  const url = playback.issue(project, asset, 3);
+  const host = { url: 'http://127.0.0.1:18000' };
+  assert.ok(url);
+  assert.equal(playback.issue(project, '../outside', 3), undefined);
+  assert.equal(playback.issue(project, asset, Number.MAX_SAFE_INTEGER + 1), undefined);
+  let calls = 0;
+  const forward = async (target, options) => {
+    calls += 1;
+    assert.equal(target, host.url + '/api/creation/projects/' + project + '/assets/' + asset + '/content?revision=3');
+    assert.equal(options.headers.get('x-opendirector-request'), '1');
+    assert.equal(options.headers.get('accept-encoding'), 'identity');
+    assert.equal(options.headers.get('range'), 'bytes=5-7');
+    for (const name of ['origin', 'cookie', 'authorization']) assert.equal(options.headers.has(name), false);
+    return new Response('abc', {status: 206, headers: {
+      'Content-Type': 'video/mp4', 'Content-Length': '3', 'Content-Range': 'bytes 5-7/15',
+      'Accept-Ranges': 'bytes', 'ETag': '"source-fingerprint"',
+    }});
+  };
+  for (const request of [
+    new Request(url.replace('/3/', '/4/')),
+    new Request(url.replace(asset, project)),
+    new Request(url + '?revision=4'),
+    new Request(url, {method: 'POST'}),
+    new Request(url, {headers: {origin: 'https://foreign.example'}}),
+  ]) assert.equal((await proxyRequest(request, host, forward, playback)).status, 403);
+  assert.equal((await proxyRequest(new Request(url), host, forward, videoPlayback())).status, 403);
+  assert.equal(calls, 0);
+
+  const response = await proxyRequest(new Request(url, {headers: {
+    range: 'bytes=5-7', cookie: 'private', authorization: 'private', origin: 'opendirector://app',
+  }}), host, forward, playback);
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get('content-length'), '3');
+  assert.equal(response.headers.get('content-range'), 'bytes 5-7/15');
+  assert.equal(response.headers.get('etag'), '"source-fingerprint"');
+  assert.equal(await response.text(), 'abc');
+  assert.equal(calls, 1);
+
+  const read = async response => proxyRequest(new Request(url), host, async () => response, playback);
+  let text = await read(new Response('<h1>not video</h1>', {headers: {
+    'Content-Type': 'text/html', 'Content-Length': '18',
+  }}));
+  assert.equal(text.status, 502);
+  assert.equal(await text.text(), '');
+  text = await read(new Response('original unavailable', {status: 409}));
+  assert.equal(text.status, 409);
+  assert.equal(await text.text(), '');
+  text = await read(new Response(null, {status: 416, headers: {'Content-Range': 'bytes */15'}}));
+  assert.equal(text.status, 416);
+  assert.equal(text.headers.get('content-range'), 'bytes */15');
 });

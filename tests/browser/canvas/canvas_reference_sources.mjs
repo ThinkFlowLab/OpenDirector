@@ -291,9 +291,15 @@ try {
     await page.getByRole("button", { name: "展开会话框", exact: true }).click();
     assert.equal(
       await editor.evaluate((el) => getComputedStyle(el).fontSize),
-      metrics.font,
+      "15px",
+      "the expanded video prompt uses the readable expanded font size",
     );
     await page.getByRole("button", { name: "收起会话框", exact: true }).click();
+    assert.equal(
+      await editor.evaluate((el) => getComputedStyle(el).fontSize),
+      metrics.font,
+      "collapsing restores the compact video prompt font size",
+    );
     await page.getByText("已保存到本机", { exact: true }).waitFor();
     // Check authoritative persisted relationships, then reload their UI projection.
     const persisted = await page.evaluate(

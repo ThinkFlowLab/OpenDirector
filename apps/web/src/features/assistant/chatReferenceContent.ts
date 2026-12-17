@@ -1,3 +1,4 @@
+import { chatDocumentFormat } from "../library/chatDocuments.ts";
 import type { ChatAsset } from "../../backend/chat.ts";
 import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
@@ -87,7 +88,11 @@ export function assetKind(asset: ReferenceAsset) {
           ? "audio"
           : /\.(txt|md)$/i.test(asset.name) || asset.type.startsWith("text/")
             ? "text"
-            : "other")
+            : chatDocumentFormat(asset.name) ||
+                asset.type ===
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              ? "file"
+              : "other")
   );
 }
 export function normalizeContent(parts: ReferenceContent): ReferenceContent {

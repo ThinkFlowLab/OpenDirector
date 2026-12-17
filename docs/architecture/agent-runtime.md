@@ -16,6 +16,7 @@ Harness 指承担模型调用、工具执行和上下文管理的 Agent 执行�
 | DeepSeek Harness | dsh，优先 PATH，再查找常见 CLI 安装目录，以 acp profile 运行标准 JSON-RPC | CLI 原生 profile、模型目录与认证 |
 | Pi | pi，优先 PATH，再查找 `~/.pi/agent/bin`，每轮一个 `--mode json` 进程读取原生 JSONL 事件流 | 本机 `~/.pi` 的 provider 认证、设置与模型目录 |
 | Antigravity | agy，优先 PATH，再查找安装器使用的 `~/.gemini/bin`，每轮一个 `--input-format stream-json --output-format stream-json` 进程，提示从 stdin 输入 | 本机 agy 的账号登录、模型目录与全局设置 |
+| WorkBuddy Code | codebuddy/cbc，优先 PATH，再查找 WorkBuddy 桌面应用内置 CLI 目录与 npm 全局等常见 CLI 安装目录，每轮一个 `-p --input-format stream-json --output-format stream-json --replay-user-messages` 进程，提示以 stream-json 用户消息写入 stdin | CLI 原生认证与模型目录（含推理档位） |
 
 Default 与 OpenCode CLI 分别配置。外部 CLI 不读取 OpenDirector 保存的模型凭证。进程继承服务端环境，包括 PATH 和第三方 API 配置。
 
@@ -55,6 +56,18 @@ The server validates the canvas session when it accepts a turn and grants the tu
 
 新文件通过 `opendirector asset import` 登记，再根据需要调用 `opendirector canvas add-material` 展示。发布回执、素材登记和画布展示分别表达，不以创建节点代替文件交付。
 
+Agent 工具 `read` 通过 `asset:<UUID>` 读取当前项目已登记的 DOCX，返回正文段落 `text` 和跳过的顶层表格数 `skippedTables`。不读取图片、页眉或文本框。文件、内容类型清单和正文 XML 上限分别为 8 MiB、256 KiB 和 4 MiB。正文按 UTF-8 计算，超过 64 KiB 时返回错误，建议按场次拆分。普通文本素材仍返回字符串。
+
+The Agent `read` tool accepts `asset:<UUID>` for an existing DOCX in the current project. It returns body paragraphs as `text` and a count of omitted top-level tables as `skippedTables`. Images, headers and text boxes are excluded. Limits are 8 MiB for the file, 256 KiB for the content types manifest and 4 MiB for the main XML. UTF-8 text over 64 KiB fails with guidance to split the script by scene. Plain text assets still return a string.
+
+聊天窗口仅对 DOCX 和 XLSX 附件放行 `file` 素材：文件选择和拖放按扩展名大小写不敏感识别，浏览器只预检扩展名与 8 MiB 大小；服务端在素材上传准入和读取时统一校验包结构、内容类型清单、相关 XML 与 64 KiB 读取结果限制，并以中英文原因和下一步提示拒绝损坏、伪装、空白或超限文档。发送时沿用聊天引用快照，Agent 通过本轮 `turnReferences` 的素材 ID 调用 `read(asset:<UUID>)`；上传与读取不创建画布节点、时间线或媒体任务，生成参考和项目素材提及入口仍拒绝 `file`。
+
+The chat window admits only DOCX and XLSX attachments as `file` assets: file selection and drop recognize the extension case-insensitively, while the browser preflights only the extension and 8 MiB size. The server applies one validation in both upload admission and read paths for package structure, content types, XML parts and the 64 KiB output limit, rejecting corrupt, spoofed, empty or oversized documents with bilingual reasons and next steps. Sending reuses chat reference snapshots, and the Agent calls `read(asset:<UUID>)` for the turn reference asset ID; uploading and reading create no canvas item, timeline or media task, while generation references and project mention candidates still reject `file`.
+
+对已登记的 XLSX，`read(asset:<UUID>)` 按工作簿顺序返回 `sheets`，跳过独立图表页。可见表的 `cells` 按原坐标索引，`merges` 列出合并区域。隐藏表仅返回名称和 `hidden: true`。公式只返回缓存值，`cached: null` 表示没有缓存。原件及 ZIP 解包总量各限 8 MiB，最多 1,024 项，单个读取的 XML 限 4 MiB，UTF-8 JSON 结果限 64 KiB。超限拒绝整次读取。
+
+For registered XLSX assets, `read(asset:<UUID>)` returns `sheets` in workbook order, skipping standalone chart sheets. Visible sheets contain `cells` keyed by original address and a list of `merges`. Hidden sheets expose only their name and `hidden: true`. Formulas return their cached value only. `cached: null` means no cache. The file and total uncompressed size are each limited to 8 MiB, with up to 1,024 entries, 4 MiB per XML part read and 64 KiB of UTF-8 JSON output. Exceeding a limit fails the entire read.
+
 ## Skill 加载与媒体输入
 
 技能发现范围包括工程和工作空间的 `.opendirector/skills/`，以及内置的 `packages/agent/skills/`。桌面版读取 SKILL.md 的 YAML 元数据，按工程、工作空间、内置的优先级处理同名技能。其他安装方式调用内置 OpenCode 的原生加载器；执行阶段将发现的技能复制到本轮目录，向所选 harness 提供目录和显式选择信息，由其加载正文与资源。
@@ -67,9 +80,11 @@ Search citations keep their native markers in the original reply and trace. Comp
 
 同一工程的不同会话可以同时回复。打开历史会话先预览，选择「切换到此会话」后即可编辑草稿或发送消息。切换会话、关闭画布和断开事件流只会停止当前视图的订阅。回到会话时，客户端读取已保存的消息和草稿，并重新连接仍在运行的回合。协议 2 通过 `assistant_runs` 更新运行中的会话列表。
 
+普通消息发送后，如果浏览器没有收到确认，同一标签页会保留回合 ID 和请求摘要。原样重试时，客户端先检查会话，接回运行中的回复或读取已保存的结果。服务端未收到请求时沿用原 ID。修改请求或在确认后再次发送会创建新回合。
+
 会话保存在 `agent-runs/conversations/<conversation_id>.json`。首次修改旧版会话时写入分文件和版本 2 的 `index.json`，保留原始 `conversation.json`。服务端先准备临时文件，发布前复查编辑权限。如果更新已有会话时在两次索引写入之间中断，下次读取会根据 `pending` 指向的文件恢复摘要和回合归属。
 
-同一会话按顺序执行回复。运行期间仍可提交补充消息：`POST /assistant/messages` 在空闲时直接开始一轮，在运行中返回 202 并按 `queueSeq` 把消息排入投递队列，本轮结束后依次运行。`end` 事件带 `nextTurnId` 时事件流不关闭，客户端因此能在同一条连接上接着收到下一轮；断线重连用 `GET /turns/{turn_id}/events?after=<seq>` 从已收到的最后一帧续读；链已经推进到下一轮时，客户端手里上一轮的 turn id 同样能找到这条链，不必等页面刷新。排队消息立即出现在会话里并可读；停止时整条链一起停止，排队消息标记为 `cancelled` 并保留下来供用户重新发送。运行事件转换为回复正文和工具活动，保存到对应会话；原生事件与业务工具事件追加到 `agent-runs/<turn-id>.<runtime>.jsonl`。桌面版 Default 的新回复记录 `traceEngine: pi`，按轮次读取 Pi 和模型轨迹。未标记的 Default 回复沿用 OpenCode 轨迹。
+同一会话按顺序执行回复。运行期间仍可提交补充消息：`POST /assistant/messages` 在空闲时直接开始一轮，在运行中返回 202 并按 `queueSeq` 把消息排入投递队列，本轮结束后依次运行。`end` 事件带 `nextTurnId` 时事件流不关闭，客户端因此能在同一条连接上接着收到下一轮；断线重连用 `GET /turns/{turn_id}/events?after=<seq>` 从已收到的最后一帧续读；链已经推进到下一轮时，客户端手里上一轮的 turn id 同样能找到这条链，不必等页面刷新。排队消息立即出现在会话里并可读；停止时整条链一起停止，排队消息标记为 `cancelled` 并保留下来供用户重新发送。后续回合的模型上下文会排除这些已取消的消息及其引用。运行事件转换为回复正文和工具活动，保存到对应会话；原生事件与业务工具事件追加到 `agent-runs/<turn-id>.<runtime>.jsonl`。桌面版 Default 的新回复记录 `traceEngine: pi`，按轮次读取 Pi 和模型轨迹。未标记的 Default 回复沿用 OpenCode 轨迹。
 
 Default 的模型网关在 `agent-runs/<turn-id>.model.jsonl` 记录实际转发的请求体，包括生效的系统消息、会话上下文、工具 Schema 与模型参数。请求 ID 关联上游 HTTP 状态、响应头等待耗时和传输错误。该文件仅供本地调试，创建权限为 `0600`，不记录 HTTP 鉴权头。回复片段、工具结果和 token 用量仍见原生轨迹。
 
@@ -77,13 +92,19 @@ Default 的模型网关在 `agent-runs/<turn-id>.model.jsonl` 记录实际转发
 
 Conversations in the same project can run concurrently. Open the history list to preview another chat, then select **Open chat** to edit its draft or send a message. Switching chats or disconnecting detaches the viewer. Reopening restores the saved messages and draft and reconnects to any active reply. Protocol 2 reports running chats through `assistant_runs`.
 
+Until the browser confirms an ordinary send, the tab retains the turn ID and a digest of the request. An unchanged retry first checks the conversation and attaches to an active reply or restores a saved result. If the request never arrived, the retry uses the original ID. Changing the request or sending again after confirmation starts a new turn.
+
 The first change to a legacy conversation preserves `conversation.json` and writes a version 2 index and individual files under `agent-runs/conversations/`. The service stages files before rechecking the lease for publication. If a thread update stops between index writes, the next read uses the thread marked `pending` to rebuild its summary and turn ownership.
 
-Replies within a chat run in order. Include `conversationId` when following or stopping a turn. Stop applies to the selected chain and its queued messages. A response with `pending: true` means cleanup is still in progress. Committed operations retain their receipts. Cancel accepted remote generation jobs separately.
+Replies within a chat run in order. Include `conversationId` when following or stopping a turn. Stop applies to the selected chain and its queued messages. Cancelled messages remain in history for explicit resubmission. Later turns exclude their text and references from model context. A response with `pending: true` means cleanup is still in progress. Committed operations retain their receipts. Cancel accepted remote generation jobs separately.
 
 停止原生 CLI 时，常规和强制终止都只等待有限时间。无法确认进程树已退出时，即使直接子进程随后退出，也将回复保存为 `interrupted`，保留已收到的文字和 `agent_cli_cleanup_failed`。会话可继续使用，重试前应先检查系统中是否仍有相关进程。
 
 Normal and forced CLI shutdown both use bounded waits. If tree cleanup cannot be confirmed, the reply retains its partial text and records `interrupted` with `agent_cli_cleanup_failed`, even if a fallback stops the direct child. The conversation can continue. Check for surviving processes before retrying.
+
+用户开始修订或直接调整草稿后，旧回合的完成、中断和停止通知都不能改变当前计划的确认状态。只有当前规划回合或获准接续、执行的片段可以推进任务。重开工程后仍按已保存的回合与计划版本判断。已派发的执行片段停止或中断时，立即撤销该回合的写入权限，已有回执继续用于对账。
+
+English summary: Once the user starts a refinement or edits a draft, a late completion, interruption or stop from the previous turn cannot change the current plan’s approval state. The store checks the persisted turn and revision when finalizing the current planning turn or an authorized continuation or execution segment, including after reopening the project. Stopping or interrupting a dispatched execution turn revokes its permission to write immediately. Saved receipts remain available for reconciliation.
 
 原生 CLI 的 stdout 不保证每行都是事件：它会在事件之间输出警告、横幅、纯文本错误或结构化日志。事件按各运行时自己的类型集合与必需字段识别，其余行按诊断记入本轮轨迹（截断到 2000 字符，并替换本轮任务令牌与 provider 密钥），本轮继续；失败信息里保留它的首行，按 200 字符截断；只有整轮没有任何可读事件才判为失败。失败的一轮在助手消息上同时保存解释文字和稳定的 `errorCode`：`agent_cli_login` 表示命令行凭据被拒绝，`agent_cli_exit` 表示进程退出并附带它自己的首行输出，`agent_cli_output_invalid` 表示只有不可读输出而没有事件。界面按当前显示语言重新渲染该代码，事后切换语言仍是同一句解释；原始输出留在轨迹与错误文本里供排查。
 
@@ -101,6 +122,8 @@ Ask 或仅规划任务在正常规划流程中保存计划后进入 `waiting_con
 
 用户移除已执行的写入步骤后，原回执继续保存在执行记录中。有成功的业务写入回执无法匹配当前步骤时，保存包含写入步骤的新版本须由用户在当前版本明确选择，即使新旧计划内容一致。原样重放保存请求可返回当前版本。读取、检查和可重试的拒绝记录不触发该要求。待核对的写入必须保留原操作标识，无法保留时需先核对执行结果。若待核对的写入没有对应的当前步骤，包含写入步骤的新版也须等到核对完成。执行层在派发写入前校验当前版本的确认及执行回合。
 
+执行中的 Ask 回合可用 `ask_user` 暂停并提出问题。仅提问时保留步骤操作标识和原有回执，撤销执行确认。已完成但脱离当前计划的回执允许这次暂停，实际改版仍需确认保留或重做的步骤。已匹配步骤的待核对写入随暂停保留，未匹配的待核对写入仍阻止含写入步骤的新版。等待回答时，工具网关拒绝 `plan save` 及其他后续工具调用。重放已答复或失效的问题返回已保存的状态，只有待回答的题组触发 Runtime 暂停和 `decision` 事件。
+
 已开启计划修订回合时，明确选择须通过 `expectedTurnId` 指向当前 `latestTurnId`。答复已保存或正在接续时，明确选择须绑定当前计划版本，并通过 `expectedTurnId` 指向 `pendingContinuationId`。存储层校验依赖版本，保留原答案回执、完成该次答复接续，并把新版置为待确认。旧接续不能再写计划。
 
 调整时可通过 `steps` 提交有序的结构化步骤，使用与 `update_plan` 相同的内容和类型字段。这可保留 `read` 和 `inspection` 类型。仅提交 `steps` 时沿用现有计划说明。使用 `prompt` 提交 Markdown 时，列表条目按写入步骤解析。
@@ -111,9 +134,23 @@ In a user adjustment, `retainStepIds` selects steps from the current `planRevisi
 
 After a user removes an executed write step, its receipt remains in the execution journal. If a successful business write receipt has no matching current step, a new revision containing a write requires an explicit selection for the current revision, even when the draft contents match. An exact save replay can return the current revision. Read and inspection results and retryable rejections do not trigger this requirement. An unresolved write must keep its operation ID or be reconciled before the revision can detach it. An unmatched unresolved write must also be reconciled before saving a new revision containing a write. The execution layer checks approval of the current revision and its bound execution turn before dispatching writes.
 
+An executing Ask turn can pause with `ask_user`. A question without a proposed plan preserves step operation IDs and receipts and revokes execution approval. Detached receipts for completed writes allow this pause. A later plan update still requires the user to choose which steps to retain or rerun. A pause carries unresolved writes that match a current step. Unmatched unresolved writes still block a new revision containing a write. While waiting for the answer, the gateway rejects `plan save` and other follow-up tool calls. Replaying an answered or invalidated question returns its saved status. Only a question awaiting an answer pauses the runtime and emits a `decision` event.
+
 An explicit selection during a planning refinement must set `expectedTurnId` to the current `latestTurnId`. While an answer is saved or resuming, the selection must bind the current plan revision and set `expectedTurnId` to `pendingContinuationId`. The store verifies the recorded dependencies, preserves the answer receipt, completes that continuation, and saves the new revision for confirmation. The old continuation loses plan-save authority.
 
 An adjustment can provide ordered `steps` with the same content and kind fields as `update_plan`, preserving `read` and `inspection` kinds. Providing `steps` alone keeps the current plan summary. When the adjustment uses `prompt` for Markdown, list items are interpreted as write steps.
+
+## 计划执行协议
+
+`opendirector plan save` 和 `update_plan` 共用计划写入规则。普通 Auto，包括 Antigravity，保存计划后可在同一轮按既有规则继续写入。Ask 的写入必须来自当前获准执行回合。仅规划任务保存后保留 `planOnly`，不能执行。发起、停止、发布媒体工具任务以及提交动效编辑或发布前，都按持久化任务校验执行授权。CLI 调用保存成功时，Runtime 通过 `task` 事件发送当前任务快照。
+
+显式传入 `stepOperationId` 的工具回执可关联对应的读写步骤。网关先校验聊天引用归属，再派发读取。只有成功读取才能完成读步骤。写入步骤根据业务回执及关联 Job 或媒体工具任务的状态推进。普通 Auto 只为显式匹配的写步骤保存派发记录。若业务已提交但 Agent 回执丢失，重开后首次读取会核对业务记录并更新步骤。普通 Auto 的任务阶段记录回合生命周期。回合结束或停止后，读取任务状态仍会根据持久化结果更新显式关联的异步步骤，不会恢复写权限。工具任务的入队回执只表示接受，完成状态从同一个任务的耐久日志恢复。媒体任务明确拒绝且未写入时，沿用原操作标识和输入可以重试。动效编辑和发布通过共享工程回执更新步骤，只有素材登记回执时仍须核对最终发布。`plan complete-step` 用来记录检查步骤的结果。对读写步骤调用时，工具返回 `422 plan_step_kind_mismatch`。确认重试和恢复沿用已保存的执行标识。参数校验在绑定输入前失败时可用原标识纠正，已绑定输入的操作只能按原输入重试，暂不能确定结果时先核对回执。
+
+English summary: `opendirector plan save` and `update_plan` share the save contract. Plain Auto, including Antigravity, can keep writing in the same turn under the usual project rules after saving a plan. Ask writes require the authorized turn and revision. A plan-only task retains `planOnly` and cannot execute. Media task submission, cancellation and publication, as well as Motion edits and publication, check persisted write authority before dispatch. Runtimes emit a `task` snapshot when the CLI saves a plan. An explicit `stepOperationId` links read and write receipts to the corresponding step. The gateway validates chat reference ownership before the read. A successful read receipt completes a read step. Business receipts and their jobs or media tasks drive write progress. Plain Auto journals dispatch only for explicitly matched write steps. If the Agent receipt is lost after a business commit, the first state read after reopening reconciles the durable record and refreshes the step. The Auto task stage tracks the turn. Even after the turn finishes or stops, reading task state refreshes explicitly linked asynchronous steps from durable results without restoring write authority. A queued media receipt records acceptance. Completion and restart recovery follow the same durable media task ledger. A media mutation that was explicitly rejected before any write can retry with the original operation ID and input. Motion edits and publication use project receipts to update their steps. A registered render asset alone leaves final publication pending reconciliation. `plan complete-step` records inspection results. It returns `422 plan_step_kind_mismatch` for read and write steps. Retries can correct inputs before binding. After binding, retry with the original inputs. Verify the receipt before repeating an operation with an uncertain outcome.
+
+`workshop run` 不带 `--file` 时可用全局 `--operation-id` 关联读取步骤。写入使用请求文件中独立的 `operationId`。写入时两个标识都不能复用计划步骤标识，异步动作获接受时不会自动完成步骤。
+
+For a `workshop run` read without `--file`, use the global `--operation-id` to link a read step. Writes use an independent `operationId` in the request file. Neither ID may reuse a plan step ID for a write. Accepting an asynchronous action does not complete a step.
 
 ## Agent 来源追溯
 
@@ -152,6 +189,7 @@ English summary: a Job created by an Agent `generation.submit` records `agentRun
 | 桌面版 Default | 内置 Pi 使用 read 和系统 Shell，Windows 使用 PowerShell，业务操作经 opendirector CLI 校验 |
 | 外部 Pi | `--approve --tools read,bash,write,edit`：只读、Shell 和文件编辑；Skill 与 `AGENTS.md` 由原生加载器从本轮目录读取，业务操作通过 Shell 调用 opendirector |
 | Antigravity | `--settings` 仅本次生效：固定 `agentMode` 为默认模式、开启终端沙箱并使用 `proceed-in-sandbox`，命令在沙箱内自动运行；沙箱会拦截 opendirector 连接本地应用的 socket，因此只允许 `command(opendirector)` 在沙箱外运行。另允许 `read_file(*)` 和写入本轮执行目录，拒绝 `execute_url(*)`、`download_url(*)`；其他命令申请离开沙箱或其余需审批的动作在 headless 模式下自动拒绝，不使用 `--dangerously-skip-permissions`。用户全局设置可能启用 auto 模式（v1.5.7 起默认），该模式会自行判断沙箱外命令，所以按次固定模式。Skill 由原生加载器从本轮目录的 `.agents/skills` 读取，业务操作通过 Shell 调用 opendirector |
+| WorkBuddy Code | 权限模式固定为 `dontAsk`，明确允许 Skill、Read、ViewImage、Shell 与业务 CLI；Shell 工具名在 Windows 为 PowerShell、其余平台为 Bash；按轮固定，不继承用户全局设置。就绪探针用 `--max-turns 0` 的零模型调用 headless 启动，未登录时按门禁文本判 `needs_login` |
 
 Antigravity 的上述策略只在 macOS 上用已登录的 agy 验证过；Linux 与 Windows 上 agy 是否按该策略执行沙箱尚未验证，目前不承诺这两个平台的支持。
 

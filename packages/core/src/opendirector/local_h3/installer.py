@@ -156,7 +156,7 @@ class Installer:
 
     def _run(self, args, cwd: Path | None = None) -> subprocess.CompletedProcess:
         process = subprocess.run([str(item) for item in args], cwd=str(cwd) if cwd else None,
-                                 capture_output=True, text=True,
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                  env={**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PIP_DISABLE_PIP_VERSION_CHECK': '1'})
         if process.returncode != 0:
             detail = (process.stderr or process.stdout or '').strip().splitlines()
@@ -217,7 +217,8 @@ class Installer:
     def _imports(self, module: str) -> bool:
         if not self.layout.python.is_file():
             return False
-        probe = subprocess.run([str(self.layout.python), '-c', f'import {module}'], capture_output=True, text=True)
+        probe = subprocess.run([str(self.layout.python), '-c', f'import {module}'], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL)
         return probe.returncode == 0
 
     def ensure_env(self) -> None:
