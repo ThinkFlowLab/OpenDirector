@@ -613,6 +613,8 @@ export const errors = {
     "هذه العقدة تقبل وسائط {kind} فقط، ونوع الملف المرفوع غير مطابق.",
   "errors.upload.unsupported": "هذه العملية لا تدعم نوع الوسائط هذا.",
   "errors.upload.size": "يتجاوز الملف المرجعي حد الحجم ({kib} KiB).",
+  "errors.read.assetNotReadable":
+    "تعذّرت قراءة هذا الأصل. اختر DOCX أو XLSX أو CSV أو أصلًا نصيًا حتى 64 KB (65,536 بايت).",
   "errors.read.csvEncoding":
     "تعذّرت قراءة ترميز ملف CSV هذا. احفظه بترميز UTF-8 ثم حاول مرة أخرى.",
   "errors.read.csvInvalid":
