@@ -45,7 +45,7 @@ memory/
 
 `configFingerprint` 为 `sha256:` 覆盖排序后的 `{runtime, engineVersion, modelConfigId, modelId, providerId, protocol, inputModalities, skillsDigest, toolsDigest}`；`thinking` 是逐轮选择，不进入指纹。`skillsDigest` 为选中技能名与技能文件指纹的摘要；`toolsDigest` 为工具 schema 版本常量。
 
-`memoryVersion` 为 `sha256:` 覆盖排序后的活跃记录 `{id, seq, kind, subject, text, evidenceFingerprint}` 与渲染器版本 `opendirector:memory-render:v1`；相同输入稳定，候选/墓碑/抑制记录不影响 version。
+`memoryVersion` 为 `sha256:` 覆盖排序后的活跃记录 `{id, seq, kind, subject, text, evidenceFingerprints}`（`evidenceFingerprints` 为每个活跃记录 evidence 的去重 `(configFingerprint, assetFingerprint)` 对按序排序后转成的列表，`assetFingerprint` 无资产时为 `null`）与渲染器版本 `opendirector:memory-render:v1`；相同输入稳定，候选/墓碑/抑制记录不影响 version。
 
 后续媒体观察的描述缓存键为 `(asset fingerprint, observer model, configFingerprint, index version)`。
 
@@ -90,7 +90,7 @@ memory/
 ## 性能门槛与验证
 
 - 首次加载（≤10k 记录）p95 ≤10ms；信封渲染热 p95 ≤30ms、冷 ≤100ms、硬超时 150ms；抽取 8s 超时；影子上下文 delta <5ms。
-- 本地 WSL2 临时目录实测（2026-12-16，候选源码 `2a97a1be` 回执）：100 条典型记录冷加载 1.82ms（文件 69,584 字节）、100 条信封渲染 0.69–0.74ms；`shadow` 上下文准备 0.72–0.86ms（8 次，median 0.83，不写事件，不获取写锁），每轮新建 store 时 `off` 0.22–0.47ms（median 0.23）对 `shadow` 首次 3.05–3.71ms（median 3.51）与后续 2.61–3.88ms（median 2.81）；后台事件追加独立测量 0.37–0.75ms（median 0.39，8 次，events 尾部 3,024 字节，不占用回复路径）；10/1,000 条冷加载 0.30ms/113.70ms；10k 条活跃记录冷加载 252.85–329.19ms（3 次：329.19、252.85、318.87ms）、热缓存读取 0.05–0.11ms、fold 12.28ms、渲染首次 103.11ms 与复测 100.66–105.96ms（一次 260.18ms 离群）（文件 6,997,788 字节，纯 Python JSON + Pydantic 逐行校验是冷加载主耗时，10k 全量渲染/冷加载未达到 10ms/30ms 目标；诊断事件仍在后台任务中追加且不 `fsync`；默认 `off`，`shadow`/`auto` 需显式开启）。
+- 本地 WSL2 临时目录实测（2026-12-17，候选源码 `1fed1d85` 回执）：100 条典型记录冷加载 1.72ms（文件 69,584 字节）、100 条信封渲染 0.75–0.84ms（median 0.81）；`shadow` 上下文准备 0.74–1.13ms（8 次，median 0.82，不写事件，不获取写锁），每轮新建 store 时 `off` 0.17–0.37ms（median 0.18）对 `shadow` 首次 3.33–3.75ms（median 3.35）与后续 2.62–3.70ms（median 2.98）；后台事件追加独立测量 0.40–0.70ms（median 0.44，8 次，events 尾部 3,024 字节，不占用回复路径）；10/1,000 条冷加载 0.39ms/117.35ms；10k 条活跃记录冷加载 238.90–331.19ms（3 次：331.19、238.90、308.51ms）、热缓存读取 0.05–0.10ms、fold 28.64ms、渲染首次 113.35ms 与复测 103.64–114.40ms（一次 237.39ms 离群）（文件 6,997,788 字节，纯 Python JSON + Pydantic 逐行校验是冷加载主耗时，10k 全量渲染/冷加载未达到 10ms/30ms 目标；诊断事件仍在后台任务中追加且不 `fsync`；默认 `off`，`shadow`/`auto` 需显式开启）。
 - 单元测试：`tests/python/agent/test_memory_store.py`、`test_memory_extraction.py`、`test_memory_render.py`、`test_memory_api.py`、`tests/python/core/test_local_json.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、journal 追加后超时导致 state 游标落后的恢复（下一回合不复用序号）、管理删除与会话删除等待记忆锁时不持有工程事务、符号链接 `memory/` 降级且不中断回复、`shadow`/`auto` 下 `memory/` 或 `memory/journal` 为符号链接时会话删除仍成功且不触碰外部目标、`off` 不计算 `configFingerprint`、`auto` reserve 使用与 `fit_context` 一致的 JSON 序列化字节增量、`auto` 预算失败或前缀为空时不调度 `auto_envelope` 注入事件、工程回收后后台事件任务/管理写端点/会话删除不重建目录、锁内逐条追加检查截止时间；存储测试覆盖 Unicode 行分隔符往返与损坏 journal 尾部重写；管理 API 测试覆盖符号链接 `memory/` 的写端点返回 409 且不触碰目标、管理写端点与会话删除不重建已回收工程目录；渲染测试覆盖 `correction` 归入 `[observations]` 小节。
 - CI 分片：上述新测试列入 `scripts/ci/python_shards.json` 的 `agent-cli`。
 
