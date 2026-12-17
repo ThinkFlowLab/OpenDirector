@@ -35,12 +35,12 @@ class CanvasSources:
             if cached is not None and cached[0] == head:
                 self._latest.move_to_end(key)
                 return cached[1], cached[2]
-            rows, read = self._build(project_id)
-            self._latest[key] = (head, rows, read)
+            rows, open_media = self._build(project_id)
+            self._latest[key] = (head, rows, open_media)
             self._latest.move_to_end(key)
             while len(self._latest) > self._CACHE_PROJECTS:
                 self._latest.popitem(last=False)
-            return rows, read
+            return rows, open_media
 
     def _build(self, project_id):
         snapshot = self.projects.snapshot(project_id)
@@ -50,12 +50,10 @@ class CanvasSources:
             asset = assets[ref.assetId]
             return dict(id=str(asset.id), assetId=str(asset.id), kind=asset.kind, title=asset.name,
                         **asset.metadata.model_dump(mode='json'), fingerprint=asset.fingerprint)
-        def read(value):
+        def open_media(value):
             # The snapshot above already pins this read; reloading the chain per
             # media request made a grid of thumbnails wait seconds for nothing.
-            stream, _ = CreationAssets(self.projects).open_media(project_id, value['assetId'], snapshot=snapshot)
-            with stream:
-                return stream.read()
+            return CreationAssets(self.projects).open_media(project_id, value['assetId'], snapshot=snapshot)
         rows = []
         visible = visible_item_ids(snapshot)
         for item in snapshot.canvasItems:
@@ -74,7 +72,7 @@ class CanvasSources:
                 from opendirector.application.creation.creation_canvas import asset_ref
                 content = dict(main=resource(asset_ref(asset)))
             rows.append(self._row(str(item.id), item.title, item.kind, content))
-        return rows, read
+        return rows, open_media
 
     @staticmethod
     def _resources(content):
@@ -97,23 +95,29 @@ class CanvasSources:
                      auxiliaryCount=len(row['content'].get('auxiliaries', []))) for row in rows]
 
     def source(self, project_id, node_id, revision):
-        rows, read = self._read(project_id)
+        rows, open_media = self._read(project_id)
         row = next((row for row in rows if row['nodeId'] == str(node_id)), None)
         if row is None:
             raise ProjectError('来源节点内容为空或已移除。', 410)
         if row['revision'] != revision:
             raise ProjectError('来源节点已变化，请重新选择。', 409)
-        return row, read
+        return row, open_media
 
     def media(self, project_id, node_id, revision, slot):
-        row, read = self.source(project_id, node_id, revision)
+        stream, _, value = self.open_media(project_id, node_id, revision, slot)
+        with stream:
+            return stream.read(), value
+
+    def open_media(self, project_id, node_id, revision, slot):
+        row, open_media = self.source(project_id, node_id, revision)
         value = self._resources(row['content']).get(slot)
         if not value:
             raise ProjectError('来源素材槽位不存在。', 404)
-        return read(value), value
+        stream, asset = open_media(value)
+        return stream, asset, value
 
     def prepare(self, project_id, node_id, revision, slot='main', subject=True):
-        row, read = self.source(project_id, node_id, revision)
+        row, open_media = self.source(project_id, node_id, revision)
         content = row['content']
         if len(content.get('auxiliaries', [])) > 3:
             raise ProjectError('主体最多包含 3 张附加图片。', 422)
@@ -125,7 +129,9 @@ class CanvasSources:
         media = []
         total = 0
         for destination, value in resources.items():
-            payload = read(value)
+            stream, _ = open_media(value)
+            with stream:
+                payload = stream.read()
             total += len(payload)
             if total > 256 * 1024 * 1024:
                 raise ProjectError('来源素材总量超过限制。', 413)
