@@ -7753,6 +7753,21 @@
             "description": "Generation batch ID.",
             "title": "Batchid"
           },
+          "batchCount": {
+            "anyOf": [
+              {
+                "maximum": 8,
+                "minimum": 2,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Atomically accept this many jobs before dispatch; the first may adopt, the remainder are candidates.",
+            "title": "Batchcount"
+          },
           "showAdditionalResult": {
             "default": false,
             "description": "Whether to display an additional result item.",
@@ -30922,6 +30937,21 @@
             "default": null,
             "description": "Generation batch ID.",
             "title": "Batchid"
+          },
+          "batchCount": {
+            "anyOf": [
+              {
+                "maximum": 8,
+                "minimum": 2,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Atomically accept this many jobs before dispatch; the first may adopt, the remainder are candidates.",
+            "title": "Batchcount"
           },
           "showAdditionalResult": {
             "default": false,

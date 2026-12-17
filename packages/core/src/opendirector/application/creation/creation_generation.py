@@ -810,7 +810,9 @@ class CreationGeneration(GenerationRuntime):
         def accept(before):
             data = before.model_dump(mode='json')
             spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
-            if sum(j.inputSnapshot.spec.id == command.payload.specId and j.status in {'queued', 'running'} for j in before.jobs) >= 8:
+            count = command.payload.batchCount or 1
+            active = sum(j.inputSnapshot.spec.id == command.payload.specId and j.status in {'queued', 'running'} for j in before.jobs)
+            if active + count > 8:
                 raise ContractError('revision_conflict', '该配置的排队任务已达上限，请等待或取消原任务。', command.payload.specId)
             if command.payload.previousJobId:
                 previous = next((j for j in before.jobs if j.id == command.payload.previousJobId), None)
@@ -848,27 +850,28 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             records = {str(a.id): media_record(a) for a in before.assets}
-            config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
-                intermediate,
-                spec,
-                records=records,
-                job_id=uuid5(command.commandId, 'job'),
-                origin_item_id=origin,
-                previous_job_id=command.payload.previousJobId,
-                agent_origin=agent_origin,
-                adoption_policy=command.payload.adoptionPolicy,
-                adoption_result_id=old.currentResultId,
-                adoption_material=material,
-                batch_id=command.payload.batchId,
-                show_additional_result=command.payload.showAdditionalResult,
-                prechecked_voice=(old, voice_spec, voice_config, voice_failure),
-                capability_identity=capability_identity,
-                capability_failure=capability_failure,
-                check_availability=capability_identity is not None,
-                wrap_provider_validate=False,
-            )
-            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
-            data['jobs'].append(job.model_dump(mode='json'))
+            for slot in range(count):
+                config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
+                    intermediate,
+                    spec,
+                    records=records,
+                    job_id=uuid5(command.commandId, 'job' if slot == 0 else f'job:{slot}'),
+                    origin_item_id=origin,
+                    previous_job_id=command.payload.previousJobId,
+                    agent_origin=agent_origin,
+                    adoption_policy='candidate_only' if slot else command.payload.adoptionPolicy,
+                    adoption_result_id=old.currentResultId,
+                    adoption_material=material,
+                    batch_id=command.payload.batchId,
+                    show_additional_result=(spec.kind != 'video' and origin is not None) if slot else command.payload.showAdditionalResult,
+                    prechecked_voice=(old, voice_spec, voice_config, voice_failure),
+                    capability_identity=capability_identity,
+                    capability_failure=capability_failure,
+                    check_availability=capability_identity is not None,
+                    wrap_provider_validate=False,
+                )
+                job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
+                data['jobs'].append(job.model_dump(mode='json'))
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)
 

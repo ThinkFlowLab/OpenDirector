@@ -59,6 +59,47 @@ def configure(project, config):
 
 
 @pytest.mark.anyio
+async def test_batch_accepts_original_draft_atomically_before_workers(project, monkeypatch):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    target, spec = configure(project, config)
+    batch_id = uuid4()
+    observed = []
+
+    async def recover(project_id, job_id):
+        snapshot = store.snapshot(project_id)
+        assert len(snapshot.jobs) == 2
+        assert snapshot.generationSpecs[-1].purpose == 'generation'
+        observed.append(job_id)
+
+    monkeypatch.setattr(runner, 'recover', recover)
+    def submit(expected_spec, expected_item):
+        return parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+            expectedVersions=[ver('canvas_item', expected_item), ver('generation_spec', expected_spec)],
+            payload=dict(specId=spec.id, expectedSpecRevision=expected_spec.revision, originItemId=target.id,
+                         batchId=batch_id, batchCount=2)))
+
+    command = submit(spec, target)
+    receipt = await runner.execute(command, session=session)
+    assert receipt.status == 'accepted'
+    jobs = store.snapshot(pid).jobs
+    assert len(set(receipt.jobIds)) == len(observed) == 2
+    assert {str(job.id) for job in jobs} == set(observed)
+    assert {job.batchId for job in jobs} == {batch_id}
+    assert sorted(job.adoptionPolicy for job in jobs) == ['candidate_only', 'if_current']
+    assert len({job.inputFingerprint for job in jobs}) == 1
+    assert (await runner.execute(command, session=session)).jobIds == receipt.jobIds
+    assert store.snapshot(pid).jobs == jobs
+
+    observed.clear()
+    rejected = await runner.execute(submit(spec, target), session=session)
+    assert rejected.status == 'rejected'
+    assert any(issue.code == 'revision_conflict' for issue in rejected.issues)
+    assert not observed
+    assert store.snapshot(pid).jobs == jobs
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('peer_cancel', [False, True], ids=['local-running', 'peer-submit'])
 async def test_cancel_wins_over_an_in_flight_running_checkpoint(project, monkeypatch, peer_cancel):
     store, pid, session = project

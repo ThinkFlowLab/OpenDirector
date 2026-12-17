@@ -385,7 +385,13 @@ try {
     }
     // Explicit batches still submit their requested count under the UI guard.
     {
-      const { page, state, submit, overlay } = await setup();
+      const { page, state, submit, overlay, cancel } = await setup();
+      const submissions = [];
+      page.on("request", (request) => {
+        if (request.method() !== "POST" || !new URL(request.url()).pathname.endsWith("/commands")) return;
+        const body = request.postDataJSON();
+        if (body?.type === "generation.submit") submissions.push(body);
+      });
       await page.locator(".react-flow__node").first().click();
       await page.getByRole("button", { name: "生成参数", exact: true }).click();
       await page
@@ -399,9 +405,13 @@ try {
       assert.ok(snapshot.jobs[0].batchId);
       assert.equal(snapshot.jobs[0].batchId, snapshot.jobs[1].batchId);
       assert.equal(new Set(snapshot.jobs.map((j) => j.id)).size, 2);
+      assert.equal(submissions.length, 1);
+      assert.equal(submissions[0].payload.batchCount, 2);
       await overlay.waitFor();
+      await cancel.click();
+      await until(async () => (await state()).jobs.every((job) => job.status === "cancelled"));
       await page.close();
-      console.log("PASS explicit batch: two distinct jobs share one batch");
+      console.log("PASS explicit batch: one command admits both jobs; cancel stops both");
     }
   }
   // Tools also expose preparation before waiting for the placeholder/draft save.
