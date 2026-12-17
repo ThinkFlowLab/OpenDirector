@@ -31,7 +31,8 @@ from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector.application.library.voice_library import VoiceInputError, VoiceLibrary
 from opendirector.domain.creation.assets import AssetDownloadFile, AssetInputError, AssetProvenance
 from opendirector.domain.creation.base import ObjectVersion
-from opendirector.domain.creation.commands import Query, COMMAND_MODELS, parse_command
+from opendirector.domain.creation.commands import CanvasCreateGeneration, Query, COMMAND_MODELS, SpecWrite, parse_command
+from opendirector.domain.creation.generation import validate_image_source
 from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_models import local_error
@@ -1166,11 +1167,23 @@ class AgentTools:
         except ValidationError as err:
             err._invalid_tool_input = True
             raise
-        if command.type == 'creation.batch' and any(operation.type not in COMMANDS for operation in command.payload.operations):
-            raise ProjectError('批量命令包含未开放的 Agent 操作。', 403)
+
+        initial_image_models = initial_image_models or {}
+
+        def image_models_for(spec_id: UUID) -> tuple[str, ...]:
+            initial = initial_image_models.get(str(spec_id))
+            return tuple(model for model in (initial, preferred_image_model) if model)
+
+        operations = command.payload.operations if command.type == 'creation.batch' else (command,)
+        for operation in operations:
+            if operation.type not in COMMANDS:
+                raise ProjectError('批量命令包含未开放的 Agent 操作。', 403)
+            if isinstance(operation.payload, (SpecWrite, CanvasCreateGeneration)):
+                spec = operation.payload.spec
+                if spec.modelConfigId or str(spec.id) in initial_image_models:
+                    validate_image_source(spec, image_models_for(spec.id))
         if command.type == 'generation.submit':
-            initial = (initial_image_models or {}).get(str(command.payload.specId))
-            allowed = tuple(model for model in (initial, preferred_image_model) if model)
+            allowed = image_models_for(command.payload.specId)
             receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id),
                 **({'allowed_image_models': allowed} if allowed else {}))
         elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',

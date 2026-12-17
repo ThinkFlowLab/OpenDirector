@@ -351,7 +351,7 @@ class ToolGateway:
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
                     **({'preferred_image_model': self.preferred_image_model,
                         'initial_image_models': self.run.initial_image_models}
-                       if name == 'execute_command' and arguments.get('type') == 'generation.submit'
+                       if name == 'execute_command'
                        and (self.preferred_image_model or self.run.initial_image_models) else {}),
                     **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):

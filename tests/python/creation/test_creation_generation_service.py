@@ -825,8 +825,10 @@ async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeyp
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('to_codex, automatic', [(True, False), (False, False), (True, True), (False, True)])
-async def test_existing_image_node_switch_in_one_turn(project, tmp_path, monkeypatch, to_codex, automatic):
+@pytest.mark.parametrize('to_codex', [True, False])
+@pytest.mark.parametrize('batch', [False, True])
+@pytest.mark.parametrize('selection', ['explicit', 'automatic', 'original', 'none'])
+async def test_existing_image_node_source_across_turns(project, tmp_path, monkeypatch, to_codex, batch, selection):
     from opendirector.agent import harness_generation
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
@@ -864,31 +866,83 @@ async def test_existing_image_node_switch_in_one_turn(project, tmp_path, monkeyp
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
     runner = CreationGeneration(store, configs, ImageProvider())
-    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
-        config=None, messages=[], selected_skills=[], model_selections={'image': chosen['id']},
-        initial_image_models={str(spec.id): initial['id']}, automatic_image_selection=automatic)
-    gateway = ToolGateway(AgentTools(store, runner, configs), run)
+
+    def start_turn():
+        models = {str(s.id): str(s.modelConfigId) for s in store.snapshot(pid).generationSpecs
+                  if s.kind == 'image' and s.modelConfigId}
+        preference = initial if selection == 'original' else chosen
+        run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
+            config=None, messages=[], selected_skills=[],
+            model_selections={} if selection == 'none' else {'image': preference['id']},
+            initial_image_models=models, automatic_image_selection=selection == 'automatic')
+        return ToolGateway(AgentTools(store, runner, configs), run)
+
+    gateway = start_turn()
     try:
-        changed = spec.model_copy(update={'modelConfigId': UUID(chosen['id'])})
-        update = await gateway.call('switch', 'execute_command', dict(type='generationSpec.update',
-            expectedVersions=[version('generation_spec', spec)], payload=dict(spec=changed.model_dump(mode='json'))))
-        assert not update.error, update.value
+        changed = spec.model_copy(update={'modelConfigId': UUID(chosen['id']), 'prompt': 'A rainy station'})
+        operation = dict(type='generationSpec.update', payload=dict(spec=changed.model_dump(mode='json')))
+        versions = [version('generation_spec', spec)]
+        if batch:
+            move = dict(type='canvas.move', payload=dict(items=[dict(itemId=str(target.id), position=dict(x=30, y=50))]))
+            operation = dict(type='creation.batch', payload=dict(operations=[move, operation]))
+            versions.append(version('canvas_item', target))
+        update = await gateway.call('switch', 'execute_command', dict(**operation, expectedVersions=versions))
         snapshot = store.snapshot(pid)
+        if selection == 'explicit':
+            assert not update.error and update.value['status'] == 'applied', update.value
+            assert str(snapshot.generationSpecs[-1].modelConfigId) == chosen['id']
+            assert snapshot.generationSpecs[-1].prompt == changed.prompt
+        else:
+            assert update.value.get('code') == 'harness_image_selection_changed', update.value
+            assert snapshot.generationSpecs[-1] == spec and snapshot.canvasItems[-1] == target
+            assert not snapshot.jobs and not calls
+            await gateway.close()
+            gateway = start_turn()
         target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
         response = await gateway.call('submit', 'execute_command', dict(type='generation.submit',
             expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
             payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
-        if automatic:
-            assert response.value['code'] == 'harness_image_selection_changed'
-            assert not calls and not store.snapshot(pid).jobs
-        else:
-            assert response.value.get('status') == 'accepted', response.value
-            await asyncio.gather(*(job.future for job in runner.jobs.values()))
-            job, = store.snapshot(pid).jobs
-            assert job.status == 'succeeded' and job.adopted and calls == [chosen['id']]
+        assert response.value.get('status') == 'accepted', response.value
+        await asyncio.gather(*(job.future for job in runner.jobs.values()))
+        job, = store.snapshot(pid).jobs
+        expected = chosen if selection == 'explicit' else initial
+        assert job.status == 'succeeded' and job.adopted and calls == [expected['id']]
+        assert str(job.inputSnapshot.model.modelConfigId) == expected['id']
     finally:
         await gateway.close()
         await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('command', ['generationSpec.create', 'canvas.createGeneration'])
+@pytest.mark.parametrize('draft', [True, False])
+async def test_assistant_checks_new_image_source_before_saving(project, tmp_path, command, draft):
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.creation.harness_sources import harness_config_id
+
+    store, pid, session = project
+    selected = harness_config_id('codex', 'image')
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+        directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': selected})
+    gateway = ToolGateway(AgentTools(store, None, ModelConfigs(store.local.repository)), run)
+    spec = dict(id=str(uuid4()), projectId=str(pid), kind='image', purpose='generation', modelConfigId=str(uuid4()))
+    payload = dict(spec=spec)
+    if command == 'canvas.createGeneration':
+        payload['item'] = dict(id=str(uuid4()), projectId=str(pid), kind='image', title='Station',
+                               binding=dict(role='generation', objectRef=dict(id=spec['id'])))
+    try:
+        rejected = await gateway.call('wrong', 'execute_command', dict(type=command, payload=payload))
+        assert rejected.value.get('code') == 'harness_image_selection_changed', rejected.value
+        snapshot = store.snapshot(pid)
+        assert not snapshot.generationSpecs and not snapshot.canvasItems and not snapshot.jobs
+        spec['modelConfigId'] = None if draft else selected
+        saved = await gateway.call('chosen', 'execute_command', dict(type=command, payload=payload))
+        assert saved.value.get('status') == 'applied', saved.value
+        assert store.snapshot(pid).generationSpecs[-1].modelConfigId == (None if draft else UUID(selected))
+    finally:
+        await gateway.close()
 
 
 @pytest.mark.anyio

@@ -27,9 +27,9 @@ from opendirector.domain.creation.commands import CommandReceipt, command_finger
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
-                                                     reference_music_seconds, validate_generation)
+    reference_music_seconds, validate_generation, validate_image_source)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
-from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime
+from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, capability_fingerprint, harness_runtime
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.generation import GenerationError, GenerationFailure
@@ -868,11 +868,8 @@ class CreationGeneration(GenerationRuntime):
         # again under commit so a slow/offline provider cannot freeze editing.
         initial = self.projects.snapshot(command.projectId)
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
-        if (allowed_image_models and voice_spec is not None and voice_spec.kind == 'image'
-                and str(voice_spec.modelConfigId) not in allowed_image_models
-                and harness_config_id('codex', 'image') in (*allowed_image_models, str(voice_spec.modelConfigId))):
-            raise ProjectError('图片来源与已有节点或助手选择不一致。请先确认生图来源，再重新提交。', 409,
-                               code='harness_image_selection_changed')
+        if voice_spec is not None:
+            validate_image_source(voice_spec, allowed_image_models)
         capability_identity = None
         capability_failure = None
         harness_model = None
