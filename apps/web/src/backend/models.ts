@@ -161,7 +161,7 @@ export interface HarnessConnection extends HarnessCapabilitiesInput {
 interface HarnessGenerationCatalog {
   adapters: Record<HarnessRuntime, HarnessCapability[]>;
   connections: HarnessConnection[];
-  models: ModelConfig[];
+  models: (ModelConfig & { connectionType: "harness" })[];
 }
 
 export function checkDraftAvailability(

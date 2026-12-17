@@ -47,34 +47,87 @@ try {
     route.fulfill({
       json: { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false },
     }));
-  await page.route(/\/api\/model-configs$/, async (route) => {
-    const response = await route.fetch();
-    const configs = await response.json();
-    await route.fulfill({ response, json: configs.filter((item) => item.kind !== "agent") });
+  const configs = await page.request.get(base + "/api/model-configs", { headers });
+  const image = (await configs.json()).find(model => model.modelId === "fixture-image");
+  assert.ok(image);
+  const source = {
+    ...image, id: crypto.randomUUID(), modelId: "codex-image", connectionType: "harness",
+    protocol: "harness_cli", url: "harness://codex",
+  };
+  await page.route("**/api/model-configs", route => route.fulfill({ json: [] }));
+  await page.route("**/assistant/runtimes/codex/models", route => route.fulfill({ json: [] }));
+  let verified = false;
+  let catalogGate;
+  await page.route(/\/api\/harness-generation(?:\?runtime=codex|\/verify)$/, async route => {
+    if (catalogGate) await catalogGate.promise;
+    if (route.request().url().endsWith("/verify")) {
+      assert.deepEqual(route.request().postDataJSON(), { runtime: "codex", kind: "image", force: false });
+      verified = true;
+    }
+    return route.fulfill({ json: {
+      adapters: { codex: ["image"] },
+      connections: [{ runtime: "codex", capabilities: ["image"], verified: verified ? ["image"] : [] }],
+      models: verified ? [source] : [],
+    } });
   });
 
   const url = `${base}/ai-tool/ai-canvas/${projectId}`;
   const welcome = page.locator("dialog.cw-welcome");
-  await page.goto(`${url}?setup=welcome`, { waitUntil: "domcontentloaded" });
-  await welcome.waitFor({ timeout: 30000 });
-  await welcome.getByRole("button", { name: "Get started" }).click();
-  await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
-  const codexRow = welcome.getByRole("button", { name: /^Codex/ });
-  await codexRow.waitFor();
-  assert.doesNotMatch(
-    (await codexRow.innerText()).replace(/\s+/g, " "),
-    /needs a language model/,
-    "A ready CLI harness must not be marked as needing an in-app language model",
-  );
-  await codexRow.click();
-  await welcome.getByRole("heading", { name: "Choose how to create", exact: true }).waitFor();
-  assert.equal(await welcome.getByRole("searchbox", { name: "Search language models" }).count(), 0);
-
+  async function chooseCodex() {
+    await page.goto(`${url}?setup=welcome`, { waitUntil: "domcontentloaded" });
+    await welcome.waitFor({ timeout: 30000 });
+    await welcome.getByRole("button", { name: "Get started" }).click();
+    await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
+    const codexRow = welcome.getByRole("button", { name: /^Codex/ });
+    await codexRow.waitFor();
+    assert.doesNotMatch(
+      (await codexRow.innerText()).replace(/\s+/g, " "),
+      /needs a language model/,
+      "A ready CLI harness must not be marked as needing an in-app language model",
+    );
+    await codexRow.click();
+    await welcome.getByRole("heading", { name: "Choose how to create", exact: true }).waitFor();
+    assert.equal(await welcome.getByRole("searchbox", { name: "Search language models" }).count(), 0);
+  }
+  await chooseCodex();
   const assistant = await page.request.get(base + projectPath + "/assistant", { headers });
   assert.ok(assistant.ok(), await assistant.text());
   const draft = await assistant.json();
   assert.equal(draft.runtime, "codex");
   assert.equal(draft.modelSelections.agent, undefined);
+
+  await welcome.getByRole("button", { name: "Create with chat", exact: true }).click();
+  await welcome.waitFor({ state: "hidden" });
+  const settings = page.locator("#settings-dialog");
+  const canvas = page.getByTestId("workspace-mode-canvas");
+  await canvas.click();
+  const notice = settings.locator(".cw-settings-notice");
+  await notice.waitFor();
+  assert.ok(await notice.getByRole("button", { name: "Enter canvas" }).isDisabled());
+  await notice.getByRole("button", { name: "Back to chat" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Model connections", exact: true }).click();
+  await settings.getByRole("tab", { name: "External Harness" }).click();
+  await settings.getByRole("button", { name: "Verify Image generation", exact: true }).click();
+  await settings.getByRole("button", { name: "Verify Image generation again" }).waitFor();
+  await settings.locator(".cw-settings-close").click();
+  await canvas.click();
+  await page.locator('.cw-canvas-region[data-visible="true"]').or(notice).waitFor();
+  assert.ok(!await settings.isVisible(), "A verified Harness image source must open the first canvas");
+  await page.getByTestId("canvas-region").waitFor();
+
+  catalogGate = Promise.withResolvers();
+  await chooseCodex();
+  await welcome.getByRole("button", { name: "Create on canvas", exact: true }).click();
+  assert.ok(await welcome.getByRole("button", { name: "Enter canvas", exact: true }).isDisabled());
+  await welcome.getByRole("checkbox", { name: "Generate an image" }).check();
+  catalogGate.resolve();
+  await welcome.getByRole("option", { name: "Codex · Image generation" }).waitFor({ state: "attached" });
+  await welcome.getByRole("button", { name: "Start creating" }).click();
+  await welcome.waitFor({ state: "hidden" });
+  const { snapshot } = await (await page.request.get(base + projectPath + "/canvas", { headers })).json();
+  assert.deepEqual(snapshot.generationSpecs.map(spec => spec.modelConfigId), [source.id]);
+  console.log("Verified Codex alone admits chat and welcome users and supplies the first image node");
 } finally {
   await browser.close();
 }

@@ -6,7 +6,7 @@ import {
 } from "../../backend/chat";
 import { draftOf } from "../../backend/chatDrafts";
 import type { BackendModels } from "../../backend/models";
-import type { ModelConfig } from "../../backend/rules";
+import { modelLabel as generationModelLabel, type ModelConfig } from "../../backend/rules";
 import { useI18n } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types";
 import staticLogo from "../../assets/open_director_logo.png";
@@ -37,7 +37,7 @@ type Screen = "intro" | "assistant" | "language" | "harness" | "mode" | "tasks";
 const screenDepth: Record<Screen, number> = { intro: 0, assistant: 1, language: 2, harness: 2, mode: 3, tasks: 4 };
 type SavedModel = BackendModels["models"][number];
 type ModelEditor = { capability: FirstRunCapability; existing?: SavedModel };
-type SelectedTask = { type: "models" } | { type: "configure"; existing?: SavedModel };
+type SelectedTask = { type: "models" | "checking" } | { type: "configure"; existing?: SavedModel };
 type TaskAction = "create" | "import" | "examples";
 type BlockedModel = { model: SavedModel; reason: string };
 const taskProgressKeys: Record<TaskAction, MessageKey> = {
@@ -119,13 +119,13 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
   const [taskAction, setTaskAction] = useState<TaskAction | null>(null);
   const [taskError, setTaskError] = useState("");
   const findModels = (kind: FirstRunCapability) => {
-    const ready: SavedModel[] = [];
+    const ready: ModelConfig[] = [];
     const blocked: BlockedModel[] = [];
-    for (const model of catalog.models) {
+    for (const model of kind === "text_response" ? catalog.models : catalog.generationModels) {
       if (!firstRunModelKind(model, kind)) continue;
       const reason = firstRunModelIssue(model, kind);
       if (reason === null) ready.push(model);
-      else blocked.push({ model, reason });
+      else if (model.connectionType !== "harness") blocked.push({ model, reason });
     }
     return { ready, blocked };
   };
@@ -139,9 +139,12 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
   const isTaskStep = screen === "tasks";
   const choosingWork = screen === "mode" || isTaskStep;
   const selected = taskChoices.flatMap(({ capability }) => {
-    const task = tasks[capability];
+    let task = tasks[capability];
     if (!task) return [];
     const { ready, blocked } = findModels(capability);
+    if (task.type === "checking" && !catalog.harnessChecking) {
+      task = ready.length || blocked.length ? { type: "models" } : { type: "configure" };
+    }
     const model = ready.find((item) => item.id === modelSelections[capability]) ?? (ready.length === 1 ? ready[0] : undefined);
     return [{ capability, task, ready, blocked, model }];
   });
@@ -149,7 +152,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
   const openEditors = selected.filter(({ task }) => task.type === "configure");
   const canUseCatalog = catalog.connected && !catalog.loading;
   const taskDisabled = !canUseCatalog || Boolean(taskAction) || lockedEditor !== null;
-  const canvasReady = isTaskStep && canUseCatalog && hasFirstCanvasModel(catalog.models);
+  const canvasReady = isTaskStep && canUseCatalog && hasFirstCanvasModel(catalog.generationModels);
   const downloadingExample = taskAction === "examples" && exampleStatus?.phase === "downloading";
   const exampleProgress = downloadingExample ? examplePercent(exampleStatus) : null;
   const updateEditorLock = useCallback((capability: FirstRunCapability, locked: boolean) => {
@@ -283,6 +286,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
       };
       await saveChatDraft(projectId, draftOf(next));
       rememberAgentSelection(projectId, next);
+      catalog.reportAssistantRuntime(projectId, effective);
       if (runtime === "default") setLanguagePicked(true);
       setHarnessTarget(null);
       setAssistant(target?.label ?? label);
@@ -323,6 +327,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
     }
     const { ready, blocked } = findModels(capability);
     if (ready.length || blocked.length) setTask(capability, { type: "models" });
+    else if (capability === "text_to_image" && catalog.harnessChecking) setTask(capability, { type: "checking" });
     else editModel({ capability });
   }
 
@@ -586,7 +591,9 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
             ) : (
               <>
                 <p className="cw-welcome-description">{t("firstRun.tasksHint")}</p>
-                {!canvasReady && canUseCatalog && <p className="cw-welcome-feedback" role="status">{t("firstRun.canvasModelRequired")}</p>}
+                {!canvasReady && canUseCatalog && <p className="cw-welcome-feedback" role="status">
+                  {t(catalog.harnessChecking ? "models.harness.checking" : "firstRun.canvasModelRequired")}
+                </p>}
                 <fieldset className="cw-welcome-task-grid" disabled={taskDisabled}>
                   <legend className="sr-only">{t("firstRun.tasksTitle")}</legend>
                   {taskChoices.map((choice) => (
@@ -668,7 +675,8 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
                         </> : <>
                           {unavailableModels(blocked, capability)}
                           {ready.length === 0 && blocked.length === 0 && (
-                            <p className="cw-welcome-feedback">{t("firstRun.needModel", { model: modelLabel })}</p>
+                            <p className="cw-welcome-feedback">{task.type === "checking"
+                              ? t("models.harness.checking") : t("firstRun.needModel", { model: modelLabel })}</p>
                           )}
                           <div className="cw-welcome-actions cw-welcome-task-models">
                             {ready.length > 0 && (
@@ -684,7 +692,9 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
                                   }}
                                 >
                                   <option value="" disabled>{t("firstRun.selectModelPlaceholder")}</option>
-                                  {ready.map(item => <option key={item.id} value={item.id}>{item.modelId}</option>)}
+                                  {ready.map(item => <option key={item.id} value={item.id}>
+                                    {item.connectionType === "harness" ? generationModelLabel(item) : item.modelId}
+                                  </option>)}
                                 </select>
                               </label>
                             )}

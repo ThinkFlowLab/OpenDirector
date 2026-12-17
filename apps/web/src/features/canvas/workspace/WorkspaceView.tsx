@@ -506,7 +506,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     canvasEntry.current = null;
   }
   useEffect(() => () => resolveCanvasEntry(false), [doc.id]);
-  const canvasModelReady = () => backendCatalog.connected && !backendCatalog.loading && hasFirstCanvasModel(backendCatalog.models);
+  const canvasModelReady = () => backendCatalog.connected && !backendCatalog.loading && hasFirstCanvasModel(backendCatalog.generationModels);
   function requestCanvasEntry(): boolean | Promise<boolean> {
     if (readOnly || !needsFirstCanvasSetup() || canvasModelReady()) return true;
     if (canvasEntry.current) return false;
