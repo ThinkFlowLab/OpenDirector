@@ -88,7 +88,6 @@ class ModelConfigs:
             self.directory.chmod(0o700)
         self.path = child(self.directory, "models.json")
         self.harness_path = self.directory / 'harness-generation.json'
-        self.codex_image_input = False
         self.lock = FileLock(self.directory / "models.lock", timeout=15)
         self.local_deployment = lambda config_id: None
         self.running_check = lambda config_id: None
@@ -178,7 +177,7 @@ class ModelConfigs:
                 if isinstance(value, dict) and set(value) == {'capabilities', 'verified', 'executable'}:
                     value = saved[runtime] = {'capabilities': value['capabilities'],
                                               'verified': [] if value['executable'] else value['verified']}
-                if (not isinstance(value, dict) or set(value) - {'capabilities', 'verified', 'revisions', 'fingerprints'}
+                if (not isinstance(value, dict) or set(value) - {'capabilities', 'verified', 'revisions', 'fingerprints', 'imageInputs'}
                         or not isinstance(value.get('capabilities'), list) or not isinstance(value.get('verified'), list)
                         or any(kind not in HARNESS_REQUESTABLE for kind in value['capabilities'])
                         or any(kind not in HARNESS_CAPABILITIES[runtime] or kind not in value['capabilities']
@@ -193,12 +192,16 @@ class ModelConfigs:
                         kind not in value['verified'] or not isinstance(fingerprint, str) or not fingerprint
                         for kind, fingerprint in fingerprints.items()):
                     raise ValueError()
+                images = value.setdefault('imageInputs', [])
+                if not isinstance(images, list) or any(runtime != 'codex' or kind not in fingerprints for kind in images):
+                    raise ValueError()
             return saved
         except (OSError, ValueError, TypeError, ProjectError):
             raise ProjectError('无法读取 Harness 能力设置。', 409, code='harness_settings') from None
 
-    def _verified_harness_configs(self, connections):
-        return [{**harness_config(runtime, kind, codex_images=self.codex_image_input),
+    @staticmethod
+    def _verified_harness_configs(connections):
+        return [{**harness_config(runtime, kind, codex_images=kind in value['imageInputs']),
                  'verificationFingerprint': fingerprint, 'capabilityRevision': value['revisions'].get(kind)}
                 for runtime, value in connections.items()
                 for kind, fingerprint in value['fingerprints'].items()]
@@ -241,6 +244,7 @@ class ModelConfigs:
             selected = [kind for kind in HARNESS_REQUESTABLE if kind in capabilities]
             connections[runtime] = {'capabilities': selected,
                                     'verified': [kind for kind in previous.get('verified', ()) if kind in selected],
+                                    'imageInputs': [kind for kind in previous.get('imageInputs', ()) if kind in selected],
                                     'fingerprints': {kind: fingerprint for kind, fingerprint in previous.get('fingerprints', {}).items()
                                                      if kind in selected},
                                     'revisions': {kind: revisions.get(kind) or uuid4().hex for kind in selected}}
@@ -259,6 +263,7 @@ class ModelConfigs:
                 return None
             if force:
                 connection['fingerprints'].pop(kind, None)
+                connection['imageInputs'] = [key for key in connection['imageInputs'] if key != kind]
                 if kind in connection['verified']:
                     connection['verified'].remove(kind)
             if revision is None or force:
@@ -266,7 +271,7 @@ class ModelConfigs:
                 write_json(self.harness_path, connections)
             return harness_config(runtime, kind), revision
 
-    def mark_harness_verified(self, runtime, kind, revision: str, fingerprint: str):
+    def mark_harness_verified(self, runtime, kind, revision: str, fingerprint: str, *, input_modalities=()):
         with self.lock:
             connections = self._harness_connections()
             connection = connections.get(runtime)
@@ -275,6 +280,9 @@ class ModelConfigs:
             if kind not in connection['verified']:
                 connection['verified'].append(kind)
             connection['fingerprints'][kind] = fingerprint
+            connection['imageInputs'] = [key for key in connection['imageInputs'] if key != kind]
+            if runtime == 'codex' and 'image' in input_modalities:
+                connection['imageInputs'].append(kind)
             write_json(self.harness_path, connections)
 
     def list(self) -> list[dict]:

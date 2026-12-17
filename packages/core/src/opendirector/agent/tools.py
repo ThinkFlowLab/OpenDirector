@@ -1008,8 +1008,6 @@ class AgentTools:
                 from opendirector.agent.harness_generation import observed_generation_environment
 
                 environment = await observed_generation_environment(native_runtime)
-                if native_runtime == 'codex':
-                    self.configs.codex_image_input = 'image' in environment.get('inputModalities', ())
                 harness_sources = self.configs.harness_sources(
                     runtime=native_runtime, environment=environment)
             return {'project': project_value, 'models': [*self.availability.catalog(), *harness_sources], 'commands': list(COMMANDS),

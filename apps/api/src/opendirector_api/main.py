@@ -350,8 +350,6 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         from opendirector.agent.harness_generation import observed_generation_environment
 
         environment = await observed_generation_environment(runtime) if runtime and HARNESS_CAPABILITIES[runtime] else {}
-        if runtime == 'codex':
-            model_configs.codex_image_input = 'image' in environment.get('inputModalities', ())
         return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
 
     @app.put('/api/harness-generation')
@@ -372,8 +370,6 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
             fingerprint = capability_fingerprint(environment, kind)
             current = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind,
                                               expected_revision=revision, fingerprint=fingerprint, force=value.force)
-            if runtime == 'codex':
-                model_configs.codex_image_input = 'image' in environment['inputModalities']
             if current is None:
                 return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
             source, revision = current
@@ -396,7 +392,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
             environment = await generation_environment(runtime)
             if capability_fingerprint(environment, kind) != fingerprint:
                 raise ProjectError('Harness 环境已变化，请重新验证。', 409, code='harness_settings_changed')
-            await asyncio.to_thread(model_configs.mark_harness_verified, runtime, kind, revision, fingerprint)
+            await asyncio.to_thread(model_configs.mark_harness_verified, runtime, kind, revision, fingerprint,
+                                    input_modalities=environment['inputModalities'])
         return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
 
     @app.get('/api/model-configs/availability', response_model=AvailabilityCatalog)

@@ -75,7 +75,7 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', [capability])
     _, revision = configs.harness_for_verification('codex', capability)
-    configs.mark_harness_verified('codex', capability, revision, HARNESS_PROOF)
+    configs.mark_harness_verified('codex', capability, revision, HARNESS_PROOF, input_modalities=['text', 'image'])
     config, = configs.harness_sources()
     assert configs.list() == []
     target, spec = media(project, kind=kind)
@@ -108,6 +108,10 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         assert runtime == 'codex'
         return {'harnessModelId': 'fixture-vision', 'inputModalities': ['text', 'image'],
                 'verificationFingerprint': HARNESS_PROOF}
+
+    from opendirector.application.creation.creation_canvas import CreationCanvas
+
+    assert CreationCanvas(store).projection(pid)['capabilities'][str(target.id)].canGenerate
 
     async def rewrite(source, model, thinking, messages):
         assert (source, model) == ('codex', 'fixture-vision')
@@ -151,7 +155,6 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
             receipt = await assistant.execute(pid, turn, session, 'submit', 'execute_command', arguments, [], None, 'codex')
             assert receipt['status'] == 'accepted', receipt
         else:
-            assert configs.codex_image_input is False
             receipt = await asyncio.to_thread(runner.prepare, submit, session=session)
             assert receipt.status == 'accepted', receipt
             await runner.recover(pid, receipt.jobIds[0])
@@ -180,6 +183,29 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         assert store.snapshot(pid).jobs[0].asset == job.asset
     finally:
         await runner.close()
+
+
+def test_verified_image_input_is_saved_per_capability_and_cleared_on_disable(tmp_path):
+    configs = ModelConfigs(tmp_path)
+    configs.save_harness_capabilities('codex', ['agent', 'image'])
+    for kind, inputs in [('agent', ['text', 'image']), ('image', ['text'])]:
+        _, revision = configs.harness_for_verification('codex', kind)
+        configs.mark_harness_verified('codex', kind, revision, HARNESS_PROOF, input_modalities=inputs)
+
+    def reopened():
+        return {item['kind']: item['inputModalities'] for item in ModelConfigs(tmp_path).harness_sources()}
+
+    assert reopened() == {'agent': ['text', 'image'], 'image': ['text']}
+    _, revision = configs.harness_for_verification('codex', 'image', force=True)
+    assert reopened() == {'agent': ['text', 'image']}
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF, input_modalities=['text', 'image'])
+    assert reopened()['image'] == ['text', 'image']
+    configs.save_harness_capabilities('codex', ['image'])
+    configs.save_harness_capabilities('codex', ['agent', 'image'])
+    assert reopened() == {'image': ['text', 'image']}
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF, input_modalities=['text'])
+    assert reopened()['agent'] == ['text']
 
 
 def verified_harness_request(project, kind='text'):
@@ -479,8 +505,7 @@ async def test_harness_stages_large_reference_images_within_raw_byte_budget(proj
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', ['image'])
     _, revision = configs.harness_for_verification('codex', 'image')
-    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
-    configs.codex_image_input = True
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF, input_modalities=['text', 'image'])
     target, spec = configure(project, configs.harness_sources()[0], kind='image')
     inputs = []
     for ordinal in range(5):
@@ -541,8 +566,7 @@ async def test_harness_text_submission_enforces_the_catalog_image_count(project,
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', ['agent'])
     _, revision = configs.harness_for_verification('codex', 'agent')
-    configs.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF)
-    configs.codex_image_input = True
+    configs.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF, input_modalities=['text', 'image'])
     config, = configs.harness_sources()
     target, spec = configure(project, config)
     limit = config['inputRules']['maxImages']
@@ -588,7 +612,7 @@ async def test_codex_submission_requires_reverification_after_default_model_chan
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', ['agent'])
     _, revision = configs.harness_for_verification('codex', 'agent')
-    configs.mark_harness_verified('codex', 'agent', revision, 'codex-previous-proof')
+    configs.mark_harness_verified('codex', 'agent', revision, 'codex-previous-proof', input_modalities=['text', 'image'])
     config, = configs.harness_sources()
     target, spec = configure(project, config)
     _, reference = image_material(project, 'Codex image reference')
@@ -599,7 +623,6 @@ async def test_codex_submission_requires_reverification_after_default_model_chan
     snapshot = store.snapshot(pid)
     target = next(item for item in snapshot.canvasItems if item.id == target.id)
     spec = next(item for item in snapshot.generationSpecs if item.id == spec.id)
-    configs.codex_image_input = True
 
     async def environment(runtime):
         assert runtime == 'codex'
