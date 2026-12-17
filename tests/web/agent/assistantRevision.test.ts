@@ -21,6 +21,16 @@ test("an ordinary turn carries no revision identity", () => {
   assert.equal(body.text, "NEW-标记");
 });
 
+test("turns distinguish an automatic image suggestion from the same manual choice", () => {
+  const args = {id: "turn", editing: null};
+  const modelSelections = { image: "ordinary" };
+  for (const automaticImageSelection of [true, false]) {
+    const body = turnRequest(conversation({ modelSelections, automaticImageSelection }), args);
+    assert.equal(body.automaticImageSelection, automaticImageSelection);
+    assert.equal(body.modelSelections.image, "ordinary");
+  }
+});
+
 test("an edit names the stopped turn and the revision it was composed on", () => {
   const editing = {
     turnId: "turn-stopped",

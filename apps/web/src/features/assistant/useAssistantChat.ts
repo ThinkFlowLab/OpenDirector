@@ -1,6 +1,6 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
+import { assistantModelSelection, mediaPreference, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
 import { creationClient } from "../../backend/creationClient";
 import { fingerprint } from "../../backend/generation";
 import { errorMessage } from "../../backend/api";
@@ -345,15 +345,19 @@ export function useAssistantChat(
         if (kind === "agent") {
           if (!options.some(model => model.id === next)) next = options[0]?.id ?? null;
         } else {
-          next = preferredMediaModel(projectId, previous.conversationId, kind, options, undefined, next,
+          const preference = mediaPreference(projectId, previous.conversationId, kind, options, undefined, next,
             kind === "image" && automaticImageSelection);
+          next = preference.id;
+          if (kind === "image" && (next || options.length) && automaticImageSelection !== preference.automatic) {
+            automaticImageSelection = preference.automatic;
+            changed = true;
+          }
           if (!next) {
             const resolution = resolveGenerationModel({}, kind, models);
             next = resolution.status === "default" ? resolution.modelConfigId : null;
           }
         }
         if (selections[kind] !== next) {
-          if (kind === "image") automaticImageSelection = true;
           selections[kind] = next;
           changed = true;
         }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {rememberAgentSelection, restoreAgentSelection, builtinThinking, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
+import {rememberAgentSelection, restoreAgentSelection, builtinThinking, mediaPreference, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
 import type {Conversation} from "../../../apps/web/src/backend/chat.ts";
 import { RULE_FACTS } from "../../../apps/web/src/contracts/ruleFacts.generated.ts";
 
@@ -99,15 +99,26 @@ test("a saved Codex image choice survives discovery even when browser storage is
   assert.equal(preferredMediaModel("p", "thread-a", "image", api, local, codex), api[0].id);
 });
 
+test("an unavailable explicit image choice never silently moves to a different provider", () => {
+  const local = storage();
+  const fallback = [{id: RULE_FACTS.codexImageConfigId}];
+  assert.deepEqual(mediaPreference("p", "t", "image", [], local, "deleted", false),
+    { id: "deleted", automatic: false });
+  assert.equal(preferredMediaModel("p", "t", "image", fallback, local, "deleted", false), "deleted");
+  assert.equal(preferredMediaModel("p", "t", "image", fallback, local, "deleted", true), undefined);
+  rememberMediaSelection("p", "t", "image", "deleted", local);
+  assert.equal(preferredMediaModel("p", "t", "image", fallback, local), "deleted");
+});
+
 test("ordinary defaults follow the last valid choice until a conversation makes its own selection", () => {
   const local = storage();
   const options = [{ id: "auto" }, { id: "explicit" }];
   for (const kind of ["image", "video", "audio"] as const) {
     rememberMediaSelection("p", "thread-a", kind, "explicit", local);
-    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "auto"), "explicit");
+    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "auto", true), "explicit");
     rememberMediaSelection("q", "thread-b", kind, "deleted", local);
-    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "deleted"), undefined);
-    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "auto"), "auto");
+    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "deleted"), kind === "image" ? "deleted" : undefined);
+    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "auto"), kind === "image" ? "deleted" : "auto");
   }
 });
 

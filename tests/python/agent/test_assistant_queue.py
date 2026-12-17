@@ -54,6 +54,7 @@ def assistant(tmp_path, monkeypatch):
     async def stream(self, run):
         contexts.append(run.messages)
         gate['earlier'].append(run.earlier_references)
+        gate.setdefault('runs', []).append(run)
         gate['started'].set()
         yield {'type': 'delta', 'text': '收到：' + run.messages[-1]['content']}
         await asyncio.to_thread(gate['release'].wait, 10)
@@ -158,6 +159,29 @@ def test_regular_model_turns_survive_unreadable_harness_settings(assistant, tmp_
             'modelConfigId': standard['id'], 'modelName': 'ordinary-text',
         }
     assert configs.harness_path.read_text(encoding='utf-8') == '{'
+
+
+@pytest.mark.parametrize('automatic', [True, False])
+def test_image_selection_intent_is_pinned_to_each_accepted_turn(assistant, automatic):
+    client, path, _, gate = assistant
+    cid = client.get(path).json()['conversationId']
+    image = str(uuid4())
+    first = {'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': 'First',
+             'modelSelections': {'image': image}, 'automaticImageSelection': automatic}
+    second = {**first, 'id': str(uuid4()), 'text': 'Second', 'automaticImageSelection': not automatic}
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json=first)
+        try:
+            assert gate['started'].wait(2), running.result(timeout=3).text
+            queued = client.post(path + '/messages', json=second)
+            assert queued.status_code == 202, queued.text
+        finally:
+            gate['release'].set()
+        assert running.result(timeout=10).status_code == 200
+    assert [(r.model_selections['image'], r.automatic_image_selection) for r in gate['runs']] == [
+        (image, automatic), (image, not automatic)]
+    saved = [m for m in client.get(path).json()['messages'] if m['role'] == 'user']
+    assert [m['automaticImageSelection'] for m in saved] == [automatic, not automatic]
 
 
 def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant):

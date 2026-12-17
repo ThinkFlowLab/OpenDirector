@@ -82,8 +82,11 @@ try {
   const codexOption = page.getByRole("option", { name: "Codex · Image generation", exact: true });
   const apiOption = page.getByRole("option", { name: apiModel.modelId, exact: true });
   await picker.click();
+  await expectSaved(apiModel.id);
+  assert.equal((await api(path + "/assistant")).automaticImageSelection, true);
   await codexOption.click();
   await expectSaved(harnessModel.id);
+  assert.equal((await api(path + "/assistant")).automaticImageSelection, false);
 
   const settings = page.locator("#settings-dialog");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -134,7 +137,20 @@ try {
 
   await apiOption.click();
   await expectSaved(apiModel.id);
-  console.log("Assistant kept its Codex selection through readiness, scoped refresh and verification expiry");
+  assert.equal((await api(path + "/assistant")).automaticImageSelection, false);
+  verified = true;
+  await page.route("**/api/model-configs", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ json: (await response.json()).filter(model => model.kind !== "image") });
+  });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await picker.click();
+  await codexOption.waitFor();
+  await page.getByText("The selected model is unavailable. Choose a model again or check model connections.").waitFor();
+  assert.equal(await codexOption.getAttribute("aria-selected"), "false");
+  assert.equal((await api(path + "/assistant")).modelSelections.image, apiModel.id);
+  console.log("Assistant kept manual image sources across refresh, verification and removal of the selected API model");
 } finally {
   verification.resolve();
   statusPause?.resolve();

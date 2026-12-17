@@ -1137,6 +1137,8 @@ class CreationGeneration(GenerationRuntime):
                 selected = self.configs.resolve(str(current_spec.modelConfigId), current_job.inputSnapshot.model.kind, require_running=True)
                 model = current_job.inputSnapshot.model
                 eligible = eligible and (selected['url'], selected['modelId'], selected['protocol'], selected.get('videoAdapter', 'auto')) == (model.url, model.modelId, model.protocol, model.videoAdapter)
+                if eligible and model.protocol == HARNESS_PROTOCOL:
+                    eligible = model.harnessVerificationFingerprint == self._job_fingerprint(selected)
             except ProjectError:
                 eligible = False
             item = next((i for i in current.canvasItems if i.id == current_job.originItemId), None)

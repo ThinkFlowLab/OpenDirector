@@ -83,6 +83,7 @@ class Turn(BaseModel):
     runtimeModel: str | None = Field(default=None, max_length=200)
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
+    automaticImageSelection: bool = False
     skills: list[str] = Field(default_factory=list, max_length=1)
     revisionOf: UUID | None = None
     expectedRevision: int | None = None
@@ -942,6 +943,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     'turnReferences': [ref.model_dump(mode='json', exclude_none=True) for ref in turn_refs],
                     'skills': value.skills, 'runtime': value.runtime, 'runtimeModel': value.runtimeModel,
                     'modelSelections': dict(value.modelSelections), 'model': model,
+                    'automaticImageSelection': value.automaticImageSelection,
                     'modelIsCliDefault': model_is_cli_default,
                     'thinking': value.thinking, 'status': 'complete',
                     **({'revisionOf': str(value.revisionOf)} if value.revisionOf is not None else {}),
@@ -1056,6 +1058,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     content += '\nReferenced project assets: ' + json.dumps(references, ensure_ascii=False)
                     content += '\nThese are asset references, not visual observations. Inspect media with available tools before describing its contents.'
                 context.append({'role': reply['role'], 'content': content})
+            automatic_image_selection = message.get('automaticImageSelection', False)
+            if automatic_image_selection and 'image' in plan['preferences']:
+                plan['preferences']['image']['automatic'] = True
             if plan['preferences']:
                 context[-1]['content'] += '\nUser model preferences for this turn: ' + json.dumps(plan['preferences'], ensure_ascii=False)
                 context[-1]['content'] += '\nUse these models for new generation unless the user explicitly requests another. If unavailable or unsuitable, explain and ask before substituting. Keep existing nodes on their configured models unless the user requests a change.'
@@ -1063,6 +1068,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 session=run_session, directory=plan['directory'], config=plan['config'], messages=context,
                 selected_skills=message.get('skills') or [], thinking=plan['thinking'],
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
+                automatic_image_selection=automatic_image_selection,
                 initial_image_models={str(spec.id): str(spec.modelConfigId) for spec in snapshot.generationSpecs
                                       if spec.kind == 'image' and spec.modelConfigId},
                 skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,

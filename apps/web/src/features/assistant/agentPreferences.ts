@@ -1,5 +1,4 @@
 import type { AssistantModelSelection, Conversation } from "../../backend/chat.ts";
-import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import type { GenerationKind } from "../providers/modelResolution.ts";
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
@@ -23,7 +22,7 @@ export function rememberMediaSelection(
   }
 }
 
-export function preferredMediaModel(
+export function mediaPreference(
   projectId: string, conversationId: string | undefined, kind: GenerationKind,
   options: readonly { id: string }[], storage?: Storage,
   saved?: string | null, automatic = false,
@@ -38,8 +37,14 @@ export function preferredMediaModel(
     scoped = null;
   }
   const selected = scoped ?? (automatic ? undefined : saved);
-  if (kind === "image" && selected === RULE_FACTS.codexImageConfigId) return selected;
-  return [scoped, last, saved].find((id): id is string => id != null && options.some((option) => option.id === id));
+  if (kind === "image" && selected)
+    return { id: selected, automatic: false };
+  const id = [scoped, last, saved].find((id): id is string => id != null && options.some((option) => option.id === id));
+  return { id, automatic: !id || id !== selected };
+}
+
+export function preferredMediaModel(...args: Parameters<typeof mediaPreference>) {
+  return mediaPreference(...args).id;
 }
 
 function parse(value: string | null): Selection | null {

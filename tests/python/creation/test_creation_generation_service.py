@@ -301,7 +301,9 @@ async def test_harness_recovery_never_generates_under_a_different_cli_account(pr
         assert not sent
         if cached_result:
             assert probes == [original]
-            assert job.status == 'succeeded' and job.adopted
+            assert job.status == 'succeeded' and not job.adopted
+            assert snapshot.generationSpecs[0].currentResultId is None
+            assert snapshot.results[0].jobId == job.id
             stream, _ = runner.assets.open_media(pid, job.asset.assetId)
             with stream:
                 assert stream.read() == b'Original cached screenplay'
@@ -310,6 +312,51 @@ async def test_harness_recovery_never_generates_under_a_different_cli_account(pr
             assert job.status == 'failed'
             assert job.errorDetails.providerCode == 'harness_settings_changed'
             assert job.asset is None
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('change', ['account', 'reenabled', 'other_capability'])
+async def test_harness_adoption_checks_the_verified_capability_after_dispatch(project, monkeypatch, change):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind='image')
+    calls = []
+    image = BytesIO()
+    Image.new('RGB', (32, 32), 'red').save(image, 'PNG')
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    async def generate(source, prompt, **kwargs):
+        calls.append(prompt)
+        if change == 'reenabled':
+            configs.save_harness_capabilities('codex', [])
+        configs.save_harness_capabilities('codex', ['image', 'agent'])
+        kind = 'agent' if change == 'other_capability' else 'image'
+        _, revision = configs.harness_for_verification('codex', kind, force=True)
+        configs.mark_harness_verified('codex', kind, revision, HARNESS_PROOF if change == 'reenabled' else 'b' * 64)
+        return GeneratedArtifact('png', image.getvalue())
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    try:
+        receipt = await runner.execute(submit, session=session)
+        job = await runner.wait_for_job(pid, receipt.jobIds[0])
+        snapshot = store.snapshot(pid)
+        result, = snapshot.results
+        spec, = snapshot.generationSpecs
+        assert job.status == 'succeeded' and job.asset == result.asset
+        assert job.adopted == (change == 'other_capability')
+        assert spec.currentResultId == (result.id if job.adopted else None)
+        if not job.adopted:
+            assert send(store, pid, 'result.select', session=session, versions=[ver('generation_spec', spec)],
+                        specId=spec.id, resultId=result.id).status == 'applied'
+            assert store.snapshot(pid).generationSpecs[0].currentResultId == result.id
+        assert len(calls) == 1
     finally:
         await runner.close()
 
@@ -519,6 +566,7 @@ async def test_codex_submission_requires_reverification_after_default_model_chan
         receipt = await runner.execute(submit, session=session)
         assert receipt.status == 'rejected'
         assert '重新验证' in receipt.issues[0].message
+        assert receipt.issues[0].code == 'harness_settings_changed'
         checked = await asyncio.to_thread(runner.precheck, store.snapshot(pid), (spec.id,))
         assert checked['blockedSpecs'] == 1
         assert not store.snapshot(pid).jobs
@@ -654,6 +702,53 @@ print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Text from 
             assert stream.read() == b'Text from the simulated Claude CLI'
         assert asset.provenance.jobId == job.id
     finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('automatic', [True, False])
+async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeypatch, tmp_path, automatic):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind='image')
+    api = configs.save('image', 'http://127.0.0.1:9/v1', 'configured-image', '',
+                       connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
+    calls = []
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    async def generate(source, prompt, **kwargs):
+        calls.append(source)
+        image = BytesIO()
+        Image.new('RGB', (32, 32), 'green').save(image, 'PNG')
+        return GeneratedArtifact('png', image.getvalue())
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+        directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': api['id']},
+        automatic_image_selection=automatic)
+    gateway = ToolGateway(AgentTools(store, runner, configs), run)
+    try:
+        arguments = submit.model_dump(mode='json', exclude={'commandId', 'projectId'})
+        response = await gateway.call('image', 'execute_command', arguments)
+        if not automatic:
+            assert response.value['code'] == 'harness_image_selection_changed'
+            assert not calls and not store.snapshot(pid).jobs
+            return
+        assert response.value['status'] == 'accepted', response.value
+        await asyncio.gather(*(job.future for job in runner.jobs.values()))
+        job, = store.snapshot(pid).jobs
+        assert job.status == 'succeeded' and job.adopted and len(calls) == 1
+        assert job.inputSnapshot.model.url == 'harness://codex'
+    finally:
+        await gateway.close()
         await runner.close()
 
 

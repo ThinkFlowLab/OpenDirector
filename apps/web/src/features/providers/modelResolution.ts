@@ -14,6 +14,10 @@ export type GenerationKind = "image" | "video" | "audio";
 /** Per-kind model choices made in the assistant model picker. */
 export type PreferredModels = Partial<Record<GenerationKind, string | null>>;
 
+function preserveImageSource(id: string, options: readonly { id: string }[]) {
+  return id === RULE_FACTS.codexImageConfigId || options.some((model) => model.id === RULE_FACTS.codexImageConfigId);
+}
+
 /**
  * How a node's stored model maps onto the configured service models.
  *
@@ -105,7 +109,7 @@ export function newNodeGenerationSettings(
   preferred?: PreferredModels,
 ): GenerationSettings {
   const defaults = generationDefaults(mode);
-  if (mode === "image" && preferred?.image === RULE_FACTS.codexImageConfigId)
+  if (mode === "image" && preferred?.image && preserveImageSource(preferred.image, models))
     defaults.modelConfigId = preferred.image;
   const settings = applyModelResolution(defaults, resolveGenerationModel(defaults, mode, models, preferred));
   const config = backendModel(settings, [...models]);

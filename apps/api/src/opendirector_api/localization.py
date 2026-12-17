@@ -41,7 +41,7 @@ ENGLISH_BY_CODE = {
     'harness_not_ready': 'Install and sign in to the selected Harness first.',
     'harness_model_unavailable': 'Could not resolve the current Harness model. Check its sign-in and model settings.',
     'harness_save_first': 'Save this Harness capability before verifying it.',
-    'harness_settings_changed': 'The Harness settings or runtime changed. Run the check again.',
+    'harness_settings_changed': 'The Harness settings or runtime changed. Verify the capability again in Settings → Model connections → External Harness.',
     'harness_image_selection_changed': 'The image source differs from the existing node or Assistant selection. Confirm the image source before resubmitting.',
     'harness_text_test': 'The Harness returned no usable test text. Check its sign-in and model.',
     'harness_authentication': 'Sign in to the selected Harness again.',

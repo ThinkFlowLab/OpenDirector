@@ -205,6 +205,7 @@ export interface ChatRequest {
   assets: string[];
   thinking: Thinking;
   modelSelections: ModelSelections;
+  automaticImageSelection?: boolean;
   runtime?: AgentRuntime;
   runtimeModel?: string | null;
   skills?: string[];

@@ -50,6 +50,10 @@ test("new nodes ignore missing ordinary model preferences", () => {
 test("a new image node keeps a pending Codex choice when another service is available", () => {
   const codex = RULE_FACTS.codexImageConfigId;
   assert.equal(newNodeGenerationSettings("image", [image], { image: codex }).modelConfigId, codex);
+  const available = [{ ...image, id: codex }];
+  const settings = newNodeGenerationSettings("image", available, { image: "deleted-api" });
+  assert.equal(settings.modelConfigId, "deleted-api");
+  assert.equal(resolveGenerationModel(settings, "image", available).status, "orphaned");
 });
 
 test("first canvas entry requires an image or supported video generator", () => {
