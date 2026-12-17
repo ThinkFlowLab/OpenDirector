@@ -289,6 +289,46 @@ try {
       await page.close();
       console.log("PASS batch cancel during delivery: rejection does not skip other jobs");
     }
+    {
+      const { page, id, state, submit, cancel } = await setup();
+      await page.locator(".react-flow__node").first().click();
+      await page.getByRole("button", { name: "生成参数", exact: true }).click();
+      await page.locator(".cw-count-options").getByRole("button", { name: "2", exact: true }).click();
+      await page.getByRole("button", { name: "生成参数", exact: true }).click();
+      const sent = [];
+      const cancelled = new Set();
+      page.on("request", (request) => {
+        if (request.method() !== "POST" || !new URL(request.url()).pathname.endsWith("/commands")) return;
+        const command = request.postDataJSON();
+        if (command?.type === "generation.submit") sent.push(command);
+        if (command?.type === "job.cancel") cancelled.add(command.payload.jobId);
+      });
+      const accepted = page.waitForResponse((response) =>
+        response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/commands")
+        && response.request().postDataJSON()?.type === "generation.submit",
+      );
+      await call("/api/creation-test-dispatch-gate", { projectId: id });
+      try {
+        await submit.click();
+        await until(async () => (await state()).jobs.length === 2);
+        await cancel.click();
+      } finally {
+        await call("/api/creation-test-dispatch-gate", { projectId: id, release: true });
+      }
+      const response = await accepted;
+      assert.equal(response.status(), 200);
+      const receipt = await response.json();
+      assert.equal(receipt.status, "accepted");
+      assert.equal(receipt.jobIds.length, 2);
+      await until(async () => (await state()).jobs.every((job) => job.status === "cancelled"));
+      assert.deepEqual(cancelled, new Set(receipt.jobIds));
+      await page.reload();
+      await page.getByText("已保存到本机", { exact: true }).waitFor();
+      assert.deepEqual(new Set((await state()).jobs.map((job) => job.id)), new Set(receipt.jobIds));
+      assert.equal(sent.length, 1);
+      await page.close();
+      console.log("PASS dispatch failure while cancel pending: original accepted receipt cancelled both jobs");
+    }
     // Saving happens under the preparing indicator; cancelling then sends no job.
     {
       const { page, state, submit, cancel, overlay } = await setup();

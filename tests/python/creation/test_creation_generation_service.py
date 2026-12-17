@@ -103,29 +103,72 @@ async def test_batch_accepts_original_draft_atomically_before_workers(project, m
 
 
 @pytest.mark.anyio
-async def test_batch_dispatch_attempts_remaining_jobs_after_first_failure(project, monkeypatch):
+@pytest.mark.parametrize('checkpoint_fails', [False, True], ids=['recorded', 'storage_unavailable'])
+async def test_batch_dispatch_failure_returns_original_receipt_for_pending_cancel(project, monkeypatch, checkpoint_fails):
     store, pid, session = project
-    runner, config = runtime(project, Provider())
+    provider = Provider()
+    runner, config = runtime(project, provider)
     target, spec = configure(project, config)
     attempted = []
+    first_dispatch = asyncio.Event()
+    release_first = asyncio.Event()
+    recover = runner.recover
 
-    async def recover(project_id, job_id):
+    async def dispatch(project_id, job_id, *args, **kwargs):
         attempted.append(job_id)
         if len(attempted) == 1:
+            first_dispatch.set()
+            await release_first.wait()
             raise TimeoutError('first dispatch failed')
+        return await recover(project_id, job_id, *args, **kwargs)
 
-    monkeypatch.setattr(runner, 'recover', recover)
+    monkeypatch.setattr(runner, 'recover', dispatch)
+    if checkpoint_fails:
+        def checkpoint(_project_id, _job_id):
+            raise OSError('dispatch failure cannot be persisted')
+
+        monkeypatch.setattr(runner, '_record_dispatch_failure', checkpoint)
     command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
         expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
         payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id,
                      batchId=uuid4(), batchCount=2)))
-
-    with pytest.raises(TimeoutError, match='first dispatch failed'):
-        await runner.execute(command, session=session)
-    receipt = store.replay(command)
-    assert receipt.status == 'accepted'
-    assert attempted == [str(job_id) for job_id in receipt.jobIds]
-    assert len(attempted) == 2
+    pending = asyncio.create_task(runner.execute(command, session=session))
+    tasks = [pending]
+    try:
+        await asyncio.wait_for(first_dispatch.wait(), 5)
+        committed = store.replay(command)
+        assert committed.status == 'accepted' and len(committed.jobIds) == 2
+        assert not pending.done()
+        duplicate = asyncio.create_task(runner.execute(command, session=session))
+        tasks.append(duplicate)
+        release_first.set()
+        receipt = await asyncio.wait_for(pending, 5)
+        assert receipt == committed
+        assert await asyncio.wait_for(duplicate, 5) == committed
+        assert attempted == [str(job_id) for job_id in receipt.jobIds]
+        failed = runner.get_job(pid, receipt.jobIds[0])
+        assert failed.phase == 'queued'
+        if checkpoint_fails:
+            assert failed.status == 'queued' and failed.errorDetails is None
+        else:
+            assert failed.status == 'interrupted'
+            assert failed.resumeAllowed and failed.errorDetails.stage == 'prepare'
+        await asyncio.wait_for(provider.started.wait(), 5)
+        for job_id in receipt.jobIds:
+            cancel = parse_command(dict(commandId=uuid4(), projectId=pid, type='job.cancel',
+                                        expectedVersions=[ver('job', runner.get_job(pid, job_id))],
+                                        payload=dict(jobId=job_id)))
+            assert (await runner.execute(cancel, session=session)).status == 'applied'
+        assert await runner.execute(command, session=session) == receipt
+        assert attempted == [str(job_id) for job_id in receipt.jobIds]
+        jobs = store.snapshot(pid).jobs
+        assert {job.id for job in jobs} == set(receipt.jobIds)
+        assert all(job.status == 'cancelled' and job.cancelRequested and not job.resumeAllowed for job in jobs)
+        assert len(provider.calls) <= 1
+    finally:
+        release_first.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await runner.close()
 
 
 @pytest.mark.anyio
