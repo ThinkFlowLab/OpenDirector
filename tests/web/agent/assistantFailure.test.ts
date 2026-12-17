@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
-import { assistantFailureText } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
+import { assistantFailureText, assistantFailureVisible } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
 import { defaultTranslate as tNow } from "../../../apps/web/src/features/assistant/assistantTranslate.ts";
 
 const original = getActiveLocale();
@@ -38,4 +38,27 @@ test("keeps the stored reason for a code the interface does not translate", () =
 
 test("a turn without a stored failure has nothing to say", () => {
   assert.equal(assistantFailureText({}, tNow), "");
+});
+
+test("shows an interrupted error even when an earlier step produced text", () => {
+  assert.equal(assistantFailureVisible({
+    status: "interrupted", text: "Partial answer", error: "模型输出达到最大长度上限。",
+    errorCode: "agent_output_limit",
+  }), true);
+  assert.equal(assistantFailureVisible({
+    status: "interrupted", text: "Partial answer", error: "Agent 执行失败，请检查后端日志。",
+  }), true);
+  assert.equal(assistantFailureVisible({
+    status: "interrupted", text: "Partial answer", errorCode: "agent_output_limit",
+  }), true);
+});
+
+test("keeps partial text visible without a failure line when it has no error", () => {
+  assert.equal(assistantFailureVisible({ status: "interrupted", text: "Partial answer" }), false);
+  assert.equal(assistantFailureVisible({ status: "complete", text: "Answer" }), false);
+  assert.equal(assistantFailureVisible({ status: "streaming", text: "", error: "…" }), false);
+  assert.equal(assistantFailureVisible({ status: "complete", text: "" }), true);
+  assert.equal(assistantFailureVisible({
+    status: "complete", text: "Answer", error: "cleanup failed", errorCode: "agent_cli_cleanup_failed",
+  }), true);
 });

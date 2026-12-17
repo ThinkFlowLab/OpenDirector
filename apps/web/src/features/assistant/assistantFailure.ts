@@ -19,3 +19,12 @@ export function assistantFailureText(
   if (key) return t(key);
   return message.error ?? "";
 }
+
+export function assistantFailureVisible(
+  message: Pick<ChatMessage, "error" | "errorCode" | "status" | "text" | "tools">,
+): boolean {
+  if (message.status === "streaming") return false;
+  if (message.status === "interrupted" && (message.error || message.errorCode)) return true;
+  return (!message.text || message.errorCode === "agent_cli_cleanup_failed") &&
+    (!message.tools?.length || !!message.error);
+}
