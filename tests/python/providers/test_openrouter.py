@@ -382,13 +382,80 @@ async def test_video_polling_regional_host_and_untrusted_poll_rejection():
             json={'id': 'gen-bad', 'polling_url': 'https://evil.example/api/v1/videos/gen-bad', 'status': 'pending'},
         )
 
-    with pytest.raises(GenerationError):
+    with pytest.raises(GenerationError) as bad_poll:
         await OpenRouterGeneration(None, httpx.MockTransport(evil_handle), 0, ()).generate(
             VIDEO_CONFIG,
             task(parameters={'duration': 5, 'resolution': '720P', 'ratio': '16:9', 'generate_audio': True}),
             on_submitted,
         )
+    assert bad_poll.value.details.stage == 'poll'
+    assert submitted_ids == ['gen-123', 'gen-bad']
     assert len(leaked) == 1
+
+
+@pytest.mark.anyio
+async def test_untrusted_polling_url_preserves_task_id_and_recovers_via_configured_endpoint(tmp_path, video_bytes):
+    project = new_project(tmp_path)
+    projects, pid, _ = project
+    configs = ModelConfigs(tmp_path)
+    model = save_video(configs)
+    calls = []
+    expected_poll = f'{BASE}/videos/or-bad-poll'
+
+    def handle(request):
+        calls.append(request)
+        if request.method == 'POST':
+            return httpx.Response(
+                202,
+                json={
+                    'id': 'or-bad-poll',
+                    'polling_url': 'https://evil.example/api/v1/videos/or-bad-poll',
+                    'status': 'pending',
+                },
+            )
+        if str(request.url) == expected_poll:
+            assert request.headers['authorization'] == f'Bearer {SECRET}'
+            return httpx.Response(
+                200,
+                json={'id': 'or-bad-poll', 'status': 'completed', 'urls': [SIGNED_CDN_URL]},
+            )
+        if request.headers['host'] == 'cdn.test':
+            assert 'authorization' not in request.headers
+            return httpx.Response(200, content=video_bytes)
+        raise AssertionError(f'Unexpected request: {request.url}')
+
+    first = CreationGeneration(projects, configs)
+    first.provider = GenerationProviders(first.store, httpx.MockTransport(handle), 0, ())
+    value, pinned, private = prepared(
+        first,
+        project,
+        model,
+        parameters=dict(resolution='720P', durationSeconds=5, aspectRatio='16:9', generateAudio=True),
+    )
+    first._launch(value, pinned, private)
+    await settled(first)
+    job = projects.snapshot(pid).jobs[-1]
+    assert job.status == 'failed'
+    assert job.externalTaskId == 'or-bad-poll'
+    assert job.recovery == 'remote' and job.resumeAllowed
+    assert len(calls) == 1
+    await first.close()
+
+    reopened = CreationProjects(LocalProjects(tmp_path))
+    restarted = CreationGeneration(reopened, ModelConfigs(tmp_path))
+    restarted.provider = GenerationProviders(restarted.store, httpx.MockTransport(handle), 0, ())
+    try:
+        await restarted.start()
+        await restarted.recover(pid, value['id'])
+        await settled(restarted)
+        current = reopened.snapshot(pid)
+        assert sum(r.method == 'POST' for r in calls) == 1
+        assert any(str(r.url) == expected_poll for r in calls)
+        assert not any('evil.example' in str(r.url) for r in calls)
+        assert current.jobs[-1].status == 'succeeded' and current.jobs[-1].adopted
+        assert len(current.results) == len(current.assets) == 1
+    finally:
+        await restarted.close()
 
 
 @pytest.mark.anyio

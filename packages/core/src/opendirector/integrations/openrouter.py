@@ -8,6 +8,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from PIL import Image, UnidentifiedImageError
 
+from opendirector.domain.generation import GenerationError
 from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.openrouter import (
@@ -354,9 +355,9 @@ class OpenRouterGeneration(VolcengineGeneration):
             polling_url = None
             if not external_id and isinstance(record, dict) and record.get('external_id'):
                 external_id = _task_id(record['external_id'], config, 'poll')
+                await submitted(external_id)
                 if record.get('polling_url'):
                     polling_url = _safe_url(record['polling_url'], config, 'poll', require_trusted=True)
-                await submitted(external_id)
             async with httpx.AsyncClient(
                 event_hooks=MODEL_HTTP_HOOKS,
                 transport=self.transport,
@@ -376,17 +377,24 @@ class OpenRouterGeneration(VolcengineGeneration):
                     )
                     external_id = _task_id(value.get('id'), config, stage)
                     raw_poll = value.get('polling_url')
-                    polling_url = (
-                        _safe_url(raw_poll, config, stage, require_trusted=True)
-                        if raw_poll
-                        else endpoint(config['url'], '/videos') + '/' + quote(external_id, safe='')
-                    )
+                    poll_error = None
+                    if raw_poll is not None and raw_poll != '':
+                        try:
+                            polling_url = _safe_url(raw_poll, config, 'poll', require_trusted=True)
+                        except GenerationError as error:
+                            poll_error = error
+                        except (ValueError, TypeError):
+                            poll_error = protocol_failure('poll')
+                    else:
+                        polling_url = endpoint(config['url'], '/videos') + '/' + quote(external_id, safe='')
                     if recovery_cache is not None:
-                        await asyncio.to_thread(
-                            recovery_cache.save_submission,
-                            {'external_id': external_id, 'polling_url': polling_url},
-                        )
+                        cached = {'external_id': external_id}
+                        if polling_url:
+                            cached['polling_url'] = polling_url
+                        await asyncio.to_thread(recovery_cache.save_submission, cached)
                     await submitted(external_id)
+                    if poll_error is not None:
+                        raise poll_error
                 stage = 'poll'
                 _task_id(external_id, config, stage)
                 if polling_url is None:
