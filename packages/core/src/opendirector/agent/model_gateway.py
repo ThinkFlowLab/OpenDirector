@@ -26,7 +26,7 @@ from opendirector.integrations.http_settings import (
 
 logger = logging.getLogger(__name__)
 MAX_JSON_USAGE_BYTES = 2 * 1024 * 1024
-REFUSED_REQUEST_STATUSES = frozenset({400, 422})
+REFUSED_REQUEST_STATUSES = frozenset({400, 413, 422})
 
 
 def _token_count(value: object) -> int | None:

@@ -419,6 +419,74 @@ def test_refusal_that_persists_at_the_admitted_budget_is_relayed_after_the_retry
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('status', [400, 413, 422])
+def test_refused_output_budget_is_retried_for_request_rejection_statuses(tmp_path, status):
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        budget = json.loads(request.content)['max_tokens']
+        sent.append(budget)
+        if budget > 8192:
+            return httpx.Response(status, json={'error': {'message': 'max_tokens exceeds the context window'}})
+        return httpx.Response(200, json={'text': 'ok'})
+
+    async def run():
+        trace = tmp_path / 'model.jsonl'
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+                               'local-token', 'project', 'turn', httpx.MockTransport(handler),
+                               trace_path=trace)
+        server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+        try:
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                response = await client.post(url, headers={'Authorization': 'Bearer local-token'},
+                                             json={'messages': [{'role': 'user', 'content': 'hello'}]})
+                assert response.status_code == 200 and response.json() == {'text': 'ok'}
+        finally:
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*list(gateway.active))
+        assert sent == [32768, 8192]
+        traced = records(tmp_path)
+        assert [record['event'] for record in traced] == [
+            'model.request', 'model.budget_retried', 'model.response', 'model.completed']
+        assert (traced[1]['status'], traced[1]['budget']) == (status, 8192)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('status', [401, 403, 404, 408, 429, 500, 502, 503])
+def test_failures_unrelated_to_the_output_budget_are_not_retried(tmp_path, status):
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(status, json={'error': {'message': 'provider failure'}})
+
+    async def run():
+        trace = tmp_path / 'model.jsonl'
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+                               'local-token', 'project', 'turn', httpx.MockTransport(handler),
+                               trace_path=trace)
+        server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+        try:
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == status
+                    assert json.loads(await response.aread()) == {'error': {'message': 'provider failure'}}
+        finally:
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*list(gateway.active))
+        assert sent == [32768]
+        traced = records(tmp_path)
+        assert [record['event'] for record in traced] == ['model.request', 'model.response', 'model.completed']
+        assert traced[1]['status'] == status
+
+    asyncio.run(run())
+
+
 def test_refused_budget_retry_waits_only_as_long_as_the_admitted_budget(tmp_path, monkeypatch):
     from opendirector.agent import model_gateway as gateway_module
 
