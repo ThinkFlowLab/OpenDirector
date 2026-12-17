@@ -148,6 +148,7 @@ class CreationGeneration(GenerationRuntime):
         self.provider = provider or GenerationProviders(self.store)
         self.voices = VoiceLibrary(configs)
         self.availability = availability or ModelAvailability(configs)
+        self._uncheckpointed_dispatch_failures: set[tuple[str, str]] = set()
 
     def directory(self, project_id):
         return self.projects._published_manifest(project_id)[0]
@@ -444,13 +445,16 @@ class CreationGeneration(GenerationRuntime):
             raise ProjectError('参照音乐需要先把参照扒成乐谱，请在“模型接入”中添加扒谱模型（vLLM-Omni 扒谱接口）。', 409)
         return config
 
-    async def _run(self, task, pinned, config, mode='submit'):
+    def _dispatch_claim(self, project_id, job_id):
         # A durable job can be discovered by more than one API process. OS locks
         # prevent both workers from treating the same queued checkpoint as a
         # fresh paid submission; process death releases the claim automatically.
         folder = gateway().directory(gateway().child(self.projects.state_dir, 'creation-job-locks'))
         folder.mkdir(exist_ok=True)
-        claim = FileLock(gateway().child(folder, f"{task['projectId']}-{task['id']}.lock"), timeout=0, thread_local=False)
+        return FileLock(gateway().child(folder, f'{project_id}-{job_id}.lock'), timeout=0, thread_local=False)
+
+    async def _run(self, task, pinned, config, mode='submit'):
+        claim = self._dispatch_claim(task['projectId'], task['id'])
         try:
             claim.acquire()
         except Timeout:
@@ -460,8 +464,11 @@ class CreationGeneration(GenerationRuntime):
             latest = await retry_storage_lock(self.get_job, task['projectId'], task['id'])
             if latest is None or latest.status == 'succeeded':
                 return
+            may_submit = mode == 'submit' or mode == 'submit-queued' and self._undispatched(latest)
             task = await retry_storage_lock(self.task, latest)
             mode = await retry_storage_lock(self.recovery, task, pinned)
+            if mode == 'submit' and not may_submit:
+                return
             if mode not in {'submit', 'remote', 'download', 'local'} or latest.cancelRequested and (latest.remoteCancellation == 'confirmed' or mode == 'submit'):
                 return
             if mode in {'submit', 'remote'} and config is None:
@@ -816,9 +823,7 @@ class CreationGeneration(GenerationRuntime):
                    originItemId=payload.originItemId, previousJobId=unknown or payload.previousJobId,
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
-    def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None, admitted=None):
-        if admitted is not None:
-            admitted.clear()
+    def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -846,8 +851,6 @@ class CreationGeneration(GenerationRuntime):
             except (ValueError, ProjectError) as error:
                 voice_failure = error
         def accept(before):
-            if admitted is not None:
-                admitted.append(True)
             data = before.model_dump(mode='json')
             spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
             count = command.payload.batchCount or 1
@@ -949,10 +952,9 @@ class CreationGeneration(GenerationRuntime):
             key = (str(command.projectId), str(command.commandId))
             while previous := self.accepting.get(key):
                 await asyncio.gather(asyncio.shield(previous), return_exceptions=True)
-            admitted = []
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, command, session=session, source=source, agent_origin=agent_origin,
-                consent_job_id=consent_job_id, admitted=admitted))
+                consent_job_id=consent_job_id))
 
             async def finish():
                 try:
@@ -960,18 +962,14 @@ class CreationGeneration(GenerationRuntime):
                     if receipt.status == 'accepted':
                         for job_id in receipt.jobIds:
                             try:
-                                if admitted:
-                                    await self.recover(key[0], str(job_id))
-                                else:
-                                    await self._resume_accepted_job(key[0], str(job_id))
+                                await self._resume_accepted_job(key[0], str(job_id))
                             except Exception as error:
                                 logger.warning('generation.dispatch_failed project_id=%s job_id=%s error_type=%s',
                                                key[0], job_id, type(error).__name__)
-                                if not admitted:
-                                    continue
                                 try:
                                     await retry_storage_lock(self._record_dispatch_failure, key[0], str(job_id))
                                 except Exception as checkpoint_error:
+                                    self._uncheckpointed_dispatch_failures.add((key[0], str(job_id)))
                                     logger.warning('generation.dispatch_checkpoint_failed project_id=%s job_id=%s error_type=%s',
                                                    key[0], job_id, type(checkpoint_error).__name__)
                     return receipt
@@ -1006,25 +1004,47 @@ class CreationGeneration(GenerationRuntime):
                 await self.recover(str(command.projectId), str(command.payload.jobId), explicit=True)
         return receipt
 
+    @staticmethod
+    def _undispatched(job):
+        return (job is not None and job.status == job.phase == 'queued'
+                and job.recovery == 'submit' and not job.cancelRequested
+                and job.externalTaskId is None and job.providerRequestId is None
+                and job.errorDetails is None)
+
     async def _resume_accepted_job(self, project_id, job_id):
+        worker = self.jobs.get(job_id)
+        if worker is not None and not worker.future.done():
+            return
         job = await retry_storage_lock(self.get_job, project_id, job_id)
-        if (job and not job.cancelRequested and job.resumeAllowed
-                and job.recovery in {'remote', 'download', 'local'}):
+        if self._undispatched(job):
+            if (project_id, job_id) not in self._uncheckpointed_dispatch_failures:
+                await self.recover(project_id, job_id, queued_only=True)
+        elif (job and not job.cancelRequested and job.resumeAllowed
+              and job.recovery in {'remote', 'download', 'local'}):
             await self.recover(project_id, job_id, allow_submit=False)
 
     def _record_dispatch_failure(self, project_id, job_id):
-        job = self.get_job(project_id, job_id)
-        if not job or job.status != 'queued' or job.phase != 'queued' or job.cancelRequested or job.externalTaskId:
+        claim = self._dispatch_claim(project_id, job_id)
+        try:
+            claim.acquire()
+        except Timeout:
             return
-        failure = GenerationFailure(category='local', stage='prepare',
-            message='本地生成准备失败。', suggestion='请检查本地工程和磁盘，再恢复原任务。')
-        updated = job.model_copy(update={'status': 'interrupted', 'resumeAllowed': True,
-                                         'errorDetails': failure, 'revision': job.revision + 1})
-        command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='job.checkpoint',
-            expectedVersions=[version('job', job)], payload=dict(job=updated)))
-        self.projects.commit(command, lambda before: before.model_copy(
-            update={'jobs': tuple(updated if current.id == job.id else current for current in before.jobs)}),
-            source='background')
+        try:
+            job = self.get_job(project_id, job_id)
+            if not self._undispatched(job):
+                return
+            failure = GenerationFailure(category='local', stage='prepare',
+                message='本地生成准备失败。', suggestion='请检查本地工程和磁盘，再恢复原任务。')
+            updated = job.model_copy(update={'status': 'interrupted', 'resumeAllowed': True,
+                                             'errorDetails': failure, 'revision': job.revision + 1})
+            command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='job.checkpoint',
+                expectedVersions=[version('job', job)], payload=dict(job=updated)))
+            self.projects.commit(command, lambda before: before.model_copy(
+                update={'jobs': tuple(updated if current.id == job.id else current for current in before.jobs)}),
+                source='background')
+        finally:
+            claim.release()
+
 
     def checkpoint(self, project_id, task, pinned):
         before = self.projects.snapshot(project_id)
@@ -1217,7 +1237,7 @@ class CreationGeneration(GenerationRuntime):
             position={'x': x, 'y': y}, width=width, height=height, parentId=origin.parentId,
             binding={'role': 'material', 'objectRef': asset_ref(asset)})
 
-    async def recover(self, project_id, job_id, session=None, *, explicit=False, wait=False, allow_submit=True):
+    async def recover(self, project_id, job_id, session=None, *, explicit=False, wait=False, allow_submit=True, queued_only=False):
         job = await retry_storage_lock(self.get_job, project_id, job_id)
         if job is None or job.status == 'succeeded':
             return job
@@ -1236,7 +1256,7 @@ class CreationGeneration(GenerationRuntime):
         task = await retry_storage_lock(self.task, job)
         pinned = str(await retry_storage_lock(self.directory, project_id))
         mode = await retry_storage_lock(self.recovery, task, pinned)
-        if mode == 'submit' and not allow_submit:
+        if mode == 'submit' and (not allow_submit or queued_only and not self._undispatched(job)):
             return job
         if job.cancelRequested and (job.remoteCancellation == 'confirmed' or mode not in {'remote', 'download', 'local'}):
             return job  # Stop intent can be reconciled, never turned into a fresh submission.
@@ -1277,7 +1297,7 @@ class CreationGeneration(GenerationRuntime):
                     return job
         if config is not None:
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
-        self._launch(task, pinned, config, mode)
+        self._launch(task, pinned, config, 'submit-queued' if mode == 'submit' and queued_only else mode)
         if wait:
             await asyncio.wait((self.jobs[str(job_id)].future,))
         return job
@@ -1321,6 +1341,7 @@ class CreationGeneration(GenerationRuntime):
             task.update(status='cancelled', recovery=self.recovery(task, str(self.directory(project_id))), resumeAllowed=False)
             self.checkpoint(project_id, task, str(self.directory(project_id)))
         self.cancelled.discard(job_id)
+        self._uncheckpointed_dispatch_failures.discard((project_id, job_id))
 
     async def start(self, *, workshop=None):
         for project in self.projects.list_projects()['projects']:

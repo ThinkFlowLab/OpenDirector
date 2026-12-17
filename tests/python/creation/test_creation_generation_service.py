@@ -66,7 +66,8 @@ async def test_batch_accepts_original_draft_atomically_before_workers(project, m
     batch_id = uuid4()
     observed = []
 
-    async def recover(project_id, job_id):
+    async def recover(project_id, job_id, *, queued_only):
+        assert queued_only
         snapshot = store.snapshot(project_id)
         assert len(snapshot.jobs) == 2
         assert snapshot.generationSpecs[-1].purpose == 'generation'
@@ -100,6 +101,115 @@ async def test_batch_accepts_original_draft_atomically_before_workers(project, m
     assert any(issue.code == 'revision_conflict' for issue in rejected.issues)
     assert not observed
     assert store.snapshot(pid).jobs == jobs
+
+
+@pytest.mark.anyio
+async def test_execute_dispatches_prepared_batch_once_after_reopen(project):
+    store, pid, session = project
+    provider = Provider()
+    runner, config = runtime(project, provider)
+    target, spec = configure(project, config)
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id,
+                     batchId=uuid4(), batchCount=2)))
+    accepted = runner.prepare(command, session=session)
+    assert accepted.status == 'accepted' and len(accepted.jobIds) == 2
+    assert not provider.calls
+    assert all(job.status == job.phase == 'queued' for job in store.snapshot(pid).jobs)
+    await runner.close()
+
+    runner = CreationGeneration(store, runner.configs, provider)
+    try:
+        receipts = await asyncio.gather(*(runner.execute(command, session=session) for _ in range(2)))
+        assert receipts == [accepted, accepted]
+        await asyncio.wait_for(provider.started.wait(), 2)
+        provider.finish.set()
+        jobs = [await asyncio.wait_for(runner.wait_for_job(pid, job_id), 5) for job_id in accepted.jobIds]
+        assert all(job.status == 'succeeded' for job in jobs)
+        assert await runner.execute(command, session=session) == accepted
+        assert sorted(task['id'] for task in provider.calls) == sorted(map(str, accepted.jobIds))
+        assert {job.id for job in store.snapshot(pid).jobs} == set(accepted.jobIds)
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('boundary', ['before_recover', 'before_claim'])
+async def test_receipt_replay_does_not_dispatch_after_peer_records_failure(project, monkeypatch, boundary):
+    store, pid, session = project
+    provider = Provider()
+    provider.finish.set()
+    runner, config = runtime(project, provider)
+    peer = CreationGeneration(store, runner.configs, provider)
+    target, spec = configure(project, config)
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
+    accepted = runner.prepare(command, session=session)
+    assert accepted.status == 'accepted'
+    job_id, = accepted.jobIds
+    recover = runner.recover
+    launch = runner._launch
+
+    async def recover_after_peer(project_id, job_id, *args, **kwargs):
+        peer._record_dispatch_failure(project_id, job_id)
+        return await recover(project_id, job_id, *args, **kwargs)
+
+    def launch_after_peer(task, *args, **kwargs):
+        peer._record_dispatch_failure(task['projectId'], task['id'])
+        return launch(task, *args, **kwargs)
+
+    if boundary == 'before_recover':
+        monkeypatch.setattr(runner, 'recover', recover_after_peer)
+    else:
+        monkeypatch.setattr(runner, '_launch', launch_after_peer)
+    try:
+        assert await runner.execute(command, session=session) == accepted
+        job = await asyncio.wait_for(runner.wait_for_job(pid, job_id), 5)
+        assert job.status == 'interrupted' and job.errorDetails.stage == 'prepare'
+        assert not provider.calls
+    finally:
+        await runner.close()
+        await peer.close()
+
+
+@pytest.mark.anyio
+async def test_dispatch_failure_checkpoint_does_not_interrupt_peer_claim(project, monkeypatch):
+    store, pid, session = project
+    provider = Provider()
+    provider.finish.set()
+    runner, config = runtime(project, provider)
+    peer = CreationGeneration(store, runner.configs, provider)
+    target, spec = configure(project, config)
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
+    accepted = runner.prepare(command, session=session)
+    assert accepted.status == 'accepted'
+    job_id, = accepted.jobIds
+    task = runner.task
+    snapshots = []
+    reads = 0
+
+    def record_from_peer_during_dispatch(job):
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            peer._record_dispatch_failure(pid, job_id)
+            snapshots.append(peer.get_job(pid, job_id))
+        return task(job)
+
+    monkeypatch.setattr(runner, 'task', record_from_peer_during_dispatch)
+    try:
+        assert await runner.execute(command, session=session) == accepted
+        job = await asyncio.wait_for(runner.wait_for_job(pid, job_id), 5)
+        assert len(snapshots) == 1 and snapshots[0].status == 'queued'
+        assert job.status == 'succeeded'
+        assert [task['id'] for task in provider.calls] == [str(job_id)]
+    finally:
+        await runner.close()
+        await peer.close()
 
 
 @pytest.mark.anyio
@@ -178,7 +288,8 @@ async def test_candidate_batch_preserves_explicit_placement_policy(project, monk
     runner, config = runtime(project, Provider())
     target, spec = configure(project, config)
 
-    async def recover(project_id, job_id):
+    async def recover(project_id, job_id, *, queued_only):
+        assert queued_only
         return None
 
     monkeypatch.setattr(runner, 'recover', recover)
