@@ -88,19 +88,19 @@ class CommitPublication:
 
     def commit(self, command: Command,
                apply: Callable[[ProjectSnapshot], ProjectSnapshot] | Callable[[ProjectSnapshot, tuple[CommitRecord | HistoryFact, ...]], ProjectSnapshot], *,
-               session=None, source='ui', files=(), deletes=(), with_history=False):
+               session=None, source='ui', files=(), deletes=(), with_history=False, director_durations=(), director_storyboard=()):
         if source not in {'ui', 'agent', 'background', 'external'}:
             raise ProjectError('无效的命令来源。')
         if command.type == 'project.rename':
             with self._publication_lock(command.projectId):
-                return self._commit(command, apply, session, source, files, deletes, with_history, catalog_lock=True)
+                return self._commit(command, apply, session, source, files, deletes, with_history, director_durations, director_storyboard, catalog_lock=True)
         if command.type == 'project.trash':
             with self._tool_lock(command.projectId), self._publication_lock(command.projectId), self._conv_lock(command.projectId):
-                return self._commit(command, apply, session, source, files, deletes, with_history, catalog_lock=True)
+                return self._commit(command, apply, session, source, files, deletes, with_history, director_durations, director_storyboard, catalog_lock=True)
         with self._publication_lock(command.projectId):
-            return self._commit(command, apply, session, source, files, deletes, with_history, catalog_lock=False)
+            return self._commit(command, apply, session, source, files, deletes, with_history, director_durations, director_storyboard, catalog_lock=False)
 
-    def _commit(self, command, apply, session, source, files, deletes, with_history, *, catalog_lock=False):
+    def _commit(self, command, apply, session, source, files, deletes, with_history, director_durations, director_storyboard, *, catalog_lock=False):
         with self._write_basis(command.projectId, command.commandId, with_history=with_history, catalog_lock=catalog_lock) as (db, path, manifest, head, records, duplicate):
             if duplicate is not None:
                 return self._replay((duplicate,), command)
@@ -164,7 +164,7 @@ class CommitPublication:
             elif changed:
                 snapshot = ProjectSnapshot.model_validate({**snapshot.model_dump(), 'eventCursor': before.eventCursor + 1})
             event_source = 'external' if source == 'ui' and lease_kind == 'cli' else source
-            record = self._make_record(command, manifest.head, snapshot, changed, event_source, issue, placements=placements)
+            record = self._make_record(command, manifest.head, snapshot, changed, event_source, issue, director_durations, director_storyboard, placements=placements)
             intent = CommitIntent(
                 schemaVersion=2 if record.legacy_compatible_rejection else 1,
                 fromName=path.name, toName=path.name, beforeFingerprint=digest(before),
@@ -186,7 +186,7 @@ class CommitPublication:
         return self._publish_intent(intent, validated_history=True)
 
     @staticmethod
-    def _make_record(command, head, snapshot, changed, source, issue=None, *, placements=()):
+    def _make_record(command, head, snapshot, changed, source, issue=None, director_durations=(), director_storyboard=(), *, placements=()):
         legacy_compatible_rejection = issue is not None and has_ambiguous_reference_orders(command)
         if legacy_compatible_rejection:
             command = materialize_reference_orders(command)
@@ -197,7 +197,9 @@ class CommitPublication:
         receipt = CommandReceipt(commandId=command.commandId, projectId=command.projectId,
             inputFingerprint=command_fingerprint(command, order_rule='legacy' if legacy_compatible_rejection else None),
             status='rejected' if issue else 'accepted' if job_ids else 'applied' if changed else 'noop',
-            changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [], eventCursor=snapshot.eventCursor,
+            changed=[item['version'] for item in changed], jobIds=job_ids, issues=[issue] if issue else [],
+            directorDurations=() if issue else director_durations,
+            directorStoryboard=() if issue else director_storyboard, eventCursor=snapshot.eventCursor,
             canvasPlacements=placements)
         version = {} if legacy_compatible_rejection else {'schemaVersion': 1}
         return CommitRecord(command=command, previousHead=head, snapshot=snapshot, receipt=receipt, event=event, **version)

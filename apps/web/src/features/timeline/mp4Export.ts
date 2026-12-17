@@ -10,13 +10,14 @@ export interface Mp4Options {
   canvas: HTMLCanvasElement;
   duration: number;
   fps: number;
+  millisecondEndpoint?: boolean;
   signal: AbortSignal;
   draw: (time: number, frame: number) => Promise<void> | void;
   audio?: (start: number, end: number) => Promise<AudioBuffer>;
   progress: (fraction: number) => void;
 }
 export async function encodeMp4(options: Mp4Options): Promise<Blob> {
-  const { canvas, duration, fps, signal, draw, audio, progress } = options;
+  const { canvas, duration, fps, signal, draw, audio, progress, millisecondEndpoint } = options;
   signal.throwIfAborted();
   if (!(duration > 0) || !Number.isFinite(duration) || !(fps > 0))
     throw new Error(tNow("errors.render.mp4Invalid"));
@@ -67,7 +68,9 @@ export async function encodeMp4(options: Mp4Options): Promise<Blob> {
         quality: new Quality({ bitrate: 128000 }),
       })
     : null;
-  output.addVideoTrack(video, { frameRate: fps });
+  // Explicit frame-rate metadata makes the MP4 muxer round packet lengths to
+  // whole frames. Use its finer timebase when the final frame can be partial.
+  output.addVideoTrack(video, millisecondEndpoint ? undefined : { frameRate: fps });
   if (sound) output.addAudioTrack(sound);
   let cancellation: Promise<void> | undefined;
   const cancel = () => {
@@ -77,7 +80,12 @@ export async function encodeMp4(options: Mp4Options): Promise<Blob> {
   signal.addEventListener("abort", cancel, { once: true });
   try {
     await output.start();
-    const frames = Math.max(1, frameAtOrAfter(duration, fps));
+    const frames = Math.max(
+      1,
+      millisecondEndpoint
+        ? Math.ceil((Math.round(duration * 1000) * fps) / 1000)
+        : frameAtOrAfter(duration, fps),
+    );
     let audioEnd = 0;
     for (let frame = 0; frame < frames; frame++) {
       signal.throwIfAborted();

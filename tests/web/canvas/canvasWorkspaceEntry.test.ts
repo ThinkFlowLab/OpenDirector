@@ -10,6 +10,7 @@ import {
 import { createNode } from "../../../apps/web/src/features/providers/model.ts";
 import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
 import { generationEditIdentity } from "../../../apps/web/src/features/canvas/generationSettings.ts";
+import { CANVAS_CREATION_TOOLS } from "../../../apps/web/src/features/media-tools/creationTools.ts";
 import {
   generationPrepareBlock,
   importedNodeIds,
@@ -89,6 +90,12 @@ test("video references ignore irrelevant slot initialization but retain explicit
     settings: { ...draft.data.settings!, videoMode: "first-last" as const } } };
   assert.equal(uploadTargetUnchanged({ ...firstLast, data: { ...firstLast.data,
     settings: { ...firstLast.data.settings, frameSlotsInitialized: true } } }, firstLast), false);
+});
+
+test("director stage is enabled in the shared creation entry list", () => {
+  const stage = CANVAS_CREATION_TOOLS.find((tool) => tool.kind === "external");
+  assert.ok(stage);
+  assert.equal(stage.unavailable, undefined);
 });
 
 test("upload picker blocks locked, generation output, and running nodes", () => {

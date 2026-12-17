@@ -375,8 +375,20 @@ CREATION_WEB_URL=http://127.0.0.1:5179 CREATION_API_URL=http://127.0.0.1:8019 \
 
 同一套隔离服务下的浏览器检查：
 
+
+
+生产验收使用浏览器清单的 `production` 测试层，在中英文界面连接隔离的工程服务和真实工程存储。导出通过 Chromium 在本地渲染和编码，使用 `ffprobe` 检查文件信息，并使用 `ffmpeg` 解码检查切点前后的画面。此流程的范围是单轨机位硬切，转场、多轨、音频和关闭浏览器后的后台渲染属于独立能力。模型服务使用替身，验收记录应注明浏览器和渲染环境。
+
+The `production` browser lane runs acceptance in both languages against the isolated project API and real project storage. Chromium renders and encodes locally. `ffprobe` reads the published file metadata, and `ffmpeg` decodes frames around cuts. The journey covers hard cuts on a single camera track. Transitions, multiple tracks, audio, and rendering after the browser closes are separate capabilities. The fixture uses model stubs. Record the browser and rendering environment with the results.
+
 ```sh
 node scripts/verify_creation_browser.mjs       # UI/API 主流程与重载
+node tests/browser/media-tools/director_stage_entry.mjs     # 导演台创建、GLB 导入、关键帧、撤销、重做与重开（默认 en-US）
+DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/media-tools/director_stage_entry.mjs  # 同一导演台与 GLB 流程走中文界面
+node tests/browser/media-tools/director_stage_gizmo.mjs     # 预览窗口内拖动操作轴摆位，不写关键帧，单次撤销还原
+DIRECTOR_STAGE_LOCALE=zh-CN node tests/browser/media-tools/director_stage_gizmo.mjs  # 同一摆位流程走中文界面
+node tests/browser/media-tools/director_stage_animation.mjs # 动画 GLB 导入、播放头采样与 MP4 同源合成
+node tests/browser/media-tools/director_stage_delivery.mjs # 被后端明确拒绝的存储投递只损失一次尝试，随后重规划恢复渲染与应用
 node tests/browser/reference_reconnect.mjs     # 参考连线删除后重连
 node tests/browser/context_menu_dismissal.mjs  # 右键菜单关闭
 node tests/browser/mp4_export.mjs              # 合成 MP4（WebCodecs + 软件 AAC）

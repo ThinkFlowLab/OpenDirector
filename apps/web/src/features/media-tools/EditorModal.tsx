@@ -1,3 +1,4 @@
+import { cycleTabFocus } from "../canvas/cycleTabFocus.ts";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useT } from "../../i18n/I18nProvider.tsx";
@@ -6,6 +7,56 @@ import type { CanvasResource } from "../providers/model";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import { EditorModeSwitchContext } from "../canvas/workspace/WorkspaceModeSwitch";
 import "../canvas/node-editors.css";
+
+function useEditorFocus() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement
+      ? document.activeElement : null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    ref.current?.focus({ preventScroll: true });
+    return () => {
+      document.body.style.overflow = overflow;
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  return ref;
+}
+
+export function EditorLoading({ message, onClose }: {
+  message: string;
+  onClose: () => void;
+}) {
+  const ref = useEditorFocus();
+  return (
+    <div
+      className="cw-domain-overlay cw-editor-loading-overlay"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={ref}
+        className="cw-domain-dialog cw-editor-loading"
+        role="dialog"
+        aria-modal="true"
+        aria-label={message}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
+          if (event.key === "Tab") event.preventDefault();
+        }}
+      >
+        <p role="status">{message}</p>
+      </div>
+    </div>
+  );
+}
 
 export function EditorModal({
   title,
@@ -38,23 +89,10 @@ export function EditorModal({
   const modeSwitch = useContext(EditorModeSwitchContext);
   const [maximized, setMaximized] = useState(false);
   const sizeLabel = t(maximized ? "editors.modal.restoreSize" : "editors.modal.maximize");
-  const ref = useRef<HTMLDivElement>(null),
+  const ref = useEditorFocus(),
     closeRef = useRef(onClose),
     id = useId();
   closeRef.current = onClose;
-  useEffect(() => {
-    const previous =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    ref.current?.focus();
-    return () => {
-      document.body.style.overflow = overflow;
-      if (previous?.isConnected) previous.focus();
-    };
-  }, []);
   return (
     <div
       className={`cw-domain-overlay${maximized ? " is-maximized" : ""}`}
@@ -76,33 +114,7 @@ export function EditorModal({
             closeRef.current();
           }
           if (event.key === "Tab") {
-            const elements = [
-              ...(ref.current?.querySelectorAll<HTMLElement>(
-                'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
-              ) ?? []),
-            ];
-            const first = elements[0],
-              last = elements.at(-1);
-            if (!first || !last) {
-              event.preventDefault();
-              return;
-            }
-            if (
-              event.shiftKey &&
-              (document.activeElement === first ||
-                document.activeElement === ref.current)
-            ) {
-              event.preventDefault();
-              last.focus();
-            }
-            if (
-              !event.shiftKey &&
-              (document.activeElement === last ||
-                document.activeElement === ref.current)
-            ) {
-              event.preventDefault();
-              first.focus();
-            }
+            cycleTabFocus(event, ref.current);
           }
         }}
       >

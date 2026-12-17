@@ -1,7 +1,9 @@
+import { installWorkspaceEditorReadback } from "./editorTransaction.ts";
 import { EditorModeSwitchContext, WorkspaceModeSwitch, focusAfterModeChange, preserveModeInput } from "./WorkspaceModeSwitch";
 import { WorkspacePreview } from "./WorkspacePreview";
 import { useChatResultLocation } from "./useChatResultLocation";
 import type { EditingState } from "../../../backend/editSession.ts";
+import type { AssetRef } from "../../../contracts/generated.ts";
 import type { EditSession } from "./EditSession.tsx";
 import { projectDisplayName } from "../projectDisplayName";
 import { persistCurrentDocument } from "../projectManagement";
@@ -69,7 +71,7 @@ import "../node-reference-ports.css";
 import "../control-theme.css";
 import { CreationAssetList } from "../../library/CreationAssetList.tsx";
 import { CANVAS_CREATION_TOOLS } from "../../media-tools/creationTools";
-import { EditorModal } from "../../media-tools/EditorModal";
+import { EditorLoading } from "../../media-tools/EditorModal";
 import { GenerationHistoryPanel } from "../GenerationHistoryPanel";
 import { absolutePosition, arrangeNodes } from "../geometry";
 
@@ -152,6 +154,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const onAgentModel = useCallback((projectId: string, selection: AssistantModelSelection | null) => {
     assistantModel.current = { projectId, selection };
   }, []);
+  const stageProjectId = rt.doc.id;
+  const resolveStageAssetUrl = useCallback(
+    (ref: AssetRef) => creationClient(stageProjectId).mediaUrl(ref.assetId),
+    [stageProjectId],
+  );
   const timelineOutput = useTimelineOutput(rt.doc.id, rt.doc.nodes);
   const runLayoutPending = useRef(false);
   const {
@@ -186,8 +193,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     command,
     commitCanvasCommand,
     commitEditorData,
+    appendStageStoryboard,
+    editStageStoryboard,
     commitNodeMotion,
     publishNodeMotionResult,
+    previewStageCameraMove,
+    applyStageCameraMove,
     composerElement,
     composerExpanded,
     composerIncoming,
@@ -3178,14 +3189,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     t("canvas.workspace.error.editorUnavailable"),
                   );
                 const current = historyRef.current.present;
-                const merged = {
-                  ...next,
-                  viewport: current.viewport,
-                  settings: current.settings,
-                };
-                projection.baseline = merged;
-                projection.basis = client.snapshot;
-                setHistory((history) => ({ ...history, present: merged }));
+                const merged = installWorkspaceEditorReadback(
+                  projection, next, current, () => client.snapshot,
+                  (present) => setHistory((history) => ({ ...history, present })),
+                );
                 if (replace) {
                   const node = merged.nodes.find(
                     (node) => node.id === session.itemId,
@@ -3297,41 +3304,60 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       {editing && editorMode === "default" && editing.type === "external" && (
         <Suspense
           fallback={
-            <EditorModal
-              title={t("canvas.workspace.director.opening")}
-              subtitle={t("canvas.workspace.director.subtitle")}
+            <EditorLoading
+              message={t("canvas.workspace.director.loading")}
               onClose={closeEditor}
-            >
-              <p>{t("canvas.workspace.director.loading")}</p>
-            </EditorModal>
+            />
           }
         >
           <DirectorStage
-            onPrepareRender={async (localStage) => {
-              await commitEditorData({ localStage });
+            projectId={doc.id}
+            backgroundAssets={creationClient(doc.id).snapshot.assets.filter((asset) => asset.kind === "image")}
+            resolveAssetUrl={resolveStageAssetUrl}
+            onImportBackground={(file) =>
+              creationClient(doc.id).importBlob(file, file.name, "image")
+            }
+            isRegisteredAsset={(ref) => {
+              // Same consistency the backend snapshot check demands.
+              const assets = creationClient(doc.id).snapshot.assets;
+              return assets.some(
+                (asset) =>
+                  asset.id === ref.assetId &&
+                  asset.fingerprint === ref.fingerprint &&
+                  asset.kind === ref.kind &&
+                  ref.revision <= asset.revision,
+              );
+            }}
+            onPrepareRender={async (localStage, stills, directorPlan) => {
+              await commitEditorData({
+                localStage,
+                // The stills draft commits with the stage so publications
+                // pin the very stills the drawer sends.
+                ...(stills ? { stills } : {}),
+              });
               const origin = editorOrigin.current!;
               const client = creationClient(doc.id);
               mediaPublications.current.set(
                 origin,
                 new MediaPublication(client, client.snapshot, origin.nodeId),
               );
-              return async (result) => addLinkedOutputs(origin, [result]);
+              return async (result) =>
+                addLinkedOutputs(origin, [result], undefined, directorPlan);
             }}
             onRender={(result) => editorOutputs([result])}
             node={editing}
-            onApply={(localStage, screenshot) =>
+            onApply={(localStage, stills) =>
               commitEditorData({
                 localStage,
-                ...(screenshot
-                  ? {
-                      src: screenshot,
-                      mimeType: "image/png",
-                      assetState: "ready",
-                      media: undefined,
-                    }
-                  : {}),
+                // The save projection imports capture bytes and pins the
+                // resulting project assets on the director document.
+                ...(stills ? { stills } : {}),
               })
             }
+            onAppendStoryboard={appendStageStoryboard}
+            onEditStoryboard={editStageStoryboard}
+            onPreviewCameraMove={previewStageCameraMove}
+            onApplyCameraMove={applyStageCameraMove}
             onClose={closeEditor}
           />
         </Suspense>
