@@ -3,7 +3,6 @@
 Browsing reads saved project state without taking an editing lease; source
 preparation verifies bytes and preserves node identity until confirmation.
 """
-from io import BytesIO
 from types import SimpleNamespace
 from uuid import UUID
 from typing import Literal
@@ -109,14 +108,12 @@ def library_routes(projects):
         src = value.get('src', '')
         mime = value.get('mimeType') or (src[5:].split(';', 1)[0] if src.startswith('data:') else 'application/octet-stream')
         if size == 'thumb':
-            try:
-                data = stream.read()
-            finally:
-                stream.close()
-            rendered = thumbnails.preview(preview_key, data, value.get('kind') or '')
+            rendered = thumbnails.preview_stream(
+                preview_key, stream, value.get('kind') or '', mime_type=mime)
             if rendered:
+                stream.close()
                 return Response(rendered, media_type='image/jpeg', headers={'Cache-Control': MEDIA_CACHE})
-            stream = BytesIO(data)
+            stream.seek(0)
         return media_response(
             stream, asset.metadata,
             {'Accept-Ranges': 'bytes', 'Cache-Control': MEDIA_CACHE},
