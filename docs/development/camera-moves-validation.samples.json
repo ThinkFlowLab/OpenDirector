@@ -1,0 +1,3990 @@
+{
+  "schema": 1,
+  "environment": {
+    "os": "Linux x86_64",
+    "node": "25.2.1",
+    "python": "3.12.3",
+    "chromium": "159.0.8154.6",
+    "renderer": "SwiftShader",
+    "viewport": [
+      1700,
+      1100
+    ],
+    "devicePixelRatio": 1,
+    "export": [
+      1280,
+      720,
+      25,
+      2.4
+    ]
+  },
+  "sampleColumns": [
+    "feedbackMs",
+    "readyMs"
+  ],
+  "warmupsPerAction": 2,
+  "measuredPerAction": 10,
+  "percentile": "nearest-rank",
+  "baselineRevision": "521a642a26ac9e9d30ce99c13183dd92d508fb06",
+  "sourceSha256": {
+    "src/canvas/DirectorStage.tsx": "cbf280ec5342a05ff7ca43a2a8b8099ec99681252577756cf064ae7b5a4d188d",
+    "src/canvas/StageCameraMoveEditor.tsx": "0236142c9c69bd21ca83f9a90d6ea9d8a052dfeb1af8a582b1f70748283ba6f0",
+    "src/backend/mediaPublication.ts": "10c121913a72a25d9650170e1275afee35b8e9c3a6451b5da6ac20b2dfea6a67",
+    "packages/core/src/opendirector/domain/creation/commands.py": "14de8b32ea3479aefd9771b6605d2b6141b2e85832ba5db09ebfb085607d0693",
+    "packages/core/src/opendirector/application/creation_media_publication.py": "ffa550fc406e4f002fa0d34544a791f2e2085584f89b637f08bb7cd44a9e382d",
+    "tests/browser/director_stage_camera_moves_output.mjs": "e165e0f0c6cf0a8df1310ef4e626f1693457fb7dcf54583564873a241e7d8a70"
+  },
+  "productionBundleSha256": {
+    "baseline": {
+      "DirectorStage-B23DgpyR.js": "79c38c775e77fc8ade3257ca1425c6796d042275c3e3c0da34857d2cd0332e49",
+      "index-CpaM-_bW.js": "4bfdaad3dd61fd2ac97c68df872f6c96f62005c498979c202839b3620d90ceca"
+    },
+    "accepted": {
+      "DirectorStage-DS8hYRvk.js": "768f095cf9a4b66ecc956f5bb058e7dde35258020c38d54523c9c8a216e52472",
+      "index-BtBOb3Bv.js": "84afd93dc42f7744372f113960e043dabd59751f0619b175d99ba141d08d9bdb"
+    }
+  },
+  "runs": [
+    {
+      "build": "baseline-en-US",
+      "locale": "en-US",
+      "samples": {
+        "open": [
+          [
+            226.39999997615814,
+            226.39999997615814
+          ],
+          [
+            190,
+            190
+          ],
+          [
+            209,
+            209
+          ],
+          [
+            193.79999995231628,
+            193.79999995231628
+          ],
+          [
+            200.69999992847443,
+            200.69999992847443
+          ],
+          [
+            190.89999997615814,
+            190.89999997615814
+          ],
+          [
+            209.29999995231628,
+            209.29999995231628
+          ],
+          [
+            192.60000002384186,
+            192.60000002384186
+          ],
+          [
+            208,
+            208
+          ],
+          [
+            213.70000004768372,
+            213.70000004768372
+          ],
+          [
+            194.60000002384186,
+            194.60000002384186
+          ],
+          [
+            211,
+            211
+          ]
+        ],
+        "numeric": [
+          [
+            202.19999992847443,
+            263.2999999523163
+          ],
+          [
+            216,
+            288.10000002384186
+          ],
+          [
+            195.5,
+            260.89999997615814
+          ],
+          [
+            201.5,
+            268.7999999523163
+          ],
+          [
+            202.70000004768372,
+            278
+          ],
+          [
+            196.09999990463257,
+            267.89999997615814
+          ],
+          [
+            202.60000002384186,
+            278.7000000476837
+          ],
+          [
+            199.30000007152557,
+            265.60000002384186
+          ],
+          [
+            189.10000002384186,
+            258.2999999523163
+          ],
+          [
+            193.89999997615814,
+            263.60000002384186
+          ],
+          [
+            208.20000004768372,
+            279.7999999523163
+          ],
+          [
+            212.69999992847443,
+            286.6999999284744
+          ]
+        ],
+        "pointer": [
+          [
+            201.79999995231628,
+            201.79999995231628
+          ],
+          [
+            216.60000002384186,
+            216.60000002384186
+          ],
+          [
+            199.19999992847443,
+            199.19999992847443
+          ],
+          [
+            219.39999997615814,
+            219.39999997615814
+          ],
+          [
+            215.79999995231628,
+            215.79999995231628
+          ],
+          [
+            212.39999997615814,
+            212.39999997615814
+          ],
+          [
+            206.5,
+            206.5
+          ],
+          [
+            198.10000002384186,
+            198.10000002384186
+          ],
+          [
+            219.80000007152557,
+            219.80000007152557
+          ],
+          [
+            199,
+            199
+          ],
+          [
+            200.10000002384186,
+            200.10000002384186
+          ],
+          [
+            199.60000002384186,
+            199.60000002384186
+          ]
+        ]
+      },
+      "summary": {
+        "open": {
+          "feedbackP90": 211,
+          "readyMedian": 200.69999992847443,
+          "readyP90": 211
+        },
+        "numeric": {
+          "feedbackP90": 208.20000004768372,
+          "readyMedian": 267.89999997615814,
+          "readyP90": 279.7999999523163
+        },
+        "pointer": {
+          "feedbackP90": 219.39999997615814,
+          "readyMedian": 200.10000002384186,
+          "readyP90": 219.39999997615814
+        }
+      }
+    },
+    {
+      "build": "accepted-en-US",
+      "locale": "en-US",
+      "samples": {
+        "open": [
+          [
+            25.600000023841858,
+            121
+          ],
+          [
+            7,
+            84.20000004768372
+          ],
+          [
+            9.399999976158142,
+            78.10000002384186
+          ],
+          [
+            7.299999952316284,
+            81.10000002384186
+          ],
+          [
+            7.799999952316284,
+            78.29999995231628
+          ],
+          [
+            8.200000047683716,
+            77.89999997615814
+          ],
+          [
+            13.799999952316284,
+            89.29999995231628
+          ],
+          [
+            9.700000047683716,
+            109.70000004768372
+          ],
+          [
+            9,
+            89.60000002384186
+          ],
+          [
+            8.700000047683716,
+            82
+          ],
+          [
+            7.299999952316284,
+            77.59999990463257
+          ],
+          [
+            7.399999976158142,
+            83.19999992847443
+          ]
+        ],
+        "numeric": [
+          [
+            28.600000023841858,
+            102.19999992847443
+          ],
+          [
+            23.600000023841858,
+            124
+          ],
+          [
+            31.899999976158142,
+            109.79999995231628
+          ],
+          [
+            22,
+            90.60000002384186
+          ],
+          [
+            29.899999976158142,
+            107.30000007152557
+          ],
+          [
+            19.5,
+            119.89999997615814
+          ],
+          [
+            28.799999952316284,
+            129.19999992847443
+          ],
+          [
+            25.100000023841858,
+            127.89999997615814
+          ],
+          [
+            27.600000023841858,
+            102.70000004768372
+          ],
+          [
+            22.399999976158142,
+            99.09999990463257
+          ],
+          [
+            21.399999976158142,
+            92.89999997615814
+          ],
+          [
+            30.5,
+            98
+          ]
+        ],
+        "pointer": [
+          [
+            31.800000071525574,
+            132.20000004768372
+          ],
+          [
+            29,
+            112.5
+          ],
+          [
+            29.800000071525574,
+            136.60000002384186
+          ],
+          [
+            22.100000023841858,
+            105.80000007152557
+          ],
+          [
+            28.5,
+            137.5
+          ],
+          [
+            19.600000023841858,
+            99.20000004768372
+          ],
+          [
+            15.899999976158142,
+            104.70000004768372
+          ],
+          [
+            24.100000023841858,
+            124.5
+          ],
+          [
+            29.100000023841858,
+            108.10000002384186
+          ],
+          [
+            16.299999952316284,
+            104.89999997615814
+          ],
+          [
+            23.800000071525574,
+            140.80000007152557
+          ],
+          [
+            28.399999976158142,
+            137.70000004768372
+          ]
+        ]
+      },
+      "summary": {
+        "open": {
+          "feedbackP90": 9.700000047683716,
+          "readyMedian": 81.10000002384186,
+          "readyP90": 89.60000002384186
+        },
+        "numeric": {
+          "feedbackP90": 30.5,
+          "readyMedian": 102.70000004768372,
+          "readyP90": 127.89999997615814
+        },
+        "pointer": {
+          "feedbackP90": 29.100000023841858,
+          "readyMedian": 108.10000002384186,
+          "readyP90": 137.70000004768372
+        }
+      }
+    },
+    {
+      "build": "accepted-zh-CN",
+      "locale": "zh-CN",
+      "samples": {
+        "open": [
+          [
+            16,
+            132.70000004768372
+          ],
+          [
+            15.100000023841858,
+            88.20000004768372
+          ],
+          [
+            7.600000023841858,
+            78
+          ],
+          [
+            8,
+            101.5
+          ],
+          [
+            8.899999976158142,
+            85.39999997615814
+          ],
+          [
+            10.5,
+            80.29999995231628
+          ],
+          [
+            7.700000047683716,
+            84.60000002384186
+          ],
+          [
+            10.199999928474426,
+            76.29999995231628
+          ],
+          [
+            7.200000047683716,
+            86.89999997615814
+          ],
+          [
+            15.5,
+            89.19999992847443
+          ],
+          [
+            7.199999928474426,
+            74.89999997615814
+          ],
+          [
+            8.199999928474426,
+            83.60000002384186
+          ]
+        ],
+        "numeric": [
+          [
+            24,
+            103.09999990463257
+          ],
+          [
+            32.5,
+            133
+          ],
+          [
+            32.89999997615814,
+            108.69999992847443
+          ],
+          [
+            22.5,
+            95.90000009536743
+          ],
+          [
+            23.799999952316284,
+            140.89999997615814
+          ],
+          [
+            31.299999952316284,
+            109.29999995231628
+          ],
+          [
+            20.100000023841858,
+            101.89999997615814
+          ],
+          [
+            33.200000047683716,
+            137
+          ],
+          [
+            28.700000047683716,
+            107.80000007152557
+          ],
+          [
+            28.699999928474426,
+            102.5
+          ],
+          [
+            21.899999976158142,
+            125.19999992847443
+          ],
+          [
+            25.5,
+            125.79999995231628
+          ]
+        ],
+        "pointer": [
+          [
+            32.300000071525574,
+            109.5
+          ],
+          [
+            17.800000071525574,
+            118.10000002384186
+          ],
+          [
+            28.899999976158142,
+            129
+          ],
+          [
+            29,
+            103.29999995231628
+          ],
+          [
+            21.399999976158142,
+            107.5
+          ],
+          [
+            26.100000023841858,
+            109.89999997615814
+          ],
+          [
+            28.799999952316284,
+            131.60000002384186
+          ],
+          [
+            25.5,
+            109.69999992847443
+          ],
+          [
+            28.600000023841858,
+            105.30000007152557
+          ],
+          [
+            19.59999990463257,
+            107.5
+          ],
+          [
+            24.800000071525574,
+            102.60000002384186
+          ],
+          [
+            17.799999952316284,
+            102.79999995231628
+          ]
+        ]
+      },
+      "summary": {
+        "open": {
+          "feedbackP90": 10.5,
+          "readyMedian": 83.60000002384186,
+          "readyP90": 89.19999992847443
+        },
+        "numeric": {
+          "feedbackP90": 32.89999997615814,
+          "readyMedian": 108.69999992847443,
+          "readyP90": 137
+        },
+        "pointer": {
+          "feedbackP90": 28.899999976158142,
+          "readyMedian": 107.5,
+          "readyP90": 129
+        }
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "locale": "en-US",
+      "projectId": "a43b0827-d19d-4ff8-8850-ee313de74008",
+      "source": "storyboard",
+      "sha256": "c96e5d768c8e9a172104d57bd8c2e151418077f2bbb87dbaa15eef775373523c",
+      "evidence": {
+        "acceptedProjectCursor": 12,
+        "sourceEditorId": "1bf02c63-8883-495f-bd83-b8f1321f0443",
+        "sourceEditorRevision": 5,
+        "plan": {
+          "cameraSource": "storyboard",
+          "cameraId": null,
+          "width": 1280,
+          "height": 720,
+          "durationSeconds": 2.4,
+          "frameRate": 25
+        }
+      },
+      "duration": 2.4,
+      "fps": "25/1",
+      "frames": "60",
+      "observations": 37,
+      "maximumError320px": 1.143767257722961
+    },
+    {
+      "locale": "en-US",
+      "projectId": "a43b0827-d19d-4ff8-8850-ee313de74008",
+      "source": "spiral",
+      "sha256": "00cf3ed25a93029662bd0fd68c969c204f1f7f3b988ffdd263a51d8d9710e994",
+      "evidence": {
+        "acceptedProjectCursor": 15,
+        "sourceEditorId": "1bf02c63-8883-495f-bd83-b8f1321f0443",
+        "sourceEditorRevision": 6,
+        "plan": {
+          "cameraSource": "camera",
+          "cameraId": "spiral",
+          "width": 1280,
+          "height": 720,
+          "durationSeconds": 2.4,
+          "frameRate": 25
+        }
+      },
+      "duration": 2.4,
+      "fps": "25/1",
+      "frames": "60",
+      "observations": 37,
+      "maximumError320px": 2.475272036251813
+    },
+    {
+      "locale": "zh-CN",
+      "projectId": "59244e90-0b3e-4a48-b01a-8a5dd9aae02f",
+      "source": "storyboard",
+      "sha256": "571982792932abaf1ba91e29995a3a6436d010b2f09fb51c4ba7ea0cc0833a43",
+      "evidence": {
+        "acceptedProjectCursor": 12,
+        "sourceEditorId": "9328bdca-9a86-4a02-8da5-a1dc62fd4ee4",
+        "sourceEditorRevision": 5,
+        "plan": {
+          "cameraSource": "storyboard",
+          "cameraId": null,
+          "width": 1280,
+          "height": 720,
+          "durationSeconds": 2.4,
+          "frameRate": 25
+        }
+      },
+      "duration": 2.4,
+      "fps": "25/1",
+      "frames": "60",
+      "observations": 37,
+      "maximumError320px": 1.143767257722961
+    },
+    {
+      "locale": "zh-CN",
+      "projectId": "59244e90-0b3e-4a48-b01a-8a5dd9aae02f",
+      "source": "spiral",
+      "sha256": "a9f06e83c89c186c5b003af6abf6577d84a32bce484c1fc721bc8c94fd8ed8a5",
+      "evidence": {
+        "acceptedProjectCursor": 15,
+        "sourceEditorId": "9328bdca-9a86-4a02-8da5-a1dc62fd4ee4",
+        "sourceEditorRevision": 6,
+        "plan": {
+          "cameraSource": "camera",
+          "cameraId": "spiral",
+          "width": 1280,
+          "height": 720,
+          "durationSeconds": 2.4,
+          "frameRate": 25
+        }
+      },
+      "duration": 2.4,
+      "fps": "25/1",
+      "frames": "60",
+      "observations": 37,
+      "maximumError320px": 2.475272036251813
+    }
+  ],
+  "reviewIntegration": {
+    "date": "2026-12-04",
+    "scope": "Review integration 01–05; historical samples above remain unchanged",
+    "baselineBuild": {
+      "gitCommit": "1f478ff74a1f4c69bc179d4205e50d0c859080cb",
+      "build": "npm run build",
+      "buildExitCode": 0,
+      "buildLog": "/tmp/opendirector-camera-review/baseline-build.log",
+      "bundleSha256": {
+        "dist/index.html": "4295cdb842b5537dfc29719f9281e1894fab7543dddaed29c2344c420978a185",
+        "dist/assets/timelineRender-BhWAPhRK.js": "11c5f20a996f966187735dc63ae76652c86acf5554a3868353e660bdb3f9be7c",
+        "dist/assets/custom-coder-CSzaF0UD.js": "0922f11e1c5542934b216143c02cea12818a3486f29b75303c366f9358da5cf0",
+        "dist/assets/index-CZ9OgKc0.css": "2eff419e03dc67e2ef93c91ecf1119a64cbc0dcb22c225c16bc864b7f25fb153",
+        "dist/assets/index-BtBOb3Bv.js": "84afd93dc42f7744372f113960e043dabd59751f0619b175d99ba141d08d9bdb",
+        "dist/assets/DirectorStage-DS8hYRvk.js": "768f095cf9a4b66ecc956f5bb058e7dde35258020c38d54523c9c8a216e52472",
+        "dist/assets/open_director_logo-VLFVt7VI.png": "c68bbda2db93edfc638ca9974472b5bd5601b9b2c01880d5739142e8ce437203",
+        "dist/assets/canvas-en-US-BfXRv5Dk.webp": "47176ee44c0819d77fb8b6fc4363881e3e3cc59d533833f05d9bea66e17c80b3",
+        "dist/assets/__vite-browser-external-BIHI7g3E.js": "82507b0bb9ac4affaeb17c40968d830cbd6d14a2ffa04d8994faf1a78e58e1b5",
+        "dist/assets/mediabunny-aac-encoder-BoTc-zc9.js": "08fc9007dd4033378427f824ae4ad6ca062b95c8371f9aedf3b926213390e51c",
+        "dist/assets/moss-CvzmHDze.svg": "22dcee13e271125e23c4cea4a0e251bbc00c2f80852e71666b43f550d716c0ff",
+        "dist/assets/src-g3FhOw64.js": "3452e79e80e78760c953a03e3ee1919d4e86021b1968cfc8f9d652c9a490424d",
+        "dist/assets/mp4Export-TGs1Bnde.js": "68afc1ba4f1cd9552b455d0d1b9b79fc9228df005432a384723f52b07fd5933e",
+        "dist/assets/internlm-DDR49CDA.svg": "2507dd5e17f3ba47e0ed2c89181a677389a24620157aa4e56e9970dd5ecec2f9",
+        "dist/assets/canvas-zh-CN-CRMsmBME.webp": "78acfee5f68b63ee2a4bff002fe2de9820b073d8285ea79e8b92a3433ab5cbf9",
+        "dist/assets/mermaid-GHXKKRXX-DHbqWYcV.css": "588766799da176363e952f0592b26fa2bb10721e3c1a0aa3215812995b32184b",
+        "dist/assets/jiuwenswarm-CLYP6aTi.svg": "2fe205389ee2410bf3971f4b5baec73b4a29dbf8e7120fe994359b2dc329203b",
+        "dist/assets/open_director_logo_anim-CvdEwcN7.gif": "47ae10dab687ee905373c1d4682fbe89e3e1a85649cfb68554ee4b032c60f151",
+        "dist/assets/id3-LHI8bCc3.js": "2bc8dd650989aa10b23729cd90dd1c55edb43811684971790ece8ae66914b88e",
+        "dist/assets/mermaid-GHXKKRXX-BI2y1qS9.js": "4327507106a5da1c60634886011ecb434302e3e6f9a3f3d3265b3f57b3ea5424",
+        "dist/assets/highlighted-body-OFNGDK62-CIkbbYAi.js": "430db1da393d0f5cef8c4fc243a3ff68ed2f7ae39545384c394423e549c407f5",
+        "dist/assets/DirectorStage-Byasxm9a.css": "41cea098a09e3a9808bf23e57db568162ff36c3d4de1eefdf00a5d870fe8a225",
+        "dist/fonts/NunitoSans-OFL.txt": "d51d5ca233487ceb30d012c9a97e883ff7449a1fed2cd316871afd4ece4b38d4",
+        "dist/fonts/NotoSansCJKsc-Regular.otf": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+        "dist/fonts/manifest.json": "e4a74ce2500366d31ad24fc038bbd3b6a92a0987881ce77dc930fe5b003c0884",
+        "dist/fonts/NunitoSans-Latin.woff2": "29e3890496844a9ea81975c52771c587c872b4eb317026422d1995b88d21b57d",
+        "dist/fonts/LICENSE.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+      }
+    },
+    "finalBuild": {
+      "measuredAt": "2026-12-04T14:34:34.846950+00:00",
+      "baseCommit": "44c5f9b504beeb6e7c2ef24b409f2b78e499cdce",
+      "sourceSha256": {
+        "src/canvas/DirectorStage.tsx": "059a7ed429b34ad2bb66922ee0d96b4945efd1cbd1889d2d9e525140bfc09cba",
+        "src/canvas/StageCameraMoveEditor.tsx": "b099877724e1d8fd9b732b4bd16e0eda3c77de014ea46d4f4276c9cb026f2716",
+        "src/canvas/StageCameraMoveGeometry.tsx": "9c28d6b01c436a0e4889da7971629ff96662c78a633f3903e1217d822fbf712d",
+        "src/canvas/stageGeometryControls.ts": "c3d9baa4b4d3aa83874b1c86f0c0534c0d0742215c7db28630606e36167fc8ea",
+        "src/canvas/stageDocument.ts": "37c4ea4c50888b437352698e0f141664c91a351b6e7e55135f74e6b00b5d705d",
+        "src/canvas/stageCameraMoves.ts": "c550e71023aaaa552a4b9cf85dc3182ea4202ab33fe6fbca3b4a35dc9f3e87af",
+        "src/canvas/stageStoryboardThumbnailRender.ts": "469bcf79437d900379440baf53230356a98667d31ff92032862a1046463a3787",
+        "src/contracts/cameraMovePresets.json": "7195a2020f72c4a65e0e654531c92be529b1541cdfa626f29eddb7a39ddfd071",
+        "packages/core/src/opendirector/domain/creation/commands.py": "14de8b32ea3479aefd9771b6605d2b6141b2e85832ba5db09ebfb085607d0693",
+        "packages/core/src/opendirector/domain/creation/camera_moves.py": "62d3d60cc2d2fb39e40ad6e55a232a900afebefd9a13b408868c3d02dfd84004",
+        "tests/browser/director_stage_camera_moves_output.mjs": "bca2e3467e9a1ba6aea849b85c522497a051e1413fb72faa03b20ad1d530c465",
+        "tests/browser/director_stage_camera_up_rendering.mjs": "1bb60ea7b244f29555e5da4f9f7d47de931b26afa6578ee955e5e9c585f4a663"
+      },
+      "bundleSha256": {
+        "dist/assets/DirectorStage-Cv0dUxtr.css": "b25cc8b90478cf2bc2f9de7c86307b4aee1b18ac7f04d405d494eabb6c7d0143",
+        "dist/assets/DirectorStage-DusV1f-g.js": "4297256c8a6e67f56339c156a04d5146d235409472c40535f81c983f17b5266e",
+        "dist/assets/__vite-browser-external-BIHI7g3E.js": "82507b0bb9ac4affaeb17c40968d830cbd6d14a2ffa04d8994faf1a78e58e1b5",
+        "dist/assets/canvas-en-US-BfXRv5Dk.webp": "47176ee44c0819d77fb8b6fc4363881e3e3cc59d533833f05d9bea66e17c80b3",
+        "dist/assets/canvas-zh-CN-CRMsmBME.webp": "78acfee5f68b63ee2a4bff002fe2de9820b073d8285ea79e8b92a3433ab5cbf9",
+        "dist/assets/custom-coder-CSzaF0UD.js": "0922f11e1c5542934b216143c02cea12818a3486f29b75303c366f9358da5cf0",
+        "dist/assets/highlighted-body-OFNGDK62-CKKpAcSb.js": "2087789029e7db5eddd0502850b52c6949a4049eb5faabe8f21efdedb5982bf3",
+        "dist/assets/id3-LHI8bCc3.js": "2bc8dd650989aa10b23729cd90dd1c55edb43811684971790ece8ae66914b88e",
+        "dist/assets/index-CZ9OgKc0.css": "2eff419e03dc67e2ef93c91ecf1119a64cbc0dcb22c225c16bc864b7f25fb153",
+        "dist/assets/index-eiwXqPcR.js": "2f6ab733ae45fd961bcc9963209b156cecbe2d7c96557918bc33a6351f85cc1d",
+        "dist/assets/internlm-DDR49CDA.svg": "2507dd5e17f3ba47e0ed2c89181a677389a24620157aa4e56e9970dd5ecec2f9",
+        "dist/assets/jiuwenswarm-CLYP6aTi.svg": "2fe205389ee2410bf3971f4b5baec73b4a29dbf8e7120fe994359b2dc329203b",
+        "dist/assets/mediabunny-aac-encoder-BFYOcKQS.js": "8789834453be47972653efa25a4230c0c956c1f57ff0e6b0b3c6289863bfb9d4",
+        "dist/assets/mermaid-GHXKKRXX-C6Iv8iQa.js": "3cc9e8cc5f5fbc585c0883c7d7d8f05554d196439b55d80605cc8a40032c2dd8",
+        "dist/assets/mermaid-GHXKKRXX-DHbqWYcV.css": "588766799da176363e952f0592b26fa2bb10721e3c1a0aa3215812995b32184b",
+        "dist/assets/moss-CvzmHDze.svg": "22dcee13e271125e23c4cea4a0e251bbc00c2f80852e71666b43f550d716c0ff",
+        "dist/assets/mp4Export-C4k2z7mP.js": "c98c8f6ee48dda4b97c73a855b74c724d07ca690c3ba46622340e8d2b1925993",
+        "dist/assets/open_director_logo-VLFVt7VI.png": "c68bbda2db93edfc638ca9974472b5bd5601b9b2c01880d5739142e8ce437203",
+        "dist/assets/open_director_logo_anim-CvdEwcN7.gif": "47ae10dab687ee905373c1d4682fbe89e3e1a85649cfb68554ee4b032c60f151",
+        "dist/assets/src-g3FhOw64.js": "3452e79e80e78760c953a03e3ee1919d4e86021b1968cfc8f9d652c9a490424d",
+        "dist/assets/timelineRender-BnrH9jw4.js": "bd07969391c7fe0cf5f58517a196859523ac4008236216656991cad23cb32906",
+        "dist/fonts/LICENSE.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        "dist/fonts/NotoSansCJKsc-Regular.otf": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+        "dist/fonts/NunitoSans-Latin.woff2": "29e3890496844a9ea81975c52771c587c872b4eb317026422d1995b88d21b57d",
+        "dist/fonts/NunitoSans-OFL.txt": "d51d5ca233487ceb30d012c9a97e883ff7449a1fed2cd316871afd4ece4b38d4",
+        "dist/fonts/manifest.json": "e4a74ce2500366d31ad24fc038bbd3b6a92a0987881ce77dc930fe5b003c0884",
+        "dist/index.html": "1c256494d8a9b1782ef7b44cd8442ed0f6b00b3c413bc77ef0440cbdc4baf950"
+      },
+      "buildLog": "/tmp/opendirector-camera-review/ticket05-build.log"
+    },
+    "measurement": {
+      "serial": true,
+      "competingTeamWorkloads": false,
+      "warmupsPerKind": 2,
+      "measuredPerKind": 10,
+      "percentile": "nearest-rank",
+      "budgetsMs": {
+        "feedbackP90": 100,
+        "readyMedian": 500,
+        "readyP90": 1000
+      },
+      "geometryBaseline": "No corresponding control; final-only workload"
+    },
+    "runs": [
+      {
+        "build": "baseline-en-US",
+        "measuredAt": "2026-12-04T14:35:09.665Z",
+        "projectId": "212a9beb-3769-4a93-90e6-5870ebf121b0",
+        "documentId": "b519e6bf-240e-48c6-bfac-7e7996c0ca73",
+        "locale": "en-US",
+        "host": {
+          "platform": "linux",
+          "release": "5.15.167.4-microsoft-standard-WSL2",
+          "cpu": "Intel(R) Core(TM) i7-14650HX",
+          "logicalCpus": 24,
+          "load": [
+            2.32,
+            3.09,
+            2.9
+          ],
+          "freeMemory": 6791077888
+        },
+        "browser": "159.0.8154.6",
+        "viewport": {
+          "width": 1700,
+          "height": 1100
+        },
+        "dpr": 1,
+        "samples": [
+          {
+            "kind": "open",
+            "feedbackMs": 9,
+            "readyMs": 100
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.200000047683716,
+            "readyMs": 81.70000004768372
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.099999904632568,
+            "readyMs": 78.09999990463257
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.699999928474426,
+            "readyMs": 77.5
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 11.599999904632568,
+            "readyMs": 80.09999990463257
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.899999976158142,
+            "readyMs": 76.60000002384186
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 13,
+            "readyMs": 83.79999995231628
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.899999976158142,
+            "readyMs": 77.69999992847443
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 9,
+            "readyMs": 75
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 10.199999928474426,
+            "readyMs": 91
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.799999952316284,
+            "readyMs": 98.5
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 25.600000023841858,
+            "readyMs": 125.5
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 16.100000023841858,
+            "readyMs": 116.5
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31.800000071525574,
+            "readyMs": 132.10000002384186
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 32.200000047683716,
+            "readyMs": 131.80000007152557
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31.100000023841858,
+            "readyMs": 131.5
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 32.799999952316284,
+            "readyMs": 132.69999992847443
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 32.699999928474426,
+            "readyMs": 149.89999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 18.5,
+            "readyMs": 118.80000007152557
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 30.699999928474426,
+            "readyMs": 147.89999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 32.39999997615814,
+            "readyMs": 135.39999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 27.5,
+            "readyMs": 128.29999995231628
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 30.200000047683716,
+            "readyMs": 137.10000002384186
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 21.200000047683716,
+            "readyMs": 105.10000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 30.799999952316284,
+            "readyMs": 131.5
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.300000071525574,
+            "readyMs": 110.90000009536743
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 13,
+            "readyMs": 115.60000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 27,
+            "readyMs": 127.60000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 29.100000023841858,
+            "readyMs": 106.60000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 18.399999976158142,
+            "readyMs": 102.39999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 29,
+            "readyMs": 112.60000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.800000071525574,
+            "readyMs": 129.40000009536743
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.5,
+            "readyMs": 113.20000004768372
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 27.799999952316284,
+            "readyMs": 130.79999995231628
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 24.299999952316284,
+            "readyMs": 108.19999992847443
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.200000047683716,
+            "readyMs": 106.90000009536743
+          }
+        ],
+        "summary": {
+          "open": {
+            "feedbackP90": 13,
+            "readyMedian": 78.09999990463257,
+            "readyP90": 98.5
+          },
+          "numeric": {
+            "feedbackP90": 32.699999928474426,
+            "readyMedian": 131.80000007152557,
+            "readyP90": 147.89999997615814
+          },
+          "pointer": {
+            "feedbackP90": 29,
+            "readyMedian": 112.60000002384186,
+            "readyP90": 129.40000009536743
+          }
+        }
+      },
+      {
+        "build": "baseline-zh-CN",
+        "measuredAt": "2026-12-04T14:35:39.957Z",
+        "projectId": "4004a701-c8ad-4db4-b6b6-f6babb77ae3e",
+        "documentId": "6f80fe41-4e80-4dad-a4e3-34177e7cea6e",
+        "locale": "zh-CN",
+        "host": {
+          "platform": "linux",
+          "release": "5.15.167.4-microsoft-standard-WSL2",
+          "cpu": "Intel(R) Core(TM) i7-14650HX",
+          "logicalCpus": 24,
+          "load": [
+            2.95,
+            3.18,
+            2.94
+          ],
+          "freeMemory": 6788087808
+        },
+        "browser": "159.0.8154.6",
+        "viewport": {
+          "width": 1700,
+          "height": 1100
+        },
+        "dpr": 1,
+        "samples": [
+          {
+            "kind": "open",
+            "feedbackMs": 27.90000009536743,
+            "readyMs": 127.10000002384186
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 11.400000095367432,
+            "readyMs": 88.5
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 14.600000023841858,
+            "readyMs": 83.89999997615814
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.5,
+            "readyMs": 80.89999997615814
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 13.300000071525574,
+            "readyMs": 96.30000007152557
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 11.799999952316284,
+            "readyMs": 92.59999990463257
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 9,
+            "readyMs": 82.5
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.799999952316284,
+            "readyMs": 79
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 14.5,
+            "readyMs": 95.90000009536743
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 10.100000023841858,
+            "readyMs": 81.80000007152557
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.399999976158142,
+            "readyMs": 85
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 15.799999952316284,
+            "readyMs": 89
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 13.799999952316284,
+            "readyMs": 88.20000004768372
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 23,
+            "readyMs": 93.70000004768372
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 24.299999952316284,
+            "readyMs": 103.39999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 19.399999976158142,
+            "readyMs": 136.60000002384186
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 28.299999952316284,
+            "readyMs": 110.69999992847443
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 32.5,
+            "readyMs": 132.80000007152557
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31,
+            "readyMs": 114.20000004768372
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31,
+            "readyMs": 104.80000007152557
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 22.699999928474426,
+            "readyMs": 96.29999995231628
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 17,
+            "readyMs": 117
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 32.5,
+            "readyMs": 132.69999992847443
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 17.800000071525574,
+            "readyMs": 95.70000004768372
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 19.299999952316284,
+            "readyMs": 119.60000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.700000047683716,
+            "readyMs": 103.20000004768372
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 21.40000009536743,
+            "readyMs": 122
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 30.799999952316284,
+            "readyMs": 126.89999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 14.800000071525574,
+            "readyMs": 109.10000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 17.59999990463257,
+            "readyMs": 111.39999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 19.100000023841858,
+            "readyMs": 119.39999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.700000047683716,
+            "readyMs": 108.10000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 16.699999928474426,
+            "readyMs": 117.09999990463257
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.600000023841858,
+            "readyMs": 129
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.899999976158142,
+            "readyMs": 112.10000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 12.899999976158142,
+            "readyMs": 98.19999992847443
+          }
+        ],
+        "summary": {
+          "open": {
+            "feedbackP90": 14.600000023841858,
+            "readyMedian": 83.89999997615814,
+            "readyP90": 95.90000009536743
+          },
+          "numeric": {
+            "feedbackP90": 32.5,
+            "readyMedian": 110.69999992847443,
+            "readyP90": 132.80000007152557
+          },
+          "pointer": {
+            "feedbackP90": 28.899999976158142,
+            "readyMedian": 112.10000002384186,
+            "readyP90": 126.89999997615814
+          }
+        }
+      },
+      {
+        "build": "en-US",
+        "measuredAt": "2026-12-04T14:36:18.087Z",
+        "projectId": "ae6a7e3c-34b6-4aea-9711-f5ea6b3a3cbd",
+        "documentId": "2c651b76-28de-477c-8e55-a3cfac70480b",
+        "locale": "en-US",
+        "host": {
+          "platform": "linux",
+          "release": "5.15.167.4-microsoft-standard-WSL2",
+          "cpu": "Intel(R) Core(TM) i7-14650HX",
+          "logicalCpus": 24,
+          "load": [
+            2.98,
+            3.14,
+            2.93
+          ],
+          "freeMemory": 6724964352
+        },
+        "browser": "159.0.8154.6",
+        "viewport": {
+          "width": 1700,
+          "height": 1100
+        },
+        "dpr": 1,
+        "samples": [
+          {
+            "kind": "open",
+            "feedbackMs": 11.100000023841858,
+            "readyMs": 98.69999992847443
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 15,
+            "readyMs": 88.39999997615814
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 12.199999928474426,
+            "readyMs": 89.29999995231628
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.699999928474426,
+            "readyMs": 84.69999992847443
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.200000047683716,
+            "readyMs": 80.30000007152557
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 11.5,
+            "readyMs": 87.29999995231628
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.600000023841858,
+            "readyMs": 86.5
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.099999904632568,
+            "readyMs": 82
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.899999976158142,
+            "readyMs": 84.5
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 9.800000071525574,
+            "readyMs": 83.20000004768372
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 13.699999928474426,
+            "readyMs": 92.19999992847443
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.099999904632568,
+            "readyMs": 85.79999995231628
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 19.800000071525574,
+            "readyMs": 90.80000007152557
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 26.799999952316284,
+            "readyMs": 127.89999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 27.90000009536743,
+            "readyMs": 104.30000007152557
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 20.600000023841858,
+            "readyMs": 120.79999995231628
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 30.399999976158142,
+            "readyMs": 105.69999992847443
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 20.100000023841858,
+            "readyMs": 137.20000004768372
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 30.799999952316284,
+            "readyMs": 109.70000004768372
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 17.799999952316284,
+            "readyMs": 98.39999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 32.5,
+            "readyMs": 113.60000002384186
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31.700000047683716,
+            "readyMs": 132.10000002384186
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31.399999976158142,
+            "readyMs": 111.09999990463257
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 19.100000023841858,
+            "readyMs": 91.29999995231628
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 26.5,
+            "readyMs": 104.40000009536743
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 18.100000023841858,
+            "readyMs": 118.5
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 29.199999928474426,
+            "readyMs": 106.5
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 19.300000071525574,
+            "readyMs": 103.20000004768372
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 24.399999976158142,
+            "readyMs": 105.20000004768372
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 14.399999976158142,
+            "readyMs": 103.5
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 23.600000023841858,
+            "readyMs": 124.30000007152557
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 27.899999976158142,
+            "readyMs": 128.20000004768372
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.600000023841858,
+            "readyMs": 106.79999995231628
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 17.5,
+            "readyMs": 118.10000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 29.200000047683716,
+            "readyMs": 102.89999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 21.899999976158142,
+            "readyMs": 105.10000002384186
+          },
+          {
+            "kind": "geometry",
+            "index": 0,
+            "feedbackMs": 134.79999995231628,
+            "readyMs": 240.29999995231628,
+            "before": {
+              "x": 0,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40829612139278737,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 1,
+            "feedbackMs": 64,
+            "readyMs": 180.5,
+            "before": {
+              "x": 0.40829612139278737,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.0012270572999177887,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 2,
+            "feedbackMs": 64.89999997615814,
+            "readyMs": 166,
+            "before": {
+              "x": -0.0012270572999177887,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40709803984121606,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 3,
+            "feedbackMs": 64.19999992847443,
+            "readyMs": 180.79999995231628,
+            "before": {
+              "x": 0.40709803984121606,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.002449305822175063,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 4,
+            "feedbackMs": 64.5,
+            "readyMs": 181.19999992847443,
+            "before": {
+              "x": -0.002449305822175063,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.4058949345623013,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 5,
+            "feedbackMs": 65,
+            "readyMs": 184.30000007152557,
+            "before": {
+              "x": 0.4058949345623013,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.00368151470692224,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 6,
+            "feedbackMs": 64.29999995231628,
+            "readyMs": 182.29999995231628,
+            "before": {
+              "x": -0.00368151470692224,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40468503135714373,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 7,
+            "feedbackMs": 65,
+            "readyMs": 181.29999995231628,
+            "before": {
+              "x": 0.40468503135714373,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.00491092582090813,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 8,
+            "feedbackMs": 64.70000004768372,
+            "readyMs": 190.70000004768372,
+            "before": {
+              "x": -0.00491092582090813,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.4034748925749878,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 9,
+            "feedbackMs": 64.60000002384186,
+            "readyMs": 182.90000009536743,
+            "before": {
+              "x": 0.4034748925749878,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.006150317908985681,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 10,
+            "feedbackMs": 63.299999952316284,
+            "readyMs": 196.39999997615814,
+            "before": {
+              "x": -0.006150317908985681,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40227144964057304,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 11,
+            "feedbackMs": 61.800000071525574,
+            "readyMs": 179.39999997615814,
+            "before": {
+              "x": 0.40227144964057304,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.007366433349413892,
+              "y": 2,
+              "z": 10
+            }
+          }
+        ],
+        "summary": {
+          "open": {
+            "feedbackP90": 12.199999928474426,
+            "readyMedian": 84.69999992847443,
+            "readyP90": 89.29999995231628
+          },
+          "numeric": {
+            "feedbackP90": 31.700000047683716,
+            "readyMedian": 109.70000004768372,
+            "readyP90": 132.10000002384186
+          },
+          "pointer": {
+            "feedbackP90": 29.199999928474426,
+            "readyMedian": 105.20000004768372,
+            "readyP90": 124.30000007152557
+          },
+          "geometry": {
+            "feedbackP90": 65,
+            "readyMedian": 181.29999995231628,
+            "readyP90": 190.70000004768372
+          }
+        }
+      },
+      {
+        "build": "zh-CN",
+        "measuredAt": "2026-12-04T14:38:08.329Z",
+        "projectId": "bdbded23-aa21-4f11-8de8-f2b5a547f8ed",
+        "documentId": "2ab3e91e-2afe-4927-880a-50ed23db906c",
+        "locale": "zh-CN",
+        "host": {
+          "platform": "linux",
+          "release": "5.15.167.4-microsoft-standard-WSL2",
+          "cpu": "Intel(R) Core(TM) i7-14650HX",
+          "logicalCpus": 24,
+          "load": [
+            5.94,
+            3.82,
+            3.18
+          ],
+          "freeMemory": 5399240704
+        },
+        "browser": "159.0.8154.6",
+        "viewport": {
+          "width": 1700,
+          "height": 1100
+        },
+        "dpr": 1,
+        "samples": [
+          {
+            "kind": "open",
+            "feedbackMs": 24.399999976158142,
+            "readyMs": 117.69999992847443
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 13.100000023841858,
+            "readyMs": 87.39999997615814
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.600000023841858,
+            "readyMs": 79.60000002384186
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.399999976158142,
+            "readyMs": 81.79999995231628
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 12.700000047683716,
+            "readyMs": 95
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8.100000023841858,
+            "readyMs": 81.60000002384186
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 12.399999976158142,
+            "readyMs": 89.09999990463257
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.899999976158142,
+            "readyMs": 83.89999997615814
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.799999952316284,
+            "readyMs": 75.09999990463257
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.800000071525574,
+            "readyMs": 82.70000004768372
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 7.600000023841858,
+            "readyMs": 76.5
+          },
+          {
+            "kind": "open",
+            "feedbackMs": 8,
+            "readyMs": 85.39999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 25.399999976158142,
+            "readyMs": 125.89999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 28,
+            "readyMs": 128.39999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 23.799999952316284,
+            "readyMs": 127.59999990463257
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 25.600000023841858,
+            "readyMs": 105.79999995231628
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 18.800000071525574,
+            "readyMs": 136
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31.600000023841858,
+            "readyMs": 132
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31.799999952316284,
+            "readyMs": 132.60000002384186
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 30.200000047683716,
+            "readyMs": 130.39999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 29.399999976158142,
+            "readyMs": 145.79999995231628
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 28.899999976158142,
+            "readyMs": 111.89999997615814
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 31,
+            "readyMs": 130.60000002384186
+          },
+          {
+            "kind": "numeric",
+            "feedbackMs": 28.299999952316284,
+            "readyMs": 108.29999995231628
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 18.600000023841858,
+            "readyMs": 105.89999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 25.5,
+            "readyMs": 107.69999992847443
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 13.700000047683716,
+            "readyMs": 108.70000004768372
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 17.699999928474426,
+            "readyMs": 104.60000002384186
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 24.700000047683716,
+            "readyMs": 125
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 29.600000023841858,
+            "readyMs": 105.79999995231628
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 20.59999990463257,
+            "readyMs": 104.59999990463257
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 28.5,
+            "readyMs": 111.39999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 10.699999928474426,
+            "readyMs": 94.5
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 29.59999990463257,
+            "readyMs": 141
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 17.799999952316284,
+            "readyMs": 106.39999997615814
+          },
+          {
+            "kind": "pointer",
+            "feedbackMs": 23.200000047683716,
+            "readyMs": 124
+          },
+          {
+            "kind": "geometry",
+            "index": 0,
+            "feedbackMs": 31.800000071525574,
+            "readyMs": 148.40000009536743,
+            "before": {
+              "x": 0,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40829612139278737,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 1,
+            "feedbackMs": 61.89999997615814,
+            "readyMs": 178.30000007152557,
+            "before": {
+              "x": 0.40829612139278737,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.0012270572999177887,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 2,
+            "feedbackMs": 64.80000007152557,
+            "readyMs": 181.30000007152557,
+            "before": {
+              "x": -0.0012270572999177887,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40709803984121606,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 3,
+            "feedbackMs": 63.799999952316284,
+            "readyMs": 180.29999995231628,
+            "before": {
+              "x": 0.40709803984121606,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.002449305822175063,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 4,
+            "feedbackMs": 63.699999928474426,
+            "readyMs": 181.79999995231628,
+            "before": {
+              "x": -0.002449305822175063,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.4058949345623013,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 5,
+            "feedbackMs": 64.60000002384186,
+            "readyMs": 187.10000002384186,
+            "before": {
+              "x": 0.4058949345623013,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.00368151470692224,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 6,
+            "feedbackMs": 64.39999997615814,
+            "readyMs": 183.79999995231628,
+            "before": {
+              "x": -0.00368151470692224,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40468503135714373,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 7,
+            "feedbackMs": 30.699999928474426,
+            "readyMs": 147.29999995231628,
+            "before": {
+              "x": 0.40468503135714373,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.00491092582090813,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 8,
+            "feedbackMs": 65.60000002384186,
+            "readyMs": 198.5,
+            "before": {
+              "x": -0.00491092582090813,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.4034748925749878,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 9,
+            "feedbackMs": 64.80000007152557,
+            "readyMs": 197.5,
+            "before": {
+              "x": 0.4034748925749878,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.006150317908985681,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 10,
+            "feedbackMs": 64.29999995231628,
+            "readyMs": 197.39999997615814,
+            "before": {
+              "x": -0.006150317908985681,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": 0.40227144964057304,
+              "y": 2,
+              "z": 10
+            }
+          },
+          {
+            "kind": "geometry",
+            "index": 11,
+            "feedbackMs": 64.10000002384186,
+            "readyMs": 180.20000004768372,
+            "before": {
+              "x": 0.40227144964057304,
+              "y": 2,
+              "z": 10
+            },
+            "after": {
+              "x": -0.007366433349413892,
+              "y": 2,
+              "z": 10
+            }
+          }
+        ],
+        "summary": {
+          "open": {
+            "feedbackP90": 12.399999976158142,
+            "readyMedian": 81.79999995231628,
+            "readyP90": 89.09999990463257
+          },
+          "numeric": {
+            "feedbackP90": 31.600000023841858,
+            "readyMedian": 130.39999997615814,
+            "readyP90": 136
+          },
+          "pointer": {
+            "feedbackP90": 29.59999990463257,
+            "readyMedian": 106.39999997615814,
+            "readyP90": 125
+          },
+          "geometry": {
+            "feedbackP90": 64.80000007152557,
+            "readyMedian": 181.79999995231628,
+            "readyP90": 197.5
+          }
+        }
+      }
+    ],
+    "media": [
+      {
+        "locale": "en-US",
+        "projectId": "ae6a7e3c-34b6-4aea-9711-f5ea6b3a3cbd",
+        "documentId": "2c651b76-28de-477c-8e55-a3cfac70480b",
+        "savedGeometry": {
+          "position": {
+            "x": 0.26596972164283317,
+            "y": 2,
+            "z": 10
+          },
+          "target": {
+            "x": 0.43795953847489955,
+            "y": 2.05,
+            "z": 0
+          },
+          "fov": 45,
+          "roll": 0
+        },
+        "registeredModel": {
+          "assetId": "3f1997ce-3577-5b3b-a592-1ce45c0303e1",
+          "revision": 1,
+          "fingerprint": "sha256:672727744b8734a5ede57c3f9ae169126089e86830c4d6d22e2713d6cba3482f",
+          "kind": "file"
+        },
+        "renders": [
+          {
+            "source": "storyboard",
+            "acceptedEditorRevision": 6,
+            "acceptedProjectCursor": 13,
+            "acceptedClip": {
+              "id": "a1413a79-e022-47c6-8a9b-ee10bbebcc41",
+              "name": "Agent intervening recipe",
+              "presetId": "spiral-rise",
+              "algorithmVersion": 1,
+              "start": 0,
+              "duration": 2.4,
+              "startingPose": {
+                "position": {
+                  "x": 0.26596972164283317,
+                  "y": 2,
+                  "z": 10
+                },
+                "target": {
+                  "x": 0.43795953847489955,
+                  "y": 2.05,
+                  "z": 0
+                },
+                "fov": 45,
+                "roll": 0
+              },
+              "parameters": {
+                "height": 1,
+                "center": {
+                  "x": 0,
+                  "y": 2,
+                  "z": 0
+                },
+                "orbitDirection": "clockwise",
+                "sweep": 75,
+                "distance": 1
+              },
+              "easing": {
+                "kind": "linear"
+              }
+            },
+            "publishedFingerprint": "sha256:cf70b3eb4978e53b684d37830f237732a72041156d551cf4d0089780f4dfb2b5",
+            "mp4Sha256": "cf70b3eb4978e53b684d37830f237732a72041156d551cf4d0089780f4dfb2b5",
+            "probe": {
+              "duration": 2.4,
+              "stream": {
+                "index": 0,
+                "codec_name": "h264",
+                "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+                "profile": "High",
+                "level": 31,
+                "codec_type": "video",
+                "codec_tag_string": "avc1",
+                "codec_tag": "0x31637661",
+                "mime_codec_string": "avc1.640c1f",
+                "width": 1280,
+                "height": 720,
+                "coded_width": 1280,
+                "coded_height": 720,
+                "has_b_frames": 0,
+                "pix_fmt": "yuvj420p",
+                "color_range": "pc",
+                "color_space": "bt709",
+                "color_transfer": "iec61966-2-1",
+                "color_primaries": "bt709",
+                "chroma_location": "left",
+                "field_order": "progressive",
+                "refs": 1,
+                "is_avc": "true",
+                "nal_length_size": "4",
+                "id": "0x1",
+                "r_frame_rate": "25/1",
+                "avg_frame_rate": "25/1",
+                "time_base": "1/57600",
+                "start_pts": 0,
+                "start_time": "0.000000",
+                "duration_ts": 138240,
+                "duration": "2.400000",
+                "bit_rate": "1398076",
+                "bits_per_raw_sample": "8",
+                "nb_frames": "60",
+                "nb_read_frames": "60",
+                "extradata_size": 38,
+                "disposition": {
+                  "default": 1,
+                  "dub": 0,
+                  "original": 0,
+                  "comment": 0,
+                  "lyrics": 0,
+                  "karaoke": 0,
+                  "forced": 0,
+                  "hearing_impaired": 0,
+                  "visual_impaired": 0,
+                  "clean_effects": 0,
+                  "attached_pic": 0,
+                  "timed_thumbnails": 0,
+                  "non_diegetic": 0,
+                  "captions": 0,
+                  "descriptions": 0,
+                  "metadata": 0,
+                  "dependent": 0,
+                  "still_image": 0,
+                  "multilayer": 0
+                },
+                "tags": {
+                  "creation_time": "2026-12-04T14:36:47.000000Z",
+                  "language": "und",
+                  "handler_name": "MediabunnyVideoHandler",
+                  "encoder": "Mediabunny v1.62.1"
+                }
+              },
+              "colors": [
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ]
+              ]
+            },
+            "landmarkComparisons": 37,
+            "frames": [
+              0,
+              5,
+              10,
+              19,
+              20,
+              25,
+              30,
+              39,
+              40,
+              45,
+              50,
+              59
+            ],
+            "maxErrorPx": 1.160817528752729,
+            "tolerancePx": 3,
+            "comparisonRaster": [
+              320,
+              180
+            ]
+          },
+          {
+            "source": "spiral",
+            "acceptedEditorRevision": 7,
+            "acceptedProjectCursor": 16,
+            "acceptedClip": {
+              "id": "a1413a79-e022-47c6-8a9b-ee10bbebcc41",
+              "name": "Later storyboard",
+              "presetId": "spiral-rise",
+              "algorithmVersion": 1,
+              "start": 0,
+              "duration": 2.4,
+              "startingPose": {
+                "position": {
+                  "x": 0.26596972164283317,
+                  "y": 2,
+                  "z": 10
+                },
+                "target": {
+                  "x": 0.43795953847489955,
+                  "y": 2.05,
+                  "z": 0
+                },
+                "fov": 45,
+                "roll": 0
+              },
+              "parameters": {
+                "height": 1,
+                "center": {
+                  "x": 0,
+                  "y": 2,
+                  "z": 0
+                },
+                "orbitDirection": "clockwise",
+                "sweep": 120,
+                "distance": 1
+              },
+              "easing": {
+                "kind": "linear"
+              }
+            },
+            "publishedFingerprint": "sha256:a6e43f94a9c2492a386dfc78f77b66a595594e46a503ede0f74e5c0687a9f7c5",
+            "mp4Sha256": "a6e43f94a9c2492a386dfc78f77b66a595594e46a503ede0f74e5c0687a9f7c5",
+            "probe": {
+              "duration": 2.4,
+              "stream": {
+                "index": 0,
+                "codec_name": "h264",
+                "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+                "profile": "High",
+                "level": 31,
+                "codec_type": "video",
+                "codec_tag_string": "avc1",
+                "codec_tag": "0x31637661",
+                "mime_codec_string": "avc1.640c1f",
+                "width": 1280,
+                "height": 720,
+                "coded_width": 1280,
+                "coded_height": 720,
+                "has_b_frames": 0,
+                "pix_fmt": "yuvj420p",
+                "color_range": "pc",
+                "color_space": "bt709",
+                "color_transfer": "iec61966-2-1",
+                "color_primaries": "bt709",
+                "chroma_location": "left",
+                "field_order": "progressive",
+                "refs": 1,
+                "is_avc": "true",
+                "nal_length_size": "4",
+                "id": "0x1",
+                "r_frame_rate": "25/1",
+                "avg_frame_rate": "25/1",
+                "time_base": "1/25",
+                "start_pts": 0,
+                "start_time": "0.000000",
+                "duration_ts": 60,
+                "duration": "2.400000",
+                "bit_rate": "1763193",
+                "bits_per_raw_sample": "8",
+                "nb_frames": "60",
+                "nb_read_frames": "60",
+                "extradata_size": 38,
+                "disposition": {
+                  "default": 1,
+                  "dub": 0,
+                  "original": 0,
+                  "comment": 0,
+                  "lyrics": 0,
+                  "karaoke": 0,
+                  "forced": 0,
+                  "hearing_impaired": 0,
+                  "visual_impaired": 0,
+                  "clean_effects": 0,
+                  "attached_pic": 0,
+                  "timed_thumbnails": 0,
+                  "non_diegetic": 0,
+                  "captions": 0,
+                  "descriptions": 0,
+                  "metadata": 0,
+                  "dependent": 0,
+                  "still_image": 0,
+                  "multilayer": 0
+                },
+                "tags": {
+                  "creation_time": "2026-12-04T14:36:58.000000Z",
+                  "language": "und",
+                  "handler_name": "MediabunnyVideoHandler",
+                  "encoder": "Mediabunny v1.62.1"
+                }
+              },
+              "colors": [
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  43,
+                  46
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  44,
+                  48
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  42,
+                  47
+                ],
+                [
+                  39,
+                  42,
+                  47
+                ],
+                [
+                  39,
+                  42,
+                  47
+                ],
+                [
+                  39,
+                  42,
+                  47
+                ],
+                [
+                  39,
+                  42,
+                  47
+                ],
+                [
+                  38,
+                  42,
+                  46
+                ],
+                [
+                  38,
+                  41,
+                  46
+                ],
+                [
+                  38,
+                  41,
+                  46
+                ],
+                [
+                  38,
+                  41,
+                  46
+                ],
+                [
+                  38,
+                  41,
+                  46
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  40,
+                  45
+                ],
+                [
+                  37,
+                  40,
+                  45
+                ],
+                [
+                  37,
+                  40,
+                  45
+                ]
+              ]
+            },
+            "landmarkComparisons": 37,
+            "frames": [
+              0,
+              5,
+              10,
+              19,
+              20,
+              25,
+              30,
+              39,
+              40,
+              45,
+              50,
+              59
+            ],
+            "maxErrorPx": 1.8792781098365718,
+            "tolerancePx": 3,
+            "comparisonRaster": [
+              320,
+              180
+            ]
+          }
+        ],
+        "evidenceSha256": "e1cd5abeaa1cffce716b47cd6175b3088f4422cb4fd71507c48242e995397c2e"
+      },
+      {
+        "locale": "zh-CN",
+        "projectId": "bdbded23-aa21-4f11-8de8-f2b5a547f8ed",
+        "documentId": "2ab3e91e-2afe-4927-880a-50ed23db906c",
+        "savedGeometry": {
+          "position": {
+            "x": 0.26596972164283317,
+            "y": 2,
+            "z": 10
+          },
+          "target": {
+            "x": 0.43795953847489955,
+            "y": 2.05,
+            "z": 0
+          },
+          "fov": 45,
+          "roll": 0
+        },
+        "registeredModel": {
+          "assetId": "a8bca315-697d-5c42-a10d-7d1eb7eede12",
+          "revision": 1,
+          "fingerprint": "sha256:672727744b8734a5ede57c3f9ae169126089e86830c4d6d22e2713d6cba3482f",
+          "kind": "file"
+        },
+        "renders": [
+          {
+            "source": "storyboard",
+            "acceptedEditorRevision": 6,
+            "acceptedProjectCursor": 13,
+            "acceptedClip": {
+              "id": "6fdb53f5-697a-4548-b468-97ecf89034e8",
+              "name": "Agent intervening recipe",
+              "presetId": "spiral-rise",
+              "algorithmVersion": 1,
+              "start": 0,
+              "duration": 2.4,
+              "startingPose": {
+                "position": {
+                  "x": 0.26596972164283317,
+                  "y": 2,
+                  "z": 10
+                },
+                "target": {
+                  "x": 0.43795953847489955,
+                  "y": 2.05,
+                  "z": 0
+                },
+                "fov": 45,
+                "roll": 0
+              },
+              "parameters": {
+                "height": 1,
+                "center": {
+                  "x": 0,
+                  "y": 2,
+                  "z": 0
+                },
+                "orbitDirection": "clockwise",
+                "sweep": 75,
+                "distance": 1
+              },
+              "easing": {
+                "kind": "linear"
+              }
+            },
+            "publishedFingerprint": "sha256:e033160927a0b1b091f929dbb59f9d80b3779a5f66c120758387d5bef78fff24",
+            "mp4Sha256": "e033160927a0b1b091f929dbb59f9d80b3779a5f66c120758387d5bef78fff24",
+            "probe": {
+              "duration": 2.4,
+              "stream": {
+                "index": 0,
+                "codec_name": "h264",
+                "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+                "profile": "High",
+                "level": 31,
+                "codec_type": "video",
+                "codec_tag_string": "avc1",
+                "codec_tag": "0x31637661",
+                "mime_codec_string": "avc1.640c1f",
+                "width": 1280,
+                "height": 720,
+                "coded_width": 1280,
+                "coded_height": 720,
+                "has_b_frames": 0,
+                "pix_fmt": "yuvj420p",
+                "color_range": "pc",
+                "color_space": "bt709",
+                "color_transfer": "iec61966-2-1",
+                "color_primaries": "bt709",
+                "chroma_location": "left",
+                "field_order": "progressive",
+                "refs": 1,
+                "is_avc": "true",
+                "nal_length_size": "4",
+                "id": "0x1",
+                "r_frame_rate": "25/1",
+                "avg_frame_rate": "25/1",
+                "time_base": "1/57600",
+                "start_pts": 0,
+                "start_time": "0.000000",
+                "duration_ts": 138240,
+                "duration": "2.400000",
+                "bit_rate": "1399913",
+                "bits_per_raw_sample": "8",
+                "nb_frames": "60",
+                "nb_read_frames": "60",
+                "extradata_size": 38,
+                "disposition": {
+                  "default": 1,
+                  "dub": 0,
+                  "original": 0,
+                  "comment": 0,
+                  "lyrics": 0,
+                  "karaoke": 0,
+                  "forced": 0,
+                  "hearing_impaired": 0,
+                  "visual_impaired": 0,
+                  "clean_effects": 0,
+                  "attached_pic": 0,
+                  "timed_thumbnails": 0,
+                  "non_diegetic": 0,
+                  "captions": 0,
+                  "descriptions": 0,
+                  "metadata": 0,
+                  "dependent": 0,
+                  "still_image": 0,
+                  "multilayer": 0
+                },
+                "tags": {
+                  "creation_time": "2026-12-04T14:38:36.000000Z",
+                  "language": "und",
+                  "handler_name": "MediabunnyVideoHandler",
+                  "encoder": "Mediabunny v1.62.1"
+                }
+              },
+              "colors": [
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ]
+              ]
+            },
+            "landmarkComparisons": 37,
+            "frames": [
+              0,
+              5,
+              10,
+              19,
+              20,
+              25,
+              30,
+              39,
+              40,
+              45,
+              50,
+              59
+            ],
+            "maxErrorPx": 1.160817528752729,
+            "tolerancePx": 3,
+            "comparisonRaster": [
+              320,
+              180
+            ]
+          },
+          {
+            "source": "spiral",
+            "acceptedEditorRevision": 7,
+            "acceptedProjectCursor": 16,
+            "acceptedClip": {
+              "id": "6fdb53f5-697a-4548-b468-97ecf89034e8",
+              "name": "Later storyboard",
+              "presetId": "spiral-rise",
+              "algorithmVersion": 1,
+              "start": 0,
+              "duration": 2.4,
+              "startingPose": {
+                "position": {
+                  "x": 0.26596972164283317,
+                  "y": 2,
+                  "z": 10
+                },
+                "target": {
+                  "x": 0.43795953847489955,
+                  "y": 2.05,
+                  "z": 0
+                },
+                "fov": 45,
+                "roll": 0
+              },
+              "parameters": {
+                "height": 1,
+                "center": {
+                  "x": 0,
+                  "y": 2,
+                  "z": 0
+                },
+                "orbitDirection": "clockwise",
+                "sweep": 120,
+                "distance": 1
+              },
+              "easing": {
+                "kind": "linear"
+              }
+            },
+            "publishedFingerprint": "sha256:9f358400819d194cce2e93636d25b3dfa8f0f04212a56025248b14ce9cfa0360",
+            "mp4Sha256": "9f358400819d194cce2e93636d25b3dfa8f0f04212a56025248b14ce9cfa0360",
+            "probe": {
+              "duration": 2.4,
+              "stream": {
+                "index": 0,
+                "codec_name": "h264",
+                "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+                "profile": "High",
+                "level": 31,
+                "codec_type": "video",
+                "codec_tag_string": "avc1",
+                "codec_tag": "0x31637661",
+                "mime_codec_string": "avc1.640c1f",
+                "width": 1280,
+                "height": 720,
+                "coded_width": 1280,
+                "coded_height": 720,
+                "has_b_frames": 0,
+                "pix_fmt": "yuvj420p",
+                "color_range": "pc",
+                "color_space": "bt709",
+                "color_transfer": "iec61966-2-1",
+                "color_primaries": "bt709",
+                "chroma_location": "left",
+                "field_order": "progressive",
+                "refs": 1,
+                "is_avc": "true",
+                "nal_length_size": "4",
+                "id": "0x1",
+                "r_frame_rate": "25/1",
+                "avg_frame_rate": "25/1",
+                "time_base": "1/25",
+                "start_pts": 0,
+                "start_time": "0.000000",
+                "duration_ts": 60,
+                "duration": "2.400000",
+                "bit_rate": "1758983",
+                "bits_per_raw_sample": "8",
+                "nb_frames": "60",
+                "nb_read_frames": "60",
+                "extradata_size": 38,
+                "disposition": {
+                  "default": 1,
+                  "dub": 0,
+                  "original": 0,
+                  "comment": 0,
+                  "lyrics": 0,
+                  "karaoke": 0,
+                  "forced": 0,
+                  "hearing_impaired": 0,
+                  "visual_impaired": 0,
+                  "clean_effects": 0,
+                  "attached_pic": 0,
+                  "timed_thumbnails": 0,
+                  "non_diegetic": 0,
+                  "captions": 0,
+                  "descriptions": 0,
+                  "metadata": 0,
+                  "dependent": 0,
+                  "still_image": 0,
+                  "multilayer": 0
+                },
+                "tags": {
+                  "creation_time": "2026-12-04T14:38:50.000000Z",
+                  "language": "und",
+                  "handler_name": "MediabunnyVideoHandler",
+                  "encoder": "Mediabunny v1.62.1"
+                }
+              },
+              "colors": [
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  42,
+                  46
+                ],
+                [
+                  41,
+                  43,
+                  47
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  44,
+                  48
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  42,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  44,
+                  49
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  41,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  43,
+                  48
+                ],
+                [
+                  40,
+                  42,
+                  47
+                ],
+                [
+                  40,
+                  42,
+                  47
+                ],
+                [
+                  39,
+                  42,
+                  47
+                ],
+                [
+                  39,
+                  42,
+                  47
+                ],
+                [
+                  39,
+                  42,
+                  47
+                ],
+                [
+                  38,
+                  42,
+                  46
+                ],
+                [
+                  38,
+                  42,
+                  46
+                ],
+                [
+                  38,
+                  41,
+                  46
+                ],
+                [
+                  38,
+                  41,
+                  46
+                ],
+                [
+                  38,
+                  41,
+                  46
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  41,
+                  45
+                ],
+                [
+                  37,
+                  40,
+                  45
+                ],
+                [
+                  38,
+                  40,
+                  45
+                ],
+                [
+                  37,
+                  40,
+                  45
+                ],
+                [
+                  37,
+                  40,
+                  45
+                ]
+              ]
+            },
+            "landmarkComparisons": 37,
+            "frames": [
+              0,
+              5,
+              10,
+              19,
+              20,
+              25,
+              30,
+              39,
+              40,
+              45,
+              50,
+              59
+            ],
+            "maxErrorPx": 1.8792781098365718,
+            "tolerancePx": 3,
+            "comparisonRaster": [
+              320,
+              180
+            ]
+          }
+        ],
+        "evidenceSha256": "cb7722f016c94ce550b0a9bdd2b4274f20820fbbd250a50edb4bfc000c680caa"
+      }
+    ],
+    "ordinaryUpEvidence": {
+      "build": "finalBuild",
+      "locales": [
+        "en-US",
+        "zh-CN"
+      ],
+      "videoSha256": "f9b2ac070640fe8a16634ba3c878c5caeaf32fa98ccf9611bee6ccaa1b3d7297",
+      "decodedSha256": "9aa5bee4d8636c67cd647cacd45252aa3ab271a1d8f0261f8842c41a57834995",
+      "duration": 3,
+      "stream": {
+        "index": 0,
+        "codec_name": "h264",
+        "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+        "profile": "High",
+        "level": 31,
+        "codec_type": "video",
+        "codec_tag_string": "avc1",
+        "codec_tag": "0x31637661",
+        "mime_codec_string": "avc1.640c1f",
+        "width": 1280,
+        "height": 720,
+        "coded_width": 1280,
+        "coded_height": 720,
+        "has_b_frames": 0,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_space": "bt709",
+        "color_transfer": "iec61966-2-1",
+        "color_primaries": "bt709",
+        "chroma_location": "left",
+        "field_order": "progressive",
+        "refs": 1,
+        "is_avc": "true",
+        "nal_length_size": "4",
+        "id": "0x1",
+        "r_frame_rate": "24/1",
+        "avg_frame_rate": "24/1",
+        "time_base": "1/57600",
+        "start_pts": 0,
+        "start_time": "0.000000",
+        "duration_ts": 172800,
+        "duration": "3.000000",
+        "bit_rate": "86850",
+        "bits_per_raw_sample": "8",
+        "nb_frames": "72",
+        "nb_read_frames": "72",
+        "extradata_size": 38,
+        "disposition": {
+          "default": 1,
+          "dub": 0,
+          "original": 0,
+          "comment": 0,
+          "lyrics": 0,
+          "karaoke": 0,
+          "forced": 0,
+          "hearing_impaired": 0,
+          "visual_impaired": 0,
+          "clean_effects": 0,
+          "attached_pic": 0,
+          "timed_thumbnails": 0,
+          "non_diegetic": 0,
+          "captions": 0,
+          "descriptions": 0,
+          "metadata": 0,
+          "dependent": 0,
+          "still_image": 0,
+          "multilayer": 0
+        },
+        "tags": {
+          "creation_time": "2026-12-04T14:39:34.000000Z",
+          "language": "und",
+          "handler_name": "MediabunnyVideoHandler",
+          "encoder": "Mediabunny v1.62.1"
+        }
+      },
+      "checkedFrames": 72,
+      "browserErrors": [],
+      "authoredKeys": "Preserved through ordinary edit, independent disk process and locale reload",
+      "nonfiniteBoundary": "Node renderer tests; nonfinite values cannot be serialized as project JSON"
+    },
+    "verification": {
+      "pythonTests": 422,
+      "nodeTests": 187,
+      "i18nKeys": 3867,
+      "browserManifestEntries": 126,
+      "browserLocalePages": 116,
+      "browserLocaleScripts": 127,
+      "contracts": "verified",
+      "productionBuild": "passed"
+    },
+    "focusedBrowserRegressions": [
+      {
+        "locale": "en-US",
+        "mode": "ORIENTATION",
+        "exitCode": 0,
+        "elapsedSeconds": 34.18620300292969
+      },
+      {
+        "locale": "en-US",
+        "mode": "CATALOG",
+        "exitCode": 0,
+        "elapsedSeconds": 23.532126903533936
+      },
+      {
+        "locale": "en-US",
+        "mode": "REPLACEMENT",
+        "exitCode": 0,
+        "elapsedSeconds": 25.693649291992188
+      },
+      {
+        "locale": "en-US",
+        "mode": "RECOVERY",
+        "exitCode": 0,
+        "elapsedSeconds": 63.18062424659729
+      },
+      {
+        "locale": "en-US",
+        "mode": "RESPONSE_RECOVERY",
+        "exitCode": 0,
+        "elapsedSeconds": 20.739978313446045
+      },
+      {
+        "locale": "zh-CN",
+        "mode": "ORIENTATION",
+        "exitCode": 0,
+        "elapsedSeconds": 27.880349159240723
+      },
+      {
+        "locale": "zh-CN",
+        "mode": "CATALOG",
+        "exitCode": 0,
+        "elapsedSeconds": 24.853309154510498
+      }
+    ]
+  }
+}

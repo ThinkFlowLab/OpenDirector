@@ -1174,11 +1174,13 @@ class _ChromePipeSession:
         height: int,
         *,
         cancel_event: threading.Event | None = None,
+        software_webgl: bool = False,
     ):
         self.chrome_bin = chrome_bin
         self.width = width
         self.height = height
         self.cancel_event = cancel_event
+        self.software_webgl = software_webgl
         self.user_data_dir = tempfile.mkdtemp(prefix="od-web-motion-chrome-")
         self.proc: subprocess.Popen[bytes] | None = None
         self._ws: _LoopbackWebSocket | None = None
@@ -1243,6 +1245,8 @@ class _ChromePipeSession:
             "--hide-scrollbars",
             "--mute-audio",
         ]
+        if self.software_webgl:
+            chrome_args.append("--enable-unsafe-swiftshader")
         if sys.platform.startswith("linux") or os.environ.get("OPENDIRECTOR_CHROME_NO_SANDBOX") == "1":
             chrome_args.extend(["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
         chrome_args.extend(

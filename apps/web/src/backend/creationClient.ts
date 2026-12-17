@@ -89,10 +89,48 @@ export class CreationCommandError extends Error {
   }
 }
 
+/** The server may have committed; callers must reconcile this operation. */
+export class CreationDeliveryUnknownError extends Error {
+  readonly commandId: string;
+  constructor(commandId: string, cause: unknown) {
+    super(tNow("errors.backend.deliveryUnresolved", { operation: commandId }), { cause });
+    this.name = "CreationDeliveryUnknownError";
+    this.commandId = commandId;
+  }
+}
+
+/** The operation is confirmed, but its result is no longer the current content. */
+export class CreationEditSupersededError extends Error {
+  constructor() {
+    super(tNow("errors.backend.editChangedAfterSave"));
+    this.name = "CreationEditSupersededError";
+  }
+}
+
+/** A changed draft must not be reported as submitted while reconciling its predecessor. */
+export class CreationPriorOperationResolvedError extends Error {
+  readonly receipt: CommandReceipt;
+  constructor(receipt: CommandReceipt) {
+    super(tNow("errors.backend.priorEditSaved"));
+    this.name = "CreationPriorOperationResolvedError";
+    this.receipt = receipt;
+  }
+}
+
 type ReferenceEdgeEvidence = {
   referenceId: string;
   state: "used" | "pending" | "unknown" | "unavailable";
 };
+
+/** These operations must retain their exact transport identity across reloads.
+ * Camera history is included because a lost inverse response is still a commit. */
+function recoverableDelivery(type: unknown) {
+  return typeof type === "string" && (
+    type === "generation.submit" || type === "asset.import" ||
+    type.startsWith("director.cameraMove.") ||
+    type === "history.undo" || type === "history.redo"
+  );
+}
 
 /** One server snapshot and one command queue per open project. No writable
  * business graph, browser result ownership or generation history is persisted. */
@@ -182,14 +220,14 @@ export class CreationClient {
   constructor(id: string) {
     this.id = id;
     // This is a transport outbox, not a second job store. A page reload must
-    // retain the original command ID when a paid submission's reply is lost.
+    // retain the original command ID when a recoverable operation reply is lost.
     try {
       const pending: [string, Record<string, unknown>][] = JSON.parse(
         sessionStorage.getItem(this.deliveryKey()) ?? "[]",
       );
       for (const [intent, body] of pending)
         if (
-          body.type === "generation.submit" &&
+          recoverableDelivery(body.type) &&
           body.projectId === id &&
           typeof body.commandId === "string"
         )
@@ -203,8 +241,8 @@ export class CreationClient {
   }
   private saveDeliveries() {
     try {
-      const pending = [...this.deliveries].filter(
-        ([, body]) => body.type === "generation.submit",
+      const pending = [...this.deliveries].filter(([, body]) =>
+        recoverableDelivery(body.type),
       );
       if (pending.length)
         sessionStorage.setItem(this.deliveryKey(), JSON.stringify(pending));
@@ -464,8 +502,13 @@ export class CreationClient {
     importedFrom?: "generated" | "edited",
     executionSlot?: number,
   ) {
-    const intent =
-      type === "generation.submit"
+    const cameraOperation = type.startsWith("director.cameraMove.");
+    const movement = payload as { documentId?: string; cameraId?: string; clipId?: string; clip?: { id: string } };
+    // An unresolved movement belongs to its logical clip, even when a user
+    // changes parameters while its reply is unavailable. Reconcile first.
+    const intent = cameraOperation
+      ? JSON.stringify({type,documentId:movement.documentId,cameraId:movement.cameraId,clipId:movement.clipId ?? movement.clip?.id})
+      : type === "generation.submit"
         ? (() => {
             const p = payload as GenerationSubmitInput;
             if (p.sourceDraftJobId) return `${type}:${p.specId}:draft:${p.sourceDraftJobId}`;
@@ -480,7 +523,9 @@ export class CreationClient {
     const extra: Record<string, string> = importedFrom
       ? { "X-Canvas-Import": importedFrom }
       : {};
-    const body = (!commandId && this.deliveries.get(intent)) || {
+    const pending = this.deliveries.get(intent);
+    const resolvingPrevious = cameraOperation && pending && JSON.stringify(pending.payload) !== JSON.stringify(payload);
+    const body = ((!commandId || cameraOperation) && pending) || {
       commandId: commandId ?? crypto.randomUUID(),
       projectId: this.id,
       type,
@@ -514,6 +559,8 @@ export class CreationClient {
               (error.status === 409 && error.code !== "storage_busy"))
           ) {
             clearDelivery();
+          } else if (type.startsWith("director.cameraMove.") || type === "history.undo" || type === "history.redo") {
+            throw new CreationDeliveryUnknownError(String(body.commandId), error);
           }
           throw error;
         }
@@ -535,6 +582,7 @@ export class CreationClient {
       await this.refresh(receipt.eventCursor ?? undefined,
         receipt.eventCursor != null && deferredCommands.has(type));
       clearDelivery();
+      if(resolvingPrevious)throw new CreationPriorOperationResolvedError(receipt);
       return receipt;
     };
     return perform;
