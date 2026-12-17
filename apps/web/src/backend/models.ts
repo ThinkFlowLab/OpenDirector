@@ -146,6 +146,7 @@ export function readModelCapabilities(
 
 export interface GeneralSettings {
   removeWatermark: boolean;
+  generatedVideoMaxMiB: number;
 }
 
 export type HarnessRuntime = Exclude<AgentRuntime, "default">;
@@ -494,7 +495,7 @@ export function useBackendModels(projectId: string) {
     await request(`/model-configs/${id}`, { method: "DELETE" });
     storeModels(modelsRef.current.filter((item) => item.id !== id));
   };
-  const updateSettings = async (patch: GeneralSettings) => {
+  const updateSettings = async (patch: Partial<GeneralSettings>) => {
     try {
       setSettings(
         await request<GeneralSettings>("/settings", json("PATCH", patch)),
