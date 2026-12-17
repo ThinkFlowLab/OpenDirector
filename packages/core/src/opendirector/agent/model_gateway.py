@@ -216,6 +216,9 @@ class ModelGateway:
     def _wait_seconds(self) -> float:
         return gateway_wait_seconds(self.config, self.thinking, self.ceiling)
 
+    def _admitted_wait_seconds(self, admitted: int) -> float:
+        return gateway_wait_seconds(self.config, self.thinking, admitted)
+
     @asynccontextmanager
     async def _upstream(
         self, client: httpx.AsyncClient, url: str, payload: dict, request_id: str
@@ -227,16 +230,19 @@ class ModelGateway:
             if attempt:
                 payload[field] = admitted
                 self.trace("model.budget_retried", request_id, status=refused, budget=admitted)
-            async with client.stream("POST", url, headers=headers, json=payload) as response:
-                if (
-                    not attempt
-                    and response.status_code in REFUSED_REQUEST_STATUSES
-                    and int(payload[field]) > admitted
-                ):
-                    refused = response.status_code
-                    continue
-                yield response
-                return
+            async with asyncio.timeout(
+                self._admitted_wait_seconds(admitted) if attempt else None
+            ):
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
+                    if (
+                        not attempt
+                        and response.status_code in REFUSED_REQUEST_STATUSES
+                        and int(payload[field]) > admitted
+                    ):
+                        refused = response.status_code
+                        continue
+                    yield response
+                    return
 
     async def request(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter

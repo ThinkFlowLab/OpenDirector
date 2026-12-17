@@ -409,6 +409,64 @@ def test_refusal_that_persists_at_the_admitted_budget_is_relayed_after_the_retry
     asyncio.run(run())
 
 
+def test_refused_budget_retry_waits_only_as_long_as_the_admitted_budget(tmp_path, monkeypatch):
+    from opendirector.agent import model_gateway as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module, 'gateway_wait_seconds',
+        lambda config, thinking=None, ceiling=None: 0.3 if ceiling == 8192 else 3.0,
+    )
+    sent = []
+
+    class Trickle(httpx.AsyncByteStream):
+        def __init__(self):
+            self.closed = False
+
+        async def __aiter__(self):
+            while not self.closed:
+                yield b'data: {"choices":[{"index":0,"delta":{"content":"."}}]}\n\n'
+                await asyncio.sleep(0.02)
+
+        async def aclose(self):
+            self.closed = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        budget = json.loads(request.content)['max_tokens']
+        sent.append(budget)
+        if budget > 8192:
+            return httpx.Response(400, json={'error': {'message': 'max_tokens exceeds the context window'}})
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=Trickle())
+
+    async def run():
+        trace = tmp_path / 'model.jsonl'
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+                               'local-token', 'project', 'turn', httpx.MockTransport(handler),
+                               trace_path=trace)
+        server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+        try:
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            loop = asyncio.get_running_loop()
+            started = loop.time()
+            async with httpx.AsyncClient(trust_env=False, timeout=10) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    with pytest.raises(httpx.RemoteProtocolError):
+                        await response.aread()
+            elapsed = loop.time() - started
+        finally:
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*list(gateway.active))
+        assert sent == [32768, 8192]
+        assert elapsed < 1.5
+        traced = records(tmp_path)
+        assert [record['event'] for record in traced] == [
+            'model.request', 'model.budget_retried', 'model.response', 'model.error']
+        assert traced[-1]['error'] == 'TimeoutError'
+
+    asyncio.run(run())
+
+
 def test_sse_and_json_usage_observability_with_turn_summary(tmp_path):
     async def run():
         responses = iter([
