@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { launchBrowser } from "../engine.mjs";
-import { RULE_FACTS } from "../../../apps/web/src/contracts/ruleFacts.generated.ts";
 
 const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
 const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/json" };
@@ -31,7 +30,7 @@ await api(path + "/commands", {
 const apiModel = (await api("/api/model-configs")).find(model => model.modelId === "fixture-image");
 assert.ok(apiModel);
 const harnessModel = {
-  ...apiModel, id: RULE_FACTS.codexImageConfigId, modelId: "codex-image", connectionType: "harness",
+  ...apiModel, id: crypto.randomUUID(), modelId: "codex-image", connectionType: "harness",
   protocol: "harness_cli", url: "harness://codex",
 };
 const codex = {

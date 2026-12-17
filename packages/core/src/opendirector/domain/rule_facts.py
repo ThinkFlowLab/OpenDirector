@@ -65,10 +65,7 @@ VIDEO_ASPECT_RATIOS = (
 
 
 def facts_payload():
-    from opendirector.domain.creation.harness_sources import harness_config_id
-
     return {
-        'codexImageConfigId': harness_config_id('codex', 'image'),
         'timelineFontLimit': TIMELINE_FONT_LIMIT,
         'timelineOverlayLimit': TIMELINE_OVERLAY_LIMIT,
         'timelineTextMaxLength': TIMELINE_TEXT_MAX_LENGTH,

@@ -12,7 +12,6 @@ import {
 } from "../../../apps/web/src/features/providers/modelResolution.ts";
 import { backendAspectRatios } from "../../../apps/web/src/backend/rules.ts";
 import { hasFirstCanvasModel } from "../../../apps/web/src/features/providers/firstRunModels.ts";
-import { RULE_FACTS } from "../../../apps/web/src/contracts/ruleFacts.generated.ts";
 
 const config = (
   kind: ModelConfig["kind"],
@@ -42,18 +41,16 @@ const alpha = config("video", "alpha-video");
 const image = config("image", "alpha-image");
 const vision: ModelConfig = config("vision", "sam", { protocol: "openai" });
 
-test("new nodes ignore missing ordinary model preferences", () => {
+test("a new image node keeps the selected source regardless of the other providers", () => {
+  const codex = { ...image, id: "codex-image", connectionType: "harness" as const };
+  for (const models of [[image], [codex], [image, codex]]) {
+    const settings = newNodeGenerationSettings("image", models, { image: "deleted-api" });
+    assert.equal(settings.modelConfigId, "deleted-api");
+    assert.equal(resolveGenerationModel(settings, "image", models).status, "orphaned");
+  }
+  assert.equal(newNodeGenerationSettings("image", [image], { image: codex.id }).modelConfigId, codex.id);
+  assert.equal(newNodeGenerationSettings("image", [image]).modelConfigId, image.id);
   assert.equal(newNodeGenerationSettings("video", [alpha], { video: "deleted" }).modelConfigId, alpha.id);
-  assert.equal(newNodeGenerationSettings("image", [image], { image: "deleted" }).modelConfigId, image.id);
-});
-
-test("a new image node keeps a pending Codex choice when another service is available", () => {
-  const codex = RULE_FACTS.codexImageConfigId;
-  assert.equal(newNodeGenerationSettings("image", [image], { image: codex }).modelConfigId, codex);
-  const available = [{ ...image, id: codex }];
-  const settings = newNodeGenerationSettings("image", available, { image: "deleted-api" });
-  assert.equal(settings.modelConfigId, "deleted-api");
-  assert.equal(resolveGenerationModel(settings, "image", available).status, "orphaned");
 });
 
 test("first canvas entry requires an image or supported video generator", () => {

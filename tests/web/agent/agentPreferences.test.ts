@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {rememberAgentSelection, restoreAgentSelection, builtinThinking, mediaPreference, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
 import type {Conversation} from "../../../apps/web/src/backend/chat.ts";
-import { RULE_FACTS } from "../../../apps/web/src/contracts/ruleFacts.generated.ts";
 
 function storage() {
   const values = new Map<string, string>();
@@ -79,7 +78,7 @@ test("missing media configurations reveal the next valid preference without forg
 });
 
 test("automatic Codex defaults expire but a picker selection persists", () => {
-  const codex = RULE_FACTS.codexImageConfigId;
+  const codex = "codex-image";
   const api = [{id: "configured-api"}];
   const local = storage();
   assert.equal(preferredMediaModel("p", "thread", "image", api, local, codex, true), undefined);
@@ -88,7 +87,7 @@ test("automatic Codex defaults expire but a picker selection persists", () => {
 });
 
 test("a saved Codex image choice survives discovery even when browser storage is unavailable", () => {
-  const codex = RULE_FACTS.codexImageConfigId;
+  const codex = "codex-image";
   const api = [{ id: "api-image" }];
   const local = storage();
   rememberMediaSelection("other", "thread-b", "image", api[0].id, local);
@@ -101,7 +100,7 @@ test("a saved Codex image choice survives discovery even when browser storage is
 
 test("an unavailable explicit image choice never silently moves to a different provider", () => {
   const local = storage();
-  const fallback = [{id: RULE_FACTS.codexImageConfigId}];
+  const fallback = [{id: "codex-image"}];
   assert.deepEqual(mediaPreference("p", "t", "image", [], local, "deleted", false),
     { id: "deleted", automatic: false });
   assert.equal(preferredMediaModel("p", "t", "image", fallback, local, "deleted", false), "deleted");

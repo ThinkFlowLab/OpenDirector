@@ -42,7 +42,7 @@ ENGLISH_BY_CODE = {
     'harness_model_unavailable': 'Could not resolve the current Harness model. Check its sign-in and model settings.',
     'harness_save_first': 'Save this Harness capability before verifying it.',
     'harness_settings_changed': 'The Harness settings or runtime changed. Verify the capability again in Settings → Model connections → External Harness.',
-    'harness_image_selection_changed': 'The image source differs from the existing node or Assistant selection. Confirm the image source before resubmitting.',
+    'harness_image_selection_changed': 'The image source differs from the node or assistant selection. Keep the original source or select an image model under Multimodal in the assistant and try again.',
     'harness_text_test': 'The Harness returned no usable test text. Check its sign-in and model.',
     'harness_authentication': 'Sign in to the selected Harness again.',
     'harness_quota': 'Check the remaining quota for the Harness account.',

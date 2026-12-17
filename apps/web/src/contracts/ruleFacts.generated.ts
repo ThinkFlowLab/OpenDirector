@@ -5,7 +5,6 @@
 // pre-check uses serviceVoicePattern and must not compile storedVoicePattern.
 
 export const RULE_FACTS = {
-  "codexImageConfigId": "70688c4f-b610-50bc-933c-6db836a1c348",
   "timelineFontLimit": 16,
   "timelineOverlayLimit": 2000,
   "timelineTextMaxLength": 4096,
