@@ -672,6 +672,7 @@ class _BoundedReadStream:
     def __init__(self, inner):
         self._inner = inner
         self.read_sizes = []
+        self.closed = False
 
     def read(self, size=-1):
         if size is None or size < 0:
@@ -679,18 +680,26 @@ class _BoundedReadStream:
         self.read_sizes.append(size)
         return self._inner.read(size)
 
+    def close(self):
+        self.closed = True
+        return self._inner.close()
+
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
 
 def _wrap_open_media_bounded(monkeypatch):
     original = CanvasSources.open_media
+    streams = []
 
     def wrapped(self, *args, **kwargs):
         stream, asset, value = original(self, *args, **kwargs)
-        return _BoundedReadStream(stream), asset, value
+        bounded = _BoundedReadStream(stream)
+        streams.append(bounded)
+        return bounded, asset, value
 
     monkeypatch.setattr(CanvasSources, 'open_media', wrapped)
+    return streams
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='requires local FFmpeg')
@@ -704,7 +713,7 @@ def test_canvas_source_thumbnail_renders_from_bounded_file_input(client, store, 
     preview = client.get(url, params=dict(revision=revision, size='thumb'))
     assert preview.status_code == 200, preview.text
     assert preview.headers['content-type'] == 'image/jpeg'
-    assert preview.content[:3] == b'ÿØÿ'
+    assert preview.content[:3] == b'\xff\xd8\xff'
     assert len(preview.content) < len(payload)
     projects.heartbeat(session, owner)
 
@@ -724,7 +733,7 @@ def test_canvas_source_video_thumbnail_renders_from_bounded_file_input(client, s
     preview = client.get(url, params=dict(revision=revision, size='thumb'))
     assert preview.status_code == 200, preview.text
     assert preview.headers['content-type'] == 'image/jpeg'
-    assert preview.content[:3] == b'ÿØÿ'
+    assert preview.content[:3] == b'\xff\xd8\xff'
     projects.heartbeat(session, owner)
 
 
@@ -783,12 +792,49 @@ def test_canvas_source_thumbnail_falls_back_to_bounded_temp_copy(client, store, 
     preview = client.get(url, params=dict(revision=revision, size='thumb'))
     assert preview.status_code == 200, preview.text
     assert preview.headers['content-type'] == 'image/jpeg'
-    assert preview.content[:3] == b'ÿØÿ'
+    assert preview.content[:3] == b'\xff\xd8\xff'
     assert any('fd:' in command for command in calls)
     assert any('file' in command for command in calls)
     assert streams and streams[-1].read_sizes
     assert all(0 < size <= 1024 * 1024 for size in streams[-1].read_sizes)
     assert created and all(not Path(path).exists() for path in created)
+    projects.heartbeat(session, owner)
+
+
+@pytest.mark.parametrize('locale, detail', [
+    ('zh-CN', '暂时无法生成该素材的预览图。'),
+    ('en-US', 'A preview of this media could not be generated.'),
+])
+def test_canvas_source_thumbnail_failure_returns_404_without_original_bytes(
+        client, store, monkeypatch, locale, detail):
+    from opendirector.media import thumbnails
+
+    streams = _wrap_open_media_bounded(monkeypatch)
+    monkeypatch.setattr(thumbnails, 'preview_stream', lambda *args, **kwargs: None)
+    payload = png('red', (1600, 1200))
+    owner, session, node_id, projects, _ = canvas_source(store, payload=payload)
+    revision = CanvasSources(projects).list(owner)[0]['revision']
+    url = f'/api/library/canvases/{owner}/nodes/{node_id}/media/main'
+
+    failed = client.get(url, params=dict(revision=revision, size='thumb'),
+                        headers={'Accept-Language': locale})
+    assert failed.status_code == 404
+    assert failed.headers['content-type'].startswith('application/json')
+    assert failed.headers['cache-control'] == 'no-store'
+    assert payload not in failed.content
+    assert failed.json() == {'code': 'thumbnail_unavailable', 'detail': detail}
+    assert streams and streams[-1].closed
+
+    full = client.get(url, params=dict(revision=revision))
+    assert full.status_code == 200 and full.content == payload
+    assert full.headers['accept-ranges'] == 'bytes'
+    assert 'immutable' in full.headers['cache-control']
+    partial = client.get(url, params=dict(revision=revision), headers={'Range': 'bytes=2-9'})
+    assert partial.status_code == 206 and partial.content == payload[2:10]
+    assert partial.headers['content-range'] == f'bytes 2-9/{len(payload)}'
+    rejected = client.get(url, params=dict(revision=revision), headers={'Range': 'bytes=999999-'})
+    assert rejected.status_code == 416
+    assert rejected.headers['content-range'] == f'bytes */{len(payload)}'
     projects.heartbeat(session, owner)
 
 

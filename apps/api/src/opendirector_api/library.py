@@ -8,7 +8,7 @@ from uuid import UUID
 from typing import Literal
 
 from fastapi import APIRouter, Header, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -16,6 +16,7 @@ from opendirector.application.library.library import Library
 from opendirector.application.library.subject_library import SubjectLibrary
 from opendirector.application.creation.canvas_sources import CanvasSources
 from opendirector.media import thumbnails
+from opendirector_api.localization import localized_error
 from opendirector_api.media_responses import media_response
 
 # Node revisions cover the asset fingerprint, so a revision-addressed URL never
@@ -94,7 +95,8 @@ def library_routes(projects):
         return sources.prepare(project_id, value.nodeId, value.revision, value.slot, value.subject)
 
     @router.get('/canvases/{project_id}/nodes/{node_id}/media/{slot}')
-    def canvas_source_media(project_id: UUID, node_id: str, slot: str, revision: str = Query(pattern=r'^[0-9a-f]{64}$'),
+    def canvas_source_media(project_id: UUID, node_id: str, slot: str, request: Request,
+                            revision: str = Query(pattern=r'^[0-9a-f]{64}$'),
                             size: str = Query(default='', pattern=r'^(|thumb)$'),
                             range_header: str | None = Header(default=None, alias='Range')):
         preview_key = f'{node_id}:{revision}:{slot}'
@@ -108,12 +110,26 @@ def library_routes(projects):
         src = value.get('src', '')
         mime = value.get('mimeType') or (src[5:].split(';', 1)[0] if src.startswith('data:') else 'application/octet-stream')
         if size == 'thumb':
-            rendered = thumbnails.preview_stream(
-                preview_key, stream, value.get('kind') or '', mime_type=mime)
-            if rendered:
+            try:
+                rendered = thumbnails.preview_stream(
+                    preview_key, stream, value.get('kind') or '', mime_type=mime)
+            finally:
                 stream.close()
+            if rendered:
                 return Response(rendered, media_type='image/jpeg', headers={'Cache-Control': MEDIA_CACHE})
-            stream.seek(0)
+            return JSONResponse(
+                {
+                    'code': 'thumbnail_unavailable',
+                    'detail': localized_error(
+                        request,
+                        chinese='暂时无法生成该素材的预览图。',
+                        status=404,
+                        code='thumbnail_unavailable',
+                    ),
+                },
+                status_code=404,
+                headers={'Cache-Control': 'no-store'},
+            )
         return media_response(
             stream, asset.metadata,
             {'Accept-Ranges': 'bytes', 'Cache-Control': MEDIA_CACHE},

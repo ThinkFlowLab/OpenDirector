@@ -719,4 +719,3 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return media_response(stream, asset.metadata, headers, range_header, close=stream.close)
 
     return router
-
