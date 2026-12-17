@@ -20,6 +20,7 @@ from opendirector.ports.gateway import gateway
 
 
 IMAGE_LIMIT = 30 * 1024 * 1024
+IMAGE_TURN_TIMEOUT_SECONDS = 600
 
 
 async def generation_environment(runtime: str) -> dict:
@@ -165,7 +166,7 @@ async def codex_image(parts, model):
                     return event['result']
 
         try:
-            async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS):
+            async with asyncio.timeout(IMAGE_TURN_TIMEOUT_SECONDS):
                 await request(1, 'initialize', {'clientInfo': {'name': 'opendirector', 'version': '0.1.8'},
                     'capabilities': {'experimentalApi': True}})
                 await send({'method': 'initialized'})

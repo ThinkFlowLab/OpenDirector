@@ -61,6 +61,8 @@ assert approval['id'] == 91 and approval['error']['code'] == -32601
 Path(trace).write_text(str(reference))
 if scenario == 'disconnect':
     sys.exit()
+if scenario == 'slow-image':
+    time.sleep(0.3)
 if scenario == 'timeout':
     time.sleep(30)
     sys.exit()
@@ -99,6 +101,7 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('webp', None),
     ('animated', None),
     ('retry', None),
+    ('slow-image', None),
     ('unauthorized', 'harness_authentication'),
     ('usageLimitExceeded', 'harness_quota'),
     ('missing-tool', 'harness_image_missing'),
@@ -144,8 +147,10 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
     elif result_source == 'oversize':
         monkeypatch.setattr(harness, 'IMAGE_LIMIT', 2048)
         result = {'result': b64encode(b'x' * 2049).decode()}
+    elif result_source == 'slow-image':
+        monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 0.1)
     elif result_source == 'timeout':
-        monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 2)
+        monkeypatch.setattr(harness, 'IMAGE_TURN_TIMEOUT_SECONDS', 2)
     payload, script, trace = (tmp_path / name for name in ('result.json', 'app_server.py', 'approvals.txt'))
     payload.write_text(json.dumps(result), encoding='utf-8')
     script.write_text(APP_SERVER, encoding='utf-8')
