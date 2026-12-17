@@ -82,7 +82,7 @@ export const assistant = {
   "assistant.panel.send": "إرسال الرسالة",
   "assistant.panel.stop": "إيقاف الرد",
   "assistant.panel.upload": "رفع مرجع",
-  "assistant.panel.uploadHint": "ارفع صورًا أو فيديو أو صوتًا أو نصًا أو سيناريوهات DOCX",
+  "assistant.panel.uploadHint": "ارفع صورًا أو فيديو أو صوتًا أو نصًا أو سيناريوهات DOCX أو قوائم لقطات XLSX أو ملفات CSV",
   "assistant.panel.mention": "الإشارة إلى أصول المشروع",
   "assistant.panel.mentionHint": "الإشارة إلى أصول المشروع (@)",
   "assistant.panel.insertReferenceFailed": "تعذّر إدراج المرجع. حاول مرة أخرى.",

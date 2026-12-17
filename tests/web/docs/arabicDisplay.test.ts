@@ -120,6 +120,32 @@ test("Arabic display tables do not leak Chinese", () => {
     assertArabic(
       assistantToolText("Workbook exceeds the read limit.", undefined, "xlsx_limit"),
     );
+    assertArabic(
+      assistantToolText("Cannot decode this CSV.", undefined, "csv_encoding"),
+    );
+    assertArabic(
+      assistantToolText("Invalid CSV.", undefined, "csv_invalid"),
+    );
+    assertArabic(
+      assistantToolText("This CSV has no readable content.", undefined, "csv_empty"),
+    );
+    assertArabic(
+      assistantToolText("The CSV exceeds 64 KiB.", undefined, "csv_limit"),
+    );
+    assertArabic(translate("ar-EG", "generation.klingDraft.generate"));
+    assertArabic(translate("ar-EG", "generation.klingDraft.confirm"));
+    assertArabic(translate("ar-EG", "generation.klingPreview.frameRatio"));
+    assertArabic(translate("ar-EG", "generation.optimize.doneVideoOmitted"));
+    assertArabic(translate("ar-EG", "models.service.klingPreviewReferences"));
+    assertArabic(
+      modelDescription({ protocol: "kling_video", modelId: "kling-4.5-preview" }),
+    );
+    assertArabic(
+      modelDescription({
+        protocol: "higgsfield_open",
+        modelId: "kling-video/v4.5-preview",
+      }),
+    );
     assertArabic(capabilityErrorText("该模型不支持文字回复。"));
     assertArabic(capabilityErrorText("最多支持 4 张图片，当前为 5 张。"));
     assertArabic(capabilityErrorText("请添加图片。"));
@@ -128,6 +154,38 @@ test("Arabic display tables do not leak Chinese", () => {
     assertArabic(
       generationFailureMessage(
         failure({ message: "供应商判定提示词或参考图片违反内容政策，已拒绝生成。" }),
+      ),
+    );
+    assertArabic(
+      generationFailureMessage(
+        failure({
+          category: "local",
+          stage: "download",
+          httpStatus: 413,
+          message: "生成视频超限 / Generated video exceeds the limit (1 MiB; 2097152 bytes).",
+          videoSaveLimit: { limitBytes: 1024 * 1024, bytes: 2 * 1024 * 1024, sizeKind: "total" },
+        }),
+      ),
+    );
+    assertArabic(
+      generationFailureMessage(
+        failure({
+          category: "local",
+          stage: "download",
+          httpStatus: 413,
+          message: "生成视频超限 / Generated video exceeds the limit (1 MiB; 2097152 bytes).",
+          videoSaveLimit: { limitBytes: 1024 * 1024, bytes: 1024 * 1024 + 1, sizeKind: "received" },
+        }),
+      ),
+    );
+    assertArabic(
+      generationFailureMessage(
+        failure({
+          category: "local",
+          stage: "download",
+          httpStatus: 413,
+          message: "生成视频超限 / Generated video exceeds the limit (1 MiB; 2097152 bytes).",
+        }),
       ),
     );
     assertArabic(toolTaskPhase("准备素材"));

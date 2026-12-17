@@ -118,6 +118,7 @@ const arFiles = new Set(
   (await readdir(arDir)).filter((name) => name.endsWith(".ts")),
 );
 const localeInvariantKeys = new Set([
+  "settings.generatedVideoLimitSize",
   "localModels.turbo",
   "localModels.lora",
   "localModels.profile.bf16",

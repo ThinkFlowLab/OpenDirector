@@ -288,6 +288,9 @@ export const models = {
   "models.service.opendevMagiReferences":
     "استخدم روابط HTTPS عامة لمراجع الصور والفيديو والصوت.",
   "models.service.higgsfieldNote": "أدخل KEY_ID:KEY_SECRET من Higgsfield Open.",
+  "models.service.klingOfficialPreviewReferences": "استخدم نصًا أو إطارًا أول مع إطار أخير اختياري. أنهِ مسودات 480p خلال 14 يومًا مقابل رسم منفصل.",
+  "models.service.klingPreviewSummary": "Kling 4.5 Preview · نص أو إطار أول/أخير",
+  "models.service.klingPreviewReferences": "تُحاسَب مسودات 480p ونهائيات 1080p على حدة. يحدد الإطار الأول نسبة العرض إلى الارتفاع. الإطار الأخير وموجّه الصورة اختياريان. لا مفتاح صوت.",
   "models.service.higgsfieldSummary":
     "نص إلى فيديو / الإطاران الأول والأخير / مراجع صور وفيديو وصوت",
   "models.service.higgsfieldReferences":
