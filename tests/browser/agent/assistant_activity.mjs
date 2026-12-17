@@ -30,6 +30,17 @@ try {
   await page.keyboard.down("1");
   await page.keyboard.up("1");
   assert.equal(await focusedOption(), "duration1");
+  await page.locator("[data-question-prev-button]").click();
+  await option("pace2").hover();
+  assert.equal(await focusedOption(), "pace1");
+  assert.equal(await option("pace1").getAttribute("aria-checked"), "true");
+  assert.equal(await option("pace2").getAttribute("aria-checked"), "false");
+  const optionIcon = (id) => option(id).locator(".cw-question-option-arrow svg");
+  assert.ok(await optionIcon("pace1").isVisible());
+  assert.ok(await optionIcon("pace2").isVisible());
+  assert.notEqual(await optionIcon("pace1").innerHTML(), await optionIcon("pace2").innerHTML());
+  await page.keyboard.press("Enter");
+  assert.equal(await focusedOption(), "duration1");
   await page.keyboard.down("ArrowDown");
   await page.keyboard.down("ArrowDown");
   await page.keyboard.up("ArrowDown");

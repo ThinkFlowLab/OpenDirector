@@ -322,11 +322,9 @@ export function QuestionAnswerPanel({
                   </span>
                 </span>
                 <span className="cw-question-option-arrow" aria-hidden="true">
-                  {currentQuestion.multiSelect ? (
-                    isSelected ? (
-                      <CanvasIcon name="check" size={15} />
-                    ) : null
-                  ) : isSelected || isHighlighted ? (
+                  {isSelected ? (
+                    <CanvasIcon name="check" size={15} />
+                  ) : !currentQuestion.multiSelect && isHighlighted ? (
                     <CanvasIcon name="arrowRight" size={16} />
                   ) : null}
                 </span>
