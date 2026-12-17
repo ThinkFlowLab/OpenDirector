@@ -1,3 +1,4 @@
+import { chatDocumentFormat } from "../library/chatDocuments.ts";
 import type { ChatAsset } from "../../backend/chat.ts";
 import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
@@ -85,9 +86,10 @@ export function assetKind(asset: ReferenceAsset) {
         ? "video"
         : asset.type.startsWith("audio/")
           ? "audio"
-          : /\.(txt|md)$/i.test(asset.name) || asset.type.startsWith("text/")
+          : /\.(txt|md)$/i.test(asset.name) ||
+              (asset.type.startsWith("text/") && !chatDocumentFormat(asset.name))
             ? "text"
-            : /\.docx$/i.test(asset.name) ||
+            : chatDocumentFormat(asset.name) ||
                 asset.type ===
                   "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
               ? "file"

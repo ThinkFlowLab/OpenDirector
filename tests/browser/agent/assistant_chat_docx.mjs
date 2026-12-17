@@ -112,14 +112,14 @@ try {
     `draft contains ${count} attachment(s)`,
   ).then((state) => state.assets);
 
-  async function select(name, buffer) {
-    await fileInput.setInputFiles({ name, mimeType: DOCX_MIME, buffer });
+  async function select(name, buffer, mimeType = DOCX_MIME) {
+    await fileInput.setInputFiles({ name, mimeType, buffer });
     await chips.first().waitFor();
     assert.ok((await chips.first().innerText()).includes(name));
     return (await draft(1))[0];
   }
 
-  async function dropDecoy() {
+  async function drop(name, type, buffer) {
     await panel.evaluate(
       (element, { name, type, base64 }) => {
         const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -129,7 +129,7 @@ try {
           new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
         );
       },
-      { name: "留灯.docx", type: DOCX_MIME, base64: decoy.toString("base64") },
+      { name, type, base64: buffer.toString("base64") },
     );
   }
 
@@ -143,7 +143,7 @@ try {
   async function send(asset, expected) {
     const before = await api(assistantPath);
     await editor.click();
-    await editor.pressSequentially("读取本轮DOCX");
+    await editor.pressSequentially("读取本轮附件");
     await panel.getByRole("button", { name: "发送消息", exact: true }).click();
     const { messages } = await until(
       () => api(assistantPath),
@@ -166,7 +166,7 @@ try {
   const selected = await select("留灯.docx", good);
   await removeLast(0);
   assert.equal((await select("留灯.docx", good)).id, selected.id);
-  await dropDecoy();
+  await drop("留灯.docx", DOCX_MIME, decoy);
   await until(() => chips.count(), (count) => count === 2, "drop second DOCX");
   const [first, second] = await draft(2);
   assert.equal(first.name, "留灯.docx");
@@ -177,24 +177,74 @@ try {
   assert.equal((await removeLast(1))[0].id, selected.id);
   assert.doesNotMatch(await send(selected, "老林：爸，回家吧。"), /灯还亮着/);
 
-  await dropDecoy();
+  await drop("留灯.docx", DOCX_MIME, decoy);
   await chips.first().waitFor();
   assert.equal((await draft(1))[0].id, second.id);
   assert.doesNotMatch(await send(second, "老林：灯还亮着。"), /回家吧/);
 
+  const table = docx("", { body: "<w:p><w:r><w:t>角色</w:t></w:r></w:p>" +
+    "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>左手戴旧表</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" });
+  await send(await select("造型.docx", table), '"afterParagraph": 1, "rows": [["左手戴旧表"]]');
   const utf16 = docx("UTF-16 正文可读。", { encoding: "utf-16" });
   await send(await select("utf16剧本.docx", utf16), "老林：UTF-16 正文可读。");
   const legacy = docx("CP437 附加条目可读。", { cp437_extra_without_utf8_flag: true });
   await send(await select("legacy-cp437.docx", legacy), "老林：CP437 附加条目可读。");
 
+  assert.match(await fileInput.getAttribute("accept"), /\.xlsx/);
+  const name = "留灯.XLSX";
+  const type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const fixture = fileURLToPath(new URL("../../support/xlsx_fixture.py", import.meta.url));
+  const sheet = (seconds) => execFileSync(pythonExecutable(), [fixture], {
+    input: '<row r="12"><c r="B12" t="s"><v>0</v></c><c r="H12"><v>' + seconds + "</v></c></row>",
+    timeout: 5000,
+  });
+  const original = await select(name, sheet(4), type);
+  const revised = sheet(8);
+  await drop(name, type, revised);
+  const [, revision] = await draft(2);
+  assert.notEqual(original.id, revision.id);
+  assert.equal((await removeLast(1))[0].id, original.id);
+  await fileInput.setInputFiles({ name: "损坏.xlsx", mimeType: type, buffer: good });
+  await alert.waitFor();
+  assert.match(await alert.innerText(), /无法读取此工作簿.*未加密/);
+  await alert.getByRole("button", { name: "关闭助手提示", exact: true }).click();
+  assert.equal((await draft(1))[0].id, original.id);
+  const reply = await send(original, '"B12": "07"');
+  assert.match(reply, /"H12": 4/);
+  assert.doesNotMatch(reply, /时长图/);
+  await drop(name, type, revised);
+  assert.equal((await draft(1))[0].id, revision.id);
+  await send(revision, '"H12": 8');
+
+  assert.match(await fileInput.getAttribute("accept"), /\.csv/);
+  const csv = "声音.CSV";
+  const sounds = (note) => Buffer.from("\uFEFF编号,起,止,备注\nS01,01,03,\nS02,04,04,\nS03,07,07," + note);
+  const sound = await select(csv, sounds("按拍摄本原句，不能加速"), "text/csv");
+  assert.equal(sound.type, "text/csv");
+  const update = sounds("保留停顿");
+  await drop(csv, "application/vnd.ms-excel", update);
+  const [, changed] = await draft(2);
+  assert.notEqual(changed.id, sound.id);
+  assert.equal((await removeLast(1))[0].id, sound.id);
+  await fileInput.setInputFiles({ name: csv, mimeType: "text/csv", buffer: sounds('"未闭合') });
+  await alert.waitFor();
+  assert.match(await alert.innerText(), /引号是否成对/);
+  await alert.getByRole("button", { name: "关闭助手提示", exact: true }).click();
+  await send(sound, '"startLine": 4, "endLine": 4, "fields": ["S03", "07", "07", "按拍摄本原句，不能加速"]');
+  await drop(csv, "", update);
+  assert.equal((await draft(1))[0].id, changed.id);
+  await send(changed, "保留停顿");
+
   const project = await api(projectPath);
-  assert.equal(project.canvasItems.length, 0, "chat DOCX uploads do not create canvas items");
-  assert.equal(project.editorDocuments.length, 0, "chat DOCX uploads do not create timelines");
-  assert.equal(project.jobs.length, 0, "chat DOCX uploads do not create media tasks");
+  assert.equal(project.canvasItems.length, 0, "chat document uploads do not create canvas items");
+  assert.equal(project.editorDocuments.length, 0, "chat document uploads do not create timelines");
+  assert.equal(project.jobs.length, 0, "chat document uploads do not create media tasks");
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
       selectedAndDroppedDocx: true,
+      selectedAndDroppedXlsx: true,
+      selectedAndDroppedCsv: true,
       removableBeforeSend: true,
       sameNameDistinctFingerprints: true,
       turnReferencesUseSelectedAsset: true,
