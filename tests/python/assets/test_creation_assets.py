@@ -8,12 +8,13 @@ import subprocess
 from urllib.parse import quote
 from uuid import uuid4
 import wave
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
+from docx_fixture import docx_bytes
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.domain.creation.assets import AssetProvenance, AssetRef
 from opendirector.domain.creation.commands import parse_command
@@ -461,32 +462,6 @@ def api_upload(client, base, *, data=None, name='frame.png'):
     return info, body, response.json()['changed'][0]['id']
 
 
-def docx_bytes(body, *, encoding='utf-8', content_types=None, cp437_extra_without_utf8_flag=False):
-    buffer = BytesIO()
-    document = (
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f'<w:body>{body}</w:body></w:document>')
-    if encoding == 'utf-16':
-        document = '<?xml version="1.0" encoding="UTF-16"?>' + document
-        document = document.encode('utf-16')
-    legacy_name = b'legacy-\x82-note.txt'
-    placeholder = b'legacy-X-note.txt'
-    assert len(legacy_name) == len(placeholder)
-    with ZipFile(buffer, 'w', ZIP_DEFLATED) as package:
-        package.writestr('[Content_Types].xml', content_types or (
-            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
-            'officedocument.wordprocessingml.document.main+xml"/></Types>'))
-        package.writestr('word/document.xml', document)
-        if cp437_extra_without_utf8_flag:
-            package.writestr(placeholder.decode('ascii'), 'legacy attachment')
-    data = buffer.getvalue()
-    if cp437_extra_without_utf8_flag:
-        assert placeholder in data
-        data = data.replace(placeholder, legacy_name)
-    return data
-
-
 def upload_docx(client, base, data, name='留灯.docx', locale='zh-CN'):
     handle = uuid4()
     response = client.put(base + '/uploads/' + str(handle), content=data, headers={
@@ -494,9 +469,13 @@ def upload_docx(client, base, data, name='留灯.docx', locale='zh-CN'):
     return handle, response
 
 
-def test_docx_upload_admission_accepts_utf16_and_read_matches(api):
+@pytest.mark.parametrize('options', [{'encoding': 'utf-16'}, {'cp437_extra_without_utf8_flag': True}])
+def test_docx_upload_and_read_agree(api, options):
     client, base, projects, project_id = api
-    data = docx_bytes('<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>', encoding='utf-16')
+    data = docx_bytes('<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>', **options)
+    if options.get('cp437_extra_without_utf8_flag'):
+        with ZipFile(BytesIO(data)) as package:
+            assert package.getinfo('legacy-é-note.txt').flag_bits & 0x800 == 0
     handle, response = upload_docx(client, base, data, locale='en-US')
     assert response.status_code == 200, response.text
     info = response.json()
@@ -514,28 +493,6 @@ def test_docx_upload_admission_accepts_utf16_and_read_matches(api):
         'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
 
 
-def test_docx_upload_admission_accepts_legacy_cp437_extra_entry_and_read_matches(api):
-    client, base, projects, project_id = api
-    data = docx_bytes(
-        '<w:p><w:r><w:t>第二场 老林：旧编码附加条目可读。</w:t></w:r></w:p>', cp437_extra_without_utf8_flag=True)
-    with ZipFile(BytesIO(data)) as package:
-        legacy = package.getinfo('legacy-é-note.txt')
-        assert legacy.flag_bits & 0x800 == 0
-    handle, response = upload_docx(client, base, data)
-    assert response.status_code == 200, response.text
-    info = response.json()
-    assert info['kind'] == 'file'
-    assert info['metadata']['mimeType'] == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    assert projects.snapshot(project_id).assets == ()
-    imported = client.post(base + '/commands', json=dict(
-        type='asset.import', commandId=str(uuid4()), projectId=str(project_id),
-        payload=dict(uploadHandle=str(handle), name=info['name'], expectedKind='file')))
-    assert imported.status_code == 200 and imported.json()['status'] == 'applied', imported.text
-    asset_id = imported.json()['changed'][0]['id']
-    assert CreationAssets(projects).read_text(project_id, asset_id) == {
-        'text': '第二场 老林：旧编码附加条目可读。', 'skippedTables': 0}
-
-
 @pytest.mark.parametrize('case,code,status,chinese,english', [
     ('corrupt', 'docx_invalid', 422, ('无法解析此文件', '另存为未加密的副本'), ('Cannot parse this file', 'unencrypted DOCX')),
     ('spoof', 'docx_invalid', 422, ('无法解析此文件', '另存为未加密的副本'), ('Cannot parse this file', 'unencrypted DOCX')),
@@ -547,10 +504,6 @@ def test_docx_upload_admission_accepts_legacy_cp437_extra_entry_and_read_matches
 ])
 def test_docx_upload_admission_rejects_invalid_content_in_both_languages(api, case, code, status, chinese, english):
     client, base, projects, project_id = api
-    nested = (
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Group><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
-        'officedocument.wordprocessingml.document.main+xml"/></Group></Types>')
     if case == 'corrupt':
         data = b'not a DOCX archive'
     elif case == 'spoof':
@@ -560,12 +513,12 @@ def test_docx_upload_admission_rejects_invalid_content_in_both_languages(api, ca
         data = buffer.getvalue()
     else:
         data = {
-            'nested': docx_bytes('<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', content_types=nested),
-            'empty': docx_bytes('<w:p><w:r><w:drawing/></w:r></w:p>'),
-            'text_limit': docx_bytes('<w:p><w:r><w:t>' + '汉' * 21846 + '</w:t></w:r></w:p>'),
-            'xml_limit': docx_bytes(' ' * (4 * 1024 * 1024)),
-            'file_limit': b'x' * (8 * 1024 * 1024 + 1),
-        }[case]
+            'nested': lambda: docx_bytes('<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', nested=True),
+            'empty': lambda: docx_bytes('<w:p><w:r><w:drawing/></w:r></w:p>'),
+            'text_limit': lambda: docx_bytes('<w:p><w:r><w:t>' + '汉' * 21846 + '</w:t></w:r></w:p>'),
+            'xml_limit': lambda: docx_bytes(' ' * (4 * 1024 * 1024)),
+            'file_limit': lambda: b'x' * (8 * 1024 * 1024 + 1),
+        }[case]()
     for locale, phrases in [('zh-CN', chinese), ('en-US', english)]:
         handle, response = upload_docx(client, base, data, name=f'{case}.docx', locale=locale)
         assert response.status_code == status, response.text

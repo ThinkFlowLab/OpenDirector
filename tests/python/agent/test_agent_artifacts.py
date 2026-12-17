@@ -4,12 +4,13 @@ from pathlib import Path
 import shutil
 import subprocess
 from uuid import UUID, uuid4, uuid5
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
+from docx_fixture import docx_bytes
 from opendirector.application.creation.creation_artifacts import publish_artifact
 from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.media.docx import read_docx
@@ -177,28 +178,8 @@ def test_agent_text_read_keeps_64_kib_budget_and_bom_decoding(publication):
             'read', {'path': str(source)}, roots=[work], config=None))
 
 
-def docx(path, body, *, prefix='', encoding='utf-8', content_types=None, cp437_extra_without_utf8_flag=False):
-    document = prefix + (
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f'<w:body>{body}</w:body></w:document>')
-    if encoding == 'utf-16':
-        document = '<?xml version="1.0" encoding="UTF-16"?>' + document
-        document = document.encode('utf-16')
-    legacy_name = b'legacy-\x82-note.txt'
-    placeholder = b'legacy-X-note.txt'
-    assert len(legacy_name) == len(placeholder)
-    with ZipFile(path, 'w', ZIP_DEFLATED) as package:
-        package.writestr('[Content_Types].xml', content_types or (
-            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
-            'officedocument.wordprocessingml.document.main+xml"/></Types>'))
-        package.writestr('word/document.xml', document)
-        if cp437_extra_without_utf8_flag:
-            package.writestr(placeholder.decode('ascii'), 'legacy attachment')
-    if cp437_extra_without_utf8_flag:
-        raw = path.read_bytes()
-        assert placeholder in raw
-        path.write_bytes(raw.replace(placeholder, legacy_name))
+def docx(path, body, **options):
+    path.write_bytes(docx_bytes(body, **options))
 
 
 @pytest.mark.anyio
@@ -226,55 +207,27 @@ async def test_read_docx_body(publication, body, expected):
 
 
 @pytest.mark.anyio
-async def test_read_docx_accepts_utf16_document_xml(publication):
+@pytest.mark.parametrize('options', [{'encoding': 'utf-16'}, {'cp437_extra_without_utf8_flag': True}])
+async def test_read_docx_encodings(publication, options):
     business, run, work = publication
-    docx(work / 'utf16.docx', '<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>', encoding='utf-16')
-    asset = publish(publication, 'utf16.docx')['asset']
+    docx(work / 'script.docx', '<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>', **options)
+    asset = publish(publication, 'script.docx')['asset']
     gateway = ToolGateway(business, run)
     try:
-        result = await gateway.call('utf16', 'read', {'path': f"asset:{asset['id']}"})
+        result = await gateway.call('script', 'read', {'path': f"asset:{asset['id']}"})
         assert not result.error, result
         assert result.value == {'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
     finally:
         await gateway.close()
 
 
-@pytest.mark.anyio
-async def test_read_docx_accepts_legacy_cp437_extra_zip_entry(publication):
+def test_nested_docx_override_is_rejected_at_publish(publication):
     business, run, work = publication
-    docx(work / 'legacy.docx', '<w:p><w:r><w:t>第二场 老林：旧编码条目不影响正文。</w:t></w:r></w:p>',
-         cp437_extra_without_utf8_flag=True)
-    with ZipFile(work / 'legacy.docx') as package:
-        legacy = package.getinfo('legacy-é-note.txt')
-        assert legacy.flag_bits & 0x800 == 0
-    asset = publish(publication, 'legacy.docx')['asset']
-    assert asset['kind'] == 'file'
-    assert asset['metadata']['mimeType'] == (
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-    gateway = ToolGateway(business, run)
-    try:
-        result = await gateway.call('legacy', 'read', {'path': f"asset:{asset['id']}"})
-        assert not result.error, result
-        assert result.value == {'text': '第二场 老林：旧编码条目不影响正文。', 'skippedTables': 0}
-    finally:
-        await gateway.close()
-
-
-def test_nested_docx_override_is_rejected_at_publish_admission_and_read(publication):
-    business, run, work = publication
-    nested_types = (
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Group><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
-        'officedocument.wordprocessingml.document.main+xml"/></Group></Types>')
-    docx(work / 'nested.docx', '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>',
-         content_types=nested_types)
+    docx(work / 'nested.docx', '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', nested=True)
     with pytest.raises(ProjectError) as error:
         publish(publication, 'nested.docx')
     assert error.value.code == 'docx_invalid'
     assert business.projects.snapshot(run.project_id).assets == ()
-    with (work / 'nested.docx').open('rb') as stream, pytest.raises(ProjectError) as read_error:
-        read_docx(stream, (work / 'nested.docx').stat().st_size)
-    assert read_error.value.code == 'docx_invalid'
 
 
 @pytest.mark.anyio
@@ -316,10 +269,6 @@ async def test_same_name_docx_chat_references_keep_versions_and_bodies_distinct(
 
 def test_read_docx_failures(tmp_path):
     script = tmp_path / 'script.docx'
-    nested_types = (
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Group><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
-        'officedocument.wordprocessingml.document.main+xml"/></Group></Types>')
 
     def rejected(code):
         with script.open('rb') as stream, pytest.raises(ProjectError) as error:
@@ -333,7 +282,7 @@ def test_read_docx_failures(tmp_path):
     rejected('docx_invalid')
     docx(script, '<w:p>')
     rejected('docx_invalid')
-    docx(script, '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', content_types=nested_types)
+    docx(script, '<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', nested=True)
     rejected('docx_invalid')
     docx(script, '<w:p><w:r><w:drawing/></w:r></w:p>')
     rejected('docx_empty')
