@@ -35,10 +35,11 @@ const shortcutChoices = [
 ] as const;
 type Screen = "intro" | "assistant" | "language" | "harness" | "mode" | "tasks";
 const screenDepth: Record<Screen, number> = { intro: 0, assistant: 1, language: 2, harness: 2, mode: 3, tasks: 4 };
-type ModelEditor = { capability: FirstRunCapability; existing?: ModelConfig };
-type SelectedTask = { type: "models" } | { type: "configure"; existing?: ModelConfig };
+type SavedModel = BackendModels["models"][number];
+type ModelEditor = { capability: FirstRunCapability; existing?: SavedModel };
+type SelectedTask = { type: "models" } | { type: "configure"; existing?: SavedModel };
 type TaskAction = "create" | "import" | "examples";
-type BlockedModel = { model: ModelConfig; reason: string };
+type BlockedModel = { model: SavedModel; reason: string };
 const taskProgressKeys: Record<TaskAction, MessageKey> = {
   create: "firstRun.creating",
   import: "firstRun.importing",
@@ -118,7 +119,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
   const [taskAction, setTaskAction] = useState<TaskAction | null>(null);
   const [taskError, setTaskError] = useState("");
   const findModels = (kind: FirstRunCapability) => {
-    const ready: ModelConfig[] = [];
+    const ready: SavedModel[] = [];
     const blocked: BlockedModel[] = [];
     for (const model of catalog.models) {
       if (!firstRunModelKind(model, kind)) continue;

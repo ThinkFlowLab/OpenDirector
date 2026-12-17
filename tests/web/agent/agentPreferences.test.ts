@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {rememberAgentSelection, restoreAgentSelection, builtinThinking, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
+import {rememberAgentSelection, restoreAgentSelection, builtinThinking, mediaPreference, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
 import type {Conversation} from "../../../apps/web/src/backend/chat.ts";
 
 function storage() {
@@ -75,6 +75,50 @@ test("missing media configurations reveal the next valid preference without forg
   assert.equal(preferredMediaModel("project", "thread", "video", [{ id: "replacement" }], local), "replacement");
   assert.equal(preferredMediaModel("project", "thread", "video", [{ id: "fallback" }], local), undefined);
   assert.equal(preferredMediaModel("project", "thread", "video", [{ id: "original" }], local), "original");
+});
+
+test("automatic Codex defaults expire but a picker selection persists", () => {
+  const codex = "codex-image";
+  const api = [{id: "configured-api"}];
+  const local = storage();
+  assert.equal(preferredMediaModel("p", "thread", "image", api, local, codex, true), undefined);
+  rememberMediaSelection("p", "thread", "image", codex, local);
+  assert.equal(preferredMediaModel("p", "thread", "image", api, local, codex, true), codex);
+});
+
+test("a saved Codex image choice survives discovery even when browser storage is unavailable", () => {
+  const codex = "codex-image";
+  const api = [{ id: "api-image" }];
+  const local = storage();
+  rememberMediaSelection("other", "thread-b", "image", api[0].id, local);
+  assert.equal(preferredMediaModel("p", "thread-a", "image", api, local, codex), codex);
+  const blocked = { ...local, getItem(): string { throw new Error("blocked"); } };
+  assert.equal(preferredMediaModel("p", "thread-a", "image", api, blocked, codex), codex);
+  rememberMediaSelection("p", "thread-a", "image", api[0].id, local);
+  assert.equal(preferredMediaModel("p", "thread-a", "image", api, local, codex), api[0].id);
+});
+
+test("an unavailable explicit image choice never silently moves to a different provider", () => {
+  const local = storage();
+  const fallback = [{id: "codex-image"}];
+  assert.deepEqual(mediaPreference("p", "t", "image", [], local, "deleted", false),
+    { id: "deleted", automatic: false });
+  assert.equal(preferredMediaModel("p", "t", "image", fallback, local, "deleted", false), "deleted");
+  assert.equal(preferredMediaModel("p", "t", "image", fallback, local, "deleted", true), undefined);
+  rememberMediaSelection("p", "t", "image", "deleted", local);
+  assert.equal(preferredMediaModel("p", "t", "image", fallback, local), "deleted");
+});
+
+test("ordinary defaults follow the last valid choice until a conversation makes its own selection", () => {
+  const local = storage();
+  const options = [{ id: "auto" }, { id: "explicit" }];
+  for (const kind of ["image", "video", "audio"] as const) {
+    rememberMediaSelection("p", "thread-a", kind, "explicit", local);
+    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "auto", true), "explicit");
+    rememberMediaSelection("q", "thread-b", kind, "deleted", local);
+    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "deleted"), kind === "image" ? "deleted" : undefined);
+    assert.equal(preferredMediaModel("q", "thread-b", kind, options, local, "auto"), kind === "image" ? "deleted" : "auto");
+  }
 });
 
 test("JiuwenSwarm model selection survives refresh without changing other harness choices", () => {

@@ -305,3 +305,18 @@ test("generated video save-limit errors distinguish known totals, received bytes
     setActiveLocale("zh-CN");
   }
 });
+
+test("Harness errors identify the failed step in both languages", () => {
+  for (const [providerCode, english, chinese] of [
+    ["harness_authentication", /sign in/i, /登录/],
+    ["harness_image_invalid", /damaged/i, /损坏/],
+    ["harness_image_missing", /image tool/i, /生图工具/],
+    ["harness_settings_changed", /verification/i, /重新验证/],
+  ] as const) {
+    const value = failure({ providerCode, category: "provider", message: "" });
+    setActiveLocale("en-US");
+    assert.match(generationFailureMessage(value), english);
+    setActiveLocale("zh-CN");
+    assert.match(generationFailureMessage(value), chinese);
+  }
+});

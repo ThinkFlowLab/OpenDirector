@@ -317,6 +317,17 @@ def event_like(runtime: str, raw: dict) -> bool:
     return True
 
 
+def codex_failure_code(error) -> str | None:
+    info = error.get('codexErrorInfo') if isinstance(error, dict) else None
+    if isinstance(info, dict):
+        info = next(iter(info), None)
+    if info == 'unauthorized':
+        return 'harness_authentication'
+    if info == 'usageLimitExceeded':
+        return 'harness_quota'
+    return None
+
+
 def text_events(runtime: str, raw: dict) -> list[dict]:
     kind = raw.get('type')
     if runtime in CLAUDE_PROTOCOL and raw.get('error') == 'authentication_failed':

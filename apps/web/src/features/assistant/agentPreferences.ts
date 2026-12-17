@@ -22,18 +22,29 @@ export function rememberMediaSelection(
   }
 }
 
-export function preferredMediaModel(
+export function mediaPreference(
   projectId: string, conversationId: string | undefined, kind: GenerationKind,
   options: readonly { id: string }[], storage?: Storage,
+  saved?: string | null, automatic = false,
 ) {
+  let scoped: string | null = null;
+  let last: string | null = null;
   try {
     const target = storage ?? window.localStorage;
-    const scoped = conversationId ? target.getItem(mediaScope(projectId, conversationId, kind)) : null;
-    const last = target.getItem(`${mediaPrefix}:${kind}`);
-    return [scoped, last].find((id): id is string => id !== null && options.some((option) => option.id === id));
+    if (conversationId) scoped = target.getItem(mediaScope(projectId, conversationId, kind));
+    last = target.getItem(`${mediaPrefix}:${kind}`);
   } catch {
-    return undefined;
+    scoped = null;
   }
+  const selected = scoped ?? (automatic ? undefined : saved);
+  if (kind === "image" && selected)
+    return { id: selected, automatic: false };
+  const id = [scoped, last, saved].find((id): id is string => id != null && options.some((option) => option.id === id));
+  return { id, automatic: !id || id !== selected };
+}
+
+export function preferredMediaModel(...args: Parameters<typeof mediaPreference>) {
+  return mediaPreference(...args).id;
 }
 
 function parse(value: string | null): Selection | null {

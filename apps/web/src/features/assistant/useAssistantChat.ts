@@ -1,6 +1,6 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
+import { assistantModelSelection, mediaPreference, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
 import { creationClient } from "../../backend/creationClient";
 import { fingerprint } from "../../backend/generation";
 import { errorMessage } from "../../backend/api";
@@ -321,6 +321,7 @@ export function useAssistantChat(
     value.thinking,
     value.builtinModelThinking,
     value.modelSelections,
+    value.automaticImageSelection,
     value.skills,
     value.runtime,
     value.runtimeModel,
@@ -333,31 +334,37 @@ export function useAssistantChat(
     if (!loaded || !catalog.connected || sending) return;
     setValue((previous) => {
       const selections = { ...previous.modelSelections };
+      let automaticImageSelection = previous.automaticImageSelection;
       let changed = false;
       for (const kind of ["agent", "image", "video", "audio"] as const) {
-        const options = catalog.models.filter(
+        const models = kind === "agent" ? catalog.models : catalog.generationModels;
+        const options = models.filter(
           (model) => model.kind === kind && isGenerationModel(model),
         );
-        const preferred = kind === "agent" ? undefined
-          : preferredMediaModel(projectId, previous.conversationId, kind, options);
-        let next = preferred ?? selections[kind];
-        if (!options.some((model) => model.id === next)) {
-          // Canvas creation uses the same deterministic generation fallback
-          // before the assistant conversation has loaded. Loading the picker
-          // must not silently change that choice to the API's first row.
-          const resolution = kind === "agent" ? null
-            : resolveGenerationModel({}, kind, catalog.models);
-          next = kind === "agent" ? options[0]?.id ?? null
-            : resolution?.status === "default" ? resolution.modelConfigId : null;
+        let next = selections[kind];
+        if (kind === "agent") {
+          if (!options.some(model => model.id === next)) next = options[0]?.id ?? null;
+        } else {
+          const preference = mediaPreference(projectId, previous.conversationId, kind, options, undefined, next,
+            kind === "image" && automaticImageSelection);
+          next = preference.id;
+          if (kind === "image" && (next || options.length) && automaticImageSelection !== preference.automatic) {
+            automaticImageSelection = preference.automatic;
+            changed = true;
+          }
+          if (!next) {
+            const resolution = resolveGenerationModel({}, kind, models);
+            next = resolution.status === "default" ? resolution.modelConfigId : null;
+          }
         }
         if (selections[kind] !== next) {
           selections[kind] = next;
           changed = true;
         }
       }
-      return changed ? { ...previous, modelSelections: selections } : previous;
+      return changed ? { ...previous, modelSelections: selections, automaticImageSelection } : previous;
     });
-  }, [projectId, loaded, catalog.connected, catalog.models, sending]);
+  }, [projectId, loaded, catalog.connected, catalog.models, catalog.generationModels, sending]);
 
   const agent = catalog.models.find(
     (model) =>
@@ -948,7 +955,8 @@ export function useAssistantChat(
       if (kind === "agent") return;
       const previous = current.current;
       rememberMediaSelection(projectId, previous.conversationId, kind, id);
-      updateSelection({ ...previous, modelSelections: { ...previous.modelSelections, [kind]: id } });
+      updateSelection({ ...previous, ...(kind === "image" ? { automaticImageSelection: false } : {}),
+        modelSelections: { ...previous.modelSelections, [kind]: id } });
     },
     setContent,
     referenceAssets: [...knownAssets.current.values()],

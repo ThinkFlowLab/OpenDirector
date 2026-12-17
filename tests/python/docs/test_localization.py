@@ -3,6 +3,7 @@ import pytest
 from types import SimpleNamespace
 
 from opendirector.agent.decision_models import AnswerItemInput, QuestionItemModel, normalize_answers
+from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
 from opendirector_api.localization import (
     localized_error,
@@ -16,6 +17,15 @@ pytestmark = pytest.mark.cpu
 
 def request(language: str):
     return SimpleNamespace(headers={"accept-language": language})
+
+
+def test_harness_admission_error_keeps_reverification_in_both_languages():
+    original = 'Harness 环境已变化，请在设置中重新验证。'
+    issue = ContractError.from_error(ProjectError(original, 409, code='harness_settings_changed')).issue
+    assert issue.code == 'harness_settings_changed'
+    assert localized_error(request('zh-CN'), chinese=issue.message, status=422, code=issue.code) == original
+    english = localized_error(request('en-US'), chinese=issue.message, status=422, code=issue.code)
+    assert 'Verify' in english and 'Settings' in english
 
 
 @pytest.mark.parametrize(('code', 'chinese', 'english'), [

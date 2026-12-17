@@ -22,12 +22,13 @@ from opendirector.domain.rule_facts import (
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
+from .harness_sources import HARNESS_PROTOCOL, harness_config_id
 from .models import ImageQuality, ModelConfigPublic, ModelSnapshot, VideoMode
 
 
 class TextParameters(Contract):
     thinking: Literal['auto', 'low', 'medium', 'high'] = Field(default='auto', description='Requested reasoning effort.')
-    maxTokens: Annotated[int, Field(strict=True, ge=1, le=TEXT_MAX_TOKENS)] = Field(default=TEXT_DEFAULT_MAX_TOKENS, description='Maximum generated text tokens.')
+    maxTokens: Annotated[int, Field(strict=True, ge=1, le=TEXT_MAX_TOKENS)] = Field(default=TEXT_DEFAULT_MAX_TOKENS, description='Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.')
 
 
 class ImageParameters(Contract):
@@ -403,7 +404,7 @@ class ImageExecution(Contract):
         description='Image rendering quality fixed for this execution; auto omits the provider field.')
     size: str = Field(description='Effective image dimensions sent to the provider.')
     responseFormat: Literal['url', 'b64_json'] | None = Field(default=None, description='Provider response representation.')
-    outputFormat: Literal['png'] = Field(default='png', description='Generated image encoding.')
+    outputFormat: Literal['png', 'auto'] = Field(default='png', description='Requested encoding. Auto preserves the format returned by the image tool.')
     watermark: bool | None = Field(default=None, description='Whether provider watermarking is enabled.')
     # Set only when the profile fixes diffusion sampling at acceptance (Z-Image-Turbo).
     numInferenceSteps: PositiveInt | None = Field(default=None, exclude_if=lambda value: value is None, description='Diffusion sampling step count.')
@@ -450,6 +451,8 @@ class AudioExecution(Contract):
 
 
 class TextExecution(TextParameters):
+    lengthMode: Literal['prompt_target'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='A prompt target requests an approximate length and preserves the full response.')
     kind: Literal['text'] = Field(description='Business object or media type.')
 
 
@@ -586,6 +589,15 @@ def validate_keyframes(spec, rules, keyframes, *, has_reference):
         raise ProjectError('两个关键帧不能落在同一帧上，请把时间点至少错开 1/24 秒。', 422, code='keyframe_time')
 
 
+def validate_image_source(spec: GenerationSpec, allowed: tuple[str, ...]) -> None:
+    if spec.kind != 'image' or not allowed:
+        return
+    requested = str(spec.modelConfigId)
+    if requested not in allowed and harness_config_id('codex', 'image') in (*allowed, requested):
+        raise ProjectError('图片来源与已有节点或助手选择不一致。请沿用原来源，或在助手的「媒体模型」中选择目标图片模型后重试。', 409,
+                           code='harness_image_selection_changed')
+
+
 def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, references: tuple[ResolvedReference, ...] = (),
                         *, submitting: bool = False):
     """Pure shared validation; it never submits, uploads or changes a project."""
@@ -682,7 +694,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError('参照音乐最多连接 1 个音频节点。')
     if any(kind not in rules.allowedKinds for kind in kinds):
         raise ValueError('当前模型不支持这种参考素材类型。')
-    for kind, limit in [('image', rules.maxImages), ('video', 1 if h3_segment is not None else rules.maxVideos), ('audio', rules.maxAudios)] if spec.kind != 'text' else []:
+    limits = [('image', rules.maxImages), ('video', 1 if h3_segment is not None else rules.maxVideos), ('audio', rules.maxAudios)]
+    for kind, limit in limits if spec.kind != 'text' or model.protocol == HARNESS_PROTOCOL else ():
         count = sum(ref.asset.kind == kind for ref in transmitted)
         if count > limit:
             label = {'image': '图片', 'video': '视频', 'audio': '音频'}[kind]

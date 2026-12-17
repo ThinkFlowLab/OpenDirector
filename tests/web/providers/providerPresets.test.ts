@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDER_PRESETS, matchingConnections, providerLabel, providerOptions, providerPresetFor } from "../../../apps/web/src/features/providers/providerPresets.ts";
 import { bailianWorkspace, bailianWorkspaceUrl } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
-import type { ModelConfig } from "../../../apps/web/src/backend/rules.ts";
+import type { ModelConfig, ServiceModelConfig } from "../../../apps/web/src/backend/rules.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 
@@ -87,7 +87,7 @@ test("provider presets separate official protocol from self-hosted model names",
   assert.equal(official.protocol, "minimax_video_v2");
   assert.equal(official.authMode, "bearer");
   assert.deepEqual(official.modelsByKind?.video, ["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max"]);
-  const model: ModelConfig = { ...official, id: "one", kind: "video", modelId: "MiniMax-H3", inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] } };
+  const model: ServiceModelConfig = { ...official, id: "one", kind: "video", modelId: "MiniMax-H3", inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] } };
   assert.equal(providerPresetFor(model), "minimax-video");
   assert.equal(providerPresetFor({ ...model, connectionType: "self_hosted", protocol: "vllm_omni" }), "vllm-omni-video");
   assert.deepEqual(matchingConnections([{ ...model, providerId: "shared" }, { ...model, id: "two", providerId: "shared" }, { ...model, id: "three", providerId: "other" }], "video", { ...model, protocol: "minimax_video_v2", authMode: "bearer", apiKey: "" }).map((item) => item.id), ["one", "three"]);

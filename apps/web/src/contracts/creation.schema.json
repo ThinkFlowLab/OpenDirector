@@ -5467,6 +5467,10 @@
               "opendev_magi_reference_count",
               "opendev_magi_local_reference",
               "opendev_magi_reference_model",
+              "harness_settings_changed",
+              "harness_not_ready",
+              "harness_model_unavailable",
+              "harness_settings",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -9119,9 +9123,12 @@
             "title": "Responseformat"
           },
           "outputFormat": {
-            "const": "png",
             "default": "png",
-            "description": "Generated image encoding.",
+            "description": "Requested encoding. Auto preserves the format returned by the image tool.",
+            "enum": [
+              "png",
+              "auto"
+            ],
             "title": "Outputformat",
             "type": "string"
           },
@@ -9463,7 +9470,7 @@
           },
           "size": {
             "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -11508,10 +11515,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -11535,7 +11543,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11706,10 +11715,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -11733,7 +11743,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -11891,10 +11902,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -11918,7 +11930,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -12059,6 +12072,35 @@
             "title": "Modelid",
             "type": "string"
           },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Native Harness model resolved for this generation job.",
+            "title": "Harnessmodelid"
+          },
+          "harnessVerificationFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the verified Harness environment at job acceptance.",
+            "title": "Harnessverificationfingerprint"
+          },
           "url": {
             "description": "Provider API base URL.",
             "maxLength": 2048,
@@ -12085,16 +12127,18 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -18082,11 +18126,25 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
             "type": "integer"
+          },
+          "lengthMode": {
+            "anyOf": [
+              {
+                "const": "prompt_target",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A prompt target requests an approximate length and preserves the full response.",
+            "title": "Lengthmode"
           },
           "kind": {
             "const": "text",
@@ -18288,7 +18346,7 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
@@ -28617,6 +28675,10 @@
               "opendev_magi_reference_count",
               "opendev_magi_local_reference",
               "opendev_magi_reference_model",
+              "harness_settings_changed",
+              "harness_not_ready",
+              "harness_model_unavailable",
+              "harness_settings",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -32398,9 +32460,12 @@
             "title": "Responseformat"
           },
           "outputFormat": {
-            "const": "png",
             "default": "png",
-            "description": "Generated image encoding.",
+            "description": "Requested encoding. Auto preserves the format returned by the image tool.",
+            "enum": [
+              "png",
+              "auto"
+            ],
             "title": "Outputformat",
             "type": "string"
           },
@@ -32761,7 +32826,7 @@
           },
           "size": {
             "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -34882,10 +34947,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -34909,7 +34975,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -35071,10 +35138,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -35098,7 +35166,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -35262,10 +35331,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -35289,7 +35359,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -35434,6 +35505,35 @@
             "title": "Modelid",
             "type": "string"
           },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Native Harness model resolved for this generation job.",
+            "title": "Harnessmodelid"
+          },
+          "harnessVerificationFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the verified Harness environment at job acceptance.",
+            "title": "Harnessverificationfingerprint"
+          },
           "url": {
             "description": "Provider API base URL.",
             "maxLength": 2048,
@@ -35460,16 +35560,18 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -41655,11 +41757,25 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
             "type": "integer"
+          },
+          "lengthMode": {
+            "anyOf": [
+              {
+                "const": "prompt_target",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A prompt target requests an approximate length and preserves the full response.",
+            "title": "Lengthmode"
           },
           "kind": {
             "const": "text",
@@ -41870,7 +41986,7 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",

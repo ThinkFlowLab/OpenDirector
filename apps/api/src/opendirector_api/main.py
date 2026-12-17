@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from filelock import Timeout
 
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, capability_fingerprint
+from opendirector.domain.generation import GenerationError
 from opendirector.installation import data_root, web_root
 from opendirector.wiring import configure_runtime
 from opendirector.domain.projects import ProjectError, identifier
@@ -52,7 +54,7 @@ from opendirector_api.localization import localized_error
 from opendirector_api.models import (ModelConfigInput, ModelConfigPublic, AgentModelTest,
     ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, ModelDiscoveryRequest, ModelBatchInput,
     ToolTaskCreate, ToolPlacement, ImageSelectionCreate, AvailabilityRefresh, AvailabilityCatalog,
-    ModelAvailability as ModelAvailabilityResponse, ModelStorage, ModelStoragePublic)
+    ModelAvailability as ModelAvailabilityResponse, ModelStorage, ModelStoragePublic, HarnessCapabilitiesSave, HarnessCapabilityCheck, HarnessRuntime)
 
 
 async def _cli_prompt_rewrite(runtime, model, thinking, messages):
@@ -75,6 +77,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     if store is None:
         store = LocalProjects(repository)
     model_configs = ModelConfigs(store.repository)
+    harness_configuration = asyncio.Lock()
     preferences = Preferences(store.repository)
     creation_projects = CreationProjects(store)
     availability = ModelAvailability(model_configs, capability_probe)
@@ -341,6 +344,57 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     @app.get("/api/model-configs", response_model=list[ModelConfigPublic])
     def list_model_configs():
         return local_models.annotate([local_runtime_state(dict(item)) for item in catalog.list()])
+
+    @app.get('/api/harness-generation')
+    async def harness_sources(runtime: HarnessRuntime | None = None):
+        from opendirector.agent.harness_generation import observed_generation_environment
+
+        environment = await observed_generation_environment(runtime) if runtime and HARNESS_CAPABILITIES[runtime] else {}
+        return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
+
+    @app.put('/api/harness-generation')
+    async def save_harness_capabilities(value: HarnessCapabilitiesSave):
+        await asyncio.to_thread(model_configs.save_harness_capabilities, value.runtime, value.capabilities)
+        return await harness_sources(value.runtime)
+
+    @app.post('/api/harness-generation/verify')
+    async def verify_harness_capability(value: HarnessCapabilityCheck):
+        from opendirector.agent.harness_generation import generate, generation_environment
+
+        runtime, kind = value.runtime, value.kind
+        if kind not in HARNESS_CAPABILITIES[runtime]:
+            raise ProjectError('此 Harness 未接入所选生成能力。', 422, code='harness_unsupported')
+        _, revision = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind)
+        async with harness_configuration:
+            environment = await generation_environment(runtime)
+            fingerprint = capability_fingerprint(environment, kind)
+            current = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind,
+                                              expected_revision=revision, fingerprint=fingerprint, force=value.force)
+            if current is None:
+                return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
+            source, revision = current
+            if kind == 'image':
+                prompt = 'A single red circle centered on a white square background.'
+                error_code = 'harness_image_test'
+                error_message = '未收到可导入的试生成图片，请检查 Harness 的生图能力。'
+            else:
+                prompt = 'Write one short sentence about the color of the sky.'
+                error_code = 'harness_text_test'
+                error_message = '未收到可用的测试文本，请检查 Harness 的登录和模型。'
+            try:
+                await generate({**source, **environment}, prompt, max_tokens=100)
+            except (ProjectError, TimeoutError) as error:
+                if isinstance(error, GenerationError) and error.details.providerCode in {
+                        'harness_authentication', 'harness_quota', 'harness_image_invalid', 'harness_image_missing',
+                        'harness_timeout', 'harness_connection_lost'}:
+                    raise ProjectError(error.details.message + error.details.suggestion, 409, code=error.details.providerCode) from error
+                raise ProjectError(error_message, 409, code=error_code) from error
+            environment = await generation_environment(runtime)
+            if capability_fingerprint(environment, kind) != fingerprint:
+                raise ProjectError('Harness 环境已变化，请重新验证。', 409, code='harness_settings_changed')
+            await asyncio.to_thread(model_configs.mark_harness_verified, runtime, kind, revision, fingerprint,
+                                    input_modalities=environment['inputModalities'])
+        return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
 
     @app.get('/api/model-configs/availability', response_model=AvailabilityCatalog)
     def model_availability():

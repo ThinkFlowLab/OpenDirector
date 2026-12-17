@@ -1,0 +1,218 @@
+import asyncio
+from base64 import b64encode
+from binascii import crc32
+from io import BytesIO
+import json
+from pathlib import Path
+import sys
+
+from PIL import Image
+import pytest
+
+from opendirector.agent import harness_generation as harness
+from opendirector.domain.generation import GenerationError
+from opendirector.domain.projects import ProjectError
+
+
+pytestmark = pytest.mark.cpu
+CONFIG = {'url': 'harness://codex', 'kind': 'image', 'harnessModelId': 'fixture-model',
+          'inputModalities': ['text', 'image']}
+APP_SERVER = """
+import json
+from pathlib import Path
+import sys
+import time
+
+scenario, result_path, trace, command = sys.argv[1:]
+assert command == 'app-server'
+
+def read():
+    return json.loads(sys.stdin.readline())
+
+def send(**message):
+    print(json.dumps(message), flush=True)
+
+initialize = read()
+assert initialize['method'] == 'initialize'
+assert initialize['params']['capabilities'] == {'experimentalApi': True}
+send(id=initialize['id'], result={})
+assert read() == {'method': 'initialized'}
+start = read()
+assert start['method'] == 'thread/start'
+assert start['params']['model'] == 'fixture-model'
+assert Path(start['params']['cwd']).resolve() == Path.cwd()
+assert start['params']['ephemeral'] is True
+assert start['params']['sandbox'] == 'read-only'
+assert start['params']['approvalPolicy'] == 'never'
+send(id=start['id'], result={'thread': {'id': 'fixture-thread'}})
+turn = read()
+assert turn['method'] == 'turn/start'
+assert turn['params']['threadId'] == 'fixture-thread'
+text, image = turn['params']['input']
+assert text == {'type': 'text', 'text': 'Rain on the final tram', 'text_elements': []}
+assert image['type'] == 'localImage'
+reference = Path(image['path'])
+assert reference.resolve().parent == Path.cwd()
+assert reference.read_bytes().startswith(b'\\x89PNG')
+send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
+send(id=91, method='item/commandExecution/requestApproval', params={'threadId': 'fixture-thread'})
+approval = read()
+assert approval['id'] == 91 and approval['error']['code'] == -32601
+Path(trace).write_text(str(reference))
+if scenario == 'disconnect':
+    sys.exit()
+if scenario == 'slow-image':
+    time.sleep(0.3)
+if scenario == 'timeout':
+    time.sleep(30)
+    sys.exit()
+
+item = {'type': 'imageGeneration', 'status': 'completed', **json.loads(Path(result_path).read_bytes())}
+if scenario in ('unauthorized', 'usageLimitExceeded', 'retry'):
+    error = {'codexErrorInfo': scenario, 'message': 'private account details'}
+    send(method='error', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
+         'error': error, 'willRetry': scenario == 'retry'})
+    if scenario != 'retry':
+        send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {
+            'status': 'failed', 'error': error}})
+        sys.exit()
+if scenario == 'missing-tool':
+    item = {'type': 'agentMessage'}
+if scenario == 'invalid-event':
+    print('[]', flush=True)
+if scenario == 'invalid-item':
+    item = None
+send(method='item/completed', params={'threadId': 'another-thread', 'item': {
+    'type': 'imageGeneration', 'status': 'completed', 'result': '%%%'}})
+send(method='item/completed', params={'threadId': 'fixture-thread', 'item': item})
+send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {'status': 'completed'}})
+"""
+
+
+def image_bytes(format_='PNG', size=(4, 3)):
+    output = BytesIO()
+    Image.new('RGB', size, '#a64831').save(output, format_)
+    return output.getvalue()
+
+
+@pytest.mark.parametrize(('result_source', 'failure'), [
+    ('base64', None),
+    ('saved-jpeg', None),
+    ('webp', None),
+    ('animated', None),
+    ('retry', None),
+    ('slow-image', None),
+    ('unauthorized', 'harness_authentication'),
+    ('usageLimitExceeded', 'harness_quota'),
+    ('missing-tool', 'harness_image_missing'),
+    ('malformed', 'harness_image_invalid'),
+    ('invalid-event', 'harness_generation_failed'),
+    ('invalid-item', 'harness_generation_failed'),
+    ('non-image', 'harness_image_invalid'),
+    ('broken-pixels', 'harness_image_invalid'),
+    ('oversize', 'harness_image_invalid'),
+    ('disconnect', 'harness_connection_lost'),
+    ('timeout', 'harness_timeout'),
+])
+def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, failure):
+    root = tmp_path.resolve() / 'generated_images'
+    root.mkdir()
+    png = image_bytes()
+    result = {'result': b64encode(png).decode()}
+    expected, suffix, frames = png, 'png', 1
+    if result_source in ('webp', 'animated'):
+        output = BytesIO()
+        frames = 2 if result_source == 'animated' else 1
+        Image.new('RGB', (4, 3), 'blue').save(output, 'WEBP', save_all=frames == 2,
+            append_images=[Image.new('RGB', (4, 3), 'red')], duration=100)
+        expected, suffix = output.getvalue(), 'webp'
+        result = {'result': b64encode(expected).decode()}
+    elif result_source == 'saved-jpeg':
+        path = root / 'result.jpg'
+        path.write_bytes(image_bytes('JPEG'))
+        expected, suffix = path.read_bytes(), 'jpg'
+        result = {'savedPath': str(path)}
+    elif result_source == 'malformed':
+        result = {'result': '%%%'}
+    elif result_source == 'non-image':
+        result = {'result': b64encode(b'plain text').decode()}
+    elif result_source == 'broken-pixels':
+        start = png.index(b'IDAT')
+        end = start + 4 + int.from_bytes(png[start - 4:start], 'big')
+        chunk = b'IDAT' + bytes(end - start - 4)
+        damaged = png[:start] + chunk + crc32(chunk).to_bytes(4, 'big') + png[end + 4:]
+        with Image.open(BytesIO(damaged)) as image:
+            image.verify()
+        result = {'result': b64encode(damaged).decode()}
+    elif result_source == 'oversize':
+        monkeypatch.setattr(harness, 'IMAGE_LIMIT', 2048)
+        result = {'result': b64encode(b'x' * 2049).decode()}
+    elif result_source == 'slow-image':
+        monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 0.1)
+    elif result_source == 'timeout':
+        monkeypatch.setattr(harness, 'IMAGE_TURN_TIMEOUT_SECONDS', 2)
+    payload, script, trace = (tmp_path / name for name in ('result.json', 'app_server.py', 'approvals.txt'))
+    payload.write_text(json.dumps(result), encoding='utf-8')
+    script.write_text(APP_SERVER, encoding='utf-8')
+    monkeypatch.setattr(harness.native, 'codex_environment', lambda: {'CODEX_HOME': str(tmp_path)})
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _runtime: [
+        sys.executable, str(script), result_source, str(payload), str(trace),
+    ])
+    parts = [{'type': 'text', 'text': 'Rain on the final tram'}, {
+        'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{b64encode(png).decode()}'},
+    }]
+    if failure:
+        with pytest.raises(GenerationError) as issue:
+            asyncio.run(harness.generate(CONFIG, parts))
+        assert issue.value.details.providerCode == failure
+        assert 'private account' not in str(issue.value)
+        if result_source in ('disconnect', 'timeout'):
+            assert issue.value.details.category == 'submission_unknown' and issue.value.details.providerStatus is None
+        if result_source in ('unauthorized', 'usageLimitExceeded'):
+            assert issue.value.details.category == ('quota' if result_source == 'usageLimitExceeded' else 'authentication')
+    else:
+        artifact = asyncio.run(harness.generate(CONFIG, parts))
+        assert artifact.suffix == suffix and artifact.data == expected
+        with Image.open(BytesIO(artifact.data)) as image:
+            assert getattr(image, 'n_frames', 1) == frames and image.size == (4, 3)
+    assert trace.is_file()
+    assert not Path(trace.read_text()).exists()
+
+
+def test_image_result_rejects_unusable_items_and_large_dimensions(tmp_path):
+    encoded = b64encode(image_bytes(size=(4001, 4000))).decode()
+    assert harness._image_bytes({'status': 'succeeded', 'result': encoded}, tmp_path) is None
+    assert harness._image_bytes({'status': 'failed', 'result': '%%%'}, tmp_path) is None
+    assert harness._image_bytes({'status': 'completed', 'failure': 'failure', 'result': '%%%'}, tmp_path) is None
+    assert harness._image_bytes({'status': 'completed'}, tmp_path) is None
+
+
+def test_saved_image_limits_and_root(tmp_path, monkeypatch):
+    workspace = tmp_path.resolve()
+    root = workspace / 'generated_images'
+    root.mkdir()
+    outside = workspace / 'outside.png'
+    outside.write_bytes(image_bytes())
+    for path, error in ((outside, ValueError), (root / '..' / outside.name, ProjectError)):
+        with pytest.raises(error):
+            harness._image_bytes({'status': 'completed', 'savedPath': str(path)}, root)
+    large = root / 'large.png'
+    large.write_bytes(image_bytes())
+    monkeypatch.setattr(harness, 'IMAGE_LIMIT', large.stat().st_size - 1)
+    assert harness._image_bytes({'status': 'completed', 'savedPath': str(large)}, root) is None
+
+
+@pytest.mark.parametrize(('engine', 'event', 'category'), [
+    ('claude', {'type': 'assistant', 'error': 'authentication_failed'}, 'authentication'),
+    ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'usageLimitExceeded'}}, 'quota'),
+    ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'unauthorized'}}, 'authentication'),
+])
+def test_text_turn_uses_structured_cli_error_without_leaking_output(tmp_path, monkeypatch, engine, event, category):
+    script = tmp_path / 'text_cli.py'
+    payload = json.dumps({**event, 'message': 'private CLI output'})
+    script.write_text(f"import sys\nsys.stdin.read()\nprint({payload!r})\nsys.exit(1)\n")
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda runtime: [sys.executable, str(script)])
+    with pytest.raises(GenerationError) as issue:
+        asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{engine}'}, 'Short script'))
+    assert issue.value.details.category == category
+    assert 'private CLI output' not in str(issue.value)

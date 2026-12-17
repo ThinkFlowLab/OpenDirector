@@ -50,6 +50,12 @@ class InfrastructurePorts(Protocol):
     def settings(self, repository: Path):
         """Application preference store for one data directory."""
 
+    def harness_generation_environment(self, runtime: str):
+        """Read the active CLI and model for synchronous generation admission."""
+
+    async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int):
+        """Run one generation through a configured native Harness."""
+
     def results(self, directory, task_id, *, video_limit_mib=None):
         """Private generation-result cache for one task."""
 

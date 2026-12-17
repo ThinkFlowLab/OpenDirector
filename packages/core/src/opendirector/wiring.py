@@ -4,6 +4,7 @@ Application and infrastructure must not import this module. Process
 entrypoints call ``configure_runtime`` before executing commands or opening
 storage-backed services.
 """
+import asyncio
 from pathlib import Path
 
 from opendirector.application.creation.creation_commands import register_creation_commands
@@ -71,6 +72,16 @@ class InfrastructureGateway:
 
     def settings(self, repository: Path):
         return AppSettings(repository)
+
+    def harness_generation_environment(self, runtime: str):
+        from opendirector.agent.harness_generation import generation_environment
+
+        return asyncio.run(generation_environment(runtime))
+
+    async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int):
+        from opendirector.agent.harness_generation import generate
+
+        return await generate(config, prompt, thinking=thinking, max_tokens=max_tokens)
 
     def results(self, directory, task_id, *, video_limit_mib=None):
         if video_limit_mib is None:

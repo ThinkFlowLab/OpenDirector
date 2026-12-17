@@ -93,14 +93,16 @@ async def installation_cached(name: str) -> str | None:
     hit = _install_cache.get(key)
     if hit and now - hit[0] < _INSTALL_TTL:
         return hit[1]
-    flight = _install_flights.get(key)
-    if flight is None or flight.done():
+    flight_key = (asyncio.get_running_loop(), key)
+    flight = _install_flights.get(flight_key)
+    if flight is None:
         async def compute() -> str | None:
             value = await asyncio.to_thread(installation, name)
             _install_cache[key] = (time.monotonic(), value)
             return value
         flight = asyncio.create_task(compute())
-        _install_flights[key] = flight
+        _install_flights[flight_key] = flight
+        flight.add_done_callback(lambda _: _install_flights.pop(flight_key, None))
     if hit:
         return hit[1]
     try:
@@ -116,7 +118,7 @@ async def runtime_catalog_cached() -> list[dict]:
             for spec, exe in zip(specs, executables)]
 
 
-async def runtime_readiness(engine: str) -> str:
+async def runtime_readiness(engine: str, *, account_identity: dict | None = None) -> str:
     """Probe one engine. Installation is decided once, by `installation`."""
     executable = await installation_cached(engine)
     if executable is None:
@@ -159,9 +161,14 @@ async def runtime_readiness(engine: str) -> str:
             return 'ready' if process.returncode == 0 and output.strip() else 'unknown'
         if engine == 'claude':
             try:
-                logged_in = json.loads(output)['loggedIn']
+                status = json.loads(output)
+                logged_in = status['loggedIn']
             except (ValueError, KeyError, TypeError):
                 return 'unknown'
+            if logged_in is True and account_identity is not None:
+                account_identity.update({key: status[key] for key in
+                    ('authMethod', 'apiProvider', 'configDirectory', 'userId', 'email', 'orgId', 'organizationId')
+                    if isinstance(status.get(key), str) and status[key]})
             return 'ready' if logged_in is True else 'needs_login'
         if engine == 'workbuddy':
             text = (output + error).decode('utf-8', 'replace')
@@ -185,9 +192,8 @@ async def resolve_runtime_model(runtime: str, model: str | None) -> str | None:
     if runtime != 'codex' or model:
         return model
     # Codex launch isolates user config; carry only the resolved default model.
-    from opendirector.agent.catalog import model_choices
-    choices = await model_choices('codex')
-    return next((item['id'] for item in choices if item.get('isDefault')), None)
+    from opendirector.agent.catalog import codex_default_choice
+    return (await codex_default_choice()).get('id')
 
 
 class AgentRuntimes:

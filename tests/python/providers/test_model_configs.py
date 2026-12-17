@@ -969,3 +969,278 @@ def test_batch_validation_does_not_resolve_voice_accounts_before_commit(tmp_path
     assert second['id'] == first['id']
     assert second['inputRules']['voiceLibrary']['connectionId'] != first['inputRules']['voiceLibrary']['connectionId']
     assert 'test-account' not in json.dumps([first, second])
+
+
+def test_harness_capabilities_are_saved_and_verified_per_runtime(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, store = api
+    endpoint = '/api/harness-generation'
+    calls = []
+
+    async def environment(name):
+        return {'harnessModelId': f'{name}-fixture', 'inputModalities': ['text'], 'verificationFingerprint': f'{name}-proof'}
+
+    async def generate(source, prompt, **kwargs):
+        calls.append(source['kind'])
+        if source['kind'] == 'image':
+            raise ProjectError('No image was returned.')
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    assert client.get(endpoint).json()['connections'] == []
+    connection = {'runtime': 'codex', 'capabilities': []}
+    assert client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'}).json()['code'] == 'harness_save_first'
+    saved = client.put(endpoint, json={**connection, 'capabilities': ['agent', 'image', 'video']}).json()
+    assert saved['models'] == [] and calls == []
+    assert client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'video'}).json()['code'] == 'harness_unsupported'
+    result = client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'}).json()
+    assert result['connections'][0]['verified'] == ['agent']
+    assert [model['kind'] for model in result['models']] == ['agent']
+    assert client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'}).json() == result
+    assert client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'image'}).json()['code'] == 'harness_image_test'
+    assert calls == ['agent', 'image']
+    reopened = ModelConfigs(store.repository).harness_catalog()
+    assert reopened['connections'] == result['connections']
+    assert reopened['models'] == result['models']
+    assert client.put(endpoint, json={**connection, 'capabilities': ['video']}).json()['models'] == []
+    other = client.put(endpoint, json={'runtime': 'claude', 'capabilities': ['agent']}).json()
+    assert other['connections'][1] == {'runtime': 'claude', 'capabilities': ['agent'], 'verified': []}
+    assert other['models'] == []
+
+
+@pytest.mark.parametrize('disable_and_reenable', [True, False], ids=['fresh-image-setting', 'unrelated-text-setting'])
+def test_inflight_harness_verification_only_updates_its_original_setting(api, monkeypatch, disable_and_reenable):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, store = api
+    endpoint = '/api/harness-generation'
+    started = Event()
+    release = Event()
+    calls = []
+
+    async def environment(name):
+        return {'harnessModelId': 'codex-fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'proof'}
+
+    async def generate(source, prompt, **kwargs):
+        calls.append(source['kind'])
+        started.set()
+        assert await asyncio.to_thread(release.wait, 5)
+        return GeneratedArtifact('png', b'simulated image result')
+
+    def save(capabilities):
+        return client.put(endpoint, json={'runtime': 'codex', 'capabilities': capabilities}).raise_for_status().json()
+
+    def verify():
+        return client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'image'})
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    save(['image'])
+    with ThreadPoolExecutor(max_workers=1) as requests:
+        pending = requests.submit(verify)
+        try:
+            assert started.wait(5)
+            if disable_and_reenable:
+                save([])
+            settings = save(['agent', 'image'])
+            assert settings['connections'][0]['verified'] == []
+        finally:
+            release.set()
+        response = pending.result(timeout=5)
+
+    configured = ModelConfigs(store.repository)
+    if disable_and_reenable:
+        assert response.status_code == 409
+        assert response.json()['code'] == 'harness_settings_changed'
+        assert configured.harness_catalog()['models'] == []
+        response = verify()
+    assert response.status_code == 200
+    assert configured.harness_catalog()['connections'][0]['verified'] == ['image']
+    assert verify().json() == response.json()
+    assert calls == (['image', 'image'] if disable_and_reenable else ['image'])
+
+
+def test_unbound_harness_settings_keep_choices_but_require_reverification(api):
+    client, store = api
+    config_store = ModelConfigs(store.repository)
+    config_store.harness_path.write_text(json.dumps({'codex': ['agent', 'image'], 'claude': []}))
+    result = client.get('/api/harness-generation').json()
+    assert [connection['runtime'] for connection in result['connections']] == ['codex']
+    assert result['connections'][0]['capabilities'] == ['agent', 'image']
+    assert result['connections'][0]['verified'] == []
+    assert result['models'] == []
+
+
+def test_workbuddy_has_no_harness_generation_adapters(api):
+    client, _ = api
+    catalog = client.get('/api/harness-generation?runtime=workbuddy').raise_for_status().json()
+    assert catalog['adapters']['workbuddy'] == []
+    assert catalog['models'] == []
+
+
+def test_explicit_harness_reverification_clears_only_the_failed_capability(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, _ = api
+    endpoint = '/api/harness-generation'
+    calls = []
+    fail_text = False
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'same-profile'}
+
+    async def generate(source, prompt, **kwargs):
+        calls.append(source['kind'])
+        if fail_text and source['kind'] == 'agent':
+            raise ProjectError('Test account is unavailable.')
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).is_success
+    for kind in ('agent', 'image'):
+        assert client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': kind}).is_success
+    request = {'runtime': 'codex', 'kind': 'agent'}
+    assert client.post(endpoint + '/verify', json=request).is_success
+    assert calls == ['agent', 'image']
+
+    fail_text = True
+    retry = client.post(endpoint + '/verify', json={**request, 'force': True})
+    assert retry.status_code == 409 and retry.json()['code'] == 'harness_text_test'
+    settings = client.get(endpoint + '?runtime=codex').raise_for_status().json()
+    assert settings['connections'][0]['verified'] == ['image']
+    assert [item['kind'] for item in settings['models']] == ['image']
+
+    fail_text = False
+    renewed = client.post(endpoint + '/verify', json=request).raise_for_status().json()
+    assert set(renewed['connections'][0]['verified']) == {'agent', 'image'}
+    assert calls == ['agent', 'image', 'agent', 'agent']
+
+
+def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monkeypatch):
+    from opendirector.agent import catalog, harness_generation, prompt_rewrite, runtime
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, store = api
+    environment = {'status': 'ready', 'model': 'fixture-vision', 'modalities': ['text', 'image'],
+                   'account': 'first-fixture-account', 'image_tool': True}
+    executable = store.repository / 'fixture-cli'
+    executable.write_text('first install', encoding='utf-8')
+    dispatched = []
+
+    async def readiness(name):
+        assert name == 'codex'
+        return environment['status']
+
+    async def model(*, verification_context):
+        verification_context['user'] = environment['account']
+        verification_context['imageGeneration'] = environment['image_tool']
+        return {'id': environment['model'], 'inputModalities': environment['modalities']}
+
+    async def generate(config, prompt, **_kwargs):
+        dispatched.append(config['harnessModelId'])
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(runtime, 'runtime_readiness', readiness)
+    monkeypatch.setattr(catalog, 'codex_default_choice', model)
+    monkeypatch.setattr(prompt_rewrite, 'cli_args', lambda _runtime: [str(executable)])
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    endpoint = '/api/harness-generation'
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent']}).is_success
+    request = {'runtime': 'codex', 'kind': 'agent'}
+
+    original = client.post(endpoint + '/verify', json=request).raise_for_status().json()
+    assert original['connections'][0]['verified'] == ['agent']
+    assert original['models'][0]['inputRules']['allowedKinds'] == ['text', 'image']
+    assert client.post(endpoint + '/verify', json=request).raise_for_status().json() == original
+
+    environment.update(model='fixture-text', modalities=['text'])
+    changed = client.get(endpoint + '?runtime=codex').raise_for_status().json()
+    assert changed['connections'][0]['verified'] == [] and changed['models'] == []
+    renewed = client.post(endpoint + '/verify', json=request).raise_for_status().json()
+    assert renewed['connections'][0]['verified'] == ['agent']
+    assert renewed['models'][0]['id'] == original['models'][0]['id']
+    assert renewed['models'][0]['inputRules']['allowedKinds'] == ['text']
+
+    environment['account'] = 'second-fixture-account'
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    assert client.post(endpoint + '/verify', json=request).raise_for_status().json()['connections'][0]['verified'] == ['agent']
+    stored = ModelConfigs(store.repository).harness_path.read_text(encoding='utf-8')
+    assert 'fixture-account' not in stored
+
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).is_success
+    both = client.post(endpoint + '/verify', json={**request, 'kind': 'image'}).raise_for_status().json()
+    assert set(both['connections'][0]['verified']) == {'agent', 'image'}
+    environment['image_tool'] = False
+    assert client.get(endpoint + '?runtime=codex').json()['connections'][0]['verified'] == ['agent']
+    assert client.post(endpoint + '/verify', json=request).raise_for_status().json()['connections'][0]['verified'] == ['agent']
+
+    executable.write_text('second install with different metadata', encoding='utf-8')
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    environment['status'] = 'needs_login'
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    assert client.post(endpoint + '/verify', json=request).json()['code'] == 'harness_not_ready'
+    assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text', 'fixture-text']
+
+
+def test_verification_cannot_record_an_environment_that_changed_during_the_test(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, _ = api
+    current = 'first-model'
+
+    async def environment(_runtime):
+        return {'harnessModelId': current, 'inputModalities': ['text'], 'verificationFingerprint': current}
+
+    async def generate(source, _prompt, **_kwargs):
+        nonlocal current
+        assert source['harnessModelId'] == current
+        current = 'replacement-model'
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    endpoint = '/api/harness-generation'
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent']}).is_success
+    rejected = client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'})
+    assert rejected.status_code == 409 and rejected.json()['code'] == 'harness_settings_changed'
+    assert client.get(endpoint + '?runtime=codex').json()['connections'][0]['verified'] == []
+
+
+def test_save_response_does_not_restore_stale_harness_verification(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, _ = api
+    endpoint = '/api/harness-generation'
+    effective_model = 'model-a'
+
+    async def environment(runtime):
+        assert runtime == 'codex'
+        return {'harnessModelId': effective_model, 'inputModalities': ['text', 'image'],
+                'verificationFingerprint': effective_model}
+
+    async def generate(config, prompt, **kw):
+        return GeneratedArtifact('md', b'An isolated test response.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent']}).raise_for_status()
+    verified = client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'agent'}).raise_for_status().json()
+    assert verified['connections'][0]['verified'] == ['agent']
+    effective_model = 'model-b'
+    refreshed = client.get(endpoint + '?runtime=codex').raise_for_status().json()
+    assert refreshed['connections'][0]['verified'] == [] and refreshed['models'] == []
+    save_result = client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).raise_for_status().json()
+    assert save_result['connections'][0]['verified'] == []
+    assert save_result['models'] == []

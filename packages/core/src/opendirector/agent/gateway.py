@@ -278,6 +278,7 @@ class ToolGateway:
         self.business = business
         self.run = run
         self.model_selections = dict(run.model_selections)
+        self.preferred_image_model = None if run.automatic_image_selection else self.model_selections.get('image')
         self.execution_directory: Path | None = None
         self.roots: list[Path] = []
         self.closed = False
@@ -421,6 +422,10 @@ class ToolGateway:
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
                         if name in {'prompt_optimize', 'workshop'} else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
+                    **({'preferred_image_model': self.preferred_image_model,
+                        'initial_image_models': self.run.initial_image_models}
+                       if name == 'execute_command'
+                       and (self.preferred_image_model or self.run.initial_image_models) else {}),
                     **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
@@ -430,6 +435,8 @@ class ToolGateway:
                                 self.run.edited_documents[changed['id']] = changed['revision']
                 if name == 'read_project':
                     value['modelSelections'] = dict(self.model_selections)
+                    if self.run.automatic_image_selection:
+                        value['automaticImageSelection'] = True
                     if references:
                         value['turnReferences'] = [ref.observation() for ref in references]
                 elif name == 'ask_user' and isinstance(value, dict) and value.get('status') == 'waiting_input':

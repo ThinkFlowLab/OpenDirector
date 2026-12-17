@@ -249,7 +249,7 @@ export function useWorkspaceGeneration(
                         settings: {
                           ...getNodeGenerationSettings(
                             node,
-                            backendCatalog.models,
+                            backendCatalog.generationModels,
                           ),
                           model: modelLabel(request.config),
                           modelConfigId: request.config.id,
@@ -659,14 +659,14 @@ export function useWorkspaceGeneration(
   const imagePresetSkill = (node: CanvasNode, sources: readonly CanvasNode[] = []) => {
     if (node.type !== "image") return undefined;
     // The persisted choice leads the prompt; the chip only mirrors it.
-    const settings = getNodeGenerationSettings(node, backendCatalog.models);
+    const settings = getNodeGenerationSettings(node, backendCatalog.generationModels);
     const value = settings.imagePreset ?? "none";
     if (value === "none") return undefined;
     const preset = imagePresetsFromFields(
       toolCatalog.capabilities["image-presets"]?.fields,
     ).find((item) => item.value === value);
     if (!preset) return undefined;
-    const config = backendModel(settings, backendCatalog.models);
+    const config = backendModel(settings, backendCatalog.generationModels);
     return presetSkillText(preset, presetImageTitles(settings, sources, config), settings.faceEmphasis === true);
   };
   const runServiceGeneration = (node: CanvasNode, incoming: CanvasNode[]) => {
@@ -676,7 +676,7 @@ export function useWorkspaceGeneration(
       document,
       node,
       incoming,
-      models: backendCatalog.models,
+      models: backendCatalog.generationModels,
       assets,
       promptPrefix: imagePresetSkill(node, node.type === "image"
         ? presetReferenceSources({ node, incoming: incomingReferenceNodes(document, node.id, true), assets })
@@ -757,7 +757,7 @@ export function useWorkspaceGeneration(
         document: current,
         node,
         incoming,
-        models: backendCatalog.models,
+        models: backendCatalog.generationModels,
         assets: submissionAssets(),
       });
       if (plan.status === "blocked") {
@@ -767,7 +767,7 @@ export function useWorkspaceGeneration(
       return runServiceTask(plan.request, plan.origin, plan.label);
     }
 
-    const settings = getNodeGenerationSettings(node, backendCatalog.models);
+    const settings = getNodeGenerationSettings(node, backendCatalog.generationModels);
     if (settings.modelConfigId) {
       try {
         return runServiceGeneration(node, incoming);

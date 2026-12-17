@@ -20,6 +20,7 @@ from opendirector.domain.agent_runtime import AssistantModel, IMAGE_PROMPT_HARNE
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.input_rules import H3_IMAGE_PROFILES
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.creation.harness_sources import HARNESS_TURN_TIMEOUT_SECONDS
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, TEXT_REFERENCE_BYTES
 from opendirector.installation import (
     H3_IMAGE_PROMPT_SKILL, H3_OFFICIAL_PROMPT_SKILL, builtin_skills, h3_image_prompt_guidance,
@@ -188,7 +189,8 @@ class PromptOptimization:
             config = self.configs.resolve(chosen['id'], 'agent')
             inputs = config['inputModalities']
         accepts_video, accepts_audio = 'video' in inputs, 'audio' in inputs
-        generation = next((r for r in catalog if spec and r['id'] == str(spec.modelConfigId)), {})
+        generation = next((r for r in (*catalog, *self.configs.harness_sources())
+                           if spec and r['id'] == str(spec.modelConfigId)), {})
         mode = spec.parameters.videoMode if spec and spec.kind == 'video' else None
         profile = (generation.get('inputRules') or {}).get('profile')
         h3_image = item.kind == 'image' and profile in H3_IMAGE_PROFILES
@@ -291,7 +293,7 @@ class PromptOptimization:
             self._prepare, project_id, item_id, draft, inline, model_id, native, native_video)
         thinking = assistant_model.thinking if assistant_model else 'auto'
         try:
-            async with asyncio.timeout(110):
+            async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS if native else 110):
                 if native:
                     result = await self.cli_rewrite(assistant_model.runtime, assistant_model.runtimeModel,
                                                     thinking, messages)

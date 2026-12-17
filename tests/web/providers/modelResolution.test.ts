@@ -41,6 +41,18 @@ const alpha = config("video", "alpha-video");
 const image = config("image", "alpha-image");
 const vision: ModelConfig = config("vision", "sam", { protocol: "openai" });
 
+test("a new image node keeps the selected source regardless of the other providers", () => {
+  const codex = { ...image, id: "codex-image", connectionType: "harness" as const };
+  for (const models of [[image], [codex], [image, codex]]) {
+    const settings = newNodeGenerationSettings("image", models, { image: "deleted-api" });
+    assert.equal(settings.modelConfigId, "deleted-api");
+    assert.equal(resolveGenerationModel(settings, "image", models).status, "orphaned");
+  }
+  assert.equal(newNodeGenerationSettings("image", [image], { image: codex.id }).modelConfigId, codex.id);
+  assert.equal(newNodeGenerationSettings("image", [image]).modelConfigId, image.id);
+  assert.equal(newNodeGenerationSettings("video", [alpha], { video: "deleted" }).modelConfigId, alpha.id);
+});
+
 test("first canvas entry requires an image or supported video generator", () => {
   assert.equal(hasFirstCanvasModel([config("agent", "chat"), config("audio", "speech"), vision]), false);
   assert.equal(hasFirstCanvasModel([image]), true);

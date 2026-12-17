@@ -115,6 +115,21 @@ class ModelConfigPublic(ModelConnection):
     modelId: str
 
 
+HarnessRuntime = Literal['codex', 'claude', 'opencode', 'deepseek', 'jiuwenswarm', 'pi', 'antigravity', 'workbuddy']
+HarnessCapability = Literal['agent', 'image', 'video', 'audio']
+
+
+class HarnessCapabilitiesSave(Model):
+    runtime: HarnessRuntime
+    capabilities: list[HarnessCapability] = Field(max_length=4)
+
+
+class HarnessCapabilityCheck(Model):
+    runtime: HarnessRuntime
+    kind: HarnessCapability
+    force: bool = False
+
+
 class ToolBox(Model):
     x: float = Field(ge=0, allow_inf_nan=False)
     y: float = Field(ge=0, allow_inf_nan=False)

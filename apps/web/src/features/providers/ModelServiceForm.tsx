@@ -18,7 +18,7 @@ import {
 } from "../../backend/models.ts";
 import {
   isSegmentationModel,
-  type ModelConfig,
+  type ServiceModelConfig,
   type ModelKind,
 } from "../../backend/rules.ts";
 import { ModelCapabilityCard } from "./ModelCapabilityCard";
@@ -70,11 +70,11 @@ export function ModelServiceForm({
 }: {
   mode: "setup" | "manage";
   kind: SettingsModelKind;
-  existing?: ModelConfig;
+  existing?: ServiceModelConfig;
   catalog: BackendModels;
   capability?: FirstRunCapability;
   onClose: () => void;
-  onSaved?: (models: ModelConfig[]) => void;
+  onSaved?: (models: ServiceModelConfig[]) => void;
   cancelButtonRef?: Ref<HTMLButtonElement>;
   onLockChange?: (capability: FirstRunCapability, locked: boolean) => void;
 }) {
@@ -329,7 +329,7 @@ export function ModelServiceForm({
       proxyMode: "direct",
     });
   };
-  const reuseConnection = (model: ModelConfig) => {
+  const reuseConnection = (model: ServiceModelConfig) => {
     setConnection(model);
     setWorkspace(bailianWorkspace(model.url));
     resetConnection({

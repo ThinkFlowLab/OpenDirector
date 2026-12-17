@@ -66,6 +66,7 @@ class Draft(BaseModel):
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     builtinModelThinking: dict[str, Literal['auto', 'low', 'medium', 'high']] = Field(default_factory=dict)
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
+    automaticImageSelection: bool = False
     skills: list[str] = Field(default_factory=list, max_length=1)
 
 
@@ -81,6 +82,7 @@ class Turn(BaseModel):
     runtimeModel: str | None = Field(default=None, max_length=200)
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
+    automaticImageSelection: bool = False
     skills: list[str] = Field(default_factory=list, max_length=1)
     revisionOf: UUID | None = None
     expectedRevision: int | None = None
@@ -581,7 +583,7 @@ class Conversations:
                     index.save(current, publish_guard=guard)
                     return with_trace_sources(public_conversation(current), directory)
                 target = {'messages': [], **Draft().model_dump(mode='json'),
-                          **{key: current[key] for key in ('runtime', 'runtimeModel', 'harnessModels', 'thinking', 'builtinModelThinking', 'modelSelections') if key in current},
+                          **{key: current[key] for key in ('runtime', 'runtimeModel', 'harnessModels', 'thinking', 'builtinModelThinking', 'modelSelections', 'automaticImageSelection') if key in current},
                           'conversationId': requested}
             guard = self._lease_write_guard(project_id, directory, session)
             index.save(target, activate=True, publish_guard=guard)
@@ -875,6 +877,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
 
     def preferences_for(model_selections: dict) -> dict:
         names = {row['id']: row['modelId'] for row in configs.list()}
+        if any(model_id and model_id not in names for model_id in model_selections.values()):
+            names.update((row['id'], row['modelId']) for row in configs.harness_sources())
         return {kind: {'modelConfigId': model_id, 'modelName': names.get(model_id)}
                 for kind, model_id in model_selections.items() if model_id}
 
@@ -889,7 +893,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         if config is None or prepared is None:
             return None
         def check() -> None:
-            current = configs.resolve(str(plan.get('config_id')), 'agent')
+            current = configs.agent(str(plan.get('config_id')))
             generation.availability.require(current, _assistant_request(current, plan.get('thinking') or 'auto'), prepared)
         return check
 
@@ -908,11 +912,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             raise ProjectError(f'{spec.label} 不支持技能，请移除技能后发送。', 409)
         if value.runtime == 'jiuwenswarm' and value.thinking != 'auto':
             raise ProjectError('JiuwenSwarm 当前使用原生默认推理强度。', 409)
-        config = await asyncio.to_thread(configs.resolve, str(value.modelId), 'agent') if spec.modelSource == 'settings' else None
+        config = await asyncio.to_thread(configs.agent, str(value.modelId)) if spec.modelSource == 'settings' else None
         prepared = None
         if config is not None:
             prepared = await asyncio.to_thread(generation.availability.prepare, config)
-            current = await asyncio.to_thread(configs.resolve, str(value.modelId), 'agent')
+            current = await asyncio.to_thread(configs.agent, str(value.modelId))
             generation.availability.require(current, _assistant_request(current, value.thinking), prepared)
             config = current
         available = await skills(projects.local.repository, directory) if spec.supportsSkills else []
@@ -939,6 +943,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     'turnReferences': [ref.model_dump(mode='json', exclude_none=True) for ref in turn_refs],
                     'skills': value.skills, 'runtime': value.runtime, 'runtimeModel': value.runtimeModel,
                     'modelSelections': dict(value.modelSelections), 'model': model,
+                    'automaticImageSelection': value.automaticImageSelection,
                     'modelIsCliDefault': model_is_cli_default,
                     'thinking': value.thinking, 'status': 'complete',
                     **({'revisionOf': str(value.revisionOf)} if value.revisionOf is not None else {}),
@@ -956,7 +961,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         config = None
         if spec.modelSource == 'settings' and message.get('modelConfigId'):
             try:
-                config = await asyncio.to_thread(configs.resolve, message['modelConfigId'], 'agent')
+                config = await asyncio.to_thread(configs.agent, message['modelConfigId'])
             except Exception:
                 logger.warning('agent.queue.model_missing project_id=%s message_id=%s',
                                project_id, message.get('id'))
@@ -1053,6 +1058,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     content += '\nReferenced project assets: ' + json.dumps(references, ensure_ascii=False)
                     content += '\nThese are asset references, not visual observations. Inspect media with available tools before describing its contents.'
                 context.append({'role': reply['role'], 'content': content})
+            automatic_image_selection = message.get('automaticImageSelection', False)
+            if automatic_image_selection and 'image' in plan['preferences']:
+                plan['preferences']['image']['automatic'] = True
             if plan['preferences']:
                 context[-1]['content'] += '\nUser model preferences for this turn: ' + json.dumps(plan['preferences'], ensure_ascii=False)
                 context[-1]['content'] += '\nUse these models for new generation unless the user explicitly requests another. If unavailable or unsuitable, explain and ask before substituting. Keep existing nodes on their configured models unless the user requests a change.'
@@ -1060,6 +1068,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 session=run_session, directory=plan['directory'], config=plan['config'], messages=context,
                 selected_skills=message.get('skills') or [], thinking=plan['thinking'],
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
+                automatic_image_selection=automatic_image_selection,
+                initial_image_models={str(spec.id): str(spec.modelConfigId) for spec in snapshot.generationSpecs
+                                      if spec.kind == 'image' and spec.modelConfigId},
                 skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
                 earlier_references=tuple(TurnReference.model_validate(ref) for reply in history[:-1]

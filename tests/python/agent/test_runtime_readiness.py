@@ -1,5 +1,7 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import sys
+from threading import Event
 
 import pytest
 
@@ -34,6 +36,32 @@ def test_login_readiness(tmp_path, monkeypatch, engine, output, exit_code, expec
 def test_missing_install(monkeypatch):
     monkeypatch.setattr(runtime.native, 'executable', lambda _: None)
     assert asyncio.run(runtime.runtime_readiness('codex')) == 'not_installed'
+
+
+def test_cold_installation_requests_on_distinct_event_loops(monkeypatch):
+    started, peer_finished, release = Event(), Event(), Event()
+
+    def install(_):
+        started.set()
+        assert release.wait(8)
+        return '/installed/codex'
+
+    async def peer():
+        task = asyncio.create_task(runtime.installation_cached('codex'))
+        await asyncio.sleep(0)
+        peer_finished.set()
+        return await task
+
+    monkeypatch.setattr(runtime, 'installation', install)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        leader = executor.submit(lambda: asyncio.run(runtime.installation_cached('codex')))
+        try:
+            assert started.wait(5)
+            follower = executor.submit(lambda: asyncio.run(peer()))
+            assert peer_finished.wait(5)
+        finally:
+            release.set()
+        assert leader.result(timeout=6) == follower.result(timeout=6) == '/installed/codex'
 
 
 @pytest.mark.parametrize('engine', ['default', 'opencode'])
