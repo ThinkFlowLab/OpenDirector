@@ -455,6 +455,13 @@ def test_arabic_error_catalog_covers_every_english_code():
     assert missing == [], f"codes without Arabic text: {missing}"
 
 
+def test_context_budget_message_is_arabic():
+    from opendirector_api.localization import ARABIC_BY_CODE
+    message = ARABIC_BY_CODE['context_budget_exceeded']
+    assert 'ميزانية الطلب' in message
+    assert 'محادثة جديدة' in message
+
+
 def test_local_model_platform_message_is_platform_generic():
     from opendirector_api.localization import ARABIC_BY_CODE
     message = ARABIC_BY_CODE['local_model_platform']

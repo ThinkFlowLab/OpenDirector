@@ -132,6 +132,7 @@ test("Arabic display tables do not leak Chinese", () => {
     assertArabic(
       assistantToolText("The CSV exceeds 64 KiB.", undefined, "csv_limit"),
     );
+    assertArabic(translate("ar-EG", "assistant.failure.budget"));
     assertArabic(translate("ar-EG", "generation.klingDraft.generate"));
     assertArabic(translate("ar-EG", "generation.klingDraft.confirm"));
     assertArabic(translate("ar-EG", "generation.klingPreview.frameRatio"));
