@@ -189,6 +189,9 @@ STRUCTURED_OUTPUT_HOSTS = frozenset({
     "api.atlascloud.ai",
 })
 
+HOSTED_PROVIDER_HOSTS = frozenset(STRUCTURED_OUTPUT_HOSTS | {"api.minimax.cn", "api.minimax.io"})
+
+
 def structured_output_max_tokens(config: dict, thinking: str | None = None) -> int:
     hostname = (urlsplit(str(config.get("url") or "")).hostname or "").lower()
     model_id = str(config.get("modelId") or "").lower()
@@ -216,7 +219,7 @@ def gateway_max_tokens(config: dict, thinking: str | None = None, ceiling: int |
         return 65536 if thinking_level == "high" else 32768
     if hostname == "api.deepseek.com":
         return structured_output_max_tokens(config, thinking_level)
-    if hostname in STRUCTURED_OUTPUT_HOSTS:
+    if hostname in HOSTED_PROVIDER_HOSTS:
         return CHAT_MAX_TOKENS
     room = GATEWAY_MAX_TOKENS if ceiling is None else ceiling
     return max(CHAT_MAX_TOKENS, min(GATEWAY_MAX_TOKENS, room))
