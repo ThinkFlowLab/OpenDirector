@@ -4,13 +4,9 @@ from types import SimpleNamespace
 
 from opendirector.agent.decision_models import AnswerItemInput, QuestionItemModel, normalize_answers
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.creation.contract_messages import contract_message
-from opendirector.domain.library.url_import import url_import_message
-from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector_api.localization import (
     localized_error,
     localized_error_for_language,
-    wants_arabic,
     wants_english,
 )
 
@@ -47,6 +43,23 @@ def request(language: str):
 def test_decision_errors_are_localized_by_code(code, chinese, english):
     assert localized_error(request('zh-CN'), chinese=chinese, status=409, code=code) == chinese
     assert localized_error(request('en-US'), chinese=chinese, status=409, code=code) == english
+
+
+@pytest.mark.parametrize(('status', 'code', 'chinese', 'english'), [
+    (409, 'decision_not_answered', '当前问题尚未保存答案，无法接续。',
+     'Submit an answer to this question before resuming the task.'),
+    (409, 'plan_missing', '当前任务尚无可确认的计划版本。',
+     'The task has no plan to confirm. Save the plan first.'),
+    (422, 'plan_step_kind_mismatch', '只有检查步骤可以登记检查结果。',
+     'Only inspection steps can record an inspection result.'),
+    (409, 'continuation_resume_failed', '接续启动失败。',
+     'The assistant could not start the continuation. Retry using the saved answer.'),
+    (409, 'continuation_plan_missing', '接续没有保存新版计划。',
+     'The assistant did not save an updated plan. Retry using the saved answer.'),
+])
+def test_execution_errors_are_localized_by_code(status, code, chinese, english):
+    assert localized_error(request('zh-CN'), chinese=chinese, status=status, code=code) == chinese
+    assert localized_error(request('en-US'), chinese=chinese, status=status, code=code) == english
 
 
 def test_blank_custom_answer_validation_is_localized():
@@ -280,154 +293,3 @@ def test_another_window_is_not_reported_as_busy_storage() -> None:
     assert localized_error(request("zh-CN"), chinese=chinese, status=409, code="project_open_elsewhere") == chinese
     english = localized_error(request("en-US"), chinese=chinese, status=409, code="project_open_elsewhere")
     assert "another window" in english and "busy" not in english
-
-def test_accept_language_recognizes_arabic_primary_tag() -> None:
-    assert wants_arabic(request("ar-EG,ar;q=0.9")) is True
-    assert wants_arabic(request("ar")) is True
-    assert wants_arabic(request("en-US")) is False
-    assert wants_english(request("ar-EG")) is False
-
-
-def test_accept_language_matches_primary_subtag_exactly() -> None:
-    assert wants_arabic(request("arn")) is False
-    assert wants_arabic(request("arn-CL")) is False
-    assert wants_english(request("arn")) is True
-    assert localized_error(
-        request("arn"), chinese="项目存储正忙", status=409, code="storage_busy"
-    ) == "Project storage is busy. Try again shortly."
-    assert localized_error(
-        request("arn"), chinese="所选字体未覆盖全部文字字符。", status=422,
-        code="timeline_font_coverage",
-    ) == "The selected font does not cover all text characters."
-    assert timeline_error_message("timeline_font_coverage", "arn") == (
-        "The selected font does not cover all text characters."
-    )
-    assert timeline_error_message("timeline_font_coverage", "fr-FR") == (
-        "The selected font does not cover all text characters."
-    )
-    assert timeline_error_message("timeline_font_coverage", "ar-EG") == (
-        "لا يغطي الخط المحدد جميع أحرف النص."
-    )
-    assert timeline_error_message("timeline_font_coverage", "zh-CN") == (
-        "所选字体未覆盖全部文字字符。"
-    )
-    assert url_import_message("url_import_playlist", "arn") == (
-        "This link is a playlist or collection. Use the link of a single video."
-    )
-    assert url_import_message("url_import_playlist", "fr-FR") == (
-        "This link is a playlist or collection. Use the link of a single video."
-    )
-    assert url_import_message("url_import_playlist", "ar-EG") == (
-        "هذا الرابط قائمة تشغيل أو مجموعة. استخدم رابط فيديو واحد."
-    )
-    contract_fields = {"fields": "color", "allowed": "background"}
-    assert contract_message(
-        "motion_theme_fields", "arn",
-        "Unsupported theme fields: color. Allowed fields: background.",
-        contract_fields,
-    ) == "Unsupported theme fields: color. Allowed fields: background."
-    assert contract_message(
-        "motion_theme_fields", "ar-EG",
-        "Unsupported theme fields: color. Allowed fields: background.",
-        contract_fields,
-    ) == "حقول سمة غير مدعومة: color. الحقول المسموح بها: background."
-
-
-def test_arabic_errors_are_localized_by_code_and_status() -> None:
-    assert localized_error(
-        request("ar-EG"), chinese="项目存储正忙", status=409, code="storage_busy"
-    ) == 'تخزين المشروع مشغول. حاول مجددًا بعد قليل.'
-    assert localized_error(
-        request("ar-EG"), chinese="中文", status=404, code="unknown"
-    ) == 'العنصر المطلوب لم يعد موجودًا.'
-    assert localized_error(
-        request("ar-EG"), chinese="中文", status=502, code="operation_rejected"
-    ) == 'فشلت الخدمة الأولية. تحقق من إعداداتها وحاول مجددًا.'
-    assert localized_error(
-        request("ar-EG"), chinese="该工程标识已经使用。", status=409, code="command_conflict"
-    ) == 'معرّف المشروع هذا مستخدم بالفعل.'
-    assert localized_error(
-        request("ar-EG"),
-        chinese="聊天引用 abc-123 的来源或素材版本已失效，请重新选择此引用。",
-        status=422,
-        code="reference_invalid",
-    ) == 'مرجع المحادثة \u2066abc-123\u2069 له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
-
-
-def test_arabic_capability_messages_preserve_the_specific_input_failure() -> None:
-    cases = [
-        ('capability_unavailable', '该模型不支持文字回复。', 'لا يدعم هذا النموذج الردود النصية.'),
-        ('capability_unavailable', '请添加图片。', 'أضف صورًا.'),
-        ('capability_unavailable', '服务未开放图片编辑。', 'لم تُفعّل الخدمة تحرير الصور.'),
-        ('image_input_count', '最多支持 4 张图片，当前为 5 张。', 'حتى 4 صور؛ أُضيفت 5 صور.'),
-        ('tool_source_count', '该工具需要 2 张来源图片。', 'تتطلب هذه الأداة صورتين مصدريتين.'),
-        ('image_input_mask', '选区与图片的尺寸不一致。', 'يجب أن تتطابق أبعاد التحديد والصورة.'),
-    ]
-    for code, chinese, arabic in cases:
-        assert localized_error(request('ar-EG'), chinese=chinese, status=422, code=code) == arabic
-
-
-def test_arabic_model_list_failure_keeps_status_url_and_cause() -> None:
-    chinese = '读取模型列表失败（HTTP 401，GET https://api.minimax.cn/v1/models）：密钥无效、已过期或无权访问该地址；未修改配置。'
-    assert localized_error_for_language(
-        'ar-EG', chinese=chinese, status=400, code='model_list_http_error'
-    ) == (
-        'تعذّر تحميل قائمة النماذج (HTTP 401، \u2066GET https://api.minimax.cn/v1/models\u2069): '
-        'المفتاح غير صالح أو منتهٍ أو غير مسموح له بهذا العنوان. لم يتغيّر شيء.'
-    )
-
-
-def test_arabic_domain_helpers_and_missing_tool_model() -> None:
-    assert localized_error_for_language(
-        'ar-EG', chinese='所选字体未覆盖全部文字字符。', status=422, code='timeline_font_coverage'
-    ) == 'لا يغطي الخط المحدد جميع أحرف النص.'
-    assert localized_error_for_language(
-        'ar-EG', chinese='该链接是播放列表或合集，请改用单个视频的链接。', status=422, code='url_import_playlist'
-    ) == 'هذا الرابط قائمة تشغيل أو مجموعة. استخدم رابط فيديو واحد.'
-    assert localized_error_for_language(
-        'ar-EG',
-        chinese='Unsupported theme fields: color. Allowed fields: background.',
-        status=422,
-        code='motion_theme_fields',
-    ) == 'حقول سمة غير مدعومة: color. الحقول المسموح بها: background.'
-    assert localized_error_for_language(
-        'ar-EG', chinese='中文', status=422, code='asset_download_integrity'
-    ) == 'يختلف التنزيل عن البصمة أو الحجم المسجل. تحقق من المصدر وأعد المحاولة باسم ملف جديد.'
-    assert localized_error_for_language(
-        'ar-EG',
-        chinese='没有可用的「图生图/图片编辑」模型，请在“模型接入”中添加。',
-        status=409,
-        code='tool_model_missing',
-        required_capability='image.edit',
-    ) == 'لا يتوفر نموذج تحرير الصور. أضف واحدًا في اتصالات النماذج.'
-
-
-def test_arabic_error_catalog_covers_every_english_code():
-    from opendirector_api.localization import ARABIC_BY_CODE, ENGLISH_BY_CODE
-    missing = sorted(set(ENGLISH_BY_CODE) - set(ARABIC_BY_CODE))
-    assert missing == [], f"codes without Arabic text: {missing}"
-
-
-def test_local_model_platform_message_is_platform_generic():
-    from opendirector_api.localization import ARABIC_BY_CODE
-    message = ARABIC_BY_CODE['local_model_platform']
-    assert message == 'هذا الجهاز لا يستوفي متطلبات محرك الاستدلال.'
-    assert 'macOS' not in message and 'Apple Silicon' not in message
-
-
-def test_domain_arabic_tables_match_their_base_tables():
-    from opendirector.domain.creation.contract_messages import (
-        CONTRACT_MESSAGES, CONTRACT_MESSAGES_AR)
-    from opendirector.domain.library.url_import import (
-        URL_IMPORT_MESSAGES, URL_IMPORT_MESSAGES_AR)
-    from opendirector.domain.timeline_errors import (
-        TIMELINE_MESSAGES, TIMELINE_MESSAGES_AR)
-    assert set(CONTRACT_MESSAGES_AR) == set(CONTRACT_MESSAGES)
-    assert set(URL_IMPORT_MESSAGES_AR) == set(URL_IMPORT_MESSAGES)
-    assert set(TIMELINE_MESSAGES_AR) == set(TIMELINE_MESSAGES)
-
-
-def test_underscore_locale_tags_route_like_hyphenated_ones():
-    assert timeline_error_message('timeline_package_invalid', 'ar_EG') == \
-        timeline_error_message('timeline_package_invalid', 'ar-EG')
-    assert wants_arabic(SimpleNamespace(headers={'accept-language': 'ar_EG'}))

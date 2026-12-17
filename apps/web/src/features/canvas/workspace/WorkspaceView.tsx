@@ -378,6 +378,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     zoomMenu,
   } = rt;
 
+  const [focusVideoLimit, setFocusVideoLimit] = useState(false);
   const canvasEntry = useRef<((ready: boolean) => void) | null>(null);
   const historyLabel = (action: "undo" | "redo", source?: string) =>
     source === "external" || source === "agent"
@@ -941,15 +942,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             >
               {t("common.englishShort")}
             </button>
-            <span aria-hidden="true">|</span>
-            <button
-              type="button"
-              className={locale === "ar-EG" ? "is-active" : ""}
-              aria-pressed={locale === "ar-EG"}
-              onClick={() => setLocale("ar-EG")}
-            >
-              {t("common.arabic")}
-            </button>
           </div>
           {workspaceMode === "canvas" && <NodeInfoButton nodes={doc.nodes} />}
           {editingState?.mode === "preview" ? <>
@@ -1434,7 +1426,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                         ),
                       )}
                       size={REFERENCE_PORT_ICON_SIZE}
-                      mirrorInRtl={false}
                     />
                   </button>
                 ))}
@@ -2746,6 +2737,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                   ? () => void syncServiceResults()
                   : undefined
               }
+              onVideoLimitSettings={backendCatalog.connected ? () => {
+                setFocusVideoLimit(true);
+                setSettingsCategory("general");
+                setSettingsOpen(true);
+              } : undefined}
               onTaskAction={
                 backendCatalog.connected
                   ? async (job, action) => {
@@ -3490,6 +3486,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           theme={theme}
           initialCategory={settingsCategory}
           initialModelKind={settingsModelKind}
+          focusVideoLimit={focusVideoLimit}
           canvasEntry={canvasEntry.current ? {
             ready: canvasModelReady(),
             onContinue: () => {
@@ -3500,6 +3497,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             },
           } : undefined}
           onClose={() => {
+            setFocusVideoLimit(false);
             resolveCanvasEntry(false);
             setSettingsModelKind(null);
             setSettingsOpen(false);

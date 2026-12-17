@@ -24,6 +24,10 @@ const BY_MESSAGE: Record<string, MessageKey> = {
 };
 
 const DOCUMENT_BY_CODE: Record<string, MessageKey> = {
+  csv_encoding: "errors.read.csvEncoding",
+  csv_invalid: "errors.read.csvInvalid",
+  csv_empty: "errors.read.csvEmpty",
+  csv_limit: "errors.read.csvLimit",
   xlsx_invalid: "errors.read.xlsxInvalid",
   xlsx_empty: "errors.read.xlsxEmpty",
   xlsx_limit: "errors.read.xlsxLimit",
@@ -47,7 +51,7 @@ export function assistantToolText(
   code?: string,
 ): string {
   if (code && DOCUMENT_BY_CODE[code]) return t(DOCUMENT_BY_CODE[code]);
-  if (getActiveLocale() === "zh-CN" || !CJK.test(text)) return text;
+  if (getActiveLocale() !== "en-US" || !CJK.test(text)) return text;
   const capability = capabilityErrorText(text, t);
   if (capability) return capability;
   // Codes describe the category; known detail above always takes priority.

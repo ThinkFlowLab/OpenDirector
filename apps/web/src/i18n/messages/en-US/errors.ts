@@ -544,10 +544,8 @@ export const errors = {
   "errors.mask.size":
     "The mask size does not match the source image. Try again.",
   "errors.mask.sizeShort": "The mask size does not match the source image.",
-  "errors.mask.recognized": {
-    one: "Recognized {count} object. Adjust it with quick select, the brush, or the eraser.",
-    other: "Recognized {count} objects. Adjust them with quick select, the brush, or the eraser.",
-  },
+  "errors.mask.recognized":
+    "{count, plural, one {Recognized # object. Adjust it with quick select, the brush, or the eraser.} other {Recognized # objects. Adjust them with quick select, the brush, or the eraser.}}",
   "errors.mask.none":
     "No objects recognized. Draw a box around the subject or describe it more specifically.",
   "errors.mask.failed":
@@ -655,6 +653,10 @@ export const errors = {
     "This operation does not support this media type.",
   "errors.upload.size":
     "The reference file exceeds the size limit ({kib} KiB).",
+  "errors.read.csvEncoding": "Cannot decode this CSV. Save it as UTF-8 and try again.",
+  "errors.read.csvInvalid": "Invalid CSV. Check for unclosed quotes or export the file again as comma-separated text.",
+  "errors.read.csvEmpty": "This CSV has no readable content. Add data and try again.",
+  "errors.read.csvLimit": "The CSV file or its read result exceeds 64 KiB. Split it into smaller files and try again.",
   "errors.read.xlsxInvalid": "Cannot read this workbook. Check for damage, save an unencrypted copy and try again.",
   "errors.read.xlsxEmpty": "No readable cells in visible sheets. Check the contents or unhide the required sheet.",
   "errors.read.xlsxLimit": "Workbook exceeds the read limit. Split the sheets or reduce the data range and try again.",
