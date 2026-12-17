@@ -69,6 +69,7 @@ GROUP_HELP = {
     "generation": "Submit a configured generation task.",
     "result": "Select a generated result for adoption.",
     "editor": "Create and save editable media documents.",
+    "director": "Apply authoritative Director Stage documents.",
     "timeline": "Discover resources for editable timelines.",
     "motion": "Inspect skills, inspect or edit scenes, preview frames and render Web Motion documents.",
     "pipeline": "Plan, run, pause, resume, cancel and retry canvas Pipelines.",

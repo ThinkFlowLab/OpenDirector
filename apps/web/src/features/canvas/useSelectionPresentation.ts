@@ -16,6 +16,15 @@ import {
   type SelectionChrome,
 } from "./selectionPresentation";
 
+export function canvasFitPadding(region: HTMLElement | null, padding: number) {
+  const rail = region?.querySelector(".cw-rail");
+  if (!region || !rail) return padding;
+  const canvas = region.getBoundingClientRect();
+  const left = Math.ceil(rail.getBoundingClientRect().right - canvas.left + 12);
+  if (left <= (canvas.width - canvas.width / (1 + padding)) / 2) return padding;
+  return { left: `${left}px` as const, right: padding, y: padding };
+}
+
 function floatingPanelRect(host: HTMLElement | null): Rect | null {
   const floating = host?.closest(".cw-workspace")?.querySelector(
     '#canvas-assistant[data-floating="true"]:not([hidden])',

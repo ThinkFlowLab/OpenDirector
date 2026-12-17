@@ -1,7 +1,7 @@
 import difflib
 from uuid import UUID, uuid5
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from opendirector.domain.creation.commands import COMMAND_MODELS
 from opendirector.domain.creation.contract_messages import contract_text, kebab
@@ -174,7 +174,24 @@ def command_help(schema: dict, path: str, project_id: UUID) -> dict:
         if command == 'generation.submit':
             example['payload']['originItemId'] = str(project_id)
         model = COMMANDS[command]
-        parsed_payload = model.model_fields['payload'].annotation.model_validate(example['payload'])
+        payload_model = model.model_fields['payload'].annotation
+        candidates = [example['payload']]
+        document_node = payload.get('properties', {}).get('document')
+        if document_node is not None:
+            for key, choice in branches(resolve(document_node)).items():
+                if key != 'timeline':
+                    candidates.append(
+                        {**example['payload'], 'document': minimal_value(resolve(choice))})
+        parsed_payload = None
+        for candidate in candidates:
+            try:
+                parsed_payload = payload_model.model_validate(candidate)
+                example['payload'] = candidate
+                break
+            except ValidationError:
+                continue
+        if parsed_payload is None:
+            parsed_payload = payload_model.model_validate(candidates[0])
         sample = model.model_construct(type=command, payload=parsed_payload, projectId=project_id)
         versions = sample.required_versions()
         if versions:
