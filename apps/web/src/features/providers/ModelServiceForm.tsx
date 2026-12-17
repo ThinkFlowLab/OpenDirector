@@ -25,6 +25,7 @@ import { ModelCapabilityCard } from "./ModelCapabilityCard";
 import { ModelRowDetails } from "./ModelRowDetails";
 import {
   PROVIDER_PRESETS,
+  discoveredModelSelection,
   matchingConnections,
   needsObjectStorage,
   providerPresetFor,
@@ -223,11 +224,12 @@ export function ModelServiceForm({
       } else if (
         !connection &&
         !selectionEdited &&
-        selectedModels.length === 0 &&
         models.length > 0 &&
         models.length <= 200
       ) {
-        setSelectedModels(models);
+        setSelectedModels(
+          discoveredModelSelection(value.protocol, selectedModels, models),
+        );
       }
       setLoaded(true);
       setConnectionOpen(false);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PROVIDER_PRESETS, matchingConnections, providerLabel, providerOptions, providerPresetFor } from "../../../apps/web/src/features/providers/providerPresets.ts";
+import { PROVIDER_PRESETS, discoveredModelSelection, matchingConnections, providerLabel, providerOptions, providerPresetFor } from "../../../apps/web/src/features/providers/providerPresets.ts";
 import { klingResolution, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
 import { bailianWorkspace } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
@@ -630,4 +630,27 @@ test("OpenRouter exposes image, video, and chat presets with Muse 2 defaults in 
     },
   };
   assert.equal(providerPresetFor(savedAgent), "openrouter-agent");
+});
+
+test("model discovery replaces stale bundled selections except matching OpenRouter presets", () => {
+  assert.deepEqual(
+    discoveredModelSelection("openai", ["glm-5.3", "glm-5.2"], ["glm-4.5", "glm-5"]),
+    ["glm-4.5", "glm-5"],
+  );
+  assert.deepEqual(
+    discoveredModelSelection(
+      "openrouter",
+      ["meta/muse-video-2"],
+      ["meta/muse-video-2", "google/veo-3.1"],
+    ),
+    ["meta/muse-video-2"],
+  );
+  assert.deepEqual(
+    discoveredModelSelection(
+      "openrouter",
+      ["meta/muse-video-2"],
+      ["google/veo-3.1", "alibaba/wan-2.6"],
+    ),
+    ["google/veo-3.1", "alibaba/wan-2.6"],
+  );
 });

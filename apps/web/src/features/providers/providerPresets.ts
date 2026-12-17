@@ -530,3 +530,15 @@ export function matchingConnections(
   return reusableServices(models, [{ kind, protocol: value.protocol }])
     .filter((model) => model.url.replace(/\/+$/, "") === address);
 }
+
+export function discoveredModelSelection(
+  protocol: ModelConfigInput["protocol"],
+  selectedModels: readonly string[],
+  discovered: readonly string[],
+): string[] {
+  if (protocol === "openrouter") {
+    const matched = selectedModels.filter((id) => discovered.includes(id));
+    if (matched.length > 0) return matched;
+  }
+  return [...discovered];
+}
