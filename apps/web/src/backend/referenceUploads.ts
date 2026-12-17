@@ -7,6 +7,7 @@ import {
   readEditorResource,
 } from "../features/media-tools/editorMedia.ts";
 import { assertReferenceSize, assertUpload } from "../features/library/uploadPolicy.ts";
+import { assertChatDocx, isDocxName } from "../features/library/chatDocx.ts";
 import { creationClient } from "./creationClient.ts";
 import { tNow } from "../i18n/messages.ts";
 import { fingerprint } from "./generation.ts";
@@ -16,17 +17,27 @@ export type ChooseReferenceSource = (
   matches: ReferenceAsset[],
   signal: AbortSignal,
 ) => Promise<ReferenceAsset>;
+export interface ReferenceUploadOptions {
+  allowDocx?: boolean;
+}
 export async function uploadReferenceFile(
   projectId: string,
   file: File,
   signal: AbortSignal,
   choose: ChooseReferenceSource,
+  options: ReferenceUploadOptions = {},
 ): Promise<ReferenceAsset> {
-  const { kind } = classifyImportFile(file);
-  assertUpload(kind, "reference");
-  assertReferenceSize(kind, file.size);
-  if (kind === "text" && !(await readEditorResource(file, signal)).text?.trim())
-    throw new Error(tNow("errors.backend.blankReference"));
+  const detected = classifyImportFile(file);
+  const docx = Boolean(options.allowDocx && isDocxName(file.name));
+  const kind = docx ? "file" : detected.kind;
+  if (docx) {
+    await assertChatDocx(file, signal);
+  } else {
+    assertUpload(kind, "reference");
+    assertReferenceSize(kind, file.size);
+    if (kind === "text" && !(await readEditorResource(file, signal)).text?.trim())
+      throw new Error(tNow("errors.backend.blankReference"));
+  }
   signal.throwIfAborted();
   const digest = await fingerprint(file);
   const matches = (await loadReferenceCatalog(projectId, signal)).filter(
@@ -57,7 +68,7 @@ export async function uploadReferenceFile(
     const ref = await client.importBlob(
       file,
       file.name.replace(/\.markdown$/i, ".md"),
-      kind as "image" | "video" | "audio" | "text",
+      kind as "image" | "video" | "audio" | "text" | "file",
     );
     signal.throwIfAborted();
     const asset = client.snapshot.assets.find(

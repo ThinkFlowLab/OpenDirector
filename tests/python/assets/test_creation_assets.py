@@ -5,13 +5,16 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from urllib.parse import quote
 from uuid import uuid4
 import wave
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
+from docx_fixture import docx_bytes
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.domain.creation.assets import AssetProvenance, AssetRef
 from opendirector.domain.creation.commands import parse_command
@@ -457,6 +460,74 @@ def api_upload(client, base, *, data=None, name='frame.png'):
     response = client.post(base + '/commands', json=body)
     assert response.status_code == 200 and response.json()['status'] == 'applied', response.text
     return info, body, response.json()['changed'][0]['id']
+
+
+def upload_docx(client, base, data, name='留灯.docx', locale='zh-CN'):
+    handle = uuid4()
+    response = client.put(base + '/uploads/' + str(handle), content=data, headers={
+        'X-Asset-Name': quote(name, safe=''), 'X-Asset-Kind': 'file', 'Accept-Language': locale})
+    return handle, response
+
+
+@pytest.mark.parametrize('options', [{'encoding': 'utf-16'}, {'cp437_extra_without_utf8_flag': True}])
+def test_docx_upload_and_read_agree(api, options):
+    client, base, projects, project_id = api
+    data = docx_bytes('<w:p><w:r><w:t>第二场 老林：爸，回家吧。</w:t></w:r></w:p>', **options)
+    if options.get('cp437_extra_without_utf8_flag'):
+        with ZipFile(BytesIO(data)) as package:
+            assert package.getinfo('legacy-é-note.txt').flag_bits & 0x800 == 0
+    handle, response = upload_docx(client, base, data, locale='en-US')
+    assert response.status_code == 200, response.text
+    info = response.json()
+    assert info['kind'] == 'file'
+    assert info['metadata']['mimeType'] == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    assert info['metadata']['size'] == len(data)
+    source = projects.snapshot(project_id).assets
+    assert source == ()
+    imported = client.post(base + '/commands', json=dict(
+        type='asset.import', commandId=str(uuid4()), projectId=str(project_id),
+        payload=dict(uploadHandle=str(handle), name=info['name'], expectedKind='file')))
+    assert imported.status_code == 200 and imported.json()['status'] == 'applied', imported.text
+    asset_id = imported.json()['changed'][0]['id']
+    assert CreationAssets(projects).read_text(project_id, asset_id) == {
+        'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
+
+
+@pytest.mark.parametrize('case,code,status,chinese,english', [
+    ('corrupt', 'docx_invalid', 422, ('无法解析此文件', '另存为未加密的副本'), ('Cannot parse this file', 'unencrypted DOCX')),
+    ('spoof', 'docx_invalid', 422, ('无法解析此文件', '另存为未加密的副本'), ('Cannot parse this file', 'unencrypted DOCX')),
+    ('nested', 'docx_invalid', 422, ('无法解析此文件', '另存为未加密的副本'), ('Cannot parse this file', 'unencrypted DOCX')),
+    ('empty', 'docx_empty', 422, ('未找到可读的正文段落', '转为正文'), ('No readable DOCX body paragraphs', 'body paragraphs')),
+    ('text_limit', 'docx_text_limit', 413, ('文档正文超过 65,536 字节', '按场次拆分'), ('DOCX body text exceeds 64 KiB', 'Split the script by scene')),
+    ('xml_limit', 'docx_size_limit', 413, ('内部数据超出读取限制', '压缩图片或拆分'), ('internal XML exceeds the read limit', 'Compress images or split')),
+    ('file_limit', 'docx_size_limit', 413, ('超出读取限制', '压缩图片或拆分'), ('exceeds the read limit', 'Compress images or split')),
+])
+def test_docx_upload_admission_rejects_invalid_content_in_both_languages(api, case, code, status, chinese, english):
+    client, base, projects, project_id = api
+    if case == 'corrupt':
+        data = b'not a DOCX archive'
+    elif case == 'spoof':
+        buffer = BytesIO()
+        with ZipFile(buffer, 'w') as package:
+            package.writestr('readme.txt', 'spoof')
+        data = buffer.getvalue()
+    else:
+        data = {
+            'nested': lambda: docx_bytes('<w:p><w:r><w:t>Nested</w:t></w:r></w:p>', nested=True),
+            'empty': lambda: docx_bytes('<w:p><w:r><w:drawing/></w:r></w:p>'),
+            'text_limit': lambda: docx_bytes('<w:p><w:r><w:t>' + '汉' * 21846 + '</w:t></w:r></w:p>'),
+            'xml_limit': lambda: docx_bytes(' ' * (4 * 1024 * 1024)),
+            'file_limit': lambda: b'x' * (8 * 1024 * 1024 + 1),
+        }[case]()
+    for locale, phrases in [('zh-CN', chinese), ('en-US', english)]:
+        handle, response = upload_docx(client, base, data, name=f'{case}.docx', locale=locale)
+        assert response.status_code == status, response.text
+        body = response.json()
+        assert body['code'] == code
+        for phrase in phrases:
+            assert phrase in body['detail'], (locale, body)
+        assert projects.snapshot(project_id).assets == ()
+        assert client.get(base + '/uploads/' + str(handle)).json()['status'] == 'uploading'
 
 
 def test_canvas_thumbnail_retains_local_protection_and_project_scope(api):

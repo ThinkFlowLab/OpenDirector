@@ -11,7 +11,7 @@ from threading import Lock
 from time import monotonic
 from uuid import UUID, uuid5
 
-from opendirector.application.library.docx import read_docx
+from opendirector.media.docx import read_docx
 from opendirector.domain.creation.assets import Asset, AssetDownloadFile, AssetDownloadReceipt, AssetInputError, AssetProvenance
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError

@@ -211,6 +211,12 @@
       "note": "Needs --assistant-fixture services and ffmpeg. Chat @ picker without the project-wide catalog, node-scoped reference read without media download or canvas re-read, refusal of an unusable node, and the reference reaching the assistant turn."
     },
     {
+      "file": "agent/assistant_chat_docx.mjs",
+      "fixture": true,
+      "lanes": ["extendedFixture"],
+      "note": "Needs --assistant-fixture services. Chat DOCX selection/drop upload, filename/removal, same-name distinct versions, exact turn-reference reading, server-side corrupt/nested override rejection with no leftover chip/asset, UTF-16 reading, legacy CP437 extra-entry reading and unchanged canvas/timeline/jobs."
+    },
+    {
       "file": "agent/assistant_sessions.mjs",
       "fixture": true,
       "previewSafe": true,
