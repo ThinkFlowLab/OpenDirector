@@ -275,8 +275,12 @@ export function useWorkspaceGeneration(
       if (run.controller.signal.aborted) {
         // Once sent, await the original receipt before cancelling its jobs.
         // Never abort delivery and mint a replacement command.
-        for (const jobId of receipt.jobIds)
-          await creationClient(origin.documentId).control(jobId, "cancel");
+        const client = creationClient(origin.documentId);
+        const cancellations = await Promise.allSettled(
+          receipt.jobIds.map((jobId) => client.control(jobId, "cancel")),
+        );
+        const failure = cancellations.find((result) => result.status === "rejected");
+        if (failure) throw failure.reason;
       } else if (receipt.status === "accepted") {
         jobIds = [...(receipt.jobIds ?? [])];
         notify(t("canvas.workspace.toast.generationSubmitted"));

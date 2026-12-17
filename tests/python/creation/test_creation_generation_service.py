@@ -87,6 +87,9 @@ async def test_batch_accepts_original_draft_atomically_before_workers(project, m
     assert {str(job.id) for job in jobs} == set(observed)
     assert {job.batchId for job in jobs} == {batch_id}
     assert sorted(job.adoptionPolicy for job in jobs) == ['candidate_only', 'if_current']
+    assert {job.adoptionPolicy: job.showAdditionalResult for job in jobs} == {
+        'if_current': False, 'candidate_only': True,
+    }
     assert len({job.inputFingerprint for job in jobs}) == 1
     assert (await runner.execute(command, session=session)).jobIds == receipt.jobIds
     assert store.snapshot(pid).jobs == jobs
@@ -97,6 +100,55 @@ async def test_batch_accepts_original_draft_atomically_before_workers(project, m
     assert any(issue.code == 'revision_conflict' for issue in rejected.issues)
     assert not observed
     assert store.snapshot(pid).jobs == jobs
+
+
+@pytest.mark.anyio
+async def test_batch_dispatch_attempts_remaining_jobs_after_first_failure(project, monkeypatch):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    target, spec = configure(project, config)
+    attempted = []
+
+    async def recover(project_id, job_id):
+        attempted.append(job_id)
+        if len(attempted) == 1:
+            raise TimeoutError('first dispatch failed')
+
+    monkeypatch.setattr(runner, 'recover', recover)
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id,
+                     batchId=uuid4(), batchCount=2)))
+
+    with pytest.raises(TimeoutError, match='first dispatch failed'):
+        await runner.execute(command, session=session)
+    receipt = store.replay(command)
+    assert receipt.status == 'accepted'
+    assert attempted == [str(job_id) for job_id in receipt.jobIds]
+    assert len(attempted) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('show', [False, True])
+async def test_candidate_batch_preserves_explicit_placement_policy(project, monkeypatch, show):
+    store, pid, session = project
+    runner, config = runtime(project, Provider())
+    target, spec = configure(project, config)
+
+    async def recover(project_id, job_id):
+        return None
+
+    monkeypatch.setattr(runner, 'recover', recover)
+    command = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id,
+                     batchId=uuid4(), batchCount=2, adoptionPolicy='candidate_only', showAdditionalResult=show)))
+
+    receipt = await runner.execute(command, session=session)
+    assert receipt.status == 'accepted'
+    jobs = store.snapshot(pid).jobs
+    assert len(jobs) == 2
+    assert all(job.adoptionPolicy == 'candidate_only' and job.showAdditionalResult is show for job in jobs)
 
 
 @pytest.mark.anyio
