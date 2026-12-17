@@ -9,17 +9,30 @@ import {
 } from "./chatReferenceContent.ts";
 import { editContent, type Caret } from "./chatReferenceDOM.ts";
 import { referenceByteLimit } from "../../contracts/ruleFacts.generated.ts";
+import {
+  DOCX_MAX_BYTES,
+  isDocxName,
+} from "../library/chatDocx.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import { defaultTranslate } from "./assistantTranslate.ts";
 
 export interface ReferenceRules {
   availableIds?: string[];
   allowedKinds: string[];
+  allowDocx?: boolean;
   maxImages: number;
   maxLength?: number;
   imageBytes: number;
 }
+export const CHAT_REFERENCE_RULES: ReferenceRules = {
+  allowedKinds: ["image", "video", "audio", "text"],
+  allowDocx: true,
+  maxImages: Infinity,
+  imageBytes: 32 * 1024 * 1024,
+};
 export function referenceSizeLimit(asset: ReferenceAsset, imageBytes: number) {
+  if (assetKind(asset) === "file" && isDocxName(asset.name))
+    return DOCX_MAX_BYTES;
   return referenceByteLimit({ kind: assetKind(asset), imageBytes });
 }
 
@@ -40,7 +53,12 @@ export function referenceInsertion(
       throw new Error(
         t("assistant.error.assetUnavailable", { name: asset.name }),
       );
-    if (!rules.allowedKinds.includes(assetKind(asset)))
+    const kind = assetKind(asset);
+    const docx =
+      kind === "file" &&
+      isDocxName(asset.name) &&
+      rules.allowDocx === true;
+    if (!rules.allowedKinds.includes(kind) && !docx)
       throw new Error(
         t("assistant.error.unsupportedKind", { name: asset.name }),
       );
@@ -49,7 +67,11 @@ export function referenceInsertion(
         t("assistant.error.invalidVersion", { name: asset.name }),
       );
     if (asset.size > referenceSizeLimit(asset, rules.imageBytes))
-      throw new Error(t("assistant.error.tooLarge", { name: asset.name }));
+      throw new Error(
+        docx
+          ? t("errors.upload.docxSize")
+          : t("assistant.error.tooLarge", { name: asset.name }),
+      );
     if (
       content.some(
         (part) =>

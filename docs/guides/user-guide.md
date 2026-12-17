@@ -225,6 +225,8 @@ Click a source number to view its full URL in a bordered information card, then 
 
 Use the chat in either creation mode, select a chat model, and describe what you want to create. If the chat is collapsed in **Canvas**, click **Chat with AI** to reopen it. You can upload, drag and drop, or paste assets, or type `@` to reference canvas content. The assistant can save text as requested and call configured generation models to create assets.
 
+In chat you can also choose or drop a `.docx` script up to 8 MiB and remove it before sending. The browser only checks the `.docx` type and 8 MiB size; the server validates the document package and body when the file is uploaded and again when the assistant reads its body paragraphs through that turn's asset ID, rejecting corrupt, spoofed, empty or oversized files with bilingual reasons and next steps. Uploading or reading does not change the canvas or timeline or create media tasks. Other files such as `.doc` are still rejected, and DOCX is not accepted as generation media.
+
 In **Create with chat**, assets the assistant writes to the project and completed generation results appear beneath the reply that produced them. A job that finishes later adds its card to the original reply. Reopen the conversation to find its results again.
 
 - Select **Preview** to inspect that version, play video or audio, or download the original file.

@@ -101,6 +101,16 @@ test("Arabic display tables do not leak Chinese", () => {
         "command_conflict",
       ),
     );
+    assertArabic(
+      assistantToolText("Cannot parse this file.", undefined, "docx_invalid"),
+    );
+    assertArabic(
+      assistantToolText(
+        "The DOCX body text is too long.",
+        undefined,
+        "docx_text_limit",
+      ),
+    );
     assertArabic(capabilityErrorText("该模型不支持文字回复。"));
     assertArabic(capabilityErrorText("最多支持 4 张图片，当前为 5 张。"));
     assertArabic(capabilityErrorText("请添加图片。"));
