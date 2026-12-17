@@ -105,6 +105,26 @@ def codex_input(args, work, parts):
     return '\n\n'.join(text)
 
 
+def _claude_result(records):
+    result = next((row for row in reversed(records) if row.get('type') == 'result'), {})
+    if result.get('subtype') != 'success' or result.get('is_error'):
+        return ''
+    text = result.get('result')
+    if not isinstance(text, str) or not text.strip():
+        return ''
+    message_id = None
+    parts = []
+    for row in records:
+        if row.get('type') != 'assistant' or not isinstance(row.get('message'), dict):
+            continue
+        current = row['message'].get('id')
+        if not current or current != message_id:
+            parts.clear()
+            message_id = current
+        parts.extend(event['text'] for event in native.text_events('claude', row) if event['type'] == 'delta')
+    return ''.join(parts) if parts and text == parts[-1] else text
+
+
 async def rewrite(runtime, model, thinking, messages):
     args = cli_args(runtime)
     model = await resolve_model(runtime, model)
@@ -212,8 +232,7 @@ async def rewrite(runtime, model, thinking, messages):
                 return next((row['item']['text'] for row in reversed(records)
                     if row.get('type') == 'item.completed' and row['item']['type'] == 'agent_message'), '')
             if runtime == 'claude':
-                return next((row['result'] for row in reversed(records)
-                    if row.get('type') == 'result' and row.get('subtype') == 'success' and not row.get('is_error')), '')
+                return _claude_result(records)
             return ''
         finally:
             await terminate(process, group=True)

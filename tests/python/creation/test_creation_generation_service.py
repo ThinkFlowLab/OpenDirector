@@ -707,7 +707,8 @@ async def test_cancel_wins_over_an_in_flight_running_checkpoint(project, monkeyp
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('resolved_model', ['claude-pinned', None])
-async def test_claude_cli_text_is_adopted_without_api_model(project, monkeypatch, tmp_path, resolved_model):
+@pytest.mark.parametrize('reply', ['result_only', 'complete', 'last_block', 'failed'])
+async def test_claude_cli_text_is_adopted_without_api_model(project, monkeypatch, tmp_path, resolved_model, reply):
     import sys
 
     from opendirector.agent import catalog, harness_generation, prompt_rewrite, runtime
@@ -734,7 +735,16 @@ assert '--strict-mcp-config' in sys.argv
 assert json.loads(sys.argv[sys.argv.index('--mcp-config') + 1]) == {{'mcpServers': {{}}}}
 message = json.loads(sys.stdin.readline())['message']
 assert message['content'] == [{{'type': 'text', 'text': 'Use the source'}}]
-print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Text from the simulated Claude CLI'}}))
+reply = {reply!r}
+if reply != 'result_only':
+    def block(identity, kind, text):
+        print(json.dumps(dict(type='assistant', message=dict(id=identity, content=[dict(type=kind, text=text)]))))
+    block('earlier', 'text', 'Do not include this.')
+    block('final', 'text', 'Text from the ')
+    block('final', 'thinking', 'Do not include this either.')
+    block('final', 'text', 'simulated Claude CLI')
+result = 'simulated Claude CLI' if reply == 'last_block' else 'Text from the simulated Claude CLI'
+print(json.dumps(dict(type='result', subtype='success', result=result, is_error=reply == 'failed')))
 """, encoding='utf-8')
 
     async def readiness(engine, *, account_identity):
@@ -765,6 +775,9 @@ print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Text from 
         assert receipt.status == 'accepted'
         await asyncio.gather(*(job.future for job in runner.jobs.values()))
         job, = store.snapshot(pid).jobs
+        if reply == 'failed':
+            assert job.status == 'failed' and not job.adopted and job.asset is None
+            return
         assert job.status == 'succeeded', job.errorDetails
         assert job.adopted and job.inputSnapshot.model.url == 'harness://claude'
         assert job.inputSnapshot.model.harnessModelId == resolved_model
