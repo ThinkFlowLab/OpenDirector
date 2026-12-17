@@ -377,7 +377,6 @@ class NativeRuntime:
     def __init__(self, provider=None, availability=None):
         self.transport = provider.transport if isinstance(provider, ChatCompletions) else None
         self.availability = availability
-        self.refused_budgets: set[tuple[str, str]] = set()
 
     def output_ceiling(self, config) -> int | None:
         if self.availability is None or not config:
@@ -451,7 +450,7 @@ class NativeRuntime:
                     model = ModelGateway(
                         config, thinking, token, str(project_id), str(turn_id), self.transport,
                         trace_path=directory / 'agent-runs' / f'{turn_id}.model.jsonl',
-                        ceiling=self.output_ceiling(config), refused_budgets=self.refused_budgets,
+                        ceiling=self.output_ceiling(config),
                     )
                 model_server = await asyncio.start_server(model.connect, '127.0.0.1', 0) if model else None
                 model_url = f'http://127.0.0.1:{model_server.sockets[0].getsockname()[1]}' if model_server else ''

@@ -12,7 +12,6 @@ import httpx
 
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.chat_completions import (
-    CHAT_MAX_TOKENS,
     gateway_chat_payload,
     gateway_output_limit,
     gateway_wait_seconds,
@@ -121,14 +120,11 @@ class ModelGateway:
 
     def __init__(self, config: dict, thinking: str, token: str, project_id: str,
                  turn_id: str, transport: httpx.AsyncBaseTransport | None = None,
-                 *, trace_path: Path | None = None, ceiling: int | None = None,
-                 refused_budgets: set[tuple[str, str]] | None = None):
+                 *, trace_path: Path | None = None, ceiling: int | None = None):
         self.config, self.thinking, self.token = config, thinking, token
         self.project_id, self.turn_id, self.transport = project_id, turn_id, transport
         self.trace_path = trace_path
         self.ceiling = ceiling
-        self.refused_budgets = refused_budgets
-        self.budget_key = (str(config.get('url') or ''), str(config.get('modelId') or ''))
         self.active: set[asyncio.Task] = set()
         self.closed = False
         self._summary_written = False
@@ -217,13 +213,8 @@ class ModelGateway:
         self.active.add(task)
         task.add_done_callback(self.active.discard)
 
-    def _ceiling(self) -> int | None:
-        if self.refused_budgets is not None and self.budget_key in self.refused_budgets:
-            return CHAT_MAX_TOKENS
-        return self.ceiling
-
     def _wait_seconds(self) -> float:
-        return gateway_wait_seconds(self.config, self.thinking, self._ceiling())
+        return gateway_wait_seconds(self.config, self.thinking, self.ceiling)
 
     @asynccontextmanager
     async def _upstream(
@@ -244,12 +235,6 @@ class ModelGateway:
                 ):
                     refused = response.status_code
                     continue
-                if (
-                    attempt
-                    and 200 <= response.status_code < 300
-                    and self.refused_budgets is not None
-                ):
-                    self.refused_budgets.add(self.budget_key)
                 yield response
                 return
 
@@ -293,7 +278,7 @@ class ModelGateway:
                 payload.pop("max_completion_tokens", None)
                 payload.update(
                     gateway_chat_payload(
-                        self.config, payload["messages"], self.thinking, ceiling=self._ceiling()
+                        self.config, payload["messages"], self.thinking, ceiling=self.ceiling
                     )
                 )
                 payload["model"] = self.config["modelId"]

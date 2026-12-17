@@ -316,35 +316,36 @@ def test_gateway_wait_follows_the_output_budget():
     assert gateway_wait_seconds(known) == 180
 
 
-def test_refused_output_budget_is_retried_once_and_remembered(tmp_path):
+def test_refused_output_budget_falls_back_once_per_request(tmp_path):
     sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        budget = json.loads(request.content)['max_tokens']
-        sent.append(budget)
-        if budget > 8192:
-            return httpx.Response(400, json={'error': {'message': 'max_tokens is too large', 'type': 'invalid_request_error'}})
+        body = json.loads(request.content)
+        budget = body['max_tokens']
+        prompt = body['messages'][0]['content']
+        sent.append((prompt, budget))
+        if budget > 8192 and prompt == 'long prompt':
+            return httpx.Response(400, json={'error': {'message': 'prompt plus max_tokens exceeds context', 'type': 'invalid_request_error'}})
         return httpx.Response(200, json={'text': 'ok'})
 
     async def run():
-        refused = set()
         gateway = ModelGateway({'modelId': 'small-context', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
-                               'local-token', 'project', 'turn', httpx.MockTransport(handler), refused_budgets=refused)
+                               'local-token', 'project', 'turn', httpx.MockTransport(handler))
         assert gateway._wait_seconds() == 720
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
         try:
             url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
             async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
-                for _ in range(2):
-                    response = await client.post(url, headers={'Authorization': 'Bearer local-token'}, json={'messages': []})
+                for prompt in ('long prompt', 'short prompt'):
+                    response = await client.post(url, headers={'Authorization': 'Bearer local-token'},
+                                                 json={'messages': [{'role': 'user', 'content': prompt}]})
                     assert response.status_code == 200 and response.json() == {'text': 'ok'}
         finally:
             server.close()
             await server.wait_closed()
             await asyncio.gather(*list(gateway.active))
-        assert refused == {('http://localhost:8000/v1', 'small-context')}
-        assert sent == [32768, 8192, 8192]
-        assert gateway._wait_seconds() == 180
+        assert sent == [('long prompt', 32768), ('long prompt', 8192), ('short prompt', 32768)]
+        assert gateway._wait_seconds() == 720
 
     asyncio.run(run())
 
@@ -375,7 +376,7 @@ def test_refusal_at_or_below_the_admitted_budget_is_relayed_without_retry(tmp_pa
     asyncio.run(run())
 
 
-def test_refusal_that_persists_at_the_admitted_budget_is_not_remembered(tmp_path):
+def test_refusal_that_persists_at_the_admitted_budget_is_relayed_after_the_retry(tmp_path):
     sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -383,11 +384,10 @@ def test_refusal_that_persists_at_the_admitted_budget_is_not_remembered(tmp_path
         return httpx.Response(422, json={'detail': 'messages: unsupported content type'})
 
     async def run():
-        refused = set()
         trace = tmp_path / 'model.jsonl'
         gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
                                'local-token', 'project', 'turn', httpx.MockTransport(handler),
-                               trace_path=trace, refused_budgets=refused)
+                               trace_path=trace)
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
         try:
             url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
@@ -400,7 +400,6 @@ def test_refusal_that_persists_at_the_admitted_budget_is_not_remembered(tmp_path
             await server.wait_closed()
             await asyncio.gather(*list(gateway.active))
         assert sent == [32768, 8192]
-        assert refused == set()
         assert gateway._wait_seconds() == 720
         traced = records(tmp_path)
         assert [record['event'] for record in traced] == [
