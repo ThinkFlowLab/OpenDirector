@@ -58,6 +58,11 @@ const decision: DecisionRecord = {
   ],
 };
 
+const multiDecision = {
+  ...decision,
+  questions: [{ ...decision.questions[0], multiSelect: true }],
+};
+
 function panel(
   draft: QuestionGroupDraft = {},
   props: Partial<ComponentProps<typeof QuestionAnswerPanel>> = {},
@@ -106,15 +111,7 @@ test("radio and checkbox rendering reflect the actual per-question selection", (
   assert.equal((html.match(/role="radio"/g) ?? []).length, 2);
   assert.match(html, /aria-checked="true" data-question-option="8s"/);
   selected = applyOptionSelection(selected, "5s", true);
-  html = panel(
-    { duration: selected },
-    {
-      decision: {
-        ...decision,
-        questions: [{ ...decision.questions[0], multiSelect: true }],
-      },
-    },
-  );
+  html = panel({ duration: selected }, { decision: multiDecision });
   assert.equal((html.match(/role="checkbox"/g) ?? []).length, 2);
   assert.equal((html.match(/aria-checked="true"/g) ?? []).length, 2);
   assert.ok(html.includes("data-question-submit-button"));
@@ -149,44 +146,22 @@ test("four-question navigation restores each draft and only optional defaults ex
     q0: applyCustomAnswerText(undefined, "12 seconds"),
     q1: applyOptionSelection(undefined, "5s"),
   };
-  const first = panel(draft, { decision: { ...decision, questions } });
+  const at = (activeIndex: number) => panel(draft, { decision: { ...decision, questions }, activeIndex });
+  const first = at(0);
   assert.ok(first.includes("12 seconds"));
   assert.match(first, /data-question-prev-button="true"[^>]*disabled=""/);
   assert.ok(!first.includes("data-question-default-button"));
-  const second = panel(draft, {
-    decision: { ...decision, questions },
-    activeIndex: 1,
-  });
-  assert.match(second, /aria-checked="true" data-question-option="5s"/);
-  const last = panel(draft, {
-    decision: { ...decision, questions },
-    activeIndex: 3,
-  });
+  assert.match(at(1), /aria-checked="true" data-question-option="5s"/);
+  const last = at(3);
   assert.ok(last.includes("data-question-default-button"));
   assert.match(last, /data-question-next-button="true"[^>]*disabled=""/);
-  assert.ok(
-    panel(draft, {
-      decision: { ...decision, questions },
-      activeIndex: 0,
-    }).includes("12 seconds"),
-  );
+  assert.ok(at(0).includes("12 seconds"));
 });
 
 test("disabled and submitting panels disable options, custom input and navigation", () => {
+  const questions = [decision.questions[0], { ...decision.questions[0], id: "q2" }];
   for (const props of [{ disabled: true }, { submitting: true }]) {
-    const html = panel(
-      {},
-      {
-        ...props,
-        decision: {
-          ...decision,
-          questions: [
-            decision.questions[0],
-            { ...decision.questions[0], id: "q2" },
-          ],
-        },
-      },
-    );
+    const html = panel({}, { ...props, decision: { ...decision, questions } });
     for (const tag of html.matchAll(/<(button|textarea)\b[^>]*>/g)) {
       assert.ok(tag[0].includes('disabled=""'), tag[0]);
     }
@@ -265,7 +240,7 @@ test("invalid restored options neither check radios nor enable multi-select subm
   const single = panel({ duration: { ...item, selectedOptionIds: ["8s", "5s"] } });
   assert.doesNotMatch(single, /aria-checked="true"/);
   const stale = panel({ duration: applyOptionSelection(undefined, "obsolete") }, {
-    decision: { ...decision, questions: [{ ...decision.questions[0], multiSelect: true }] },
+    decision: multiDecision,
   });
   assert.match(stale, /data-question-submit-button[^>]*disabled/);
 });

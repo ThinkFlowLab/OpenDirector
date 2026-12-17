@@ -25,44 +25,40 @@ try {
   });
   const option = (id) => page.locator(`[data-question-option="${id}"]`);
   const focusedOption = () => page.evaluate(() => document.activeElement?.dataset.questionOption);
+  const repeatKey = async (key) => {
+    await page.keyboard.down(key);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
+  };
   await option("pace1").focus();
-  await page.keyboard.down("1");
-  await page.keyboard.down("1");
-  await page.keyboard.up("1");
+  await repeatKey("1");
   assert.equal(await focusedOption(), "duration1");
   await page.locator("[data-question-prev-button]").click();
   await option("pace2").hover();
   assert.equal(await focusedOption(), "pace1");
-  assert.equal(await option("pace1").getAttribute("aria-checked"), "true");
-  assert.equal(await option("pace2").getAttribute("aria-checked"), "false");
-  const optionIcon = (id) => option(id).locator(".cw-question-option-arrow svg");
-  assert.ok(await optionIcon("pace1").isVisible());
-  assert.ok(await optionIcon("pace2").isVisible());
-  assert.notEqual(await optionIcon("pace1").innerHTML(), await optionIcon("pace2").innerHTML());
+  for (const [id, checked, name] of [["pace1", "true", "check"], ["pace2", "false", "arrowRight"]]) {
+    assert.equal(await option(id).getAttribute("aria-checked"), checked);
+    const icon = option(id).locator(".cw-question-option-arrow svg");
+    assert.ok(await icon.isVisible(), id);
+    const expected = page.locator(`[data-reference-icon="${name}"]`);
+    assert.equal(await icon.innerHTML(), await expected.innerHTML(), `${id} should show ${name}`);
+  }
   await page.keyboard.press("Enter");
   assert.equal(await focusedOption(), "duration1");
-  await page.keyboard.down("ArrowDown");
-  await page.keyboard.down("ArrowDown");
-  await page.keyboard.up("ArrowDown");
+  await repeatKey("ArrowDown");
   assert.equal(await focusedOption(), "duration3");
   const customAnswer = page.locator("[data-question-answer-panel] textarea");
   await customAnswer.focus();
-  await page.keyboard.down("1");
-  await page.keyboard.down("1");
-  await page.keyboard.up("1");
+  await repeatKey("1");
   assert.equal(await customAnswer.inputValue(), "11");
-  await page.keyboard.down("Enter");
-  await page.keyboard.down("Enter");
-  await page.keyboard.up("Enter");
+  await repeatKey("Enter");
   assert.equal(await customAnswer.inputValue(), "11\n\n");
   await option("duration1").focus();
   await page.keyboard.press("1");
   await option("shots3").hover();
   assert.equal(await focusedOption(), "shots1");
   await page.keyboard.press("ArrowDown");
-  await page.keyboard.down("Space");
-  await page.keyboard.down("Space");
-  await page.keyboard.up("Space");
+  await repeatKey("Space");
   assert.equal(await option("shots2").getAttribute("aria-checked"), "true");
   await option("shots1").hover();
   await page.keyboard.press("ArrowUp");
@@ -80,23 +76,20 @@ try {
   assert.equal(await focusedOption(), "shots3");
 
   await page.locator(".cw-question-submit-button").focus();
-  await page.keyboard.down("Enter");
-  await page.keyboard.down("Enter");
-  await page.keyboard.up("Enter");
+  await repeatKey("Enter");
   const submitted = page.locator("[data-question-submitted]");
-  assert.equal(await submitted.count(), 0);
-  assert.equal(await focusedOption(), "color1");
-  assert.equal(await option("color1").getAttribute("aria-checked"), "false");
+  const assertColorUnanswered = async (key) => {
+    assert.equal(await submitted.count(), 0, key);
+    assert.equal(await focusedOption(), "color1", key);
+    assert.equal(await option("color1").getAttribute("aria-checked"), "false", key);
+  };
+  await assertColorUnanswered("repeated Enter");
   for (const shortcut of ["Alt+1", "Control+1", "Meta+1", "Shift+1", "Control+Alt+1"]) {
     await page.keyboard.press(shortcut);
-    assert.equal(await submitted.count(), 0, shortcut);
-    assert.equal(await focusedOption(), "color1", shortcut);
-    assert.equal(await option("color1").getAttribute("aria-checked"), "false", shortcut);
+    await assertColorUnanswered(shortcut);
   }
   await option("color1").dispatchEvent("keydown", { key: "1", isComposing: true });
-  assert.equal(await submitted.count(), 0);
-  assert.equal(await focusedOption(), "color1");
-  assert.equal(await option("color1").getAttribute("aria-checked"), "false");
+  await assertColorUnanswered("IME composition");
   await page.keyboard.press("2");
   await submitted.waitFor({ state: "attached" });
 

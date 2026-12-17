@@ -57,9 +57,7 @@ test("summary card formats ordered options and appends recommended badge only to
 
 test("single selection replaces the prior option; multi selection toggles without mutating earlier drafts", () => {
   const single = applyOptionSelection(undefined, "8s");
-  assert.deepEqual(applyOptionSelection(single, "5s").selectedOptionIds, [
-    "5s",
-  ]);
+  assert.deepEqual(applyOptionSelection(single, "5s").selectedOptionIds, ["5s"]);
   assert.deepEqual(single.selectedOptionIds, ["8s"]);
   const both = applyOptionSelection(single, "5s", true);
   assert.deepEqual(both.selectedOptionIds, ["8s", "5s"]);
@@ -244,14 +242,7 @@ test("custom answer switches source explicitly and never merges with preset opti
   ] as const) {
     assert.deepEqual(
       buildSubmissionAnswers([multiQuestion], { elements: draft }),
-      [
-        {
-          questionId: "elements",
-          source: "custom",
-          selectedOptionIds: [],
-          customText: expected,
-        },
-      ],
+      [{ ...answer, questionId: "elements", customText: expected }],
     );
   }
 });
@@ -305,7 +296,7 @@ test("multi-select, optional defaults and draft isolation by project, conversati
 });
 
 test("submit button stays reachable on the last single-select question of a multi-question group", () => {
-  const secondQuestion: DecisionQuestion = {
+  const group = [sampleQuestion, {
     ...sampleQuestion,
     id: "aspect",
     question: "请选择画幅比例",
@@ -313,38 +304,17 @@ test("submit button stays reachable on the last single-select question of a mult
       { id: "16:9", label: "16:9", impact: "横屏" },
       { id: "9:16", label: "9:16", impact: "竖屏" },
     ],
-  };
+  }];
+  const preset = { duration: applyOptionSelection(undefined, "8s") };
+  const custom = { duration: applyCustomAnswerText(undefined, "10 秒") };
+  assert.equal(shouldShowQuestionSubmit([sampleQuestion], preset, 0), false);
+  assert.equal(shouldShowQuestionSubmit([sampleQuestion], custom, 0), true);
 
-  const singlePreset = {
-    duration: applyOptionSelection(undefined, "8s", false),
-  };
-  assert.equal(
-    shouldShowQuestionSubmit([sampleQuestion], singlePreset, 0),
-    false,
-  );
-  const singleCustom = { duration: applyCustomAnswerText(undefined, "10 秒") };
-  assert.equal(
-    shouldShowQuestionSubmit([sampleQuestion], singleCustom, 0),
-    true,
-  );
-
-  const onlySecond = { aspect: applyOptionSelection(undefined, "16:9", false) };
-  assert.equal(
-    shouldShowQuestionSubmit([sampleQuestion, secondQuestion], onlySecond, 1),
-    false,
-  );
-  const bothAnswered = {
-    ...onlySecond,
-    duration: applyOptionSelection(undefined, "8s", false),
-  };
-  assert.equal(
-    shouldShowQuestionSubmit([sampleQuestion, secondQuestion], bothAnswered, 0),
-    true,
-  );
-  assert.equal(
-    shouldShowQuestionSubmit([sampleQuestion, secondQuestion], bothAnswered, 1),
-    true,
-  );
+  const onlySecond = { aspect: applyOptionSelection(undefined, "16:9") };
+  assert.equal(shouldShowQuestionSubmit(group, onlySecond, 1), false);
+  const both = { ...preset, ...onlySecond };
+  assert.equal(shouldShowQuestionSubmit(group, both, 0), true);
+  assert.equal(shouldShowQuestionSubmit(group, both, 1), true);
 });
 
 test("restored options must belong to the current question and respect selection cardinality", () => {

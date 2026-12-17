@@ -1,6 +1,7 @@
 import { createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ChatMessage } from "../../apps/web/src/backend/chat";
+import { CanvasIcon } from "../../apps/web/src/features/canvas/CanvasIcon";
 import { QuestionAnswerPanel } from "../../apps/web/src/features/assistant/QuestionAnswerPanel";
 import type { QuestionGroupDraft } from "../../apps/web/src/features/assistant/questionAnswerDrafts";
 import { AssistantReply } from "../../apps/web/src/features/assistant/AssistantReply";
@@ -53,5 +54,13 @@ function QuestionFixture() {
 }
 
 export function mountQuestions(element: HTMLElement) {
-  createRoot(element).render(<QuestionFixture />);
+  createRoot(element).render(
+    <>
+      <QuestionFixture />
+      <div hidden>
+        <CanvasIcon name="check" data-reference-icon="check" />
+        <CanvasIcon name="arrowRight" data-reference-icon="arrowRight" />
+      </div>
+    </>,
+  );
 }
